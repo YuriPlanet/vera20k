@@ -163,7 +163,7 @@ fn weapon_zero<'r>(
 /// `CanInfect @ 0x0062A8E0` for AttachTo, through the same
 /// [`ParasiteVictimFacts`](super::combat_weapon::ParasiteVictimFacts)
 /// GetFireError reads.
-pub(crate) fn parasite_can_infect(
+pub fn parasite_can_infect(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,

@@ -18,7 +18,9 @@ pub use action_kinds::{
 };
 pub use client::{ClientEvent, ClientEventRecord, ClientHost, NodeInit, Source};
 pub use decide::DecideRecord;
-pub use event_kinds::{DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id};
+pub use event_kinds::{
+    DECISION_EVENT_NAMES, DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id,
+};
 pub use sections::{
     Delivery, MAX_NOTIFY_NAMES, MAX_VARS, VarDecl, VarScope, Visibility, notify_collision,
     notify_id,
@@ -408,9 +410,8 @@ pub const PROPERTIES: &[&str] = &[
     "StrikeNuclearDamage",
     "StrikeLightningDamage",
     "StrikeDominatorDamage",
-    // StandardPlayer static own-building sale forecast under a public Nuke
-    // centre warning (append only). -1 = no forecast/keep; >0 = stock
-    // centre-hit damage meeting the native 125% strength threshold.
+    // Reserved provisional 357: historical strategy-filtered sale forecast.
+    // New StandardPlayer own reads return Unsupported; use 349..356 facts.
     "StrikeSaleForecast",
     // StandardPlayer visible hostile spyable building projection (append only).
     // 1 = currently visible live enemy Spyable= building of a non-passive,
@@ -450,10 +451,8 @@ pub const PROPERTIES: &[&str] = &[
     // native bridge_hut_can_repair is true; 0 = visible non-hut or no repair
     // needed; fogged/unseen HIDDEN/Gone.
     "VisibleBridgeNeedsRepair",
-    // StandardPlayer visible engineering site mode (append only).
-    // 0 = not an engineering site; 1 = visible capturable enemy site;
-    // 2 = own/passive badly damaged occupiable repair site. Only currently
-    // visible or own live structures are readable; unseen Gone, disguised HIDDEN.
+    // Reserved provisional 367: historical strategy-filtered engineering site.
+    // New StandardPlayer reads return Unsupported; ID/name are not reused.
     "EngineeringSite",
     // StandardPlayer own-factory queued entries' current Cost_Of total (append
     // only). Excludes the active held product (use BalanceOwed for that);
@@ -563,10 +562,8 @@ pub const PROPERTIES: &[&str] = &[
     // this own live actor's rearm timer; -1 when no core/timer start; own-only,
     // foreign HIDDEN, unseen Gone. Not a fire/hit receipt.
     "OwnRearmStart",
-    // EasyCaptureCandidate (Object visible foreign building): native
-    // easy_capture_candidate over public target type/health/owner passive and
-    // engineercapture level; own/hidden/non-candidate 0; unseen Gone/disguised
-    // HIDDEN; no hidden occupant/upgrade/inventory read; Ares always 0.
+    // Reserved provisional 390: historical prospective easy-capture filter.
+    // New StandardPlayer reads return Unsupported; use raw public rules/facts.
     "EasyCaptureCandidate",
     // NavalContactVisible (Object visible hostile foreign): 1 when this
     // currently visible non-disguised hostile foreign object is a live naval
@@ -855,6 +852,34 @@ pub const PROPERTIES: &[&str] = &[
     "AttachEffectActive", "AttachEffectCount", "AttachEffectRemaining",
     "InvulnerabilityKind", "ForceShieldActive", "IronCurtainActive",
     "Prone", "Webbed", "WebRemaining", "FearLevel", "Psycho",
+    // Proposed append-only 466..468: immutable public rules, not AI choices.
+    // EngineerTargetFlags (TechnoType): 0 building, 1 repairable, 2 considered
+    // vehicle, 3 bridge hut, 4 occupiable, 5 capturable (bit positions).
+    // ConditionRedBits: Global resolved native f64 bits (i64 wire).
+    // EngineerCaptureLevelBits: Global stock resolved native f32 bits as u32;
+    // Unsupported under Ares (actor-dependent native action instead).
+    "EngineerTargetFlags", "ConditionRedBits", "EngineerCaptureLevelBits",
+    // 469: ordinary native engineer repair-entry branch (not click cursor).
+    "EngineerRepairsBuildingBy",
+    // Provisional Fast Track candidates 470..488 (appended only; NOT stable
+    // ABI, upstream review may renumber/rename): StandardPlayer own facts.
+    // 470..475 own-house super-weapon target/alert bookkeeping:
+    //   SuperNukeTarget / SuperEmpTarget / SuperPreferredTarget /
+    //   SuperDefenseCell = cell ref; SuperPreferredKind / SuperDefenseFrame =
+    //   signed i32. Foreign house HIDDEN.
+    "SuperNukeTarget", "SuperEmpTarget", "SuperPreferredTarget",
+    "SuperPreferredKind", "SuperDefenseCell", "SuperDefenseFrame",
+    // 476..481 own SuperWeapon instance state: SuperSuspended / SuperOneTime /
+    //   SuperCanLose = 0/1; SuperChargeDrainState = -1/0/1/2; SuperChargeOwner =
+    //   charging building object ref or 0; SuperBuildingChargeCount = count.
+    "SuperSuspended", "SuperChargeDrainState", "SuperOneTime", "SuperCanLose",
+    "SuperChargeOwner", "SuperBuildingChargeCount",
+    // 482..488 own-house outcome lifecycle: HouseHasWon / HouseHasLost /
+    //   HouseLeftGame / HouseToDie / HouseCiviliansEvacuated = 0/1;
+    //   HouseOutcome: 0 none, 1 victory, 2 defeat; HouseOutcomeTimerLeft:
+    //   remaining AllowWin frames, -1 when no outcome or paused/stopped timer.
+    "HouseHasWon", "HouseHasLost", "HouseOutcome", "HouseOutcomeTimerLeft",
+    "HouseLeftGame", "HouseToDie", "HouseCiviliansEvacuated",
 ];
 
 /// The properties only a standard player's seat reads; for every other
@@ -906,7 +931,15 @@ pub fn standard_only_property(name: &str) -> bool {
         | "EffectiveSpeedMultiplier" | "EffectiveROFMultiplier"
         | "EffectiveWeaponRangeMultiplier" | "AttachEffectActive" | "AttachEffectCount"
         | "AttachEffectRemaining" | "InvulnerabilityKind" | "ForceShieldActive"
-        | "IronCurtainActive" | "Prone" | "Webbed" | "WebRemaining" | "FearLevel" | "Psycho")
+        | "IronCurtainActive" | "Prone" | "Webbed" | "WebRemaining" | "FearLevel" | "Psycho"
+        | "EngineerTargetFlags" | "ConditionRedBits" | "EngineerCaptureLevelBits"
+        | "EngineerRepairsBuildingBy"
+        | "SuperNukeTarget" | "SuperEmpTarget" | "SuperPreferredTarget"
+        | "SuperPreferredKind" | "SuperDefenseCell" | "SuperDefenseFrame"
+        | "SuperSuspended" | "SuperChargeDrainState" | "SuperOneTime" | "SuperCanLose"
+        | "SuperChargeOwner" | "SuperBuildingChargeCount"
+        | "HouseHasWon" | "HouseHasLost" | "HouseOutcome" | "HouseOutcomeTimerLeft"
+        | "HouseLeftGame" | "HouseToDie" | "HouseCiviliansEvacuated")
         || name.starts_with("NativeFactory.")
         || name.starts_with("Factory.") && ([".Exists", ".Generation", ".BalanceOwed",
             ".Suspended", ".OnHold", ".Waiting", ".ProductEntity", ".RunningProduct"].iter().any(|field| name.ends_with(field))

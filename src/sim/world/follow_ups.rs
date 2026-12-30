@@ -2226,8 +2226,15 @@ impl Simulation {
                         _ => None,
                     };
                     let house_witness = match (holder, held) {
-                        (crate::sim::production::FactoryHolder::House(_, _), Some(raw))
-                            if self.trigger_runtime().module_listens(EVENT_FACTORY_PRODUCT_ABANDONED) =>
+                        (_, Some(raw))
+                            if self
+                                .production
+                                .factories()
+                                .factory(holder)
+                                .is_some_and(|factory| factory.owner() == owner)
+                                && self
+                                    .trigger_runtime()
+                                    .module_listens(EVENT_FACTORY_PRODUCT_ABANDONED) =>
                             self.houses.index_of(owner).and_then(|i| u32::try_from(i).ok()).map(|i|(raw,i)),
                         _ => None,
                     };

@@ -40,6 +40,24 @@ fn is_entity_selling(mission: crate::sim::mission::MissionCom) -> bool {
     mission.effective() == selling || mission.queued() == selling
 }
 
+/// Whether `building_id` is still a live owned structure that may hold and
+/// serve its independent player factory slot. Selling, limbo, dead and
+/// foreign-held buildings no longer own their factory products: a completed
+/// product they still name is not placeable or deliverable through them.
+pub(crate) fn player_factory_holder_admits(
+    entities: &crate::sim::entity_store::EntityStore,
+    building_id: u64,
+    owner_id: InternedId,
+) -> bool {
+    entities.get_with_hot(building_id).is_some_and(|(entity, hot)| {
+        entity.category().is_structure()
+            && entity.owner() == owner_id
+            && !hot.status().in_limbo()
+            && hot.status().is_object_alive()
+            && !is_entity_selling(hot.mission())
+    })
+}
+
 use super::CancelOutcome;
 use super::can_build::{available_factories, check_build_limit};
 use super::demand::{Demand, normalize_scope};
@@ -740,17 +758,8 @@ pub(super) fn promote_or_remove_holder(
     let FactoryHolder::PlayerBuilding(building_id, category) = holder else {
         return;
     };
-    let still_alive = sim
-        .substrate
-        .entities
-        .get_with_hot(building_id)
-        .is_some_and(|(e, hot)| {
-            e.category().is_structure()
-                && e.owner() == owner_id
-                && !hot.status().in_limbo()
-                && hot.status().is_object_alive()
-                && !is_entity_selling(hot.mission())
-        });
+    let still_alive =
+        player_factory_holder_admits(&sim.substrate.entities, building_id, owner_id);
     if !still_alive
         || sim
             .production
@@ -822,17 +831,8 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             item.type_id,
             item.entity_id,
         );
-        let building_ok = sim
-            .substrate
-            .entities
-            .get_with_hot(building_id)
-            .is_some_and(|(e, hot)| {
-                e.category().is_structure()
-                    && e.owner() == owner_id
-                    && !hot.status().in_limbo()
-                    && hot.status().is_object_alive()
-                    && !is_entity_selling(hot.mission())
-            });
+        let building_ok =
+            player_factory_holder_admits(&sim.substrate.entities, building_id, owner_id);
         if !building_ok {
             abandon_production(
                 &mut sim.substrate.call_follow_ups,
@@ -844,7 +844,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             continue;
         }
         let mut delivery_building_id = building_id;
-        let (mut exit, mut clone_ticket) = exit_paid_product(
+        let (mut exit, mut clone_ticket, mut receiver) = exit_paid_product(
             sim,
             rules,
             holder,
@@ -895,7 +895,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 if !has_pad {
                     continue;
                 }
-                let (alt_exit, alt_ticket) = exit_paid_product(
+                let (alt_exit, alt_ticket, alt_receiver) = exit_paid_product(
                     sim,
                     rules,
                     holder,
@@ -908,6 +908,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 if alt_exit == BuildingExit::Placed {
                     exit = alt_exit;
                     clone_ticket = alt_ticket;
+                    receiver = alt_receiver;
                     delivery_building_id = alt_id;
                     break;
                 }
@@ -948,7 +949,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             sim.raise_module_event(
                 rules,
                 effects,
-                ModuleEvent::birth(entity_id, Some(delivery_building_id)),
+                ModuleEvent::birth(entity_id, receiver),
             );
             promote_or_remove_holder(sim, rules, owner_id, holder, effects);
             finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);

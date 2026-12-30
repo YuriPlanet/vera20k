@@ -267,7 +267,7 @@ impl LightningStorm {
     /// Every raging storm instance (the retail globals and each `more` slot)
     /// whose public radar announcement is active. A deferred storm is hidden
     /// until it actually starts.
-    pub(crate) fn announced_strikes(
+    pub fn announced_strikes(
         &self,
     ) -> impl Iterator<Item = ((i16, i16), Option<InternedId>)> + '_ {
         std::iter::once(self)

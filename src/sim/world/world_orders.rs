@@ -1600,7 +1600,9 @@ impl Simulation {
     /// ControlProjection as `module_mobile_entry_admitted`. Read-only preview;
     /// execution receivers still decide. Used by StandardPlayer own grinder
     /// admission and other own-seat entry queries.
-    pub(crate) fn module_seat_entry_action(
+    /// The external adapter must authenticate the seat and apply its
+    /// legal observation/authority gate before returning this preview.
+    pub fn module_seat_entry_action(
         &self,
         owner: InternedId,
         actor: u64,
@@ -1619,7 +1621,9 @@ impl Simulation {
     /// Module-authenticated engineer building action for one non-human seat
     /// (same gate and module-house ControlProjection as module_seat_entry_action).
     /// Read-only admission preview; does not issue Capture or consume an actor.
-    pub(crate) fn module_seat_engineer_building_action(
+    /// The external adapter must authenticate the seat and apply its
+    /// legal observation/authority gate before returning this preview.
+    pub fn module_seat_engineer_building_action(
         &self,
         owner: InternedId,
         actor_id: u64,
@@ -1636,7 +1640,9 @@ impl Simulation {
 
     /// Module-authenticated infiltrator building action for one non-human seat.
     /// Read-only admission preview; still requires the real Capture order.
-    pub(crate) fn module_seat_infiltrator_building_action(
+    /// The external adapter must authenticate the seat and apply its
+    /// legal observation/authority gate before returning this preview.
+    pub fn module_seat_infiltrator_building_action(
         &self,
         owner: InternedId,
         actor_id: u64,
@@ -3669,6 +3675,16 @@ impl Simulation {
         })
     }
 
+    /// Native ordinary entry's repair-vs-capture relation predicate.
+    /// No health, mission, visibility, warp, policy or route decision.
+    pub fn engineer_entry_repairs_house(
+        &self, actor_owner: InternedId, building_owner: InternedId, occupiable: bool,
+    ) -> bool {
+        self.house_alliances.is_allied(&self.interner, actor_owner, building_owner)
+            || (occupiable && self.houses.get(&building_owner)
+                .is_some_and(|house| house.multiplay_passive()))
+    }
+
     /// Ordinary Infantry PerCell2 building receiver (`0x00519B17..0x0051A06E`):
     /// an Engineer's capture, repair or bridge repair, or
     /// [`Self::infantry_per_cell_infiltrator_entry`]. The active object cursor
@@ -3737,20 +3753,14 @@ impl Simulation {
             return Ok(BuildingEntryResult::default());
         };
         let building_status = building_hot.status();
-        let Some(object) = self.object_type(building.type_ref(), rules) else {
+        let building_type_ref = building.type_ref();
+        let building_owner = building.owner();
+        let Some(object) = self.object_type(building_type_ref, rules) else {
             return Ok(BuildingEntryResult::default());
         };
         if !object.bridge_repair_hut {
-            let allied = self
-                .house_alliances
-                .is_allied(&self.interner, owner, building.owner());
             //519D6E's passive-occupation repair branch has no warp gate.
-            let repair = allied
-                || (object.can_be_occupied
-                    && self
-                        .houses
-                        .get(&building.owner())
-                        .is_some_and(|house| house.multiplay_passive()));
+            let repair = self.engineer_entry_repairs_house(owner, building_owner, object.can_be_occupied);
             let full = building_hot.health().current() == object.strength;
             let refused_capture = building_hot.mission().current().known()
                 == Some(MissionType::Selling)
@@ -3880,7 +3890,21 @@ impl Simulation {
             }
             let mut changed = false;
             if repair {
-                crate::sim::production::engineer_repair(
+                // Snapshot the authenticated actor and legally observable receiver
+                // immediately before the native health write. A pre-entry order,
+                // hidden receiver, full health or alternate rubble path never
+                // manufactures a repair event.
+                let effect = (self.trigger_runtime().module_listens(
+                        vera20k_wasm_ext_abi::triggers::EVENT_ENGINEER_REPAIRED)
+                        && building_hot.health().current() > 0
+                        && building_hot.health().current() < object.strength)
+                    .then(|| {
+                        let meta = self.errand_effect_meta(rules, engineer_id, building_id)?;
+                        let target_type = i64::from(self.interner.type_handle(building_type_ref, rules)?.0);
+                        let target_house = crate::sim::ext_state::house_ref(self.houses.index_of(building_owner)?);
+                        Some((meta, target_type, target_house, object.strength))
+                    }).flatten();
+                let repaired = crate::sim::production::engineer_repair(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -3910,7 +3934,21 @@ impl Simulation {
                 );
                 // Engineer repair stops paid repair through `toggle_repair`;
                 // raise its exact `RepairToggled` transition immediately.
-                self.drain_repair_toggles(rules, frame_effects);
+                self.drain_repair_toggles(rules, context.effects());
+                if repaired && let Some((meta, target_type, target_house, strength)) = effect
+                    && self.substrate.entities.hot_of(building_id)
+                        .is_some_and(|hot| hot.health().current() == strength)
+                {
+                    self.raise_module_event(rules, context.effects(), ModuleEvent {
+                        house: Some(meta.house_index),
+                        other: building_id,
+                        cell: Some(meta.cell),
+                        id: meta.type_id,
+                        value: target_type,
+                        value2: target_house,
+                        ..ModuleEvent::new(vera20k_wasm_ext_abi::triggers::EVENT_ENGINEER_REPAIRED, engineer_id)
+                    });
+                }
             } else if capturable {
                 //519F44 re-reads the Building Tag and raises Entered again;
                 //do not deduplicate the earlier519B53 call.519F4F then reads
@@ -4057,6 +4095,9 @@ impl Simulation {
         //519BB6 supplies the ENGINEER cell;519BCE..519C02 the hut building's
         //Location (Look_up_building_in_cell47C520 at519B20), before the repair.
         //519B90/50B6F0 gates insertion itself, including radar dedup state.
+        let Some(building) = self.substrate.entities.get(building_id) else {
+            return Ok(BuildingEntryResult::default());
+        };
         let hut_location = crate::sim::movement::ground_pose::object_location(
             building,
             building_status.on_bridge(),

@@ -667,6 +667,7 @@ impl Run<'_, '_, '_, '_> {
             name: None,
             orders: &mut orders,
             rules_ini: None,
+            read_batch: None,
         })
     }
 

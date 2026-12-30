@@ -1493,14 +1493,15 @@ delta (0 when invulnerable or no object damage), Unsupported = unknown/mod
 receiver or missing stock payload; derived only from the public StrikeKind
 projection and stock rules receiver — module modifiers / AttachEffect armor
 make the result Unsupported, and no hidden inventory or upgrade is read) and
-`StrikeSaleForecast` (357, own-only static NukePayload centre-warning sale
-forecast: -1 = keep/no forecast, >0 = stock centre-hit damage meeting the
-native 125% type-strength threshold; H17 critical Yard/Factory/Power/Refinery/
-Income forecasts additionally require another live healthy orderable own
-building of the same essential kind strictly farther than `strike.radius + 4`
-from every public stock strike centre; excludes Guest `production_enabled`,
-`owned_by_hand`, ManualHolds/group/team-script authority which econ/Runtime
-must combine, and is not a sale authorization or guaranteed kill),
+`StrikeSaleForecast` (357, provisional reserved legacy name and ID; migrated
+StandardPlayer own reads return Unsupported, foreign ACL stays unchanged.
+The previous strategic sale oracle is deprecated, not reinterpreted as damage.
+Guests read 349/350 public warning geometry, 351 OwnSellable and 354–356
+raw centre-hit damage and choose their own policy. The exact map-wide Cells
+query `StrikeKind != 0` enumerates seat-public stock warning centres with
+bounded pagination, including detected nuclear sensors over fog; Ares and
+missing map terrain return Unsupported. No hidden warnings contribute rows.
+The reserved-ID migration is a source proposal pending upstream API approval),
 `Spyable` (358, standard-only visible-target filter: 1 = live, currently
 visible, non-disguised enemy Spyable= building of a non-passive, non-allied
 house; 0 for own/allied/neutral/non-Spyable buildings; unseen Gone, disguised
@@ -1544,18 +1545,12 @@ foreign occupancy/upgrade/inventory is read; foreign seen HIDDEN, unseen Gone),
 visible non-disguised live objects: 1 when the type has `BridgeRepairHut=` and
 the public `bridge_hut_can_repair` map query reports repair needed; 0 for a
 visible non-hut or a hut needing no repair; fogged/unseen HIDDEN/Gone; only
-current sight, never a remembered hut), and `EngineeringSite` (367, object
-property on own or currently visible non-disguised live structures: 0 = not an
-engineering site, 1 = capturable non-allied enemy site, 2 = own/passive badly
-damaged occupiable repair site; mirrors native `engineering_sites` public
-rule/ownership/health conditions; hidden occupants/upgrades/inventories never
-read; unseen Gone, disguised HIDDEN).
-SDK `Find::cells().visible_crates()` is the stable cells-query contract for
-`VisibleCrate` (362), with `standard_player::visible_crate_available()` for
-old-host detection; `Find::objects().visible_bridge_repair_huts()` and
-`Find::objects().engineering_sites()` are the stable object-list contracts for
-366/367 (with `visible_bridge_needs_repair_available()` /
-`engineering_site_available()` old-host checks).
+current sight, never a remembered hut), and `EngineeringSite` (367, reserved historical strategy-filtered site;
+migrated reads return Unsupported; unseen Gone, disguised HIDDEN).
+SDK `Find::cells().visible_crates()` and
+`Find::objects().visible_bridge_repair_huts()` remain observable native
+query contracts. The historical `engineering_sites()` query is deprecated;
+use public target rules and the guest's engineering policy.
 `Factory.<Kind>.QueuedCost` (368..373, standard-only house/building
 factory properties appended after `EngineeringSite`: sum over this own
 factory's queued (not active) entries of the seat owner's current native
@@ -1654,11 +1649,11 @@ manual-hold/authority is NOT read and remains the consumer command gate;
 SDK `Find::objects().viewed_by_object(engineer).can_disarm_own_bomb_by()`.
 `OwnRearmStart` (389, Object own-only): start frame of this own live actor's
 rearm timer, -1 when absent; own-only, foreign HIDDEN, unseen Gone; SDK
-`own_rearm_start()`/`decode_own_rearm_start()`. `EasyCaptureCandidate` (390,
-Object visible foreign building): native `easy_capture_candidate` over public
-type/health/owner-passive facts (Ares always 0; no hidden occupant/upgrade/
-inventory); SDK `easy_capture_candidate()` and
-`Find::objects().easy_capture_candidates()`. `NavalContactVisible` (391,
+`own_rearm_start()`/`decode_own_rearm_start()`. `EasyCaptureCandidate` (390, reserved historical prospective filter;
+migrated reads Unsupported; unseen Gone, disguised HIDDEN). Use public rule
+facts and visible target HP; `EngineerTakesInOne` (410) remains native
+actor-target capture admission. No hidden foreign warping/queued mission
+read for a prospective candidate. `NavalContactVisible` (391,
 Object visible hostile foreign): live hostile contact in current sight and not
 fully cloaked, or own sensor covers its cell; own/non-hostile 0; unseen Gone,
 disguised HIDDEN; SDK `naval_contact_visible()` and
@@ -2296,8 +2291,8 @@ Round31 adds 28 append-only StandardPlayer-only properties **438..465** (`Radiat
 **Third-batch superweapon / ACL corrections**
 - Dominator `announced_pending_strike()` now requires `anim.is_some()` in addition to `ares_super.is_none()` and Started/Rising: a failed/missing warning animation cannot expose the target cell. Existing tests with announcements now pass `Some(1)`; a new test asserts status-only with `None` answers 0.
 - Lightning `LightningStorm::announced_strikes()` iterates the primary storm and every `more` concurrent instance; `observed_superweapon_strike_at` and `public_stock_strikes` use that iterator (multi-instance warnings included); a cfg(test) `push_more_for_test` helper supports the source test.
-- In `standard_reads.rs`, Ares/ares-form rules answer `(0, Status::Unsupported)` for `StrikeKind`/`StrikeRadius`, all `Strike*Damage` estimates and `StrikeSaleForecast` before any warning/visibility read (never a fabricated 0/-1).
-- Nuclear PSIWARN over fog: `cell_read`/damage/forecast fog gates call new `psi_nuke_warning_at(x,y)`, which accepts only unfinished `PSIWARN` anims where `psi_warning_detected_by(seat_house, anim, rules)` is true and the anim cell matches. Dominator/Lightning still require current cell sight inside their observers; no anim/source identity leaves the Host.
+- In `standard_reads.rs`, Ares/ares-form rules answer `(0, Status::Unsupported)` for `StrikeKind`/`StrikeRadius`, all `Strike*Damage` estimates before any warning/visibility read; reserved `StrikeSaleForecast` returns Unsupported on own reads (never a fabricated 0/-1).
+- Nuclear PSIWARN over fog: `cell_read`/damage fog gates call new `psi_nuke_warning_at(x,y)`, which accepts only unfinished `PSIWARN` anims where `psi_warning_detected_by(seat_house, anim, rules)` is true and the anim cell matches. Dominator/Lightning still require current cell sight inside their observers; no anim/source identity leaves the Host.
 - `ModuleOffer::SuperWeaponLaunched.cell` is now `Option<(u16,u16)>`; `raise_module_super_weapon_launched` receives `&DomainClaims` and keeps the target cell only when the listening trigger source is `Bot(seat)` with `claims.bot_house(seat)` equal to the launching house (both StandardPlayer and Compatibility); Map/Mod/mod-layer sources always false. Foreign launches therefore have `cell: None` inside the offer before conversion/filtering/callbacks. `fire.rs` clones claims before the raiser and passes it.
 
 **ABI / SDK**
@@ -2322,3 +2317,39 @@ Round32 is a Host/SDK-only tightening of Round31 properties 454/455..457/448; no
 - **Tests (source only, all NOT_RUN, not compiled)**: `standard_reads_tests.rs` adds `round32_attach_effect_active_filtering_and_range_extra_unsupported`: custom Phobos rules with `AEMULT` (Duration=30, WeaponRange.Multiplier=1.5) and `AEEXTRA` (Duration=40, WeaponRange.ExtraRange=2); attaches both, initializes only AEMULT (AEEXTRA pending), recalculates Phobos stats, asserts AttachEffectActive=1, Count=1 (pending excluded), Remaining=30, EffectiveWeaponRangeMultiplier=98304, and composition reads Operational=1 with EmpActive=0/TemporalTargeted=0; then initializes AEEXTRA, asserts Count=2, Remaining=30 and EffectiveWeaponRangeMultiplier=(0, Unsupported). This is also a positive active-Phobos-effect path for the tightened behavior. A second new test, `round32_radiation_positive_exposure_and_fog_cell_are_current_sight`, uses a real `apply_radiation_detonation_for_test` site (rad_level=100, spread=10) and asserts a positive own-cell `RadiationLevel`, positive `RadiationExposed` for own and visible enemy, unseen enemy `(0, Gone)`, and HIDDEN for the fogged `(10,10)` cell even though the site covers it. No PSIWARN positive fixture was added (remaining).
 - **SDK**: `standard_player.rs` doc comments updated for `operational`, `effective_weapon_range_multiplier`, `attach_effect_active/count/remaining` to match the above; no helper signatures, IDs or constants changed (`props.rs` remains 466; ABI/SDK normalized mismatch 0).
 - **Static checks (Round32 final)**: modified Rust files parse-only `rustfmt --edition 2024 --emit stdout` exit=0 (`standard_reads.rs`, `standard_reads_tests.rs`, SDK `standard_player.rs`); `python worklogs/host-sdk/static_check.py` exit=0; `git -C work/vera20k diff --check` / `git -C work/wasm-sdk diff --check` exit=0 (only existing LF/CRLF warnings). Root `MECHANISM-COVERAGE.csv` not edited by host-sdk. All execution states **NOT_RUN**; no cargo/rustc/build/test/WASM/real-machine/Sim-bench/Dev120.
+
+
+### Takeover 04 source proposal — engineering rule facts (ABI 469 = 0..468)
+
+The previous strategy-filtered 367/390 IDs and names remain registered but
+new StandardPlayer reads return Unsupported. No ID is reused. Proposed
+append-only facts, subject to upstream ABI/version approval:
+
+- 466 `EngineerTargetFlags` on a public TechnoType: bit 0 Building,
+  bit 1 native effective engineer-repairable (including Ares override),
+  bit 2 native considered-vehicle exclusion, bit 3 BridgeRepairHut,
+  bit 4 CanBeOccupied, bit 5 Capturable. Non-building 0; invalid type
+  NotFound. No object, owner, HP, candidate choice or hidden status is read.
+- 467 `ConditionRedBits` on Global: resolved native f64 bits, transported
+  unchanged in i64. No engineer repair recommendation is returned.
+- 468 `EngineerCaptureLevelBits` on Global: resolved native stock f32 bits
+  as unsigned 32-bit value in i64; Ares/ares-form Unsupported because the
+  actual native actor-target action decides capture in that ruleset.
+
+Rules support alternate guest thresholds and strategies. Ordering/selection
+stays in Guest; exact actor pair and native order receiver remain in Host.
+Rust SDK typed decoders and C#/AssemblyScript explicit numeric property
+tables are synchronized to the candidate. No build/runtime tests executed.
+
+### Takeover 05 source proposal — ordinary engineer repair entry and effect
+Append-only candidate property **469 EngineerRepairsBuildingBy** uses the
+ordinary stock native entry relationship (including passive occupiable cover),
+not its cursor action and not the ConditionRed selection policy. Exact own
+engineer viewpoint, own/current visible non-disguised building, live damaged
+receiver, resolved repairable type, no bridge/1x1 undeploy; Ares unsupported.
+Foreign passive 379 cursor ambiguity is Unsupported rather than a hidden
+warp oracle. **1074 EngineerRepaired** is an own-seat house-wide receipt
+emitted only after actual ordinary native health restoration, before engineer
+consumption, with actor raw/type, legally observable receiver raw/type/owner
+and cell; not a repair-switch event or order acknowledgement. Candidate ABI
+IDs and payload pending upstream approval. No formal Rust or runtime checks.

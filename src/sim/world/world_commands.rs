@@ -302,7 +302,10 @@ impl Simulation {
             && self
                 .interner
                 .key_id(owner.into())
-                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+                .is_some_and(|owner| {
+                    super::owner_is_human(&self.session, &self.houses, owner)
+                        && self.houses.get(&owner).is_some_and(|house| !house.bot_seat())
+                })
     }
 
     fn cameo_at_factory<'k>(

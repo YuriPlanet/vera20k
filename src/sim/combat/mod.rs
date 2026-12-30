@@ -68,6 +68,7 @@ mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;
 pub(crate) mod parasite;
+pub use parasite::parasite_can_infect;
 mod phobos_airburst;
 mod projectile_delivery;
 pub mod radiation_beam;
@@ -519,7 +520,7 @@ pub fn can_target_house(
 /// establish that the target occupies the actual strike cell and that the
 /// warning is legitimately observed. Extension shields/area hooks are not
 /// certified; returns `None` for unsupported/mod/unknown input.
-pub(crate) fn stock_strike_damage_on_building(
+pub fn stock_strike_damage_on_building(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     target: u64,
@@ -542,13 +543,23 @@ pub(crate) fn stock_strike_damage_on_building(
     if entity.module_terms().is_some() || entity.phobos_armor_multiplier() != 1.0 {
         return None;
     }
-    let id = sim.interner().get(warhead)?;
+    // Stock strike warheads (e.g. Lightning) may never have been used by a
+    // fired weapon, so their name is not in the live interner yet. Resolve
+    // through a read-only copy that adds the name without changing sim state.
+    let cloned;
+    let interner = if sim.interner().get(warhead).is_some() {
+        sim.interner()
+    } else {
+        cloned = sim.interner().clone_with_extra_for_read(warhead);
+        &cloned
+    };
+    let id = interner.get(warhead)?;
     let event = EntityDamageEvent::area(target, damage, 0, RAD_NO_ATTACKER, None, id);
     let predicted = receiver_call::resolve_receive_damage(
         &event,
         sim.entities(),
         rules,
-        sim.interner(),
+        interner,
         sim.houses(),
         sim.house_alliances(),
         sim.session().no_damage(),

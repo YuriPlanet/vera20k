@@ -870,7 +870,9 @@ impl Simulation {
     }
 
     /// Whether queued input may change this house's active production.
-    pub(crate) fn has_pending_production_commands(&self, owner: InternedId) -> bool {
+    /// This read-only query does not expose queue entries. External seat
+    /// adapters must validate that the requester may read the given house.
+    pub fn has_pending_production_commands(&self, owner: InternedId) -> bool {
         use crate::sim::command::{PlaceRecord, ProductionRecord, TargetHouseRecord};
         queued_command_entries(&self.pending_commands, &self.local_commands).any(|entry| {
             if let Some(record) = entry.record() {
@@ -894,7 +896,9 @@ impl Simulation {
     }
 
     /// A pending own primary event may toggle the flag before a new one.
-    pub(crate) fn has_pending_primary_commands(&self, owner: InternedId) -> bool {
+    /// This read-only query does not expose queue entries. External seat
+    /// adapters must validate that the requester may read the given house.
+    pub fn has_pending_primary_commands(&self, owner: InternedId) -> bool {
         queued_commands(
             &self.substrate.entities, &self.session, &self.houses,
             &self.pending_commands, &self.local_commands,
@@ -1586,16 +1590,28 @@ pub(super) fn successful_non_wall_placement_owner(
     if let Command::SynchronizedRecord { record } = &command.payload {
         let (owner, record) = house_command_record(session, houses, record)?;
         let event = crate::sim::command::PlaceRecord::decode(&record)?;
-        let category = crate::sim::production::ProductionSelection {
+        let selection = crate::sim::production::ProductionSelection {
             rtti: event.rtti,
             type_index: event.type_index,
             naval: event.naval != 0,
-        }
-        .category(rules)?;
+        };
+        let category = selection.category(rules)?;
+        let requested_type_id = selection
+            .object_type(rules)
+            .and_then(|object| interner.get(&object.id));
         let held = production
             .factories()
-            .view(owner, category)?
-            .complete_object()?;
+            .view(owner, category)
+            .and_then(|factory| factory.complete_object())
+            .or_else(|| {
+                production
+                    .factories()
+                    .player_building_factories(owner, category)
+                    .filter_map(|(_, factory)| factory.view().complete_object())
+                    .find(|object| {
+                        requested_type_id.is_none_or(|tid| object.type_id == tid)
+                    })
+            })?;
         return (applied
             && interner
                 .object_type(held.type_id, rules)
@@ -1804,16 +1820,60 @@ impl Simulation {
         &self, owner: InternedId, category: crate::sim::production::ProductionCategory,
         ty: Option<InternedId>, complete: bool,
     ) -> Option<u64> {
-        use crate::sim::production::FactoryHolder;
-        let factory = self.production().factories().factory(FactoryHolder::House(owner, category))?;
-        if factory.owner() != owner { return None; }
-        let view = factory.view();
-        if !view.queue.is_empty() { return None; }
-        let object = if complete { view.complete_object()? } else { view.object? };
-        if ty.is_some_and(|ty| object.type_id != ty) { return None; }
-        let id = object.entity_id?;
-        (id != 0 && self.entities().in_limbo(id)
-            && self.entities().get(id).is_some_and(|entity| entity.owner() == owner)).then_some(id)
+        use crate::sim::production::{
+            FactoryHolder, PendingObject, player_factory_holder_admits,
+        };
+        let held_limbo = |object: &PendingObject| -> Option<u64> {
+            let id = object.entity_id?;
+            (id != 0
+                && self.entities().in_limbo(id)
+                && self
+                    .entities()
+                    .get(id)
+                    .is_some_and(|entity| entity.owner() == owner))
+            .then_some(id)
+        };
+        if !complete {
+            let factory = self
+                .production()
+                .factories()
+                .factory(FactoryHolder::House(owner, category))?;
+            if factory.owner() != owner { return None; }
+            let view = factory.view();
+            if !view.queue.is_empty() { return None; }
+            let object = view.object?;
+            if ty.is_some_and(|ty| object.type_id != ty) { return None; }
+            return held_limbo(object);
+        }
+        // Mirror the placement receiver: the House slot's completed product
+        // wins regardless of the requested type, then the first valid
+        // independent PlayerBuilding holder whose completed product matches.
+        let house = self
+            .production()
+            .factories()
+            .factory(FactoryHolder::House(owner, category))
+            .filter(|factory| factory.owner() == owner);
+        if let Some(id) = house
+            .and_then(|factory| factory.view().complete_object())
+            .and_then(held_limbo)
+        {
+            return Some(id);
+        }
+        for (building_id, factory) in self
+            .production()
+            .factories()
+            .player_building_factories(owner, category)
+        {
+            if !player_factory_holder_admits(&self.substrate.entities, building_id, owner) {
+                continue;
+            }
+            let Some(object) = factory.view().complete_object() else {
+                continue;
+            };
+            if ty.is_some_and(|ty| object.type_id != ty) { continue; }
+            if let Some(id) = held_limbo(object) { return Some(id); }
+        }
+        None
     }
 
     /// Wasm modules' house orders (RFC 0001 section 6g), after the frame's

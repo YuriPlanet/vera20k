@@ -8,16 +8,19 @@ use crate::sim::command::{Command, CommandEnvelope, CommandSender};
 use crate::sim::ext_modules::{
     ExtModulesSlotExt, REF_GLOBAL, REF_KIND_SHIFT, SimExtModulesExt, SimExtRuntime, cell_ref,
 };
-use crate::sim::ext_state::ModuleSource;
+use crate::sim::ext_state::{ModuleSource, super_ref};
 use crate::sim::vision::FogState;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::skirmish_launch::BotSeatPolicy;
 use vera20k_wasm_ext::{
     ActionParams, Area, Clause, ClauseSubject, DOMAIN_ALL, Op, Order, Query, NAME_STRING,
-    NAME_TEAM_TYPE, NAME_TECHNO_TYPE, SCOPE_CELLS, SCOPE_OBJECTS, SimHost, Status, property_id,
+    NAME_TEAM_TYPE, NAME_TECHNO_TYPE, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_OBJECTS, SimHost, Status,
+    property_id,
 };
 use vera20k_wasm_ext::triggers::{
     ACTION_MODULE, ActionDef, ActionTarget, EVENT_COMMANDED, EVENT_ORDER_REFUSED,
-    EVENT_ORDER_SUCCEEDED, EVENT_TIMER, EventDef, Repeat,
+    EVENT_ORDER_SUCCEEDED, EVENT_TIMER, EVENT_TRANSPORT_ENTERED, EVENT_TRANSPORT_EXITED, EventDef,
+    Repeat,
 };
 
 fn rules_ini() -> IniFile { rules_ini_with_extra("") }
@@ -1312,6 +1315,32 @@ fn released_standard_domains_with_live_slot_keep_the_gate_not_the_revocation_pat
 }
 
 #[test]
+fn standard_seat_reads_own_control_domains_grant_but_not_foreign_or_bot_metadata() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let expected = scene.sim.ext_modules().claims().mask(0);
+    let (own, foreign, bot_seat) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            let own = host.get(
+                house_ref(0),
+                property_id("ControlDomains").expect("ControlDomains"),
+            ).expect("own ControlDomains");
+            let foreign = host.get(
+                house_ref(1),
+                property_id("ControlDomains").expect("ControlDomains"),
+            ).expect("foreign ControlDomains");
+            let bot_seat = host.get(
+                house_ref(0),
+                property_id("BotSeat").expect("BotSeat"),
+            ).expect("own BotSeat");
+            (own, foreign, bot_seat)
+        });
+    assert_eq!(own, (expected, Status::Ok), "own seat grant is readable");
+    assert_eq!(foreign, HIDDEN, "foreign grant stays hidden");
+    assert_eq!(bot_seat, HIDDEN, "BotSeat metadata stays hidden");
+}
+
+#[test]
 fn standard_seat_orders_stop_when_house_control_is_lost() {
     let mut scene = arena(BotSeatPolicy::StandardPlayer);
     let owner = scene.sim.houses().order()[0];
@@ -1436,7 +1465,7 @@ fn queued_module_orders_recheck_house_authority_at_drain() {
             let drain = |ext: &mut ExtModules, houses: &mut Houses| {
                 take_due_orders(
                     scene.sim.entities(), scene.sim.interner(), scene.sim.session(),
-                    houses, ext, frame.wrapping_add(1), scene.sim.session().tick(), &scene.rules,
+                    houses, ext, frame.wrapping_add(1) as u32, scene.sim.session().tick(), &scene.rules,
                 )
             };
             let groups = drain(&mut ext, &mut houses);
@@ -2054,6 +2083,8 @@ fn standard_factory_properties_distinguish_exact_holders_and_effective_routing()
     assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         1, 1, BotSeatPolicy::StandardPlayer,
     ));
+    // Claim writers mirror the bot seats into HouseState before admission.
+    sim.houses_mut_for_test().mark_bot_seats([0, 1]);
     sim.with_module_host(&rules, ModuleSource::Bot(1), |host| {
         let mut get = |name: &str| host.get(house_ref(1), property_id(name).expect(name)).expect(name);
         assert_eq!(get("UsesPerFactoryQueues"), (0, Status::Ok));
@@ -2871,10 +2902,10 @@ fn standard_spy_super_and_garrison_events_are_own_only() {
     let mut effects = crate::sim::world::FrameEffects::empty();
     // Our own spy infiltrates a target: subject is the building, other our spy.
     scene.sim.raise_module_event(&scene.rules, &mut effects,
-        ModuleEvent::infiltration(2, enemy, own));
+        ModuleEvent::infiltration_for_test(2, enemy, own).expect("stock spy event"));
     // A foreign spy must not expose its identity or target to our seat.
     scene.sim.raise_module_event(&scene.rules, &mut effects,
-        ModuleEvent::infiltration(2, own, enemy));
+        ModuleEvent::infiltration_for_test(2, own, enemy).expect("stock spy event"));
     // Our own superweapon launch, with its id and lawful target cell.
     scene.sim.raise_module_event(&scene.rules, &mut effects, ModuleEvent {
         id: 4, cell: Some((7, 8)), house: Some(0),
@@ -3258,7 +3289,7 @@ fn standard_native_cancel_emits_exact_refund_fact() {
         .view(owner, ProductionCategory::Vehicle)
         .expect("shared factory")
         .object.expect("held product").entity_id.expect("exact serial");
-    crate::sim::credit_income::add_credits(&mut sim.houses, owner, 10_000);
+    crate::sim::credit_income::add_credits(sim.houses_mut_for_test(), owner, 10_000);
     for _ in 0..2000 {
         let progress = sim
             .production()
@@ -3278,7 +3309,7 @@ fn standard_native_cancel_emits_exact_refund_fact() {
     };
     assert!(progress > 0 && balance < 540, "progress={progress} balance={balance}");
     let type_id = i32::try_from(rules.type_handle("PROBEUNIT").expect("type").0).expect("i32");
-    let before = sim.houses[&owner].economy().credits();
+    let before = sim.houses()[&owner].economy().credits();
     let cancels = |sim: &mut crate::sim::world::Simulation, source: ModuleSource| {
         let count = sim.module_triggers_mut().prepare_delivery(source);
         sim.module_triggers_mut().take(source, count)
@@ -3288,7 +3319,7 @@ fn standard_native_cancel_emits_exact_refund_fact() {
         &mut sim, &rules, "Russians",
         ProductionCancellation::Type { type_id: "PROBEUNIT".into(), naval: false },
         false, &mut effects));
-    let after = sim.houses[&owner].economy().credits();
+    let after = sim.houses()[&owner].economy().credits();
     let refund = after - before;
     assert!(refund > 0, "refund={refund}");
     assert!(!sim.entities().contains(raw));
@@ -3296,7 +3327,7 @@ fn standard_native_cancel_emits_exact_refund_fact() {
     assert_eq!(records.len(), 2, "{records:?}");
     let cancel = records.iter().find(|r| r.kind == EVENT_PRODUCTION_CANCELLED).expect("cancel");
     assert_eq!((cancel.subject, cancel.house, cancel.value, cancel.value2, cancel.id, cancel.other),
-        (raw as i64, house_ref(0), refund, i64::from(balance), type_id, 0));
+        (raw as i64, house_ref(0), i64::from(refund), i64::from(balance), type_id, 0));
     let abandoned = records.iter().find(|r| r.kind == EVENT_FACTORY_PRODUCT_ABANDONED).expect("abandon");
     assert_eq!((abandoned.subject, abandoned.house), (raw as i64, house_ref(0)));
     // A second cancel finds no active product: no refund and no event.
@@ -3331,9 +3362,9 @@ fn standard_native_building_sale_emits_sold_and_exact_refund() {
         assert_eq!(host.trigger_create(&recording_trigger(house_ref(0), EVENT_SALE_REFUND, 931)).unwrap().1, Status::Ok);
     });
     let type_id = i32::try_from(rules.type_handle("SALEHOUSE").expect("type").0).expect("i32");
-    let before = sim.houses[&owner].economy().credits();
+    let before = sim.houses()[&owner].economy().credits();
     assert!(crate::sim::production::sell_building_now_for_test(&mut sim, &rules, building));
-    let after = sim.houses[&owner].economy().credits();
+    let after = sim.houses()[&owner].economy().credits();
     let refund = after - before;
     assert!(refund > 0, "refund={refund}");
     let count = sim.module_triggers_mut().prepare_delivery(source);
@@ -3341,11 +3372,11 @@ fn standard_native_building_sale_emits_sold_and_exact_refund() {
     assert_eq!(records.len(), 2, "{records:?}");
     let sold = records.iter().find(|r| r.kind == EVENT_SOLD).expect("sold");
     assert_eq!((sold.subject, sold.house, sold.value, sold.value2, sold.id, sold.other),
-        (building as i64, house_ref(0), refund, 0, type_id, 0));
+        (building as i64, house_ref(0), i64::from(refund), 0, type_id, 0));
     let refund_event = records.iter().find(|r| r.kind == EVENT_SALE_REFUND).expect("refund");
     assert_eq!((refund_event.subject, refund_event.house, refund_event.value,
         refund_event.value2, refund_event.id, refund_event.other),
-        (building as i64, house_ref(0), refund, 0, type_id, 0));
+        (building as i64, house_ref(0), i64::from(refund), 0, type_id, 0));
 }
 
 #[test]
@@ -3442,10 +3473,13 @@ fn standard_repair_toggled_covers_automatic_start_stop_capture_and_no_change() {
         .expect("future captured building");
     sim.resolve_type_handles(&rules);
     let russians = sim.interner().get("Russians").expect("Russians");
-    sim.houses_mut_for_test()
-        .get_mut(&russians)
-        .expect("Russian house")
-        .set_current_iq_for_test(2);
+    {
+        let house = sim.houses_mut_for_test()
+            .get_mut(&russians)
+            .expect("Russian house");
+        house.set_current_iq_for_test(2);
+        house.economy_mut_for_test().set_credits_for_test(10_000);
+    }
     {
         let entity = sim.entities_mut_for_test().get_mut(building).expect("building");
         entity.seldom.ai_sell_repair.set_ai_repairable_for_test(true);
@@ -3756,9 +3790,11 @@ fn standard_own_control_state_is_seat_local_across_two_houses() {
         assert_eq!(host.get(american as i64, sel).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(american as i64, group).unwrap(), (7, Status::Ok));
         assert_eq!(host.get(american as i64, team).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(russian as i64, sel).unwrap(), HIDDEN);
-        assert_eq!(host.get(russian as i64, group).unwrap(), HIDDEN);
-        assert_eq!(host.get(russian as i64, team).unwrap(), HIDDEN);
+        // The Russian tank is unseen by house 1 fog: it does not exist for
+        // this seat (Gone) and its private state cannot leak.
+        assert_eq!(host.get(russian as i64, sel).unwrap(), (0, Status::Gone));
+        assert_eq!(host.get(russian as i64, group).unwrap(), (0, Status::Gone));
+        assert_eq!(host.get(russian as i64, team).unwrap(), (0, Status::Gone));
     });
     // Clearing house 1's state is still local to house 1.
     scene.sim.entities_mut_for_test().set_selected_for_test(american, false);
@@ -3796,9 +3832,9 @@ fn standard_w02_economy_geometry_and_repack_facts_are_legal() {
     sim.resolve_type_handles(&rules);
     let russians = sim.interner().get("Russians").expect("Russians");
     sim.fog_mut_for_test().mark_visible_for_owner(russians, 20, 4);
-    crate::sim::credit_income::add_credits(&mut sim.houses, russians, 1234);
+    crate::sim::credit_income::add_credits(sim.houses_mut_for_test(), russians, 1234);
     let expected_earned = {
-        let economy = sim.houses[&russians].economy();
+        let economy = sim.houses()[&russians].economy();
         economy.credits().wrapping_add(economy.spent_credits())
     };
     let expected_width = sim.fog().width();
@@ -3834,17 +3870,17 @@ fn standard_w02_economy_geometry_and_repack_facts_are_legal() {
         assert_eq!(host.get(house_ref(1), earned).unwrap(), HIDDEN);
         assert_eq!(host.get(cell_ref(5, 5), in_playfield).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(cell_ref(200, 200), in_playfield).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(REF_GLOBAL, has_grid).unwrap(), (i64::from(expected_grid), Status::Ok));
-        assert_eq!(host.get(REF_GLOBAL, width).unwrap(), (i64::from(expected_width), Status::Ok));
-        assert_eq!(host.get(REF_GLOBAL, height).unwrap(), (i64::from(expected_height), Status::Ok));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, has_grid).unwrap(), (i64::from(expected_grid), Status::Ok));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, width).unwrap(), (i64::from(expected_width), Status::Ok));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, height).unwrap(), (i64::from(expected_height), Status::Ok));
         match expected_playfield {
             Some((w, h)) => {
-                assert_eq!(host.get(REF_GLOBAL, playfield_width).unwrap(), (i64::from(w), Status::Ok));
-                assert_eq!(host.get(REF_GLOBAL, playfield_height).unwrap(), (i64::from(h), Status::Ok));
+                assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, playfield_width).unwrap(), (i64::from(w), Status::Ok));
+                assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, playfield_height).unwrap(), (i64::from(h), Status::Ok));
             }
             None => {
-                assert_eq!(host.get(REF_GLOBAL, playfield_width).unwrap().1, Status::Unsupported);
-                assert_eq!(host.get(REF_GLOBAL, playfield_height).unwrap().1, Status::Unsupported);
+                assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, playfield_width).unwrap().1, Status::Unsupported);
+                assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, playfield_height).unwrap().1, Status::Unsupported);
             }
         }
         assert_eq!(host.get(own as i64, repack).unwrap(), (1, Status::Ok));
@@ -3881,24 +3917,25 @@ fn standard_rules_version_facts_are_complete_only() {
         for prop in [complete, digest] {
             assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
         }
-        assert_eq!(host.get(REF_GLOBAL, complete).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(REF_GLOBAL, digest).unwrap(), (expected as i64, Status::Ok));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, complete).unwrap(), (1, Status::Ok));
+        assert!(host.read_batch.is_none(), "native direct host is not immutable");
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, digest).unwrap(), (expected as i64, Status::Ok));
     });
     let empty = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(""))
         .expect("empty rules parse");
     assert!(empty.object_list.is_empty());
     scene.sim.with_module_host(&empty, source, |host| {
         assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, complete));
-        assert_eq!(host.get(REF_GLOBAL, complete).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, complete).unwrap(), (0, Status::Ok));
         // A partial/empty ruleset never yields a Ready digest.
-        assert_eq!(host.get(REF_GLOBAL, digest).unwrap(), (0, Status::Unsupported));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, digest).unwrap(), (0, Status::Unsupported));
     });
     let mut legacy = arena(BotSeatPolicy::Compatibility);
     legacy.sim.with_module_host(&legacy.rules, ModuleSource::Bot(0), |host| {
         for name in ["RulesDigest", "RulesComplete"] {
             let prop = property_id(name).expect(name);
             assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop), "{name}");
-            assert_ne!(host.get(REF_GLOBAL, prop).unwrap().1, Status::Ok);
+            assert_ne!(host.get(REF_GLOBAL << REF_KIND_SHIFT, prop).unwrap().1, Status::Ok);
         }
     });
 }
@@ -4094,7 +4131,7 @@ fn standard_own_sellable_and_broad_weapon_ranges_are_legal() {
     let visible = sim.spawn_object("GUNIT", "Americans", 22, 4, 0, &rules).expect("visible foreign gun");
     let hidden = sim.spawn_object("GUNIT", "Americans", 20, 20, 0, &rules).expect("hidden foreign gun");
     let visible_house = sim.spawn_object("SELLABLE", "Americans", 22, 8, 0, &rules).expect("visible foreign building");
-    let hidden_house = sim.spawn_object("SELLABLE", "Americans", 20, 20, 0, &rules).expect("hidden foreign building");
+    let hidden_house = sim.spawn_object("SELLABLE", "Americans", 23, 23, 0, &rules).expect("hidden foreign building");
     sim.resolve_type_handles(&rules);
     let russians = sim.interner().get("Russians").expect("Russians");
     sim.fog_mut_for_test().mark_visible_for_owner(russians, 22, 4);
@@ -4288,9 +4325,8 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
         for prop in [nuclear, lightning, dominator, forecast] {
             assert_eq!(host.get(hidden as i64, prop).unwrap(), (0, Status::Gone), "hidden prop {prop}");
         }
-        // Only a public NUCLEAR warning can produce a sale forecast; lightning
-        // warnings answer keep/no forecast (-1).
-        assert_eq!(host.get(own_center as i64, forecast).unwrap(), (-1, Status::Ok));
+        // Provisional 357 is reserved, not a guest strategic oracle.
+        assert_eq!(host.get(own_center as i64, forecast).unwrap(), (0, Status::Unsupported));
     });
     // A visible enemy building under its own hostile strike with an armed
     // upgrade: the public warning cell still reports StrikeKind=2, but the
@@ -4326,7 +4362,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
         assert_eq!(host.get(own as i64, dominator).unwrap(), (-1, Status::Ok));
         assert_eq!(host.get(foreign as i64, lightning).unwrap(), HIDDEN);
         assert_eq!(host.get(foreign as i64, forecast).unwrap(), HIDDEN);
-        assert_eq!(host.get(own as i64, forecast).unwrap(), (-1, Status::Ok));
+        assert_eq!(host.get(own as i64, forecast).unwrap(), (0, Status::Unsupported));
     });
     // Announced stock Dominator on an OWN building: only the Dominator
     // estimate appears; every visible enemy building stays HIDDEN.
@@ -4345,7 +4381,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
         assert_eq!(host.get(foreign as i64, dominator).unwrap(), HIDDEN);
         assert_eq!(host.get(foreign as i64, forecast).unwrap(), HIDDEN);
     });
-    let unknown_rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+    let mut unknown_rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
         "[General]\nLightningCellSpread=10\nLightningDamage=100\nLightningWarhead=NOPE\n\
          [Countries]\n0=Russians\n1=Americans\n\
          [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
@@ -4353,6 +4389,10 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
          [TARG]\nOwner=Russians,Americans\nStrength=1000\nCost=1000\nFoundation=1x1\n",
     ))
     .expect("unknown payload rules");
+    // A General warhead reference is allocation-driven in the projected rules
+    // registry, so NOPE above would become a registered default warhead. Force
+    // a genuinely unregistered name to exercise the Unknown payload path.
+    unknown_rules.general.lightning_warhead = "UNREGISTERED_STRIKE_WARHEAD".to_owned();
     let mut unsupported = crate::sim::arena_fixture::rival_arena(&unknown_rules, 0x15_00f);
     let target = unsupported
         .spawn_object("TARG", "Russians", 6, 6, 0, &unknown_rules)
@@ -4370,7 +4410,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
             unknown_americans, (6, 6));
     unsupported.with_module_host(&unknown_rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(target as i64, lightning).unwrap(), (0, Status::Unsupported));
-        assert_eq!(host.get(target as i64, forecast).unwrap(), (-1, Status::Ok));
+        assert_eq!(host.get(target as i64, forecast).unwrap(), (0, Status::Unsupported));
     });
     // Compatibility modules cannot see the standard-only estimates.
     let mut legacy = arena(BotSeatPolicy::Compatibility);
@@ -4445,89 +4485,8 @@ fn standard_visible_enemy_spyable_building_is_a_queryable_public_target() {
 }
 
 #[test]
-fn standard_h17_critical_strike_replacement_proof_is_exact_and_own_only() {
-    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
-        "[Countries]\n0=Russians\n1=Americans\n\
-         [BuildingTypes]\n0=FACTORY\n1=OTHERFACT\n2=POWERPL\n3=REFINERY\n4=INCOME\n5=YARD\n6=PLAIN\n\
-         [FACTORY]\nOwner=Russians,Americans\nFactory=UnitType\nStrength=1000\nFoundation=1x1\n\
-         [OTHERFACT]\nOwner=Russians,Americans\nFactory=InfantryType\nStrength=800\nFoundation=1x1\n\
-         [POWERPL]\nOwner=Russians,Americans\nPower=100\nStrength=800\nFoundation=1x1\n\
-         [REFINERY]\nOwner=Russians,Americans\nRefinery=yes\nResourceDestination=yes\nStrength=900\nFoundation=1x1\n\
-         [INCOME]\nOwner=Russians,Americans\nProduceCashAmount=20\nProduceCashDelay=100\nStrength=800\nFoundation=1x1\n\
-         [YARD]\nOwner=Russians,Americans\nConstructionYard=yes\nFactory=BuildingType\nStrength=1000\nFoundation=1x1\n\
-         [PLAIN]\nOwner=Russians,Americans\nStrength=500\nFoundation=1x1\n",
-    ))
-    .expect("H17 rules");
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_021);
-    let target = sim.spawn_object("FACTORY", "Russians", 10, 10, 0, &rules).expect("target factory");
-    let near = sim.spawn_object("FACTORY", "Russians", 10, 19, 0, &rules).expect("boundary factory");
-    let wrong_kind = sim.spawn_object("OTHERFACT", "Russians", 30, 30, 0, &rules).expect("wrong factory kind");
-    let foreign = sim.spawn_object("FACTORY", "Americans", 25, 25, 0, &rules).expect("foreign factory");
-    let power = sim.spawn_object("POWERPL", "Russians", 10, 10, 0, &rules).expect("power target");
-    let refinery = sim.spawn_object("REFINERY", "Russians", 10, 10, 0, &rules).expect("refinery target");
-    let income = sim.spawn_object("INCOME", "Russians", 10, 10, 0, &rules).expect("income target");
-    let yard = sim.spawn_object("YARD", "Russians", 10, 10, 0, &rules).expect("yard target");
-    let plain = sim.spawn_object("PLAIN", "Russians", 10, 10, 0, &rules).expect("non-critical target");
-    sim.resolve_type_handles(&rules);
-    let russians = sim.interner().get("Russians").expect("Russians");
-    let strike = |cell: (u16, u16), radius: u16| [(1u8, cell, radius)];
-    let safe = |sim: &crate::sim::world::Simulation, id: u64, type_name: &str, strikes: &[(u8, (u16, u16), u16)]| {
-        let object = rules.object(type_name).expect("target type");
-        super::strike_sale_replacement_safe(sim, &rules, russians, id, object, strikes)
-    };
-    // Boundary: distance 9 vs radius 5 + 4 = 9 is NOT strictly outside. The
-    // foreign and wrong-FactoryType factories never replace it.
-    assert!(!safe(&sim, target, "FACTORY", &strike((10, 10), 5)));
-    assert!(!safe(&sim, target, "FACTORY", &[(1, (10, 10), 5), (2, (1, 1), 0)]));
-    let far = sim.spawn_object("FACTORY", "Russians", 20, 20, 0, &rules).expect("far factory");
-    // Distance 10 > 9 now gives a valid replacement; radius 6 raises the
-    // required clearance to 10 and fails the strict inequality.
-    assert!(safe(&sim, target, "FACTORY", &strike((10, 10), 5)));
-    assert!(!safe(&sim, target, "FACTORY", &strike((10, 10), 6)));
-    // Disable the boundary factory so only the far factory remains: a second
-    // public strike centered on it disqualifies it (all strikes must clear).
-    sim.entities_mut_for_test().health_mut_for_test(near).unwrap().set_for_test(0);
-    assert!(!safe(&sim, target, "FACTORY", &[(1, (10, 10), 4), (2, (20, 20), 3)]));
-    // Move the strike so the far factory is strictly beyond radius+4.
-    assert!(safe(&sim, target, "FACTORY", &strike((1, 1), 5)));
-    let _ = (foreign, wrong_kind);
-    // A factory of another FactoryType cannot replace a Unit factory.
-    let only_wrong = {
-        let mut sim2 = crate::sim::arena_fixture::rival_arena(&rules, 0x15_022);
-        let t = sim2.spawn_object("FACTORY", "Russians", 10, 10, 0, &rules).unwrap();
-        sim2.spawn_object("OTHERFACT", "Russians", 25, 25, 0, &rules).unwrap();
-        sim2.spawn_object("FACTORY", "Americans", 25, 25, 0, &rules).unwrap();
-        sim2.resolve_type_handles(&rules);
-        let strikes = strike((10, 10), 5);
-        let object = rules.object("FACTORY").unwrap();
-        super::strike_sale_replacement_safe(&sim2, &rules, russians, t, object, &strikes)
-    };
-    assert!(!only_wrong, "foreign and different-FactoryType buildings never replace");
-    // Power, refinery/income and yard each need a live healthy orderable own
-    // replacement of the same essential kind.
-    assert!(!safe(&sim, power, "POWERPL", &strike((10, 10), 5)));
-    assert!(!safe(&sim, refinery, "REFINERY", &strike((10, 10), 5)));
-    assert!(!safe(&sim, income, "INCOME", &strike((10, 10), 5)));
-    assert!(!safe(&sim, yard, "YARD", &strike((10, 10), 5)));
-    let far_power = sim.spawn_object("POWERPL", "Russians", 25, 25, 0, &rules).unwrap();
-    let far_refinery = sim.spawn_object("REFINERY", "Russians", 25, 26, 0, &rules).unwrap();
-    let far_income = sim.spawn_object("INCOME", "Russians", 25, 27, 0, &rules).unwrap();
-    let far_yard = sim.spawn_object("YARD", "Russians", 25, 28, 0, &rules).unwrap();
-    assert!(safe(&sim, power, "POWERPL", &strike((10, 10), 5)));
-    assert!(safe(&sim, refinery, "REFINERY", &strike((10, 10), 5)));
-    assert!(safe(&sim, income, "INCOME", &strike((10, 10), 5)));
-    assert!(safe(&sim, yard, "YARD", &strike((10, 10), 5)));
-    // A healthy requirement: killing the far power plant makes the pair unsafe.
-    sim.entities_mut_for_test().health_mut_for_test(far_power).unwrap().set_for_test(0);
-    assert!(!safe(&sim, power, "POWERPL", &strike((10, 10), 5)));
-    // Non-critical buildings do not need a replacement.
-    assert!(safe(&sim, plain, "PLAIN", &strike((10, 10), 5)));
-    let _ = (far, far_refinery, far_income, far_yard);
-}
-
-#[test]
 fn standard_liberation_target_is_visible_victim_and_controller_only() {
-    use crate::sim::capture_manager_state::CaptureManagerState;
+    use crate::sim::capture_manager::CaptureManagerState;
     let drive = "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
     let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
         "[Countries]\n0=Russians\n1=Americans\n[VehicleTypes]\n0=MTNK\n\
@@ -4688,7 +4647,7 @@ fn standard_undeploy_origin_is_own_native_foundation_origin_only() {
     let small = sim.spawn_object("SMALLSITE", "Russians", 9, 9, 0, &rules).expect("small site");
     let plain = sim.spawn_object("PLAIN", "Russians", 12, 12, 0, &rules).expect("plain");
     let foreign = sim.spawn_object("BIGSITE", "Americans", 20, 20, 0, &rules).expect("visible foreign");
-    let hidden = sim.spawn_object("BIGSITE", "Americans", 20, 22, 0, &rules).expect("hidden foreign");
+    let hidden = sim.spawn_object("BIGSITE", "Americans", 20, 26, 0, &rules).expect("hidden foreign");
     sim.resolve_type_handles(&rules);
     let russians = sim.interner().get("Russians").expect("Russians");
     sim.fog_mut_for_test().mark_visible_for_owner(russians, 20, 20);
@@ -4769,7 +4728,12 @@ fn standard_repair_bay_visit_available_is_own_grounded_actor_existential_only() 
     let bay = sim.spawn_object("BAY", "Russians", 10, 10, 0, &rules).expect("own repair bay");
     // The native CanLoad Roger gate checks that the actor's current cell is
     // the repair bay, so the positive actor stands on the pad cell.
-    let actor = sim.spawn_object("MTNK", "Russians", 10, 10, 0, &rules).expect("own actor on bay");
+    let actor = sim.spawn_object("MTNK", "Russians", 5, 5, 0, &rules).expect("own actor");
+    {
+        let entity = sim.entities_mut_for_test().get_mut(actor).expect("actor");
+        entity.position.set_rx_for_test(10);
+        entity.position.set_ry_for_test(10);
+    }
     let other = sim.spawn_object("MTNK", "Russians", 4, 4, 0, &rules).expect("off-bay own actor");
     let plain = sim.spawn_object("PLAIN", "Russians", 12, 12, 0, &rules).expect("own building actor");
     let foreign = sim.spawn_object("MTNK", "Americans", 20, 20, 0, &rules).expect("visible foreign");
@@ -4900,7 +4864,15 @@ fn standard_bunker_entry_available_is_own_actor_existential_only() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_036);
     let bunker = sim.spawn_object("BUNKER", "Russians", 10, 10, 0, &rules).expect("own bunker");
     // The native CanLoad Roger gate checks the actor cell is the bunker sender.
-    let actor = sim.spawn_object("MTNK", "Russians", 10, 10, 0, &rules).expect("own actor on bunker");
+    // Spawn on a free cell, then move the actor onto the occupied bunker cell
+    // (the fixture tests the native occupant/sender position, not spawning
+    // into a blocked footprint).
+    let actor = sim.spawn_object("MTNK", "Russians", 5, 5, 0, &rules).expect("own actor");
+    {
+        let entity = sim.entities_mut_for_test().get_mut(actor).expect("actor");
+        entity.position.set_rx_for_test(10);
+        entity.position.set_ry_for_test(10);
+    }
     let other = sim.spawn_object("MTNK", "Russians", 4, 4, 0, &rules).expect("off-bunker own actor");
     let foreign = sim.spawn_object("MTNK", "Americans", 20, 20, 0, &rules).expect("visible foreign");
     let hidden = sim.spawn_object("MTNK", "Americans", 20, 21, 0, &rules).expect("hidden foreign");
@@ -4947,7 +4919,7 @@ fn standard_own_garrison_available_is_own_infantry_existential_only() {
     let drive = "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
     let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
         "[Countries]\n0=Russians\n1=Americans\n\
-         [InfantryTypes]\n0=GI\n[GI]\nOwner=Russians,Americans\nStrength=100\nSpeed=4\nSize=1\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\nOccupier=yes\n\
+         [InfantryTypes]\n0=GI\n[GI]\nOwner=Russians,Americans\nStrength=100\nSpeed=4\nSize=1\nSpeedType=Foot\nLocomotor={{4A582744-9839-11d1-B709-00A024DDAFD1}}\nOccupier=yes\n\
          [VehicleTypes]\n0=MTNK\n[MTNK]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\n{drive}\
          [BuildingTypes]\n0=GARR\n[GARR]\nOwner=Russians,Americans\nStrength=500\nFoundation=1x1\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\n",
     )))
@@ -5046,22 +5018,22 @@ fn standard_visible_bridge_needs_repair_is_visible_hut_only() {
 }
 
 #[test]
-fn standard_engineering_site_is_own_or_visible_public_structure_only() {
+fn standard_engineer_rules_are_immutable_and_legacy_policy_is_reserved() {
     let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Russians\n1=Americans\n\
-         [BuildingTypes]\n0=GARR\n1=HUT\n2=PLAIN\n\
+         [InfantryTypes]\n0=ENGINEER\n1=GI\n[ENGINEER]\nOwner=Russians,Americans\nStrength=75\nSpeed=4\nEngineer=yes\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n[GI]\nOwner=Russians,Americans\nStrength=100\nSpeed=4\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n         [BuildingTypes]\n0=GARR\n1=HUT\n2=PLAIN\n\
          [GARR]\nOwner=Russians,Americans\nStrength=1000\nFoundation=1x1\nCanBeOccupied=yes\nMaxNumberOccupants=5\nCapturable=yes\nRepairable=yes\n\
          [HUT]\nOwner=Russians,Americans\nStrength=1000\nFoundation=1x1\nBridgeRepairHut=yes\n\
          [PLAIN]\nOwner=Russians,Americans\nStrength=1000\nFoundation=1x1\nCapturable=yes\nRepairable=yes\n",
     ))
     .expect("engineering site rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_039);
-    let neutral = sim.interner().intern("Neutral");
+    let neutral = sim.interner_mut_for_test().intern("Neutral");
     let mut neutral_house = crate::sim::house_state::HouseState::new(neutral, 0, None, false, 0, 10);
     neutral_house.set_multiplay_passive_for_test(true);
-    sim.houses.register(neutral_house);
-    let alliance = sim.interner().intern("Alliance");
-    sim.houses.register(crate::sim::house_state::HouseState::new(alliance, 0, None, false, 0, 10));
+    sim.houses_mut_for_test().register(neutral_house);
+    let alliance = sim.interner_mut_for_test().intern("Alliance");
+    sim.houses_mut_for_test().register(crate::sim::house_state::HouseState::new(alliance, 0, None, false, 0, 10));
     let damaged_own = sim.spawn_object("GARR", "Russians", 10, 10, 0, &rules).expect("own damaged repair site");
     let healthy_own = sim.spawn_object("GARR", "Russians", 5, 5, 0, &rules).expect("own healthy garr");
     let visible_enemy = sim.spawn_object("PLAIN", "Americans", 20, 20, 0, &rules).expect("visible enemy capture");
@@ -5070,6 +5042,9 @@ fn standard_engineering_site_is_own_or_visible_public_structure_only() {
     let passive_repair = sim.spawn_object("GARR", "Neutral", 24, 24, 0, &rules).expect("passive damaged repair");
     let passive_healthy = sim.spawn_object("GARR", "Neutral", 24, 26, 0, &rules).expect("passive healthy garr");
     let allied_capture = sim.spawn_object("PLAIN", "Alliance", 26, 26, 0, &rules).expect("allied capturable");
+    let engineer = sim.spawn_object("ENGINEER", "Russians", 3, 3, 0, &rules).unwrap();
+    let gi = sim.spawn_object("GI", "Russians", 4, 3, 0, &rules).unwrap();
+    let foreign = sim.spawn_object("ENGINEER", "Americans", 21, 20, 0, &rules).unwrap();
     sim.resolve_type_handles(&rules);
     let red_cutoff = (1000.0 * rules.general.condition_red) as i32;
     assert!(red_cutoff > 0 && red_cutoff < 1000, "ConditionRed must bound repair band");
@@ -5090,63 +5065,90 @@ fn standard_engineering_site_is_own_or_visible_public_structure_only() {
         .insert("ALLIANCE".into());
     assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         0, 0, BotSeatPolicy::StandardPlayer));
-    let prop = property_id("EngineeringSite").expect("EngineeringSite ABI");
+    let legacy_site = property_id("EngineeringSite").unwrap();
+    let legacy_easy = property_id("EasyCaptureCandidate").unwrap();
+    let flags = property_id("EngineerTargetFlags").unwrap();
+    let red = property_id("ConditionRedBits").unwrap();
+    let capture = property_id("EngineerCaptureLevelBits").unwrap();
+    let repair_pair = property_id("EngineerRepairsBuildingBy").unwrap();
+    let cursor_pair = property_id("PairCanTakeBuilding").unwrap();
+    let query = |viewpoint: u64, prop: i32, value:i64| Query {
+        scope: SCOPE_OBJECTS, area: Area::Map, type_ref: 0, owner: 0,
+        viewpoint: viewpoint as i64, after: 0,
+        clauses: vec![Clause {subject: ClauseSubject::Property(prop), op: Op::Eq, value}],
+        max_scan: 1024,
+    };
+    let garr = type_ref(NAME_TECHNO_TYPE, rules.type_handle("GARR").unwrap().0);
+    let plain = type_ref(NAME_TECHNO_TYPE, rules.type_handle("PLAIN").unwrap().0);
+    let hut = type_ref(NAME_TECHNO_TYPE, rules.type_handle("HUT").unwrap().0);
+    let global = REF_GLOBAL << REF_KIND_SHIFT;
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
-        assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
-        // ConditionRed boundary: at-or-below red cutoff repairs; just above does not.
-        assert_eq!(host.get(damaged_own as i64, prop).unwrap(), (2, Status::Ok));
-        assert_eq!(host.get(healthy_own as i64, prop).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(visible_enemy as i64, prop).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(visible_hut as i64, prop).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(hidden_enemy as i64, prop).unwrap(), (0, Status::Gone));
-        // Passive occupiable buildings enter the repair branch (damaged -> 2,
-        // healthy -> 0, never falling through to capture). An ally is not a capture target.
-        assert_eq!(host.get(passive_repair as i64, prop).unwrap(), (2, Status::Ok));
-        assert_eq!(host.get(passive_healthy as i64, prop).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(allied_capture as i64, prop).unwrap(), (0, Status::Ok));
-        let query = Query {
-            scope: SCOPE_OBJECTS,
-            area: Area::Map,
-            type_ref: 0,
-            owner: 0,
-            viewpoint: 0,
-            after: 0,
-            clauses: vec![Clause {
-                subject: ClauseSubject::Property(prop),
-                op: Op::Ne,
-                value: 0,
-            }],
-            max_scan: 1024,
-        };
-        let (page, status) = host.find(&query, 64).unwrap();
-        assert_eq!(status, Status::Ok);
-        let ids: Vec<i64> = page.found.iter().map(|&(key, _)| key).collect();
-        assert!(ids.contains(&(damaged_own as i64)));
-        assert!(ids.contains(&(visible_enemy as i64)));
-        assert!(ids.contains(&(passive_repair as i64)));
-        assert!(!ids.contains(&(healthy_own as i64)));
-        assert!(!ids.contains(&(visible_hut as i64)));
-        assert!(!ids.contains(&(hidden_enemy as i64)));
-        assert!(!ids.contains(&(passive_healthy as i64)));
-        assert!(!ids.contains(&(allied_capture as i64)));
+        for p in [legacy_site, legacy_easy, flags, red, capture, repair_pair] {
+            assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, p));
+        }
+        // Rules facts have no actor, owner, HP or selection dependence.
+        assert_eq!(host.get(garr, flags).unwrap(), (1 | 2 | 16 | 32, Status::Ok));
+        assert_eq!(host.get(plain, flags).unwrap(), (1 | 2 | 32, Status::Ok));
+        assert_eq!(host.get(hut, flags).unwrap().0 & 8, 8);
+        assert_eq!(host.get(global, red).unwrap(), (rules.general.condition_red.to_bits() as i64, Status::Ok));
+        assert_eq!(host.get(global, capture).unwrap(), (i64::from(rules.general.engineer_capture_level.bits()), Status::Ok));
+        for p in [legacy_site, legacy_easy] {
+            for id in [damaged_own, healthy_own, visible_enemy, visible_hut,
+                passive_repair, passive_healthy, allied_capture] {
+                assert_eq!(host.get(id as i64, p).unwrap(), (0, Status::Unsupported));
+            }
+            assert_eq!(host.get(hidden_enemy as i64, p).unwrap(), (0, Status::Gone));
+        }
     });
-    sim.entities_mut_for_test()
-        .health_mut_for_test(damaged_own)
-        .expect("boundary health")
-        .set_for_test(red_cutoff + 1);
-    sim.entities_mut_for_test()
-        .health_mut_for_test(passive_repair)
-        .expect("passive boundary health")
-        .set_for_test(red_cutoff + 1);
+    sim.entities_mut_for_test().health_mut_for_test(damaged_own).unwrap().set_for_test(red_cutoff + 1);
+    sim.entities_mut_for_test().health_mut_for_test(passive_repair).unwrap().set_for_test(red_cutoff + 1);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
-        assert_eq!(host.get(damaged_own as i64, prop).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(passive_repair as i64, prop).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(garr, flags).unwrap(), (1 | 2 | 16 | 32, Status::Ok));
+        assert_eq!(host.get(damaged_own as i64, legacy_site).unwrap(), (0, Status::Unsupported));
+        assert_eq!(host.get(passive_repair as i64, legacy_site).unwrap(), (0, Status::Unsupported));
+    });
+    for warped in [false, true] {
+        sim.entities_mut_for_test().status_mut(passive_repair).unwrap().set_warped_out_for_test(warped);
+        sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+            let (page, status) = host.find(&query(engineer, repair_pair, 1), 64).unwrap();
+            assert_eq!(status, Status::Ok);
+            let ids: Vec<_> = page.found.iter().map(|&(key, _)| key).collect();
+            // Both damaged buildings are above the Guest red threshold,
+            // proving this raw native property is not the selection policy.
+            assert!(ids.contains(&(damaged_own as i64)));
+            assert!(ids.contains(&(passive_repair as i64)));
+            for id in [passive_healthy, healthy_own, hidden_enemy, visible_enemy, visible_hut] {
+                assert!(!ids.contains(&(id as i64)));
+            }
+            for actor in [gi, foreign] {
+                assert!(host.find(&query(actor, repair_pair, 1), 64).unwrap().0.found.is_empty());
+            }
+            // Cursor property's positive and negative predicates must both
+            // withhold the hidden-warp-dependent passive foreign answer.
+            for value in [0,1] {
+                let (page, _) = host.find(&query(engineer, cursor_pair, value), 64).unwrap();
+                assert!(!page.found.iter().any(|&(key,_)|key==passive_repair as i64));
+            }
+            assert_eq!(host.get(passive_repair as i64, repair_pair).unwrap(), (0, Status::Unsupported));
+        });
+    }
+    let mut ares = rules.clone();
+    ares.set_ares_for_test(true);
+    sim.with_module_host(&ares, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(global, capture).unwrap(), (0, Status::Unsupported));
+        for value in [0,1] {
+            let (page, _) = host.find(&query(engineer, repair_pair, value), 64).unwrap();
+            assert!(page.found.is_empty());
+        }
+        assert_eq!(host.get(global, red).unwrap(), (ares.general.condition_red.to_bits() as i64, Status::Ok));
     });
     let mut legacy = arena(BotSeatPolicy::Compatibility);
     let legacy_own = legacy.own;
     legacy.sim.with_module_host(&legacy.rules, ModuleSource::Bot(0), |host| {
-        assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
-        assert_eq!(host.get(legacy_own as i64, prop).unwrap(), (0, Status::Unsupported));
+        for p in [legacy_site, legacy_easy, flags, red, capture, repair_pair] {
+            assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, p));
+            assert_eq!(host.get(legacy_own as i64, p).unwrap(), (0, Status::Unsupported));
+        }
     });
 }
 
@@ -5230,19 +5232,23 @@ fn standard_visible_bridge_needs_repair_positive_after_real_collapse() {
     }
     extra.push_str("[O100]\nLand=Clear\nNoUseTileLandType=no\n");
     let (mut sim, rules, _registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(&extra);
-    let americans = sim.interner().intern("Americans");
+    let americans = sim.interner_mut_for_test().intern("Americans");
     let mut house = HouseState::new(americans, 0, None, false, 0, 0);
     house.set_player_control_for_test(true);
-    sim.houses.register(house);
-    let soviets = sim.interner().intern("Soviets");
-    sim.houses.register(HouseState::new(soviets, 1, None, false, 0, 0));
-    sim.session.set_current_house_for_test(Some(americans));
+    sim.houses_mut_for_test().register(house);
+    let soviets = sim.interner_mut_for_test().intern("Soviets");
+    sim.houses_mut_for_test().register(HouseState::new(soviets, 1, None, false, 0, 0));
+    sim.session_mut_for_test().set_current_house_for_test(Some(americans));
     *sim.fog_mut_for_test() = FogState::new(33, 33);
     sim.fog_mut_for_test().reveal_all_for_owner(americans);
+    // Revealed map history does not grant current sight; the own hut cell
+    // must also be currently visible for the Visible* property gate.
+    sim.fog_mut_for_test().mark_visible_for_owner(americans, 12, 14);
     {
         use crate::map::resolved_terrain::zone_class;
         use crate::rules::terrain_rules::LandType;
-        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        let mut grid = sim.overlay_grid_mut_for_test().take().expect("arena overlays");
+        let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
         crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
             terrain,
             &rules.terrain_rules,
@@ -5250,7 +5256,6 @@ fn standard_visible_bridge_needs_repair_positive_after_real_collapse() {
         terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
         let water_costs = terrain.land_speed_costs(i32::from(LandType::Water.as_index()));
         let road_costs = terrain.land_speed_costs(i32::from(LandType::Road.as_index()));
-        let grid = sim.map.overlay_grid.as_mut().unwrap();
         for y in 0..33u16 {
             for x in 15..=17u16 {
                 let cell = terrain.cell_mut_for_test(x, y).unwrap();
@@ -5281,6 +5286,7 @@ fn standard_visible_bridge_needs_repair_positive_after_real_collapse() {
                 cell.ground_walk_blocked = false;
             }
         }
+        *sim.overlay_grid_mut_for_test() = Some(grid);
     }
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let hut = sim
@@ -5367,7 +5373,6 @@ fn standard_factory_queued_cost_sums_own_queue_cost_of_only() {
         assert_eq!(get(house_ref(0), "Factory.Vehicle.QueuedCost"), (640, Status::Ok));
         assert_eq!(get(house_ref(0), "Factory.Building.QueuedCost"), (0, Status::NotFound));
         assert_eq!(get(factory_a as i64, "Factory.Vehicle.QueuedCost"), (100, Status::Ok));
-        assert_eq!(get(factory_a as i64, "NativeFactory.QueuedCost"), (100, Status::Ok));
         assert_eq!(get(foreign_factory as i64, "Factory.Vehicle.QueuedCost").1, Status::Gone);
         assert_eq!(get(house_ref(1), "Factory.Vehicle.QueuedCost").1, Status::Refused);
     });
@@ -5682,7 +5687,7 @@ fn standard_can_reach_by_is_static_map_zone_query_only() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_045);
     // Carve a north-south water barrier at x=16 after the arena fixture.
     {
-        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
         crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
             terrain,
             &rules.terrain_rules,
@@ -5751,19 +5756,19 @@ fn standard_can_reach_by_is_static_map_zone_query_only() {
         assert_eq!(host.get(cell_ref(11, 10), prop).unwrap(), (0, Status::Unsupported));
     });
     // Missing zone grid is Unknown (Unsupported), never Unreachable.
-    let saved_zone = sim.map.zone_grid.take();
+    let saved_zone = sim.zone_grid_mut_for_test().take();
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (_, status) = host.find(&cell_query(actor, cell_ref(11, 10), Op::Eq, 1), 64).unwrap();
         assert_eq!(status, Status::Unsupported);
     });
-    sim.map.zone_grid = saved_zone;
+    *sim.zone_grid_mut_for_test() = saved_zone;
     let mut legacy = arena(BotSeatPolicy::Compatibility);
     let legacy_own = legacy.own;
     legacy.sim.with_module_host(&legacy.rules, ModuleSource::Bot(0), |host| {
         assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
         let q = cell_query(legacy_own, cell_ref(4, 4), Op::Eq, 1);
-        let (_, status) = host.find(&q, 64).unwrap();
-        assert_ne!(status, Status::Ok);
+        let (page, _status) = host.find(&q, 64).unwrap();
+        assert!(page.found.is_empty(), "legacy host has no standard-only property rows");
     });
 }
 
@@ -5781,7 +5786,7 @@ fn standard_shore_reach_by_is_static_water_zone_query_only() {
     .expect("shore rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_046);
     {
-        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
         crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
             terrain,
             &rules.terrain_rules,
@@ -5804,7 +5809,7 @@ fn standard_shore_reach_by_is_static_water_zone_query_only() {
     }
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let actor = sim.spawn_object("DEST", "Russians", 8, 8, 0, &rules).expect("own afloat actor");
-    let foreign = sim.spawn_object("DEST", "Americans", 28, 28, 0, &rules).expect("foreign afloat actor");
+    let foreign = sim.spawn_object("DEST", "Americans", 9, 9, 0, &rules).expect("foreign afloat actor");
     sim.resolve_type_handles(&rules);
     assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         0, 0, BotSeatPolicy::StandardPlayer));
@@ -5846,25 +5851,25 @@ fn standard_shore_reach_by_is_static_water_zone_query_only() {
         assert!(page.found.is_empty());
         assert_eq!(host.get(cell_ref(13, 13), prop).unwrap(), (0, Status::Unsupported));
     });
-    let saved_zone = sim.map.zone_grid.take();
+    let saved_zone = sim.zone_grid_mut_for_test().take();
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (_, status) = host.find(&cell_query(actor, cell_ref(13, 13), Op::Eq, 1), 64).unwrap();
         assert_eq!(status, Status::Unsupported);
     });
-    sim.map.zone_grid = saved_zone;
+    *sim.zone_grid_mut_for_test() = saved_zone;
     let mut legacy = arena(BotSeatPolicy::Compatibility);
     let legacy_own = legacy.own;
     legacy.sim.with_module_host(&legacy.rules, ModuleSource::Bot(0), |host| {
         assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
         let q = cell_query(legacy_own, cell_ref(4, 4), Op::Eq, 1);
-        let (_, status) = host.find(&q, 64).unwrap();
-        assert_ne!(status, Status::Ok);
+        let (page, _status) = host.find(&q, 64).unwrap();
+        assert!(page.found.is_empty(), "legacy host has no standard-only property rows");
     });
 }
 
 #[test]
 fn standard_can_control_neutral_by_pair_uses_public_mind_control_gate() {
-    use crate::sim::capture_manager_state::CaptureManagerState;
+    use crate::sim::capture_manager::CaptureManagerState;
     let drive = "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
     let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
         "[Countries]\n0=Russians\n1=Americans\n2=Neutral\n[Neutral]\nMultiplayPassive=yes\n\
@@ -5880,10 +5885,10 @@ fn standard_can_control_neutral_by_pair_uses_public_mind_control_gate() {
     )))
     .expect("neutral control rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_047);
-    let neutral = sim.interner().intern("Neutral");
+    let neutral = sim.interner_mut_for_test().intern("Neutral");
     let mut neutral_house = crate::sim::house_state::HouseState::new(neutral, 0, None, false, 0, 10);
     neutral_house.set_multiplay_passive_for_test(true);
-    sim.houses.register(neutral_house);
+    sim.houses_mut_for_test().register(neutral_house);
     let controller = sim.spawn_object("YURI", "Russians", 10, 10, 0, &rules).expect("own controller");
     let target = sim.spawn_object("CIV", "Neutral", 12, 12, 0, &rules).expect("visible neutral civilian");
     let armed = sim.spawn_object("CIVGUN", "Neutral", 14, 14, 0, &rules).expect("visible neutral with gun");
@@ -5957,10 +5962,10 @@ fn standard_is_campaign_and_visible_passive_structure_are_public_safe() {
     ))
     .expect("campaign/passive rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_048);
-    let neutral = sim.interner().intern("Neutral");
+    let neutral = sim.interner_mut_for_test().intern("Neutral");
     let mut neutral_house = crate::sim::house_state::HouseState::new(neutral, 0, None, false, 0, 10);
     neutral_house.set_multiplay_passive_for_test(true);
-    sim.houses.register(neutral_house);
+    sim.houses_mut_for_test().register(neutral_house);
     let neutral_hut = sim.spawn_object("HUT", "Neutral", 20, 20, 0, &rules).expect("visible passive");
     let hidden_hut = sim.spawn_object("HUT", "Neutral", 20, 21, 0, &rules).expect("hidden passive");
     let own_hut = sim.spawn_object("HUT", "Russians", 4, 4, 0, &rules).expect("own hut");
@@ -5971,7 +5976,7 @@ fn standard_is_campaign_and_visible_passive_structure_are_public_safe() {
     for (x, y) in [(20, 20), (20, 22), (20, 24)] {
         sim.fog_mut_for_test().mark_visible_for_owner(russians, x, y);
     }
-    sim.session.set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test().set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         0, 0, BotSeatPolicy::StandardPlayer));
     let campaign = property_id("IsCampaign").expect("IsCampaign ABI");
@@ -5979,7 +5984,7 @@ fn standard_is_campaign_and_visible_passive_structure_are_public_safe() {
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, campaign));
         assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, passive));
-        assert_eq!(host.get(REF_GLOBAL, campaign).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, campaign).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(neutral_hut as i64, passive).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(own_hut as i64, passive).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(enemy_hut as i64, passive).unwrap(), (0, Status::Ok));
@@ -6004,16 +6009,16 @@ fn standard_is_campaign_and_visible_passive_structure_are_public_safe() {
         let ids: Vec<i64> = page.found.iter().map(|&(key, _)| key).collect();
         assert_eq!(ids, vec![neutral_hut as i64]);
     });
-    sim.session.set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
+    sim.session_mut_for_test().set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
-        assert_eq!(host.get(REF_GLOBAL, campaign).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, campaign).unwrap(), (1, Status::Ok));
     });
     let mut legacy = arena(BotSeatPolicy::Compatibility);
     let legacy_own = legacy.own;
     legacy.sim.with_module_host(&legacy.rules, ModuleSource::Bot(0), |host| {
         assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, campaign));
         assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, passive));
-        assert_eq!(host.get(REF_GLOBAL, campaign).unwrap(), (0, Status::Unsupported));
+        assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, campaign).unwrap(), (0, Status::Unsupported));
         assert_eq!(host.get(legacy_own as i64, passive).unwrap(), (0, Status::Unsupported));
     });
 }
@@ -6157,10 +6162,10 @@ fn standard_easy_capture_naval_visible_and_spy_uniform_are_visible_safe() {
     )))
     .expect("visible safe rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_051);
-    let neutral = sim.interner().intern("Neutral");
+    let neutral = sim.interner_mut_for_test().intern("Neutral");
     let mut neutral_house = crate::sim::house_state::HouseState::new(neutral, 0, None, false, 0, 10);
     neutral_house.set_multiplay_passive_for_test(true);
-    sim.houses.register(neutral_house);
+    sim.houses_mut_for_test().register(neutral_house);
     let easy = sim.spawn_object("HUT", "Neutral", 20, 20, 0, &rules).expect("easy capture target");
     let hidden_easy = sim.spawn_object("HUT", "Neutral", 20, 21, 0, &rules).expect("hidden capture target");
     let hard = sim.spawn_object("HUT", "Neutral", 20, 22, 0, &rules).expect("above capture threshold");
@@ -6202,9 +6207,9 @@ fn standard_easy_capture_naval_visible_and_spy_uniform_are_visible_safe() {
             assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
         }
         // Easy capture candidate: public type/health/owner passive facts only.
-        assert_eq!(host.get(easy as i64, easy_prop).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(hard as i64, easy_prop).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(own_hut as i64, easy_prop).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(easy as i64, easy_prop).unwrap(), (0, Status::Unsupported));
+        assert_eq!(host.get(hard as i64, easy_prop).unwrap(), (0, Status::Unsupported));
+        assert_eq!(host.get(own_hut as i64, easy_prop).unwrap(), (0, Status::Unsupported));
         assert_eq!(host.get(hidden_easy as i64, easy_prop).unwrap(), (0, Status::Gone));
         // Visible hostile foreign contact: enemy=1, own/neutral=0, hidden Gone.
         assert_eq!(host.get(enemy as i64, naval_prop).unwrap(), (1, Status::Ok));
@@ -6365,18 +6370,10 @@ fn standard_own_superweapon_facts_are_own_only() {
     let actor = sim.spawn_object("MTNK", "Russians", 6, 6, 0, &rules).expect("own chrono actor");
     sim.resolve_type_handles(&rules);
     let russians = sim.interner().get("Russians").expect("Russians");
-    let sphere = sim.interner().intern("SPHERE");
-    let manual = sim.interner().intern("MANUAL");
-    let drain = sim.interner().intern("DRAIN");
-    crate::sim::superweapon::construct_house_supers(
-        &mut sim.interner,
-        &mut sim.native_unique_ids,
-        &mut sim.super_weapons,
-        sim.session.binary_frame(),
-        &rules,
-        russians,
-        false,
-    );
+    let sphere = sim.interner_mut_for_test().intern("SPHERE");
+    let manual = sim.interner_mut_for_test().intern("MANUAL");
+    let drain = sim.interner_mut_for_test().intern("DRAIN");
+    sim.construct_house_supers_for_test(&rules, russians);
     assert!(sim.trigger_grant_super_for_test(&rules, russians, sphere, false));
     assert!(sim.trigger_grant_super_for_test(&rules, russians, manual, false));
     assert!(sim.trigger_grant_super_for_test(&rules, russians, drain, false));
@@ -6733,13 +6730,13 @@ fn standard_contact_cloak_sensor_and_disguise_are_not_leaked() {
     // Allied enemy and disguised own actor: no hostile intelligence and no
     // spy-uniform match even though the observer is visible.
     sim.house_alliances_mut_for_test()
-        .entry("Americans".into())
+        .entry("AMERICANS".into())
         .or_default()
-        .insert("Russians".into());
+        .insert("RUSSIANS".into());
     sim.house_alliances_mut_for_test()
-        .entry("Russians".into())
+        .entry("RUSSIANS".into())
         .or_default()
-        .insert("Americans".into());
+        .insert("AMERICANS".into());
     sim.entities_mut_for_test()
         .get_mut(own_actor)
         .expect("own actor")
@@ -6830,7 +6827,7 @@ fn standard_cell_visible_is_live_seat_sight_not_revealed_memory() {
         assert_eq!(host.get(cell_ref(8, 8), visible_prop).unwrap(), (0, Status::Ok));
     });
     // No allocated fog buffer: Unsupported (Unknown), never all invisible.
-    sim.fog = crate::sim::vision::FogState::new(0, 0);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(0, 0);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(cell_ref(6, 6), visible_prop).unwrap(), (0, Status::Unsupported));
     });
@@ -6852,7 +6849,7 @@ fn standard_ground_walkable_is_visible_in_playfield_and_current_grid_only() {
         sim.resolved_terrain().expect("arena terrain"),
     );
     grid.set_blocked(8, 8, true);
-    sim.map.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
     let russians = sim.interner().get("Russians").expect("Russians");
     sim.fog_mut_for_test().mark_visible_for_owner(russians, 14, 14);
     sim.fog_mut_for_test()
@@ -6903,15 +6900,15 @@ fn standard_ground_walkable_is_visible_in_playfield_and_current_grid_only() {
     });
     // Missing ground grid: visible cell is Unsupported (Unknown), while a
     // fogged cell still answers HIDDEN before reading any grid.
-    sim.map.path_grid = None;
+    *sim.path_grid_mut_for_test() = None;
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(cell_ref(6, 6), ground_prop).unwrap(), (0, Status::Unsupported));
         assert_eq!(host.get(cell_ref(20, 20), ground_prop).unwrap(), HIDDEN);
     });
     // Missing terrain also answers Unsupported (Unknown); no fog returns
     // Unsupported for CellVisible.
-    sim.map.resolved_terrain = None;
-    sim.fog = crate::sim::vision::FogState::new(0, 0);
+    *sim.resolved_terrain_mut_for_test() = None;
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(0, 0);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(cell_ref(6, 6), ground_prop).unwrap(), (0, Status::Unsupported));
         assert_eq!(host.get(cell_ref(6, 6), visible_prop).unwrap(), (0, Status::Unsupported));
@@ -6937,9 +6934,19 @@ fn standard_bunker_entry_by_selects_exact_own_site_and_is_own_only() {
     .expect("bunker pair rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x21_001);
     let site_a = sim.spawn_object("BUNKER", "Russians", 10, 10, 0, &rules).expect("own site a");
-    let actor_a = sim.spawn_object("MTNK", "Russians", 10, 10, 0, &rules).expect("own actor on site a");
+    let actor_a = sim.spawn_object("MTNK", "Russians", 5, 5, 0, &rules).expect("own actor a");
+    {
+        let entity = sim.entities_mut_for_test().get_mut(actor_a).expect("actor a");
+        entity.position.set_rx_for_test(10);
+        entity.position.set_ry_for_test(10);
+    }
     let site_b = sim.spawn_object("BUNKER", "Russians", 14, 10, 0, &rules).expect("own site b");
-    let actor_b = sim.spawn_object("MTNK", "Russians", 14, 10, 0, &rules).expect("own actor on site b");
+    let actor_b = sim.spawn_object("MTNK", "Russians", 8, 8, 0, &rules).expect("own actor b");
+    {
+        let entity = sim.entities_mut_for_test().get_mut(actor_b).expect("actor b");
+        entity.position.set_rx_for_test(14);
+        entity.position.set_ry_for_test(10);
+    }
     let other_actor = sim.spawn_object("MTNK", "Russians", 4, 4, 0, &rules).expect("off-bunker own actor");
     let foreign_site = sim.spawn_object("BUNKER", "Americans", 20, 20, 0, &rules).expect("visible foreign site");
     let hidden_site = sim.spawn_object("BUNKER", "Americans", 20, 22, 0, &rules).expect("hidden foreign site");
@@ -7040,6 +7047,7 @@ fn standard_regional_production_facts_cover_current_producer_and_pending_command
     let a = sim.spawn_object("PLANT", "Russians", 6, 6, 0, &rules).expect("plant a");
     let b = sim.spawn_object("PLANT", "Russians", 10, 6, 0, &rules).expect("plant b");
     sim.resolve_type_handles(&rules);
+    sim.intern_rule_type_ids(&rules);
     let owner = sim.houses().order()[0];
     let other_house = sim.houses().order()[1];
     for id in [a, b] {
@@ -7131,9 +7139,9 @@ fn standard_spy_class_effect_mask_is_own_permanent_gains_only() {
         let house = sim.houses_mut_for_test().get_mut(&owner).expect("own house");
         house.grant_veteran_infantry();
         house.grant_veteran_units();
-        house.steal_tech(0);
-        house.steal_tech(1);
-        house.steal_tech(2);
+        house.steal_tech_for_test(0);
+        house.steal_tech_for_test(1);
+        house.steal_tech_for_test(2);
     }
     // Foreign gains must not leak into the seat mask either.
     sim.houses_mut_for_test()
@@ -7182,7 +7190,7 @@ fn standard_engineer_takes_in_one_is_exact_own_engineer_capture_pair() {
     sim.entities_mut_for_test().health_mut_for_test(enemy_plain).expect("enemy plain health").set_for_test(100);
     sim.entities_mut_for_test().health_mut_for_test(enemy_uncap).expect("uncap health").set_for_test(100);
     sim.entities_mut_for_test().health_mut_for_test(enemy_mcvhulk).expect("hulk health").set_for_test(100);
-    if let Some((_, hot)) = sim.entities_mut_for_test().hot_slot_mut_for_test(enemy_constructing) {
+    if let Some((_, mut hot)) = sim.entities_mut_for_test().hot_slot_mut_for_test(enemy_constructing) {
         hot.mission_mut().assign_transition(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Construction),
             0,
@@ -7638,7 +7646,7 @@ fn standard_target_destination_deployed_are_own_only_and_new_pairs_visible_safe(
         .get_mut(tank)
         .expect("own tank")
         .set_unit_simple_deploy_for_test(true, false, false);
-    if let Some((_, hot)) = sim.entities_mut_for_test().hot_slot_mut_for_test(tank) {
+    if let Some((_, mut hot)) = sim.entities_mut_for_test().hot_slot_mut_for_test(tank) {
         hot.mission_mut().assign_transition(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -7839,7 +7847,7 @@ fn standard_known_placeable_and_old_placeable_are_fog_and_occupancy_safe() {
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
     // C footprint: visible non-walkable ground.
     grid.set_blocked(21, 10, true);
-    sim.map.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
     let _yard = sim.spawn_object("YARD", "Russians", 10, 10, 0, &rules).expect("own yard");
     let _blocker = sim.spawn_object("MTNK", "Americans", 18, 10, 0, &rules)
         .expect("visible enemy blocker on B footprint");
@@ -8004,7 +8012,7 @@ fn standard_known_placeable_and_old_placeable_are_fog_and_occupancy_safe() {
     };
     *sim.overlay_grid_mut_for_test() =
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
-    sim.map.path_grid = None;
+    *sim.path_grid_mut_for_test() = None;
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         for prop in [old_prop, known_prop] {
             for value in [1, 0] {
@@ -8014,7 +8022,7 @@ fn standard_known_placeable_and_old_placeable_are_fog_and_occupancy_safe() {
             }
         }
     });
-    sim.fog = crate::sim::vision::FogState::new(0, 0);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(0, 0);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(cell_ref(13, 10), visible_prop).unwrap(), (0, Status::Unsupported));
         for prop in [old_prop, known_prop] {
@@ -8035,12 +8043,12 @@ fn standard_known_placeable_and_old_placeable_are_fog_and_occupancy_safe() {
 
 #[test]
 fn standard_gap_abi_building_perimeter_rows_is_own_visible_ring_only() {
-    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+    let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&clear_ground_ini(
         "[Countries]\n0=Russians\n1=Americans\n\
          [BuildingTypes]\n0=GAPILE\n1=GAPOWR\n\
          [GAPILE]\nOwner=Russians,Americans\nStrength=1000\nFoundation=2x2\n\
          [GAPOWR]\nOwner=Russians,Americans\nStrength=750\nFoundation=2x2\n",
-    ))
+    ), &IniFile::from_str("[GAPILE]\nFoundation=2x2\n[GAPOWR]\nFoundation=2x2\n"))
     .expect("perimeter rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x20_417);
     let (width, height, mut grid) = {
@@ -8054,7 +8062,7 @@ fn standard_gap_abi_building_perimeter_rows_is_own_visible_ring_only() {
     *sim.overlay_grid_mut_for_test() =
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
     grid.set_blocked(5, 5, true);
-    sim.map.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
     let own = sim.spawn_object("GAPILE", "Russians", 6, 6, 0, &rules).expect("own perimeter building");
     let foreign = sim.spawn_object("GAPOWR", "Americans", 20, 20, 0, &rules)
         .expect("foreign building");
@@ -8151,7 +8159,7 @@ fn standard_gap_abi_building_perimeter_rows_is_own_visible_ring_only() {
         }
     });
     // Missing ground grid authority is Unknown, never a false 0/1.
-    sim.map.path_grid = None;
+    *sim.path_grid_mut_for_test() = None;
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         for value in [1, 0] {
             let (page, status) = host.find(&query(perim_prop, value, Area::Map, own as i64), 64).unwrap();
@@ -8278,7 +8286,7 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
     // C footprint: visible non-walkable ground.
     grid.set_blocked(21, 10, true);
-    sim.map.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
     let _yard = sim.spawn_object("YARD", "Russians", 10, 10, 0, &rules).expect("own yard");
     let _blocker = sim.spawn_object("MTNK", "Americans", 18, 10, 0, &rules)
         .expect("visible enemy blocker");
@@ -8299,7 +8307,7 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
         .get_mut(&russians)
         .expect("Russian fog plane")
         .clear_all_visible();
-    let current_visible: [(u16, u16); 19] = [
+    let current_visible: [(u16, u16); 15] = [
         (13, 10), (14, 10), (13, 11), (14, 11),
         (17, 10), (18, 10), (17, 11), (18, 11),
         (21, 10), (22, 10), (21, 11), (22, 11),
@@ -8376,7 +8384,7 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
         assert_eq!(host.get(d_cell, revealed_prop).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(d_cell, visible_prop).unwrap(), (0, Status::Ok));
     });
-    let saved_grid = sim.map.path_grid.clone();
+    let saved_grid = sim.path_grid_mut_for_test().clone();
     // Missing overlay authority is Unknown (omitted from Eq1 and Eq0), never 0.
     *sim.overlay_grid_mut_for_test() = None;
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
@@ -8390,7 +8398,7 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
     });
     *sim.overlay_grid_mut_for_test() =
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
-    sim.map.path_grid = None;
+    *sim.path_grid_mut_for_test() = None;
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         for prop in [clear_prop, wall_prop, place_prop] {
             for value in [1, 0] {
@@ -8400,7 +8408,7 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
             }
         }
     });
-    sim.map.path_grid = saved_grid;
+    *sim.path_grid_mut_for_test() = saved_grid;
     // Cloaked enemy inside an otherwise visible footprint: occupancy is
     // hidden, so every preview is Unknown and omitted from Eq1/Eq0.
     let cloaked = sim.spawn_object("MTNK", "Americans", 13, 10, 0, &rules)
@@ -8456,7 +8464,7 @@ fn standard_gap_abi_clear_for_deploy_uses_native_shifted_origin() {
     };
     *sim.overlay_grid_mut_for_test() =
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
-    sim.map.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
     let russians = sim.interner().get("Russians").expect("Russians");
     // Visible 3x3 footprint at origin (12,9): queried unit cell (13,10) must
     // shift NW to (12,9) because the foundation is >2 in each axis. The
@@ -8561,9 +8569,9 @@ fn standard_f3_errand_effect_events_are_own_seat_exact_and_acl_filtered() {
         }
     });
     // Source-side target observability: own or current visible non-disguised only.
-    assert!(scene.sim.errand_effect_meta(&scene.rules, scene.own, scene.own).is_some());
-    assert!(scene.sim.errand_effect_meta(&scene.rules, scene.own, scene.visible_enemy).is_some());
-    assert!(scene.sim.errand_effect_meta(&scene.rules, scene.own, scene.hidden_enemy).is_none());
+    assert!(scene.sim.errand_effect_observable_for_test(&scene.rules, scene.own, scene.own));
+    assert!(scene.sim.errand_effect_observable_for_test(&scene.rules, scene.own, scene.visible_enemy));
+    assert!(!scene.sim.errand_effect_observable_for_test(&scene.rules, scene.own, scene.hidden_enemy));
     let frame = scene.sim.session().binary_frame() as i32;
     let mtnk_id = scene.rules.type_handle("MTNK").expect("MTNK type").0 as i32;
     let mut effects = crate::sim::world::FrameEffects::empty();
@@ -8636,11 +8644,55 @@ fn standard_f3_errand_effect_events_are_own_seat_exact_and_acl_filtered() {
     });
 }
 
+
+#[test]
+fn standard_engineer_repair_receipt_is_house_only_and_payload_checked() {
+    use crate::sim::ext_modules::ModuleEvent;
+    use vera20k_wasm_ext::triggers::EVENT_ENGINEER_REPAIRED as REPAIRED;
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let source = ModuleSource::Bot(0);
+    scene.sim.install_ext_module(&scene.rules,source,&wat::parse_str("(module)").unwrap()).unwrap();
+    let actor=scene.own;
+    scene.sim.with_module_host(&scene.rules,source,|host| {
+        let (trigger,status)=host.trigger_create(&recording_trigger(house_ref(0),REPAIRED,974)).unwrap();
+        assert_eq!(status,Status::Ok);
+        assert_eq!(host.trigger_create(&recording_trigger(house_ref(1),REPAIRED,975)).unwrap().1,Status::Refused);
+        // It is a receipt, not a subject-binding route; no last-unbind widening.
+        assert_ne!(host.trigger_bind(trigger,actor as i64).unwrap(),Status::Ok);
+    });
+    let id = scene.rules.type_handle("MTNK").unwrap().0 as i32;
+    let valid = ModuleEvent {house:Some(0),other:scene.visible_enemy,id,
+        cell:Some((6,6)),value:i64::from(id),value2:house_ref(1),
+        ..ModuleEvent::new(REPAIRED,scene.own)};
+    let mut effects=crate::sim::world::FrameEffects::empty();
+    // This fixture exercises routing/normalization only, not the native
+    // producer, which is covered in the paid Walk arrival fixture.
+    for event in [ModuleEvent {house:Some(1),..valid},ModuleEvent {other:0,..valid},
+        ModuleEvent {subject:0,..valid},ModuleEvent {other:scene.own,..valid},
+        ModuleEvent {value:-1,..valid},ModuleEvent {value2:1,..valid},
+        ModuleEvent {cell:None,..valid},valid] {
+        scene.sim.raise_module_event(&scene.rules,&mut effects,event);
+    }
+    let n=scene.sim.module_triggers_mut().prepare_delivery(source);
+    let records=scene.sim.module_triggers_mut().take(source,n);
+    assert_eq!(records.len(),1);
+    let r=&records[0];
+    assert_eq!((r.kind,r.subject,r.other,r.house,r.id,r.cell,r.value,r.value2),
+        (REPAIRED,scene.own as i64,scene.visible_enemy as i64,house_ref(0),id,
+         cell_ref(6,6),i64::from(id),house_ref(1)));
+    let mut legacy=arena(BotSeatPolicy::Compatibility);
+    legacy.sim.install_ext_module(&legacy.rules,source,&wat::parse_str("(module)").unwrap()).unwrap();
+    legacy.sim.with_module_host(&legacy.rules,source,|host| {
+        assert!(!host.has_kind(vera20k_wasm_ext::triggers::TABLE_EVENT,REPAIRED));
+        assert_eq!(host.trigger_create(&recording_trigger(house_ref(0),REPAIRED,974)).unwrap().1,Status::Unsupported);
+    });
+}
+
 fn observation_rules() -> crate::rules::ruleset::RuleSet {
     let drive = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
     crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
         "[Countries]\n0=Russians\n1=Americans\n\
-         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Warheads]\n0=AP\n1=NukeCarrierWH\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[NukeCarrierWH]\nNukeMaker=yes\n\
          [Weapons]\n0=Cannon\n1=OccupyGun\n\
          [Cannon]\nDamage=50\nROF=30\nRange=5\nWarhead=AP\nProjectile=Shell\n\
          [OccupyGun]\nDamage=20\nROF=30\nRange=6\nWarhead=AP\nProjectile=Shell\n\
@@ -8921,7 +8973,7 @@ fn standard_own_control_and_service_observations_are_private() {
         crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
         false,
     );
-    let expected = crate::sim::superweapon::invulnerability::ares_curtain_time_left(
+    let expected = crate::sim::superweapon::invulnerability::ares_curtain_time_left_for_test(
         scene.sim.entities().get(own).unwrap(),
         frame,
     ) as i64;
@@ -9045,6 +9097,7 @@ fn standard_public_projectile_observations_are_visible_only() {
             target_expiry: TargetExpiryPolicy::DetonateAtLastKnown,
             collision: ProjectileCollisionPolicy::NONE,
         });
+        assert!(sim.register_projectile(id, false));
     };
     spawn(&mut scene.sim, 9_001, own, 6, 6, 20, 20, true);
     spawn(&mut scene.sim, 9_002, hidden, 6, 6, 20, 20, false);
@@ -9076,9 +9129,35 @@ fn standard_public_projectile_observations_are_visible_only() {
             area: Area::Map, type_ref: 0, owner: 0, viewpoint: 0, after: 0,
             clauses: Vec::new(), max_scan: 1024,
         };
-        assert_eq!(host.find(&query, 16).unwrap().1, Status::Ok);
+        let (page, status) = host.find(&query, 16).unwrap();
+        assert_eq!(status, Status::Ok);
+        let listed = |page: &FindPage, id| {
+            page.found.iter().any(|&(_, reference)| reference == id)
+        };
+        assert!(listed(&page, 9_001));
+        assert!(listed(&page, 9_002));
+        assert!(!listed(&page, 9_003));
+        assert!(listed(&page, 9_004));
+
+        // An owner filter is not permission to inspect a hidden firer.
+        let mut own_query = query.clone();
+        own_query.owner = house_ref(0);
+        let (own_page, status) = host.find(&own_query, 16).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert!(listed(&own_page, 9_001));
+        assert!(!listed(&own_page, 9_002));
+
+        let mut foreign_query = query;
+        foreign_query.owner = house_ref(1);
+        let (foreign_page, status) = host.find(&foreign_query, 16).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert!(!listed(&foreign_page, 9_002));
+        assert!(!listed(&foreign_page, 9_004));
     });
     let mut legacy = observed_arena(BotSeatPolicy::Compatibility);
+    assert_eq!(legacy.sim.interner_mut_for_test().intern("AP"), warhead);
+    let legacy_own = legacy.own;
+    spawn(&mut legacy.sim, 9_001, legacy_own, 6, 6, 20, 20, true);
     legacy.sim.with_module_host(&legacy.rules, source, |host| {
         assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, impact));
         assert_eq!(host.get(9_001, impact).unwrap(), (0, Status::Unsupported));
@@ -9087,8 +9166,86 @@ fn standard_public_projectile_observations_are_visible_only() {
             area: Area::Map, type_ref: 0, owner: 0, viewpoint: 0, after: 0,
             clauses: Vec::new(), max_scan: 1024,
         };
-        assert_eq!(host.find(&query, 16).unwrap().1, Status::Refused);
+        let (page, status) = host.find(&query, 16).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert!(page.found.iter().any(|&(_, reference)| reference == 9_001));
     });
+}
+
+#[test]
+fn visible_nuke_carrier_does_not_disclose_unwarned_target_through_reads_or_filters() {
+    use crate::sim::projectile::{
+        ProjectileCollisionPolicy, ProjectileCoord, ProjectilePayload, ProjectileSpawn,
+        ProjectileTarget, ProjectileTrajectory, ProjectileVelocity, ProjectileVisualState,
+        TargetExpiryPolicy,
+    };
+    let scenario = |target: (u16, u16)| {
+        let mut scene = observed_arena(BotSeatPolicy::StandardPlayer);
+        let carrier_wh = scene.sim.interner_mut_for_test().intern("NukeCarrierWH");
+        let ordinary_wh = scene.sim.interner_mut_for_test().intern("AP");
+        assert!(scene.rules.warhead("NukeCarrierWH").unwrap().nuke_maker);
+        let source = scene.visible_enemy;
+        for (id, wh, cell, velocity) in [
+            (9_101, carrier_wh, target, ProjectileVelocity::new(0, 0, 64)),
+            (9_102, ordinary_wh, (4, 4), ProjectileVelocity::new(64, 0, 0)),
+        ] {
+            scene.sim.projectiles_mut_for_test().spawn(id, ProjectileSpawn {
+                native_unique_id: 0,
+                line_trail: None,
+                flat: false,
+                source_id: source,
+                origin: ProjectileCoord::new(6 * 256 + 128, 6 * 256 + 128, 300),
+                target: ProjectileTarget::Cell { rx: cell.0, ry: cell.1 },
+                initial_target_position: ProjectileCoord::new(
+                    i32::from(cell.0) * 256 + 128, i32::from(cell.1) * 256 + 128, 0,
+                ),
+                payload: ProjectilePayload::new(30, wh, None, false),
+                speed_leptons_per_frame: 64,
+                velocity,
+                trajectory: ProjectileTrajectory::Straight,
+                guidance: None,
+                visual: ProjectileVisualState::new(0, 0, 0),
+                arm_frames: 0,
+                fuse_frames: None,
+                ranged_fuse: false,
+                tracks_target: false,
+                target_expiry: TargetExpiryPolicy::DetonateAtLastKnown,
+                collision: ProjectileCollisionPolicy::NONE,
+            });
+            assert!(scene.sim.register_projectile(id, false));
+        }
+
+        let impact = property_id("ImpactCell").unwrap();
+        scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            // Both destinations are in sight, and the carrier is visible.
+            assert_eq!(host.get(9_101, impact).unwrap(), HIDDEN);
+            assert_eq!(host.get(9_101, property_id("Target").unwrap()).unwrap(), HIDDEN);
+            assert_eq!(host.get(9_102, impact).unwrap(), (cell_ref(4, 4), Status::Ok));
+            let mut query = Query {
+                scope: vera20k_wasm_ext::SCOPE_PROJECTILES,
+                area: Area::Map, type_ref: 0, owner: 0, viewpoint: 0, after: 0,
+                clauses: Vec::new(), max_scan: 1024,
+            };
+            let all = host.find(&query, 16).unwrap();
+            assert_eq!(all.1, Status::Ok);
+            assert_eq!(all.0.found, vec![(9_101, 9_101), (9_102, 9_102)]);
+            let mut results = vec![all.0];
+            for (cell, expected) in [(cell_ref(4, 4), vec![(9_102, 9_102)]), (cell_ref(6, 6), vec![])] {
+                query.clauses = vec![vera20k_wasm_ext::Clause {
+                    subject: vera20k_wasm_ext::ClauseSubject::Property(impact),
+                    op: vera20k_wasm_ext::Op::Eq, value: cell,
+                }];
+                let (page, status) = host.find(&query, 16).unwrap();
+                assert_eq!(status, Status::Ok);
+                assert_eq!(page.found, expected);
+                results.push(page);
+            }
+            results
+        })
+    };
+    // Same public scene, IDs, carrier trajectory and ordinary shell, with
+    // only the unannounced private nuke destination changed.
+    assert_eq!(scenario((4, 4)), scenario((6, 6)));
 }
 
 #[test]
@@ -9187,6 +9344,28 @@ fn standard_incoming_shot_observations_are_own_target_visible_projectiles_only()
         assert_eq!(host.get(immune as i64, proj_prop).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(immune as i64, homing_prop).unwrap(), (-1, Status::Ok));
     });
+    // Same callback, different views/import-shaped reads: all fields share
+    // the index. A changed seat cannot attach it, even at the same frame.
+    {
+        let batch = BatchReadIndex::default();
+        assert_eq!(batch.initialized(), (false, false, false));
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).unwrap()
+            .with_callback_batch(Some(&batch));
+        assert_eq!(view.get(own as i64, count).unwrap(), (1, Status::Ok));
+        assert_eq!(batch.initialized(), (true, false, false));
+        let second = StandardSeatView::new(&scene.sim, &scene.rules, 0).unwrap()
+            .with_callback_batch(Some(&batch));
+        assert_eq!(second.get(own as i64, proj_prop).unwrap(), (9_201, Status::Ok));
+        assert_eq!(second.get(own as i64, damage).unwrap(), (30, Status::Ok));
+        let other = StandardSeatView::new(&scene.sim, &scene.rules, 1).unwrap()
+            .with_callback_batch(Some(&batch));
+        assert!(other.batch.is_none(), "index must not cross seats");
+        let prop = property_id("RulesDigest").unwrap();
+        let expected = scene.rules.simulation_config_hash() as i64;
+        assert_eq!(view.get(REF_GLOBAL << REF_KIND_SHIFT, prop).unwrap(), (expected, Status::Ok));
+        assert_eq!(second.get(REF_GLOBAL << REF_KIND_SHIFT, prop).unwrap(), (expected, Status::Ok));
+        assert_eq!(batch.initialized(), (true, false, true));
+    }
     // P2: visible enemy-source shot from visible (6,6) to (4,4), speed 128
     // -> ceil(724/128) = 6 frames; it becomes the earliest/primary shot.
     spawn(&mut scene.sim, 9_202, visible, own, 6, 6, 4, 4, 128, true, 40, warhead);
@@ -9241,6 +9420,30 @@ fn standard_incoming_shot_observations_are_own_target_visible_projectiles_only()
         assert_eq!(host.get(own as i64, source_prop).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(own as i64, proj_prop).unwrap(), (9_206, Status::Ok));
         assert_eq!(host.get(own as i64, homing_prop).unwrap(), (0, Status::Ok));
+    });
+    // Same-frame insertion after an earlier read: equal ETA must choose the
+    // lowest id, and the indexed clause path must agree with direct reads.
+    spawn(&mut scene.sim, 9_205, own, own, 4, 4, 4, 4, 64, false, 8, warhead);
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.get(own as i64, count).unwrap(), (4, Status::Ok));
+        assert_eq!(host.get(own as i64, proj_prop).unwrap(), (9_205, Status::Ok));
+        assert_eq!(host.get(own as i64, damage).unwrap(), (8, Status::Ok));
+        let mut query = Query {
+            scope: SCOPE_OBJECTS, area: Area::Map, type_ref: 0, owner: 0,
+            viewpoint: 0, after: 0, max_scan: 1024,
+            clauses: vec![
+                Clause { subject: ClauseSubject::Property(count), op: Op::Eq, value: 4 },
+                Clause { subject: ClauseSubject::Property(proj_prop), op: Op::Eq, value: 9_205 },
+                Clause { subject: ClauseSubject::Property(damage), op: Op::Eq, value: 8 },
+            ],
+        };
+        let (page, status) = host.find(&query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found, vec![(own as i64, own as i64)]);
+        query.clauses[1].value = 9_206;
+        let (page, status) = host.find(&query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert!(page.found.is_empty());
     });
     // Unknown/mod warhead on the primary shot answers Unsupported, not a guess.
     spawn(&mut scene.sim, 9_207, immune, immune, 10, 4, 10, 4, 64, false, 7, unknown_warhead);
@@ -9460,6 +9663,7 @@ fn standard_wall_upper_damage_is_visible_wall_nibble_only() {
 fn standard_foreign_yard_uses_public_rules_masks_only() {
     let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nParentCountry=Russians\n[Americans]\nParentCountry=Americans\n\
          [BuildingTypes]\n0=YARD_RUS\n1=YARD_AME\n2=PLAIN\n\
          [YARD_RUS]\nOwner=Russians\nStrength=1000\nFoundation=1x1\nConstructionYard=yes\n\
          [YARD_AME]\nOwner=Americans\nStrength=1000\nFoundation=1x1\nConstructionYard=yes\n\
@@ -9543,13 +9747,13 @@ fn standard_foreign_yard_uses_public_rules_masks_only() {
 #[test]
 fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
     let drive = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
-    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
+    let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&clear_ground_ini(&format!(
         "[Countries]\n0=Russians\n1=Americans\n\
          [VehicleTypes]\n0=MCV\n1=TANK\n[BuildingTypes]\n0=YARD\n\
          [MCV]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\nDeploysInto=YARD\n{drive}\
          [TANK]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\n{drive}\
          [YARD]\nOwner=Russians,Americans\nStrength=1000\nFoundation=3x3\nConstructionYard=yes\nBaseNormal=yes\n",
-    )))
+    )), &IniFile::from_str("[YARD]\nFoundation=3x3\n"))
     .expect("deploy admits rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x24_433);
     let (width, height, mut grid) = {
@@ -9566,7 +9770,7 @@ fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
     grid.set_blocked(11, 11, true);
     *sim.overlay_grid_mut_for_test() =
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
-    sim.map.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
     let mcv = sim.spawn_object("MCV", "Russians", 10, 10, 0, &rules).expect("own MCV");
     let tank = sim.spawn_object("TANK", "Russians", 20, 20, 0, &rules).expect("own tank");
     sim.resolve_type_handles(&rules);
@@ -9671,8 +9875,8 @@ fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
         }
     });
     // Missing path-grid authority is Unknown (Eq1 AND Eq0 omitted), unlike blocker 0.
-    let saved_grid = sim.map.path_grid.clone();
-    sim.map.path_grid = None;
+    let saved_grid = sim.path_grid_mut_for_test().clone();
+    *sim.path_grid_mut_for_test() = None;
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         for prop in [admits_prop, site_prop] {
             for value in [1, 0] {
@@ -9682,7 +9886,7 @@ fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
             }
         }
     });
-    sim.map.path_grid = saved_grid;
+    *sim.path_grid_mut_for_test() = saved_grid;
     // A cloaked enemy occupant on a visible footprint cell is Unknown (Unsupported).
     let cloaked = sim.spawn_object("TANK", "Americans", 9, 9, 0, &rules)
         .expect("cloaked enemy occupant");
@@ -9716,7 +9920,7 @@ fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
 #[test]
 fn standard_deploy_admits_native_origin_and_place_anywhere_acl() {
     let drive = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
-    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
+    let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&clear_ground_ini(&format!(
         "[Countries]\n0=Russians\n1=Americans\n\
          [VehicleTypes]\n0=MCV2\n1=MCV4\n2=MCVPA\n3=TANK\n\
          [BuildingTypes]\n0=YARD2\n1=YARD4\n2=YARDPA\n\
@@ -9727,7 +9931,7 @@ fn standard_deploy_admits_native_origin_and_place_anywhere_acl() {
          [YARD2]\nOwner=Russians,Americans\nStrength=1000\nFoundation=2x2\nConstructionYard=yes\nBaseNormal=yes\n\
          [YARD4]\nOwner=Russians,Americans\nStrength=1000\nFoundation=4x4\nConstructionYard=yes\nBaseNormal=yes\n\
          [YARDPA]\nOwner=Russians,Americans\nStrength=1000\nFoundation=2x2\nConstructionYard=yes\nBaseNormal=yes\nPlaceAnywhere=yes\n",
-    )))
+    )), &IniFile::from_str("[YARD2]\nFoundation=2x2\n[YARD4]\nFoundation=4x4\n[YARDPA]\nFoundation=2x2\n"))
     .expect("deploy origin rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x24_434);
     let (width, height, grid) = {
@@ -9740,7 +9944,7 @@ fn standard_deploy_admits_native_origin_and_place_anywhere_acl() {
     };
     *sim.overlay_grid_mut_for_test() =
         Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
-    sim.map.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
     let mcv2 = sim.spawn_object("MCV2", "Russians", 16, 16, 0, &rules)
         .expect("2x2 MCV");
     let mcv4 = sim.spawn_object("MCV4", "Russians", 24, 10, 0, &rules)
@@ -10024,7 +10228,11 @@ fn standard_old_house_and_projectile_facts_are_acl_safe() {
          [Projectiles]\n0=Shell\n1=Arc\n\
          [Shell]\nInaccurate=yes\nArcing=yes\nShadow=no\n\
          [Arc]\nInaccurate=no\nArcing=no\nShadow=yes\n\
-         [VehicleTypes]\n0=MTNK\n[MTNK]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\n{drive}",
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Weapons]\n0=W0\n1=W1\n\
+         [W0]\nDamage=10\nROF=20\nRange=1\nWarhead=AP\nProjectile=Shell\n\
+         [W1]\nDamage=10\nROF=20\nRange=1\nWarhead=AP\nProjectile=Arc\n\
+         [VehicleTypes]\n0=MTNK\n[MTNK]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\nPrimary=W0\nSecondary=W1\n{drive}",
     )))
     .expect("round29 house and projectile rules");
     let allied = i32::from(rules.side_index("Allied").expect("Allied").0);
@@ -10061,17 +10269,17 @@ fn standard_old_house_and_projectile_facts_are_acl_safe() {
     {
         let house = sim.houses_mut_for_test().get_mut(&russians).expect("Russians house");
         house.set_side_index_for_test(soviet);
-        house.stats_mut().record_kill(crate::map::entities::EntityCategory::Vehicle);
-        house.stats_mut().record_kill(crate::map::entities::EntityCategory::Structure);
-        house.stats_mut().record_loss(crate::map::entities::EntityCategory::Infantry);
+        house.record_kill_for_test(crate::map::entities::EntityCategory::Unit);
+        house.record_kill_for_test(crate::map::entities::EntityCategory::Structure);
+        house.record_loss_for_test(crate::map::entities::EntityCategory::Infantry);
     }
     {
         let house = sim.houses_mut_for_test().get_mut(&americans).expect("Americans house");
         house.set_side_index_for_test(allied);
         for _ in 0..5 {
-            house.stats_mut().record_kill(crate::map::entities::EntityCategory::Vehicle);
+            house.record_kill_for_test(crate::map::entities::EntityCategory::Unit);
         }
-        house.stats_mut().record_loss(crate::map::entities::EntityCategory::Structure);
+        house.record_loss_for_test(crate::map::entities::EntityCategory::Structure);
     }
     sim.houses_mut_for_test().register(
         crate::sim::house_state::HouseState::new(neutral, civilian, None, false, 0, 10),
@@ -10117,7 +10325,7 @@ fn standard_old_house_and_projectile_facts_are_acl_safe() {
             .get_mut(&open_americans)
             .expect("Americans house");
         house.set_side_index_for_test(allied);
-        house.stats_mut().record_kill(crate::map::entities::EntityCategory::Structure);
+        house.record_kill_for_test(crate::map::entities::EntityCategory::Structure);
     }
     open.houses_mut_for_test().register(
         crate::sim::house_state::HouseState::new(open_neutral, civilian, None, false, 0, 10),
@@ -10219,15 +10427,7 @@ fn standard_old_super_recharge_time_is_own_only_and_read_only() {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, seed);
         let russians = sim.interner().get("Russians").expect("Russians");
         let sphere = sim.interner_mut_for_test().intern("SPHERE");
-        crate::sim::superweapon::construct_house_supers(
-            &mut sim.interner,
-            &mut sim.native_unique_ids,
-            &mut sim.super_weapons,
-            sim.session.binary_frame(),
-            rules,
-            russians,
-            false,
-        );
+        sim.construct_house_supers_for_test(rules, russians);
         assert!(sim.trigger_grant_super_for_test(rules, russians, sphere, false));
         assert!(
             sim.ext_modules_mut()
@@ -10242,7 +10442,7 @@ fn standard_old_super_recharge_time_is_own_only_and_read_only() {
     let missing_sw = crate::sim::ext_state::super_ref(0, 9);
     let (mut sim, russians, sphere) = setup(&rules, 0x29_AB3, BotSeatPolicy::StandardPlayer);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
-        assert_eq!(host.get(sw_ref, recharge_prop).unwrap(), (1000, Status::Ok));
+        assert_eq!(host.get(sw_ref, recharge_prop).unwrap(), (900_000, Status::Ok));
         assert_eq!(host.get(foreign_sw, recharge_prop).unwrap(), HIDDEN);
         assert_eq!(host.get(missing_sw, recharge_prop).unwrap(), (0, Status::Gone));
         // RFC lists RechargeTime as W; StandardPlayer writes are always refused.
@@ -10254,13 +10454,13 @@ fn standard_old_super_recharge_time_is_own_only_and_read_only() {
         .expect("house supers")
         .get_mut(&sphere)
         .expect("sphere instance")
-        .set_recharge_time(400);
+        .set_recharge_time_for_test(400);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(sw_ref, recharge_prop).unwrap(), (400, Status::Ok));
     });
     let (mut open, _, _) = setup(&rules, 0x29_AB4, BotSeatPolicy::Compatibility);
     open.with_module_host(&rules, ModuleSource::Bot(0), |host| {
-        assert_eq!(host.get(sw_ref, recharge_prop).unwrap(), (1000, Status::Ok));
+        assert_eq!(host.get(sw_ref, recharge_prop).unwrap(), (900_000, Status::Ok));
         // Non-standard Host writes still have no action-132 handler here.
         // Bots may not write superweapon state; even a Mod gets Unsupported
         // below because this Host has no action-132 write handler.
@@ -10387,7 +10587,7 @@ fn round31_state_properties_are_acl_safe() {
     });
     // Temporal: attacker link remaining is own-exact; victim only targeted bool.
     scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().install_link(Box::new(
-        crate::sim::temporal_state::TemporalLink::for_test(None, None, None, 45),
+        crate::sim::temporal::TemporalLink::for_test(None, None, None, 45),
     ));
     scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().link_mut().unwrap().warp(visible);
     scene.sim.entities_mut_for_test().get_mut(visible).unwrap().temporal_mut().warp_under(own);
@@ -10413,8 +10613,8 @@ fn round31_state_properties_are_acl_safe() {
         entity.seldom.crate_multipliers.set_firepower_multiplier_for_test(
             crate::util::native_x87::NativeF64Bits::from_bits(2.0_f64.to_bits()),
         );
-        entity.seldom.crate_multipliers.set_level_for_test(crate::sim::crates::effects_state::UpgradeKind::Range, 1);
-        entity.seldom.crate_multipliers.set_level_for_test(crate::sim::crates::effects_state::UpgradeKind::RateOfFire, 1);
+        entity.seldom.crate_multipliers.set_level_for_test(crate::sim::crates::UpgradeKind::Range, 1);
+        entity.seldom.crate_multipliers.set_level_for_test(crate::sim::crates::UpgradeKind::RateOfFire, 1);
     }
     scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(own as i64, property_id("EffectiveArmorMultiplier").unwrap()).unwrap(), (131072, Status::Ok));
@@ -10499,17 +10699,361 @@ fn round31_strike_warning_delayed_channels_are_acl_safe() {
         assert_eq!(host.get(cell_ref(4, 4), property_id("StrikeKind").unwrap()).unwrap(), (2, Status::Ok));
         assert_eq!(host.get(cell_ref(10, 10), property_id("StrikeKind").unwrap()).unwrap(), HIDDEN);
     });
-    // Ares rules: delayed warning projection is Unsupported, never a fake 0.
+    // Exact warning-only map query has stable sparse keys and never
+    // enumerates an unannounced/fogged strike as a replacement hazard.
+    let mut query = Query {
+        scope: SCOPE_CELLS, area: Area::Map, type_ref: 0, owner: 0,
+        viewpoint: 0, after: 0, max_scan: 32,
+        clauses: vec![Clause {
+            subject: ClauseSubject::Property(property_id("StrikeKind").unwrap()),
+            op: Op::Ne, value: 0,
+        }],
+    };
+    scene.sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        let (first, status) = host.find(&query, 1).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(first.found, vec![((4 << 16) | 4, cell_ref(4, 4))]);
+        query.after = first.resume.expect("next public warning");
+        let (second, status) = host.find(&query, 1).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(second.found, vec![((6 << 16) | 6, cell_ref(6, 6))]);
+        assert!(second.resume.is_none());
+    });
+    query.after = 0;
+    // A remote visible warning must be included (not just a base-local
+    // window), while an actual hidden concurrent storm must not change the
+    // public result or examined row count. No native frame advancement.
+    let russians = scene.sim.interner().get("Russians").expect("Russians");
+    scene.sim.fog_mut_for_test().mark_visible_for_owner(russians, 14, 14);
+    scene.sim.lightning_storm_mut_for_test().push_more_for_test(
+        crate::sim::superweapon::lightning_storm::LightningStorm::raging_for_test(americans, (14, 14)));
+    scene.sim.lightning_storm_mut_for_test().push_more_for_test(
+        crate::sim::superweapon::lightning_storm::LightningStorm::raging_for_test(americans, (10, 10)));
+    scene.sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        let (page, status) = host.find(&query, 32).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found, vec![
+            ((4 << 16) | 4, cell_ref(4, 4)),
+            ((6 << 16) | 6, cell_ref(6, 6)),
+            ((14 << 16) | 14, cell_ref(14, 14)),
+        ]);
+        assert_eq!(page.scanned, 3);
+        assert!(page.resume.is_none());
+        assert_eq!(host.get(cell_ref(10, 10), property_id("StrikeKind").unwrap()).unwrap(), HIDDEN);
+    });
+    *scene.sim.lightning_storm_mut_for_test() = Default::default();
+    scene.sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        let (page, status) = host.find(&query, 32).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert!(page.found.is_empty() && page.resume.is_none());
+    });
+    // Ares rules enable only Ares-specific deferred warnings; the stock
+    // LightningStorm warning and its filter write stay public.
     let ares_yard = scene
         .sim
         .spawn_object("YARD", "Russians", 4, 5, 0, &rules)
         .expect("own structure for Ares strike checks");
+    *scene.sim.lightning_storm_mut_for_test() =
+        crate::sim::superweapon::lightning_storm::LightningStorm::raging_for_test(americans, (6, 6));
     let mut ares_rules = rules.clone();
     ares_rules.set_ares_for_test(true);
     scene.sim.with_module_host(&ares_rules, ModuleSource::Bot(0), |host| {
-        assert_eq!(host.get(cell_ref(6, 6), property_id("StrikeKind").unwrap()).unwrap(), (0, Status::Unsupported));
-        assert_eq!(host.get(ares_yard as i64, property_id("StrikeNuclearDamage").unwrap()).unwrap(), (0, Status::Unsupported));
+        assert_eq!(host.get(cell_ref(6, 6), property_id("StrikeKind").unwrap()).unwrap(), (2, Status::Ok));
+        assert_eq!(host.get(cell_ref(4, 4), property_id("StrikeKind").unwrap()).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(cell_ref(10, 10), property_id("StrikeKind").unwrap()).unwrap(), HIDDEN);
+        // Own building outside current sight remains HIDDEN under Ares.
+        assert_eq!(host.get(ares_yard as i64, property_id("StrikeNuclearDamage").unwrap()).unwrap(), HIDDEN);
         assert_eq!(host.get(ares_yard as i64, property_id("StrikeSaleForecast").unwrap()).unwrap(), (0, Status::Unsupported));
+        let (page, status) = host.find(&query, 32).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found, vec![((6 << 16) | 6, cell_ref(6, 6))]);
+    });
+    *scene.sim.lightning_storm_mut_for_test() = Default::default();
+}
+
+#[test]
+fn standard_pending_delete_own_rows_are_gone_and_not_listed() {
+    let scene = arena(BotSeatPolicy::StandardPlayer);
+    let own = scene.own;
+    let hidden = scene.hidden_enemy;
+    let visible = scene.visible_enemy;
+    let type_prop = property_id("Type").expect("Type");
+    let owner_prop = property_id("Owner").expect("Owner");
+    let health_prop = property_id("Health").expect("Health");
+    let on_map = property_id("OnMap").expect("OnMap");
+    let listed = |page: &FindPage, id: u64| page.found.iter().any(|&(_, r)| r == id as i64);
+    let mut on_map_query = object_query();
+    on_map_query.clauses.push(Clause {
+        subject: ClauseSubject::Property(on_map),
+        op: Op::Eq,
+        value: 1,
+    });
+    let mut sim = scene.sim;
+    let rules = scene.rules;
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        let page = host.find(&object_query(), 64).unwrap().0;
+        assert!(listed(&page, own), "live own object is listed");
+        assert_eq!(host.get(own as i64, owner_prop).unwrap().1, Status::Ok);
+    });
+    // begin_uninit clears object_alive while the raw pending-delete row stays
+    // resolvable until the frame-tail drain.
+    assert!(sim.entities_mut_for_test().begin_uninit(own));
+    assert!(sim.entities().get(own).is_some(), "raw row remains pending delete");
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        for prop in [type_prop, owner_prop, health_prop, on_map] {
+            assert_eq!(
+                host.get(own as i64, prop).unwrap(),
+                (0, Status::Gone),
+                "own pending-delete row answers Gone"
+            );
+        }
+        assert!(!listed(&host.find(&object_query(), 64).unwrap().0, own));
+        assert!(!listed(&host.find(&on_map_query, 64).unwrap().0, own));
+        // Foreign gates are unchanged: visible enemy readable, hidden enemy Gone.
+        assert_eq!(host.get(visible as i64, type_prop).unwrap().1, Status::Ok);
+        assert_eq!(host.get(hidden as i64, type_prop).unwrap(), (0, Status::Gone));
+    });
+}
+
+#[test]
+fn standard_superweapon_ready_and_charge_percent_follow_native_admission() {
+    let drive = "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=MTNK\n[MTNK]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\n{drive}\
+         [SuperWeaponTypes]\n0=SPHERE\n1=DRAIN\n\
+         [SPHERE]\nType=MultiMissile\nRechargeTime=1000\nIsPowered=no\n\
+         [DRAIN]\nType=MultiMissile\nRechargeTime=1000\nIsPowered=no\nUseChargeDrain=yes\n",
+    )))
+    .expect("superweapon admission rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_054);
+    sim.resolve_type_handles(&rules);
+    let russians = sim.interner().get("Russians").expect("Russians");
+    let sphere = sim.interner_mut_for_test().intern("SPHERE");
+    let drain = sim.interner_mut_for_test().intern("DRAIN");
+    sim.construct_house_supers_for_test(&rules, russians);
+    assert!(sim.trigger_grant_super_for_test(&rules, russians, sphere, false));
+    assert!(sim.trigger_grant_super_for_test(&rules, russians, drain, false));
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer));
+    let ready = property_id("Ready").expect("Ready");
+    let charge = property_id("ChargePercent").expect("ChargePercent");
+    let sw_ref = super_ref(0, 0);
+    let drain_ref = super_ref(0, 1);
+    let frame = sim.session().binary_frame() as i32;
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(sw_ref, ready).unwrap(), (0, Status::Ok));
+    });
+    // Charged then suspended: the stored charge flag survives, but the read
+    // follows native CanFire (a held Super cannot fire).
+    {
+        let instance = sim.super_weapons_mut_for_test()
+            .get_mut(&russians).unwrap().get_mut(&sphere).unwrap();
+        instance.set_is_ready_for_test(true);
+        instance.set_is_suspended_for_test(true);
+        instance.set_charge_start_tick_for_test(frame);
+        instance.set_charge_duration_for_test(0);
+    }
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(sw_ref, ready).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(sw_ref, charge).unwrap(), (100, Status::Ok));
+    });
+    sim.super_weapons_mut_for_test()
+        .get_mut(&russians).unwrap().get_mut(&sphere).unwrap()
+        .set_is_suspended_for_test(false);
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(sw_ref, ready).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(sw_ref, charge).unwrap(), (100, Status::Ok));
+    });
+    // UseChargeDrain: Ready follows the signed drain state, not is_ready.
+    {
+        let instance = sim.super_weapons_mut_for_test()
+            .get_mut(&russians).unwrap().get_mut(&drain).unwrap();
+        instance.set_is_active_for_test(true);
+        instance.set_is_ready_for_test(true);
+        instance.set_charge_start_tick_for_test(frame);
+        instance.set_charge_duration_for_test(2_000_000);
+        instance.set_charge_drain_state_for_test(0);
+    }
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(drain_ref, ready).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(drain_ref, charge).unwrap(), (0, Status::Ok));
+    });
+    sim.super_weapons_mut_for_test()
+        .get_mut(&russians).unwrap().get_mut(&drain).unwrap()
+        .set_charge_drain_state_for_test(1);
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(drain_ref, ready).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(drain_ref, charge).unwrap(), (100, Status::Ok));
+    });
+}
+
+#[test]
+fn standard_own_superweapon_and_house_outcome_props_are_own_only() {
+    let drive = "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=MTNK\n[MTNK]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\n{drive}\
+         [SuperWeaponTypes]\n0=SPHERE\n1=DRAIN\n\
+         [SPHERE]\nType=MultiMissile\nRechargeTime=1000\nIsPowered=no\n\
+         [DRAIN]\nType=MultiMissile\nRechargeTime=1000\nIsPowered=no\nUseChargeDrain=yes\n",
+    )))
+    .expect("superweapon state rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_055);
+    sim.resolve_type_handles(&rules);
+    let russians = sim.interner().get("Russians").expect("Russians");
+    let sphere = sim.interner_mut_for_test().intern("SPHERE");
+    let drain = sim.interner_mut_for_test().intern("DRAIN");
+    let actor = sim.spawn_object("MTNK", "Russians", 6, 6, 0, &rules).expect("own actor");
+    assert_eq!(sim.houses().index_of(russians), Some(0));
+    sim.construct_house_supers_for_test(&rules, russians);
+    assert!(sim.trigger_grant_super_for_test(&rules, russians, sphere, false));
+    assert!(sim.trigger_grant_super_for_test(&rules, russians, drain, true));
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer));
+    let own_house = house_ref(0);
+    let foreign_house = house_ref(1);
+    let sw_ref = super_ref(0, 0);
+    let drain_ref = super_ref(0, 1);
+    let foreign_sw = super_ref(1, 0);
+    let frame = sim.session().binary_frame() as i32;
+    let super_state = [
+        "SuperSuspended", "SuperChargeDrainState", "SuperOneTime", "SuperCanLose",
+        "SuperChargeOwner", "SuperBuildingChargeCount",
+    ];
+    let house_target = [
+        "SuperNukeTarget", "SuperEmpTarget", "SuperPreferredTarget",
+        "SuperPreferredKind", "SuperDefenseCell", "SuperDefenseFrame",
+    ];
+    let outcome_props = [
+        "HouseHasWon", "HouseHasLost", "HouseOutcome", "HouseOutcomeTimerLeft",
+        "HouseLeftGame", "HouseToDie", "HouseCiviliansEvacuated",
+    ];
+    let pid = |name: &str| property_id(name).unwrap_or_else(|| panic!("{name} ABI"));
+    sim.houses_mut_for_test().get_mut(&russians).unwrap()
+        .set_super_weapon_targets_for_test((3, 4), (5, 6), (7, 8), 2, (9, 10), 1234);
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        for name in super_state.iter().chain(house_target.iter()).chain(outcome_props.iter()) {
+            assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, pid(name)), "{name} available");
+        }
+        assert_eq!(host.get(own_house, pid("SuperNukeTarget")).unwrap(), (cell_ref(3, 4), Status::Ok));
+        assert_eq!(host.get(own_house, pid("SuperEmpTarget")).unwrap(), (cell_ref(5, 6), Status::Ok));
+        assert_eq!(host.get(own_house, pid("SuperPreferredTarget")).unwrap(), (cell_ref(7, 8), Status::Ok));
+        assert_eq!(host.get(own_house, pid("SuperPreferredKind")).unwrap(), (2, Status::Ok));
+        assert_eq!(host.get(own_house, pid("SuperDefenseCell")).unwrap(), (cell_ref(9, 10), Status::Ok));
+        assert_eq!(host.get(own_house, pid("SuperDefenseFrame")).unwrap(), (1234, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseHasWon")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseHasLost")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseOutcome")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseOutcomeTimerLeft")).unwrap(), (-1, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseLeftGame")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseToDie")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseCiviliansEvacuated")).unwrap(), (0, Status::Ok));
+        for name in house_target.iter().chain(outcome_props.iter()) {
+            assert_eq!(host.get(foreign_house, pid(name)).unwrap(), HIDDEN, "{name} foreign house HIDDEN");
+        }
+        assert_eq!(host.get(sw_ref, pid("SuperSuspended")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(sw_ref, pid("SuperChargeDrainState")).unwrap(), (-1, Status::Ok));
+        assert_eq!(host.get(sw_ref, pid("SuperOneTime")).unwrap(), (0, Status::Ok));
+        // Trigger-granted repeating Super clears can_lose; one-time grant keeps it.
+        assert_eq!(host.get(sw_ref, pid("SuperCanLose")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(drain_ref, pid("SuperCanLose")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(sw_ref, pid("SuperChargeOwner")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(sw_ref, pid("SuperBuildingChargeCount")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(drain_ref, pid("SuperOneTime")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(drain_ref, pid("SuperChargeDrainState")).unwrap(), (1, Status::Ok));
+        for name in super_state {
+            assert_eq!(host.get(foreign_sw, pid(name)).unwrap(), HIDDEN, "{name} foreign super HIDDEN");
+        }
+    });
+    {
+        let instance = sim.super_weapons_mut_for_test()
+            .get_mut(&russians).unwrap().get_mut(&sphere).unwrap();
+        instance.set_is_suspended_for_test(true);
+        instance.set_charge_drain_state_for_test(2);
+        instance.set_providers_for_test(&[actor, actor.wrapping_add(77)], 100, frame as u32);
+    }
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(sw_ref, pid("SuperSuspended")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(sw_ref, pid("SuperChargeDrainState")).unwrap(), (2, Status::Ok));
+        assert_eq!(host.get(sw_ref, pid("SuperChargeOwner")).unwrap(), (actor as i64, Status::Ok));
+        assert_eq!(host.get(sw_ref, pid("SuperBuildingChargeCount")).unwrap(), (1, Status::Ok));
+        let query = Query {
+            scope: vera20k_wasm_ext::SCOPE_SUPER_WEAPONS,
+            area: Area::Map,
+            type_ref: 0,
+            owner: own_house,
+            viewpoint: 0,
+            after: 0,
+            clauses: vec![Clause {
+                subject: ClauseSubject::Property(pid("SuperSuspended")),
+                op: Op::Eq,
+                value: 1,
+            }],
+            max_scan: 1024,
+        };
+        let (page, status) = host.find(&query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found, vec![(0, sw_ref)]);
+    });
+    {
+        let house = sim.houses_mut_for_test().get_mut(&russians).unwrap();
+        house.supply_result_flags_for_test(
+            true, false, crate::sim::timer::CdTimer::started(frame, 100));
+        house.mark_left_game_for_test();
+        house.mark_civilians_evacuated_for_test();
+    }
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(own_house, pid("HouseHasWon")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseHasLost")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseOutcome")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseOutcomeTimerLeft")).unwrap(), (100, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseLeftGame")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseCiviliansEvacuated")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseToDie")).unwrap(), (0, Status::Ok));
+        let query = Query {
+            scope: SCOPE_HOUSES,
+            area: Area::Map,
+            type_ref: 0,
+            owner: 0,
+            viewpoint: 0,
+            after: 0,
+            clauses: vec![Clause {
+                subject: ClauseSubject::Property(pid("HouseOutcome")),
+                op: Op::Eq,
+                value: 1,
+            }],
+            max_scan: 1024,
+        };
+        let (page, status) = host.find(&query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found, vec![(0, own_house)]);
+    });
+    {
+        let house = sim.houses_mut_for_test().get_mut(&russians).unwrap();
+        house.supply_result_flags_for_test(false, true, crate::sim::timer::CdTimer::default());
+    }
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(own_house, pid("HouseHasWon")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseHasLost")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseOutcome")).unwrap(), (2, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseOutcomeTimerLeft")).unwrap(), (-1, Status::Ok));
+    });
+    {
+        let house = sim.houses_mut_for_test().get_mut(&russians).unwrap();
+        house.supply_result_flags_for_test(false, false, crate::sim::timer::CdTimer::default());
+        assert!(house.flag_to_die_for_test(frame));
+    }
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(own_house, pid("HouseOutcome")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseToDie")).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own_house, pid("HouseOutcomeTimerLeft")).unwrap(), (-1, Status::Ok));
+    });
+    let mut legacy = arena(BotSeatPolicy::Compatibility);
+    legacy.sim.with_module_host(&legacy.rules, ModuleSource::Bot(0), |host| {
+        for name in super_state.iter().chain(house_target.iter()).chain(outcome_props.iter()) {
+            assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, pid(name)), "{name} standard-only");
+        }
     });
 }
 
@@ -10657,11 +11201,13 @@ fn round36_gas_cloud_positive_density_and_fog_hidden() {
     let system = scene
         .sim
         .particle_systems_mut_for_test()
-        .install_gas_cloud_for_test(&scene.rules, &[((4, 4), 3), ((10, 10), 2)])
+        .install_gas_cloud_for_test(&scene.rules, &[((4, 4), 4), ((6, 6), 2), ((10, 10), 2)])
         .expect("gas cloud fixture");
     assert_ne!(system, 0);
     assert!(scene.sim.particle_systems_mut_for_test()
         .push_non_gas_particle_for_test(&scene.rules, system, (4, 4)));
+    assert!(scene.sim.particle_systems_mut_for_test()
+        .mark_first_gas_fixture_particle_deleted(system));
     scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
         // Current-sight cell reports live gas particle density; the same
         // cloud on a fogged cell stays HIDDEN, and off-map is NotFound.
@@ -10670,5 +11216,440 @@ fn round36_gas_cloud_positive_density_and_fog_hidden() {
         assert_eq!(host.get(cell_ref(10, 10), property_id("VisibleGasCloud").unwrap()).unwrap(), HIDDEN);
         assert_eq!(host.get(cell_ref(10, 10), property_id("GasDensity").unwrap()).unwrap(), HIDDEN);
         assert_eq!(host.get(cell_ref(99, 99), property_id("GasDensity").unwrap()).unwrap(), (0, Status::NotFound));
+        let mut query = Query {
+            scope: SCOPE_CELLS, area: Area::Rect { cell: cell_ref(4, 4), width: 7, height: 7 },
+            type_ref: 0, owner: 0, viewpoint: 0, after: 0, max_scan: 1024,
+            clauses: vec![
+                Clause { subject: ClauseSubject::Property(property_id("VisibleGasCloud").unwrap()),
+                    op: Op::Eq, value: 1 },
+                Clause { subject: ClauseSubject::Property(property_id("GasDensity").unwrap()),
+                    op: Op::Ge, value: 2 },
+            ],
+        };
+        let (whole, status) = host.find(&query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        let refs: Vec<_> = whole.found.iter().map(|&(_, reference)| reference).collect();
+        assert_eq!(refs, vec![cell_ref(4, 4), cell_ref(6, 6)]);
+        let (first, status) = host.find(&query, 1).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(first.found, whole.found[..1]);
+        // The wire host uses last key + 1 for a full page with no
+        // scan-limit resume (crates/wasm-ext/src/host.rs).
+        query.after = first.resume.unwrap_or_else(|| first.found[0].0.saturating_add(1));
+        let (rest, status) = host.find(&query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(rest.found, whole.found[1..]);
     });
+    {
+        let batch = BatchReadIndex::default();
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).unwrap()
+            .with_callback_batch(Some(&batch));
+        let prop = property_id("GasDensity").unwrap();
+        assert_eq!(view.get(cell_ref(4, 4), prop).unwrap(), (3, Status::Ok));
+        assert_eq!(batch.initialized(), (false, true, false));
+        let second = StandardSeatView::new(&scene.sim, &scene.rules, 0).unwrap()
+            .with_callback_batch(Some(&batch));
+        assert_eq!(second.get(cell_ref(6, 6), prop).unwrap(), (2, Status::Ok));
+        assert_eq!(second.get(cell_ref(10, 10), prop).unwrap(), HIDDEN);
+    }
+    // No frame advancement: a native mutation between queries must not reuse
+    // the earlier visibility or particle aggregate.
+    scene.sim.particle_systems_mut_for_test()
+        .install_gas_cloud_for_test(&scene.rules, &[((6, 6), 1)])
+        .expect("replacement gas cloud");
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        let prop = property_id("GasDensity").unwrap();
+        assert_eq!(host.get(cell_ref(4, 4), prop).unwrap(), (0, Status::Ok));
+        let query = Query {
+            scope: SCOPE_CELLS, area: Area::Rect { cell: cell_ref(4, 4), width: 7, height: 7 },
+            type_ref: 0, owner: 0, viewpoint: 0, after: 0, max_scan: 1024,
+            clauses: vec![Clause { subject: ClauseSubject::Property(prop), op: Op::Gt, value: 0 }],
+        };
+        let (page, status) = host.find(&query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found.len(), 1);
+        assert_eq!(page.found[0].1, cell_ref(6, 6));
+    });
+}
+
+
+
+// Actual guest imports (source fixture only until the execution gate opens):
+// direct get, get_many and a second get use one real callback index. A second
+// callback at the same frame must begin with an entirely fresh index.
+#[test]
+fn standard_guest_read_index_is_callback_local_across_imports() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let source = ModuleSource::Bot(0);
+    let actor = scene.own;
+    let count = property_id("IncomingShotCount").unwrap();
+    let frames = property_id("IncomingShotMinFrames").unwrap();
+    let damage = property_id("IncomingShotDamage").unwrap();
+    let digest = property_id("RulesDigest").unwrap();
+    let expected = scene.rules.simulation_config_hash() as i64;
+    let guest = wat::parse_str(format!(r#"(module
+      (import "vera:sim@1.0" "get" (func $get (param i64 i32 i32) (result i32)))
+      (import "vera:sim@1.0" "get_many" (func $many (param i32 i32 i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "on_frame")
+        (i64.store (i32.const 128) (i64.const {actor}))
+        (i32.store (i32.const 136) (i32.const {count}))
+        (i32.store (i32.const 140) (i32.const {frames}))
+        (i32.store (i32.const 144) (i32.const {damage}))
+        (i32.store (i32.const 0)
+          (call $get (i64.const {actor}) (i32.const {count}) (i32.const 32)))
+        (i32.store (i32.const 4)
+          (call $many (i32.const 128) (i32.const 1) (i32.const 136)
+            (i32.const 3) (i32.const 40) (i32.const 16)))
+        (i32.store (i32.const 8)
+          (call $get (i64.const {global}) (i32.const {digest}) (i32.const 64)))
+        (i32.store (i32.const 12)
+          (call $get (i64.const {global}) (i32.const {digest}) (i32.const 72)))
+      ))"#, global=(REF_GLOBAL << REF_KIND_SHIFT))).unwrap();
+    scene.sim.install_ext_module(&scene.rules, source, &guest).unwrap();
+    for _ in 0..2 {
+        scene.sim.with_ext_module(&scene.rules, None, &mut Default::default(), 0, |module, host| {
+            assert_eq!(host.read_batch.as_ref().unwrap().initialized(), (false, false, false));
+            module.call(vera20k_wasm_ext::Export::Frame, 300_000, host).unwrap();
+            assert_eq!(host.read_batch.as_ref().unwrap().initialized(), (true, false, true));
+            let query = Query {
+                scope: SCOPE_OBJECTS, area: Area::Map, type_ref: 0, owner: 0,
+                viewpoint: 0, after: 0, max_scan: 1024,
+                clauses: vec![Clause { subject: ClauseSubject::Property(count), op: Op::Gt, value: 0 }],
+            };
+            let (page, status) = host.find(&query, 64).unwrap();
+            assert_eq!(status, Status::Ok);
+            assert!(page.found.is_empty());
+            assert_eq!(host.read_batch.as_ref().unwrap().initialized(), (true, false, true));
+        });
+        let mem = scene.sim.ext_modules().slot_memory_for_test(0);
+        for at in [0, 4, 8, 12] {
+            assert_eq!(i32::from_le_bytes(mem[at..at+4].try_into().unwrap()), Status::Ok as i32);
+        }
+        assert_eq!(i32::from_le_bytes(mem[16..20].try_into().unwrap()), 3);
+        let read = |at: usize| i64::from_le_bytes(mem[at..at+8].try_into().unwrap());
+        assert_eq!((read(32), read(40), read(48), read(56)), (0, 0, -1, -1));
+        assert_eq!((read(64), read(72)), (expected, expected));
+    }
+}
+
+// UP-15: the submitting code below runs inside actual Wasm linear memory;
+// the host harness only installs/seats it and observes native state.
+#[test]
+fn standard_guest_move_admission_dispatch_and_real_position() {
+    use super::super::ingress::recent_receipts;
+    use crate::sim::ext_state::DispatchState;
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+    for (revoke, restore) in [(false, false), (true, false), (false, true)] {
+        let mut scene = two_standard_arena();
+        let path = {
+            let terrain = scene.sim.resolved_terrain().expect("guest move terrain");
+            crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain)
+        };
+        let source = ModuleSource::Bot(0);
+        let target = cell_ref(8, 4);
+        let actor = scene.own;
+        let foreign = scene.visible_enemy;
+        let guest = wat::parse_str(format!(r#"(module
+          (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+          (import "vera:copilot@1.0" "order_at" (func $order (param i32 i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (func (export "on_frame")
+            (if (i32.load (i32.const 96)) (then return))
+            (i32.store (i32.const 96) (i32.const 1))
+            (i32.store (i32.const 260) (i32.const 1))
+            (i64.store (i32.const 264) (i64.const {target}))
+            (i64.store (i32.const 280) (i64.const {foreign}))
+            (i32.store (i32.const 0) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 32)))
+            (i64.store (i32.const 280) (i64.const {actor}))
+            (i32.store (i32.const 4) (call $order (call $frame) (i32.const 1) (i32.const 256) (i32.const 32) (i32.const 40)))
+            (i32.store (i32.const 8) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 48)))
+            (i32.store (i32.const 12) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 56)))
+            (i32.store (i32.const 16) (call $order (i32.sub (call $frame) (i32.const 1)) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 64)))
+            (i64.store (i32.const 264) (i64.const {alternate}))
+            (i32.store (i32.const 20) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 72)))))"#,
+            alternate = cell_ref(8, 5))).unwrap();
+        scene.sim.install_ext_module(&scene.rules, source, &guest).unwrap();
+        let frame = scene.sim.session().binary_frame();
+        let cell = |sim: &Simulation| {
+            let p = &sim.entities().get(actor).expect("tank survives").position;
+            (p.rx(), p.ry())
+        };
+        assert_eq!(cell(&scene.sim), (4, 4));
+        scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut Default::default());
+        let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+        let status = |at: usize| i32::from_le_bytes(memory[at..at+4].try_into().unwrap());
+        let result = |at: usize| i64::from_le_bytes(memory[at..at+8].try_into().unwrap());
+        assert_eq!(status(0), Status::Refused as i32, "foreign actor cannot consume ordinal zero");
+        for at in [4, 8, 12, 16, 20] { assert_eq!(status(at), Status::Ok as i32); }
+        assert_eq!((result(40), result(48), result(56), result(64), result(72)),
+            (c::SEQUENCE_GAP, c::QUEUED, c::DUPLICATE, c::STALE_FRAME, c::CONFLICT));
+        assert_eq!(cell(&scene.sim), (4, 4), "admission is not movement");
+        assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+        if restore {
+            // The minimal snapshot fixture restores claims/modules only; carry
+            // the arena map authority forward so the fixture frame's Foot
+            // precheck can run on the restored simulation.
+            let terrain = scene.sim.resolved_terrain().cloned();
+            let zones = scene.sim.zone_grid().cloned();
+            let saved_path = scene.sim.path_grid_snapshot();
+            let bounds = scene.sim.playfield_bounds();
+            scene.sim = restored_arena(&scene);
+            *scene.sim.resolved_terrain_mut_for_test() = terrain;
+            *scene.sim.zone_grid_mut_for_test() = zones;
+            *scene.sim.path_grid_mut_for_test() = saved_path;
+            scene.sim.set_playfield_bounds_for_test(bounds);
+            assert_eq!(scene.sim.session().binary_frame(), frame);
+            assert_eq!(cell(&scene.sim), (4, 4));
+        }
+        if revoke {
+            let owner = scene.sim.houses().order()[0];
+            scene.sim.houses_mut_for_test().get_mut(&owner).unwrap().set_player_control_for_test(true);
+        }
+        for _ in 0..600 {
+            scene.sim.advance_tick(&[], Some(&scene.rules), Some(&path),
+                Some(scene.rules.overlay_registry()), 67);
+            let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+            if !page.receipts.is_empty() && (revoke || cell(&scene.sim) == (8, 4)) { break; }
+        }
+        let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+        assert!(!page.gap);
+        assert_eq!(page.receipts.len(), 1);
+        let receipt = page.receipts[0].receipt;
+        assert_eq!((receipt.ticket.frame, receipt.ticket.ordinal, receipt.requested), (frame, 0, 1));
+        assert_eq!(receipt.state, DispatchState::ReceiverResults);
+        assert_eq!((receipt.applied, receipt.refused), if revoke { (0, 1) } else { (1, 0) });
+        assert_eq!(cell(&scene.sim), if revoke { (4, 4) } else { (8, 4) });
+        let foreign_page = recent_receipts(&scene.sim, 1, 0, 16).unwrap();
+        assert!(foreign_page.receipts.is_empty(), "other seat cannot see private journal");
+    }
+}
+
+// The report is private to this probe's linear memory, not an ABI. Locate the
+// framed record for the dynamic seat and exact serial, never an engine-made
+// expected record. Fail on ambiguity or missing decoded Guest evidence.
+fn up15_sdk_report(sim: &Simulation, slot: usize, seat_house: i64, serial: u64) -> Option<[u64; 9]> {
+    const HEAD: u64 = 0x4150_3032_3255_5031;
+    const TAIL: u64 = 0x9b08_ac4a_db51_b5e4;
+    let memory = sim.ext_modules().slot_memory_for_test(slot);
+    let mut found = None;
+    for (i, word) in memory.chunks_exact(8).enumerate() {
+        if word != HEAD.to_le_bytes().as_slice() { continue; }
+        let Some(bytes) = memory.get(i*8..i*8+9*8) else { continue; };
+        if !bytes.ends_with(&TAIL.to_le_bytes()) { continue; }
+        let words: [u64; 9] = std::array::from_fn(|i|
+            u64::from_le_bytes(bytes[i*8..i*8+8].try_into().unwrap()));
+        if words[1] != seat_house as u64 || words[2] != serial { continue; }
+        if let Some(previous) = found { assert_eq!(previous, words, "ambiguous Guest proof"); }
+        found = Some(words);
+    }
+    found
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Up15ProductionCase { Delivery, PaidCancel, LoseOne, LoseAll }
+
+// Requires separately compiled, real Rust SDK consumer artifacts. Deliberately
+// ignored while the source gate is closed. Missing artifacts are hard failures.
+#[test]
+#[ignore = "UP-15: requires authorized SDK guest artifacts; see takeover trace"]
+fn standard_sdk_guest_production_delivery_and_paid_cancel() {
+    up15_sdk_native_production(Up15ProductionCase::Delivery, "AP022_UP15_DELIVERY_WASM");
+    up15_sdk_native_production(Up15ProductionCase::PaidCancel, "AP022_UP15_CANCEL_WASM");
+}
+
+#[test]
+#[ignore = "UP-15: requires authorized factory-loss SDK guest artifact"]
+fn standard_sdk_guest_factory_destruction_settlement() {
+    up15_sdk_native_production(Up15ProductionCase::LoseOne, "AP022_UP15_FACTORY_LOSS_WASM");
+    up15_sdk_native_production(Up15ProductionCase::LoseAll, "AP022_UP15_FACTORY_LOSS_WASM");
+}
+
+fn up15_sdk_native_production(case: Up15ProductionCase, variable: &str) {
+    use super::super::ingress::recent_receipts;
+    use crate::sim::production::{FactoryHolder, ProductionCategory};
+    use crate::sim::ext_state::DispatchState;
+    use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags, RAD_NO_ATTACKER};
+    const START: u64 = 1;
+    const BIRTH: u64 = 2;
+    const REFUND: u64 = 4;
+    const ABANDON: u64 = 8;
+    const FOLLOW: u64 = 16;
+    const REPEAT: u64 = 32;
+    const GENERATION: u64 = 64;
+    const RELEASED: u64 = 128;
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[General]
+MaxDamage=10000
+[Countries]
+0=Russians
+1=Americans
+         [VehicleTypes]
+0=PROBEUNIT
+[BuildingTypes]
+0=PROBEFACTORY
+         [PROBEUNIT]
+Owner=Russians,Americans
+Cost=540
+Strength=300
+Speed=4
+TechLevel=1
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Normal
+         [PROBEFACTORY]
+Owner=Russians,Americans
+Factory=UnitType
+Strength=1000
+Foundation=1x1
+         TechLevel=1
+WeaponsFactory=yes
+ExitCoord=512,256,0
+Crewed=no
+Explodes=no
+         [Warheads]
+0=PROBEWH
+[PROBEWH]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+",
+    )).expect("UP15 fixture rules");
+    let wasm = std::fs::read(std::env::var(variable).expect(variable)).expect("SDK wasm artifact");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15009);
+    let producers = [8, 14].map(|x| sim.spawn_object("PROBEFACTORY", "Russians", x, 10, 0, &rules).unwrap());
+    // Retain a live nonproducer so destroying the last factory does not
+    // defeat the house or revoke the test's real StandardPlayer seat.
+    let anchor = sim.spawn_object("PROBEUNIT", "Russians", 3, 3, 0, &rules).unwrap();
+    sim.spawn_object("PROBEUNIT", "Americans", 22, 22, 0, &rules).unwrap();
+    sim.resolve_type_handles(&rules);
+    let owner = sim.houses().order()[0];
+    let other = sim.houses().order()[1];
+    sim.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut_for_test().set_credits_for_test(10_000);
+    sim.houses_mut_for_test().get_mut(&other).unwrap().set_is_human_for_test(false);
+    sim.houses_mut_for_test().mark_bot_seats([0, 1]);
+    for seat in 0..=1 {
+        assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(u32::from(seat), seat, BotSeatPolicy::StandardPlayer));
+        sim.install_ext_module(&rules, ModuleSource::Bot(seat), &wasm).unwrap();
+    }
+    let initial = sim.houses()[&owner].economy().credits();
+    let holder = FactoryHolder::House(owner, ProductionCategory::Vehicle);
+    let loss = matches!(case, Up15ProductionCase::LoseOne | Up15ProductionCase::LoseAll);
+    let cancel = matches!(case, Up15ProductionCase::PaidCancel | Up15ProductionCase::LoseAll);
+    let mut serial = None;
+    let mut generation = None;
+    let mut paid = false;
+    let mut destroyed = Vec::new();
+    let mut witnessed_after_loss = false;
+    for _ in 0..6000 {
+        sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 67);
+        let statuses = sim.ext_modules().status();
+        assert_eq!(statuses.len(), 2);
+        assert!(statuses.iter().all(|(_, stopped)| stopped.is_none()), "SDK assertion or module trap: {case:?}");
+        let mut damage_now = None;
+        if let Some(factory) = sim.production().factories().factory(holder) {
+            if let Some(id) = factory.view().object.and_then(|o| o.entity_id) {
+                assert_eq!(*serial.get_or_insert(id), id, "one true held serial");
+                assert_eq!(*generation.get_or_insert(factory.view().construction_order()), factory.view().construction_order());
+                assert!(factory.queue().is_empty(), "no appended copy");
+                assert_eq!(sim.entities().get(id).unwrap().owner(), owner);
+                assert!(sim.entities().in_limbo(id));
+                paid |= factory.balance() < 540;
+                if !destroyed.is_empty() && case == Up15ProductionCase::LoseOne {
+                    witnessed_after_loss |= !sim.entities().is_object_alive(destroyed[0]);
+                }
+                // Destroy the native selected producer only AFTER the real
+                // Guest decoded the start AND observed a partially-paid
+                // same-generation holder. No direct native queue/cancel call.
+                if loss && destroyed.is_empty() && factory.balance() > 0 && factory.balance() < 540
+                    && up15_sdk_report(&sim, 0, house_ref(0), id)
+                        .is_some_and(|p| p[6] & (START | GENERATION) == (START | GENERATION)
+                            && p[7] == factory.view().construction_order())
+                {
+                    let selected = sim.object_find_factory(&rules, id, false, true)
+                        .expect("real current eligible producer");
+                    assert!(producers.contains(&selected));
+                    damage_now = Some(selected);
+                }
+            }
+        }
+        if let Some(selected) = damage_now {
+            let wh = sim.interner_mut_for_test().intern("PROBEWH");
+            let targets = if case == Up15ProductionCase::LoseAll {
+                vec![selected, *producers.iter().find(|&&p| p != selected).unwrap()]
+            } else { vec![selected] };
+            for victim in targets {
+                assert!(sim.entities().is_object_alive(victim));
+                sim.commit_direct_damage_receiver(
+                    &rules, Some(rules.overlay_registry()),
+                    EntityDamageEvent::direct_receiver(victim, 10000, 0, RAD_NO_ATTACKER, None, wh,
+                        ReceiverCallFlags { ignore_defenses: true, arg6: false }),
+                    &mut crate::sim::world::FrameEffects::default(),
+                );
+                destroyed.push(victim);
+            }
+        }
+        if let Some(id) = serial {
+            let proof = up15_sdk_report(&sim, 0, house_ref(0), id);
+            let settled = if cancel {
+                !sim.entities().contains(id) && proof.is_some_and(|p|
+                    p[6] & (START | REFUND | ABANDON | REPEAT | GENERATION)
+                        == (START | REFUND | ABANDON | REPEAT | GENERATION))
+            } else {
+                sim.entities().contains(id) && !sim.entities().in_limbo(id)
+                    && proof.is_some_and(|p| p[6] & (START | BIRTH | GENERATION | RELEASED)
+                        == (START | BIRTH | GENERATION | RELEASED))
+            };
+            if settled && destroyed.iter().all(|p| !sim.entities().contains(*p)) { break; }
+        }
+    }
+    // Deliver any outstanding receiver callback and detect duplicate events.
+    for _ in 0..12 {
+        sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 67);
+    }
+    let statuses = sim.ext_modules().status();
+    assert_eq!(statuses.len(), 2);
+    assert!(statuses.iter().all(|(_, stopped)| stopped.is_none()));
+    let id = serial.expect("actual held product observed");
+    let proof = up15_sdk_report(&sim, 0, house_ref(0), id).expect("dynamic Guest decode proof");
+    assert_eq!(proof[7], generation.expect("real shared holder generation"));
+    assert_eq!(proof[6] & (START | GENERATION), START | GENERATION);
+    assert!(paid);
+    assert!(sim.entities().is_object_alive(anchor), "seat remains alive independently of factories");
+    assert_eq!(destroyed.len(), match case {
+        Up15ProductionCase::LoseOne => 1, Up15ProductionCase::LoseAll => 2, _ => 0,
+    });
+    for producer in producers {
+        assert_eq!(sim.entities().contains(producer), !destroyed.contains(&producer));
+    }
+    let observer = up15_sdk_report(&sim, 1, house_ref(1), 0).expect("observer Guest initialized");
+    assert_eq!(&observer[2..8], &[0; 6], "no foreign private decode");
+    let page = recent_receipts(&sim, 0, 0, 16).unwrap();
+    assert!(!page.gap);
+    let first = page.receipts.first().expect("native start receipt").receipt;
+    assert_eq!(first.state, DispatchState::ReceiverResults);
+    assert_eq!((first.ticket.ordinal, first.requested, first.applied, first.refused), (0, 1, 1, 0));
+    assert!(recent_receipts(&sim, 1, 0, 16).unwrap().receipts.is_empty());
+    if cancel {
+        assert_eq!(proof[6], START | REFUND | ABANDON | REPEAT | GENERATION |
+            (if case == Up15ProductionCase::PaidCancel { FOLLOW } else { 0 }));
+        assert_eq!(page.receipts.len(), if case == Up15ProductionCase::PaidCancel { 3 } else { 2 });
+        assert_eq!(proof[3], 0);
+        assert!(proof[4] > 0 && proof[5] > 0);
+        assert_eq!(proof[4] + proof[5], 540, "fixture cost is constant");
+        assert!(!sim.entities().contains(id), "same held serial discarded");
+        assert!(sim.production().factories().factory(holder).is_none_or(|f| f.view().object.is_none()));
+        assert_eq!(sim.houses()[&owner].economy().credits(), initial,
+            "paid debit and actual native refund net to zero; no repeat refund");
+    } else {
+        assert_eq!(proof[6] & !(FOLLOW), START | BIRTH | GENERATION | RELEASED);
+        assert_eq!(page.receipts.len(), if proof[6] & FOLLOW != 0 { 2 } else { 1 });
+        assert_eq!((proof[4], proof[5]), (0, 0));
+        assert!(sim.entities().contains(id) && !sim.entities().in_limbo(id), "same serial actually delivered");
+        assert_eq!(sim.entities().get(id).unwrap().owner(), owner);
+        assert!(sim.order_actor_admits(id), "released product is an admitted actor");
+        assert!(producers.contains(&proof[3]) && !destroyed.contains(&proof[3]),
+            "Guest decoded the actual surviving producer, not the dead selected one");
+        assert_eq!(initial - sim.houses()[&owner].economy().credits(), 540);
+        if case == Up15ProductionCase::LoseOne {
+            assert!(witnessed_after_loss, "same-generation paid holder survives real producer loss");
+        }
+    }
 }

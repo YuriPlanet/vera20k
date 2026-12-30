@@ -145,6 +145,12 @@ impl ModuleEvent {
         })
     }
 
+    /// Fixture seam for the canonical stock infiltration event constructor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn infiltration_for_test(kind: i32, subject: u64, actor: u64) -> Option<Self> {
+        Self::infiltration(kind, subject, actor)
+    }
+
     /// Stock 2 (`SpiedBy`) on an infiltrated building or 3 (`ThievedBy`) on
     /// a stolen vehicle, `actor` the spy or thief: a VERA raise for module
     /// triggers only, as the native sites raise neither on the object's Tag
@@ -530,6 +536,24 @@ impl ModuleEvent {
     }
 }
 
+/// Launch event v1 knowledge contract, before any filter or callback.
+/// Map/Mod retain their original scripting payload; Bot target knowledge
+/// is limited to a launch by its own registered house.
+pub(crate) fn module_super_weapon_launch_cell(
+    claims: &DomainClaims,
+    source: ModuleSource,
+    house: Option<u32>,
+    cell: (u16, u16),
+) -> Option<(u16, u16)> {
+    let admitted = match source {
+        ModuleSource::Bot(seat) => claims
+            .bot_house(seat)
+            .is_some_and(|own_house| Some(own_house as u32) == house),
+        ModuleSource::Map | ModuleSource::Mod | ModuleSource::ModLayer(_) => true,
+    };
+    admitted.then_some(cell)
+}
+
 /// `SuperWeaponLaunched` (global) after `owner`'s Super of type
 /// `sw_type` launched at `cell`. The offers are its last act: they wait
 /// for the caller ([`ModuleOffer`]).
@@ -556,26 +580,20 @@ pub(crate) fn raise_module_super_weapon_launched(
         .module_triggers()
         .global(EVENT_SUPER_WEAPON_LAUNCHED)
     {
-        // Target-cell knowledge is own-house only for every bot (both
-        // StandardPlayer and Compatibility): a foreign launch never carries a
-        // target cell in the offer, so redaction happens before any filter or
-        // module callback. Map/Mod/mod-layer modules have no own house.
-        let keep_cell = triggers
+        // Map and Mod modules retain the v1 launch event's target cell.
+        // Bots (both StandardPlayer and Compatibility) only receive the cell
+        // for their own house. Redact a foreign bot's target before filters
+        // or callbacks, rather than changing the Map/Mod contract.
+        let target_cell = triggers
             .module_triggers()
             .get(handle)
-            .map(|trigger| trigger.source())
-            .is_some_and(|source| match source {
-                ModuleSource::Bot(seat) => claims
-                    .bot_house(seat)
-                    .is_some_and(|own_house| Some(own_house as u32) == house),
-                _ => false,
-            });
+            .and_then(|trigger| module_super_weapon_launch_cell(claims, trigger.source(), house, cell));
         call_follow_ups.push(CallFollowUp::ModuleOffer {
             handle,
             holder: 0,
             offer: ModuleOffer::SuperWeaponLaunched {
                 id,
-                cell: keep_cell.then_some(cell),
+                cell: target_cell,
                 house,
             },
         });

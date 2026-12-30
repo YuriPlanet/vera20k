@@ -45,7 +45,7 @@ use super::client_outbox::SimExtClientOutbox;
 use super::{SimExtModulesExt, SimExtRuntime, ext_runtime_mut, ext_slots, ext_slots_mut};
 use vera20k_wasm_ext::triggers::{
     ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_BIRTH, EVENT_BOMB_EXPLODED,
-    EVENT_C4_EXPLODED, EVENT_C4_PLANTED, EVENT_COMMANDED, EVENT_DEPLOYED,
+    EVENT_C4_EXPLODED, EVENT_C4_PLANTED, EVENT_ENGINEER_REPAIRED, EVENT_COMMANDED, EVENT_DEPLOYED,
     EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_GRINDER_REFUND, EVENT_HOUSE_TRANSFERRED, EVENT_KILLED,
     EVENT_ORDER_DISPATCHED, EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED, EVENT_PASSENGER_ADDED,
     EVENT_PASSENGER_REMOVED, EVENT_PRODUCTION_CANCELLED, EVENT_REPAIR_TOGGLED,
@@ -166,7 +166,7 @@ impl Host<'_, '_> {
                         | EVENT_FACTORY_PRODUCT_ABANDONED | EVENT_PRODUCTION_CANCELLED
                         | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED | EVENT_GRINDER_REFUND | EVENT_KILLED
                         | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
-                        | EVENT_C4_PLANTED | EVENT_C4_EXPLODED
+                        | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED
                         | EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED
                         | EVENT_SPIED_BY | EVENT_SUPER_WEAPON_LAUNCHED | EVENT_HOUSE_TRANSFERRED
                         | EVENT_DEPLOYED | EVENT_BIRTH | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED
@@ -304,31 +304,36 @@ impl Host<'_, '_> {
         let Some(handle) = self.trigger_handle(reference)? else {
             return Ok(Status::Gone);
         };
-        let scope = self
-            .sim
-            .trigger_runtime()
-            .module_triggers()
-            .get(handle)
-            .map(|trigger| trigger.scope());
+        let trigger = self.sim.trigger_runtime().module_triggers().get(handle);
+        let scope = trigger.map(|trigger| trigger.scope());
+        let subject_events_only = trigger.is_some_and(|trigger| {
+            trigger.events().iter().all(|event| standard_bindable_subject_event(event.kind))
+        });
         let refuse = |what: &str| {
             Err(Invalid(format!(
                 "trigger {reference:#x} ({scope:?}) takes no {what} binding"
             )))
         };
         let target_ref = decode_ref(target)?;
-        // A StandardPlayer trigger is house-wide (`Global`) for the command
-        // and lifecycle kinds; binding it to an own object or a public
-        // TechnoType is still recorded for compatibility with the seat
-        // binding rules (the delivery filter owns the real scope), while a
-        // hidden object is refused by `standard_binding_allowed` before
-        // here. Other seats keep the RFC global-takes-no-binding rule.
+        // StandardPlayer subject events start house-wide. The first valid
+        // binding narrows the trigger permanently to object instances. Pure
+        // house receipts and mixed subject/house triggers cannot be bound:
+        // their global payloads do not identify a routable live object.
         let standard_global_binding = self.is_standard_player()
+            && subject_events_only
             && scope == Some(TriggerScope::Global)
             && matches!(
                 target_ref,
                 Some(Ref::Object(_)) | Some(Ref::Type { kind: NAME_TECHNO_TYPE, .. })
             );
         let object_scope = matches!(scope, Some(TriggerScope::Object { .. })) || standard_global_binding;
+        if self.is_standard_player()
+            && scope == Some(TriggerScope::Global)
+            && !standard_global_binding
+            && matches!(target_ref, Some(Ref::Object(_) | Ref::Type { .. }))
+        {
+            return Ok(Status::Refused);
+        }
         match target_ref {
             None => return Ok(Status::Gone),
             Some(Ref::Cell { .. }) if scope != Some(TriggerScope::Cell) => return refuse("cell"),
@@ -354,6 +359,9 @@ impl Host<'_, '_> {
                 }
                 let triggers = self.sim.module_triggers_mut();
                 if bind {
+                    if standard_global_binding {
+                        triggers.restrict_global_to_objects(handle);
+                    }
                     triggers.bind_object(handle, object);
                     true
                 } else {
@@ -370,6 +378,9 @@ impl Host<'_, '_> {
                 }
                 let triggers = self.sim.module_triggers_mut();
                 if bind {
+                    if standard_global_binding {
+                        triggers.restrict_global_to_objects(handle);
+                    }
                     triggers.bind_type(handle, id);
                     true
                 } else {
@@ -543,6 +554,9 @@ impl SimExtTriggers for Simulation {
         {
             Some(index) => {
                 self.with_ext_module(rules, overlay_registry, &mut effects, index, |_, host| {
+                    // A native caller (including tests) can use host.sim
+                    // directly; it is not a read-only guest callback.
+                    host.read_batch = None;
                     f(host)
                 })
             }
@@ -556,6 +570,7 @@ impl SimExtTriggers for Simulation {
                 name: None,
                 orders: &mut Vec::new(),
                 rules_ini: None,
+                read_batch: None,
             }),
         }
     }
@@ -578,7 +593,7 @@ impl SimExtTriggers for Simulation {
         if matches!(event.kind, EVENT_ORDER_DISPATCHED | EVENT_FACTORY_PRODUCT_ABANDONED
             | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
             | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
-            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED)
+            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED)
         {
             // Only the canonical command drain / native refund site publishes
             // these aggregate/own-seat economic facts. No client forwarding and
@@ -614,10 +629,9 @@ impl SimExtTriggers for Simulation {
         };
         let triggers = self.trigger_runtime().module_triggers();
         let mut handles = triggers.bound(event.kind, event.subject, type_id, &weapons);
-        // A global trigger has no object binding to route it: `bound` never
-        // returns one. Offer it as well, with holder 0. StandardPlayer
-        // house-wide lifecycle subscriptions live here, as do the global
-        // `SuperWeaponLaunched`, `OrderRefused` and poll triggers.
+        // Only unbound house subscriptions belong to the global route.
+        // A StandardPlayer trigger narrowed by binding uses the normal
+        // per-object route and holder, with the same seat ACL at emission.
         handles.extend(triggers.global(event.kind));
         handles.sort_unstable();
         handles.dedup();
@@ -772,9 +786,19 @@ impl SimExtTriggers for Simulation {
 /// `Simulation::raise_module_event` at the native infiltration site.
 pub(super) const EVENT_SPIED_BY: i32 = 2;
 
-/// Kinds a StandardPlayer trigger receives house-wide with a normalized
-/// payload (`standard_scoped_event`). Every one is `TriggerScope::Global`
-/// for the seat in `events::Host::event_scope`.
+/// StandardPlayer events with a live subject and normal object dispatch.
+/// Receipt-only and subjectless events deliberately stay house-wide.
+fn standard_bindable_subject_event(kind: i32) -> bool {
+    matches!(
+        kind,
+        EVENT_COMMANDED | EVENT_KILLED | EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED
+            | EVENT_SPIED_BY | EVENT_HOUSE_TRANSFERRED | EVENT_DEPLOYED | EVENT_BIRTH
+            | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED
+    )
+}
+
+/// Kinds a StandardPlayer trigger receives with a normalized payload
+/// (`standard_scoped_event`), regardless of house or object routing.
 fn standard_scoped_kind(kind: i32) -> bool {
     matches!(
         kind,
@@ -783,7 +807,7 @@ fn standard_scoped_kind(kind: i32) -> bool {
             | EVENT_BIRTH | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED
             | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
             | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
-            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED
+            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED
     )
 }
 
@@ -894,8 +918,20 @@ fn standard_scoped_event(
             other: event.other,
             ..ModuleEvent::new(EVENT_REPAIR_TOGGLED, event.subject)
         },
-        // Own-seat F3 errand positive effects: exact actor/target/type/cell
-        // only; house normalized to this seat, value/value2 reserved 0.
+        // Own-seat ordinary engineer repair receipt: exact actor/target/type/cell
+        // only; house normalized to this seat, `id` = actor type low ID,
+        // `other` = target raw serial, `value` = target type low ID,
+        // `value2` = target house reference, `frame` = effect tick. These
+        // fields are populated by world_orders.rs, not reserved zeroes.
+        EVENT_ENGINEER_REPAIRED => ModuleEvent {
+            house: Some(index),
+            other: event.other,
+            id: event.id,
+            cell: event.cell,
+            value: event.value,
+            value2: event.value2,
+            ..ModuleEvent::new(EVENT_ENGINEER_REPAIRED, event.subject)
+        },
         EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED | EVENT_C4_PLANTED | EVENT_C4_EXPLODED => {
             ModuleEvent {
                 house: Some(index),
@@ -921,7 +957,7 @@ fn standard_trigger_admits(
     let standard_only = matches!(event.kind, EVENT_ORDER_DISPATCHED | EVENT_FACTORY_PRODUCT_ABANDONED
         | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
         | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
-        | EVENT_C4_PLANTED | EVENT_C4_EXPLODED);
+        | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED);
     let ModuleSource::Bot(seat) = source else {
         return !standard_only;
     };
@@ -1060,6 +1096,15 @@ fn standard_trigger_admits(
                 && matches!(event.value, 0 | 1)
                 && matches!(event.value2, 0 | 1)
                 && event.value != event.value2
+        }
+        EVENT_ENGINEER_REPAIRED => {
+            event.house == Some(index as u32)
+                && event.subject > 0 && event.subject <= i64::MAX as u64
+                && event.other > 0 && event.other <= i64::MAX as u64
+                && event.subject != event.other && event.id >= 0
+                && i32::try_from(event.value).is_ok_and(|v|v>=0)
+                && sim.houses().order().iter().enumerate().any(|(i, _)| house_ref(i) == event.value2)
+                && event.cell.is_some()
         }
         EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED | EVENT_C4_PLANTED | EVENT_C4_EXPLODED => {
             // Exact own-seat F3 effect receipt. Target visibility/ownness was

@@ -1964,7 +1964,6 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
 // `MindControl.Anim=` override. The stock fixture is patched only where a test
 // needs the key.
 
-#[cfg(feature = "phobos")]
 fn enhanced_rules(replacements: &[(&str, &str)]) -> RuleSet {
     let mut text = RULES.to_owned();
     for (from, to) in replacements {
@@ -1974,7 +1973,6 @@ fn enhanced_rules(replacements: &[(&str, &str)]) -> RuleSet {
     rules_from(&text)
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn mind_control_size_limits_finite_capacity_and_release_victim() {
     let rules = enhanced_rules(&[

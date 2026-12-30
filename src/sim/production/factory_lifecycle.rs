@@ -1115,6 +1115,7 @@ pub(in crate::sim) fn release_delivered_mobile(
     owner: InternedId,
     category: ProductionCategory,
     cancellation: ProductionCancellation<'_>,
+    receiver: Option<u64>,
     effects: &mut FrameEffects<'_>,
 ) {
     let product = sim
@@ -1159,8 +1160,10 @@ pub(in crate::sim) fn release_delivered_mobile(
             owner,
             object,
         );
-        // Wasm module `Birth` (RFC 0001 appendix 4.3).
-        sim.raise_module_event(rules, effects, ModuleEvent::birth(product, None));
+        // Preserve the actual successful receiver, including land redirection.
+        // Legacy TryLater acceptance retains its old unattributed publication;
+        // this is not a successful physical exit witness.
+        sim.raise_module_event(rules, effects, ModuleEvent::birth(product, receiver));
     }
 }
 
@@ -1321,6 +1324,9 @@ pub(super) fn ready_object(
         .factories()
         .player_building_factories(owner, category)
     {
+        if !super::per_factory::player_factory_holder_admits(entities, building_id, owner) {
+            continue;
+        }
         if let Some(object) = factory.view().complete_object()
             && object.type_id == type_id
             && let Some(entity_id) = object.entity_id.filter(|&id| entities.contains(id))

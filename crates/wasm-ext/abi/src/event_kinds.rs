@@ -74,13 +74,32 @@ pub const DELIVERED_EVENTS: &[&str] = &[
     "Decloaked", "OrderSucceeded", "OrderDispatched", "FactoryProductAbandoned",
 ];
 
-/// Provisional StandardPlayer-only economic events after the unit-level
-/// decision-only block (1060, 1062..1065). Kept apart from
+/// Provisional StandardPlayer economic and specialist outcome events after
+/// the unit-level decision-only block (1060, 1062..1065). Kept apart from
 /// [`DELIVERED_EVENTS`] so every existing 1000 + index number is unchanged.
 pub const STANDARD_PLAYER_EVENTS: &[(i32, &str)] = &[
     (crate::triggers::EVENT_SOLD, "Sold"),
     (crate::triggers::EVENT_SALE_REFUND, "SaleRefund"),
     (crate::triggers::EVENT_REPAIR_TOGGLED, "RepairToggled"),
+    (crate::triggers::EVENT_GRINDER_REFUND, "GrinderRefund"),
+    (crate::triggers::EVENT_SUICIDE_DETONATED, "SuicideDetonated"),
+    (crate::triggers::EVENT_BOMB_EXPLODED, "BombExploded"),
+    (crate::triggers::EVENT_C4_PLANTED, "C4Planted"),
+    (crate::triggers::EVENT_C4_EXPLODED, "C4Exploded"),
+    (crate::triggers::EVENT_ENGINEER_REPAIRED, "EngineerRepaired"),
+];
+
+/// Unit-level AI/movement decision-only events (appendix 4.5 preview),
+/// already assigned IDs in `decide.rs`. They are registered by name for
+/// INI/name lookup but remain in DECISION_ONLY_EVENTS and are never raised as
+/// delivered events. ID 1061 stays a deliberate gap; do not renumber.
+#[rustfmt::skip]
+pub const DECISION_EVENT_NAMES: &[(i32, &str)] = &[
+    (crate::decide::EVENT_IDLE_MISSION, "IdleMission"),
+    (crate::decide::EVENT_MISSION_STEP, "MissionStep"),
+    (crate::decide::EVENT_MOVE_FRAME, "MoveFrame"),
+    (crate::decide::EVENT_PATH_FOUND, "PathFound"),
+    (crate::decide::EVENT_APPROACH_POINT, "ApproachPoint"),
 ];
 
 /// An event kind's number by name, ASCII case-insensitive.
@@ -97,6 +116,12 @@ pub fn event_kind_id(name: &str) -> Option<i32> {
     })
     .or_else(|| {
         STANDARD_PLAYER_EVENTS
+            .iter()
+            .find(|(_, n)| n.eq_ignore_ascii_case(name))
+            .map(|&(id, _)| id)
+    })
+    .or_else(|| {
+        DECISION_EVENT_NAMES
             .iter()
             .find(|(_, n)| n.eq_ignore_ascii_case(name))
             .map(|&(id, _)| id)

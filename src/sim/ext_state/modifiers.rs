@@ -200,7 +200,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
 use vera20k_sim_world::sim::ext_state::modifiers_state::FIXED_ONE;
-pub(crate) use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
+pub use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::ModifierOp;
 use vera20k_sim_world::sim::ext_state::modifiers_state::Terms;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, ModuleTurret, Stat};

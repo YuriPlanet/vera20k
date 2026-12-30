@@ -759,3 +759,48 @@ fn client_rules_get_reads_merged_rules_and_hides_scenario_and_house_state() {
         (None, Status::Refused)
     );
 }
+
+#[test]
+fn dynamic_weapon_and_occupant_reach_are_not_foreign_client_facts() {
+    let scene = scene();
+    let view = scene.player();
+    for id in [scene.spy, scene.seen_tank, scene.ally_tank] {
+        assert!(sees_object(&view, id as i64));
+        for name in ["ActiveWeapon", "OccupiedReach"] {
+            assert_eq!(
+                read(&view, id as i64, name),
+                (0, Status::Refused),
+                "{id} {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn client_pending_delete_own_rows_are_gone_and_not_listed() {
+    let mut scene = scene();
+    let own = scene.own_tank;
+    let live = scene.own_gi;
+    let seen = scene.seen_tank;
+    let fogged = scene.fogged_tank;
+    {
+        let view = scene.player();
+        assert_eq!(read(&view, own as i64, "Type").1, Status::Ok);
+        assert!(found(&view, &query(SCOPE_OBJECTS)).contains(&(own as i64)));
+    }
+    assert!(scene.sim_mut().entities_mut_for_test().begin_uninit(own));
+    assert!(scene.sim_mut().entities().get(own).is_some(), "raw row remains pending delete");
+    let view = scene.player();
+    for name in ["Type", "Owner", "Health", "OnMap"] {
+        assert_eq!(
+            read(&view, own as i64, name),
+            (0, Status::Gone),
+            "own pending-delete {name} answers Gone"
+        );
+    }
+    assert!(!found(&view, &query(SCOPE_OBJECTS)).contains(&(own as i64)));
+    // Live own and visible enemy rows keep working; fogged enemy stays Gone.
+    assert_eq!(read(&view, live as i64, "Type").1, Status::Ok);
+    assert_eq!(read(&view, seen as i64, "Type").1, Status::Ok);
+    assert_eq!(read(&view, fogged as i64, "Type"), (0, Status::Gone));
+}

@@ -632,9 +632,9 @@ pub(crate) fn update_repair_and_power(
 
 /// [`update_repair_and_power`] as its world caller makes it, with the sale
 /// and repair step it left applied right after.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Simulation {
-    pub(crate) fn update_repair_and_power(
+    pub fn update_repair_and_power(
         &mut self,
         rules: &RuleSet,
         id: u64,

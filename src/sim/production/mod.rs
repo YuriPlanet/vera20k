@@ -76,8 +76,8 @@ pub use self::per_factory::{
 };
 pub(crate) use self::per_factory::{
     cancel_object_demand, deliver_completed_per_factory_mobiles,
-    publish_completed_per_factory_buildings, pull_waiting_demands, queue_object_demand,
-    suspend_at_factory,
+    player_factory_holder_admits, publish_completed_per_factory_buildings, pull_waiting_demands,
+    queue_object_demand, suspend_at_factory,
 };
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;
@@ -86,7 +86,7 @@ pub use self::production_placement::{
     build_area_reach_cells, is_within_build_area, placement_preview_for_cheat_with_overlays,
     placement_preview_for_owner_with_overlays,
 };
-pub(crate) use self::production_placement::{
+pub use self::production_placement::{
     cell_in_build_area_ring, entity_provides_build_area_for_owner,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -143,7 +143,7 @@ pub(crate) use self::can_build::{
     player_factory_for_new_order_among,
 };
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
-pub(crate) use self::can_build::same_primary_group;
+pub use self::can_build::same_primary_group;
 pub use self::can_build::{CanBuild, primary_factory_category, ready_cameo_factory};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub use self::can_build::{buildable_by_player, owns_prerequisites, prerequisite_on_map};
@@ -210,7 +210,7 @@ mod lifecycle_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle_fixture::prerequisite_loss_cancellation_fixture;
-pub(crate) use production_spawn::unit_in_contact_war_factory;
+pub use production_spawn::unit_in_contact_war_factory;
 pub(crate) use production_spawn::unit_war_factory_contact;
 
 #[cfg(all(test, tests_sim_production))]
@@ -221,3 +221,6 @@ mod native_event_tests;
 
 #[cfg(all(test, tests_sim_production))]
 mod typed_identity_tests;
+
+#[cfg(all(test, tests_sim_production))]
+pub(crate) mod lifecycle_events_tests;

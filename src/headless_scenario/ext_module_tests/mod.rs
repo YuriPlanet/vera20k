@@ -19,6 +19,9 @@ mod combat_api_tests;
 #[path = "ext_modules_control_tests.rs"]
 mod control_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
+#[path = "copilot_host_tests.rs"]
+mod copilot_host_tests;
+#[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_death_tests.rs"]
 mod death_tests;
 #[cfg(all(test, tests_sim_ext_modules))]

@@ -216,7 +216,7 @@ fn raise_sale_events(
     reason: i64,
 ) {
     use crate::sim::ext_modules::ModuleEvent;
-    use vera20k_wasm_ext::triggers::{EVENT_SALE_REFUND, EVENT_SOLD};
+    use vera20k_wasm_ext_abi::triggers::{EVENT_SALE_REFUND, EVENT_SOLD};
     for kind in [EVENT_SOLD, EVENT_SALE_REFUND] {
         sim.raise_module_event(rules, frame_effects, ModuleEvent {
             house: Some(house),
@@ -1389,7 +1389,6 @@ pub(crate) fn sell_complete(
     //44A215 queries the live receiver's refund;44A21B re-reads its owner.
     // Pending removal is not an Alive/health gate: the retained receiver's
     // current payload remains readable until its store removal commits.
-    let mut sale_witness = None;
     if let Some(refund) = techno_refund(
         &sim.substrate.entities,
         &sim.interner,
@@ -1413,7 +1412,19 @@ pub(crate) fn sell_complete(
             .index_of(owner)
             .and_then(|index| u32::try_from(index).ok());
         if let (Some(house), Some(product_type)) = (house, product_type) {
-            sale_witness = Some((house, product_type, refund));
+            // The StandardPlayer `Sold`/`SaleRefund` facts are published at
+            // the exact Add_Credits site, while the sold receiver is still
+            // the live building; later limbo/uninit cannot re-time them.
+            raise_sale_events(
+                sim,
+                rules,
+                context.effects(),
+                id,
+                house,
+                product_type,
+                refund,
+                0,
+            );
         }
     }
     //44A22C explicitly enters BuildingLimbo before44A28C UnInit. Its
@@ -1434,9 +1445,6 @@ pub(crate) fn sell_complete(
         );
     }
     sim.uninit_with_context(id, context);
-    if let Some((house, product_type, refund)) = sale_witness {
-        raise_sale_events(sim, rules, frame_effects, id, house, product_type, refund, 0);
-    }
     false
 }
 

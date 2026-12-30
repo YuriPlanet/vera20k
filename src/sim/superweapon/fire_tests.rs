@@ -697,3 +697,27 @@ fn a_nested_trigger_launch_hands_back_to_the_outer_one() {
         assert!(!sim.super_weapons.trigger_launches(owner, id));
     }
 }
+
+/// Projection used by the native launch raiser before trigger filters.
+/// This is a source-level regression fixture, not a Guest delivery test.
+#[test]
+fn module_super_weapon_launch_target_preserves_script_and_bot_boundaries() {
+    use crate::sim::ext_state::{
+        ModuleSource, claims::DomainClaims, event_types::module_super_weapon_launch_cell,
+    };
+
+    let mut claims = DomainClaims::default();
+    assert!(claims.seat_bot_for_test(0, 0));
+    assert!(claims.seat_bot_for_test(1, 1));
+    let cell = (7, 8);
+    let project = |source, owner| module_super_weapon_launch_cell(&claims, source, owner, cell);
+    for source in [ModuleSource::Map, ModuleSource::Mod, ModuleSource::ModLayer(1)] {
+        assert_eq!(project(source, Some(0)), Some(cell));
+        assert_eq!(project(source, Some(1)), Some(cell));
+    }
+    assert_eq!(project(ModuleSource::Bot(0), Some(0)), Some(cell));
+    assert_eq!(project(ModuleSource::Bot(1), Some(0)), None);
+    assert_eq!(project(ModuleSource::Bot(0), Some(1)), None);
+    assert_eq!(project(ModuleSource::Bot(2), Some(0)), None);
+    assert_eq!(project(ModuleSource::Bot(0), None), None);
+}

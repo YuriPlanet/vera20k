@@ -139,6 +139,11 @@ pub const EVENT_C4_PLANTED: i32 = 1072;
 /// C4Warhead damage commit (or bridge-hut C4 collapse) on a building (actor =
 /// retained C4 planter, target = building).
 pub const EVENT_C4_EXPLODED: i32 = 1073;
+/// 1074: actual ordinary engineer health restoration, not an order or
+/// RepairToggled. Own engineer subject, observable building other, actor
+/// type id, target type low id in value, target house ref in value2,
+/// target cell. No hidden receiver identity or guessed effect.
+pub const EVENT_ENGINEER_REPAIRED: i32 = 1074;
 
 /// The stock event kinds (appendix 4.1).
 pub const STOCK_EVENTS: std::ops::RangeInclusive<i32> = 0..=61;

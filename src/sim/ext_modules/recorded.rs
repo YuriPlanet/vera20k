@@ -33,6 +33,7 @@ pub(super) fn deliver(
             name: None,
             orders: orders.entry(input.seat).or_default(),
             rules_ini: None,
+            read_batch: None,
         };
         let status = match input.operation {
             BotOperation::Order {

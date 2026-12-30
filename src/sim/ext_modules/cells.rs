@@ -233,14 +233,9 @@ impl Reader<'_> {
         owner: InternedId,
     ) -> bool {
         use crate::sim::movement::locomotor::MovementLayer;
-        if crate::sim::cheats::debug_flags_for(
-            self.session,
-            self.debug_tools,
-            self.houses,
-            owner,
-        )
-        .build_anywhere
-        {
+        if crate::sim::cheats::placement_build_anywhere(
+            self.session, self.debug_tools, self.houses, owner,
+        ) {
             return true;
         }
         let adjacent = ty.adjacent;
@@ -342,9 +337,6 @@ impl Reader<'_> {
         let Some(terrain) = self.resolved_terrain else {
             return (0, Status::Unsupported);
         };
-        let Some(owner) = self.interner.try_resolve(house) else {
-            return (0, Status::Gone);
-        };
         let mut cells = Vec::new();
         for (dx, dy) in object.foundation.cell_offsets() {
             let cx = i32::from(x) + i32::from(dx);
@@ -360,7 +352,10 @@ impl Reader<'_> {
                 return (0, Status::Unsupported);
             }
             if cx >= fog.width() || cy >= fog.height() {
-                return (0, Status::NotFound);
+                // The map cell exists (checked above) but this viewer has no
+                // current fog-buffer entry for it: treat as unseen, never as an
+                // off-map safe cell.
+                return HIDDEN;
             }
             let visible = fog.is_cell_visible(house, cx, cy)
                 && fog
@@ -390,7 +385,7 @@ impl Reader<'_> {
                 return (0, Status::Ok);
             }
         }
-        if require_build_area && !self.placement_build_area_admits(x, y, object, house, owner) {
+        if require_build_area && !self.placement_build_area_admits(x, y, object, house, house) {
             return (0, Status::Ok);
         }
         if object.place_anywhere {
@@ -421,42 +416,13 @@ impl Reader<'_> {
                 }
             }
         }
-        let native_cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let speed_type = crate::sim::build_site::building_speed_type(object);
-        let to_tile = crate::sim::build_site::resolved_to_tile(terrain, object);
-        let mut admitted = false;
-        let mut refused = false;
-        for &(cx, cy) in &cells {
-            let identity = native_cells.lookup((cx as i16, cy as i16));
-            let clear = crate::sim::build_site::is_clear_to_build(
-                self.playfield_bounds,
-                self.object_placement_scope_depth,
-                self.occupancy,
-                self.raw_occupation,
-                self.entities,
-                self.interner,
-                self.terrain_objects,
-                self.session,
-                self.debug_tools,
-                self.houses,
-                Some(terrain),
-                self.overlay_grid,
-                self.rules,
-                self.overlay_registry,
-                identity,
-                speed_type,
-                Some(object),
-                Some(house),
-                Some(&native_cells),
-                None,
-            );
-            if clear {
-                admitted = true;
-            } else {
-                refused = true;
-            }
-        }
-        let clear = if to_tile { admitted } else { !refused };
+        let clear = crate::sim::build_site::preview_known_building_footprint(
+            self.playfield_bounds, self.object_placement_scope_depth,
+            self.occupancy, self.raw_occupation, self.entities, self.interner,
+            self.terrain_objects, self.session, self.debug_tools, self.houses,
+            terrain, self.overlay_grid, self.rules, self.overlay_registry,
+            object, house, &cells,
+        );
         (i64::from(clear), Status::Ok)
     }
 

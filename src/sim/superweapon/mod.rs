@@ -152,8 +152,8 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
-pub(crate) use protect::techno_affected;
-pub(crate) use targeting::ares_house_relation;
+pub use protect::techno_affected;
+pub use targeting::ares_house_relation;
 #[cfg(any(test, feature = "test-support"))]
 pub use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
@@ -945,6 +945,12 @@ impl SuperWeaponInstance {
     /// the House's one charge.
     pub fn charge_owner(&self) -> Option<u64> {
         self.charge_owner
+    }
+
+    /// How many per-building secondary charges this Super currently tracks
+    /// (VERA's Superweapon Limit); zero in stock games.
+    pub fn building_charge_count(&self) -> usize {
+        self.building_charges.len()
     }
 
     /// Whether a launch from the left support powers bar names its building
@@ -3895,6 +3901,15 @@ pub(crate) fn spy_grant_super(
 }
 
 impl crate::sim::world::Simulation {
+    /// Initialize a house's superweapon instances from the native constructor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn construct_house_supers_for_test(&mut self, rules: &RuleSet, owner: InternedId) {
+        construct_house_supers(
+            &mut self.interner, &mut self.native_unique_ids, &mut self.super_weapons,
+            self.session.binary_frame(), rules, owner, false,
+        );
+    }
+
     /// [`trigger_grant_super`] of `type_id` to `owner` in this world.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_grant_super_for_test(

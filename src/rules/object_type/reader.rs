@@ -1621,10 +1621,8 @@ impl ObjectType {
             mind_cleared_sound: None,
             #[cfg(feature = "phobos")]
             mind_control_range_limit: section.read_phobos_leptons("MindControlRangeLimit", 0),
-            #[cfg(feature = "phobos")]
             mind_control_ignore_size: section
                 .read_phobos_nullable_bool("MindControl.IgnoreSize", None),
-            #[cfg(feature = "phobos")]
             mind_control_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_int("MindControlSize", 1)
             }),
@@ -1634,7 +1632,6 @@ impl ObjectType {
                 None,
                 crate::rules::phobos_shields::AffectedHouse::parse,
             ),
-            #[cfg(feature = "phobos")]
             multi_mind_control_release_victim: section
                 .read_phobos_nullable_bool("MultiMindControl.ReleaseVictim", None),
             immune_to_psionic_weapons: section.read_bool(

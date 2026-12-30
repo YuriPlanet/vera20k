@@ -728,7 +728,7 @@ fn raise_grinder_refund_event(
             value2: source,
             id: type_id,
             ..crate::sim::ext_modules::ModuleEvent::new(
-                vera20k_wasm_ext::triggers::EVENT_GRINDER_REFUND,
+                vera20k_wasm_ext_abi::triggers::EVENT_GRINDER_REFUND,
                 victim,
             )
         },

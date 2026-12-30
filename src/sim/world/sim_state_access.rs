@@ -1603,6 +1603,15 @@ impl Simulation {
         &mut self.map.resolved_terrain
     }
 
+    /// Install/remove a canonical path-grid fixture, including intentional
+    /// absence for Unknown-vs-Unreachable contract tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn path_grid_mut_for_test(
+        &mut self,
+    ) -> &mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>> {
+        &mut self.map.path_grid
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn zone_grid_mut_for_test(&mut self) -> &mut Option<ZoneGrid> {
         &mut self.map.zone_grid

@@ -796,7 +796,7 @@ fn assaulter_admitted(
 /// [`can_dock_occupier_garrison`] by id, as `CanBeOccupiedBy`'s callers that
 /// pass `this` when it is infantry and NULL otherwise (which it refuses):
 /// `FootClass::EnterBattleBunker` and `InfantryClass::PerCellProcess`.
-pub(crate) fn building_can_be_occupied_by(
+pub fn building_can_be_occupied_by(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,

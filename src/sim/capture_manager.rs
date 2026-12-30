@@ -398,7 +398,8 @@ pub(crate) fn outermost_transporter(entities: &EntityStore, id: u64) -> Option<u
 pub(crate) struct CaptureVictimFacts {
     owner: InternedId,
     capturable: bool,
-    /// Phobos `MindControlSize=`; 1 in non-Phobos builds.
+    /// Phobos `MindControlSize=` (read only when `rules.phobos()` admits
+    /// Phobos capacity).
     mind_control_size: i32,
 }
 
@@ -434,14 +435,10 @@ impl CaptureVictimFacts {
             );
         // Ares CanCapture10048FB8 refuses a killed driver for every consumer.
         let refused = refused || (ares && target.driver_killed());
-        #[cfg(feature = "phobos")]
-        let mind_control_size = target_obj.mind_control_size;
-        #[cfg(not(feature = "phobos"))]
-        let mind_control_size = 1;
         Self {
             owner: target.owner(),
             capturable: !refused,
-            mind_control_size,
+            mind_control_size: target_obj.mind_control_size,
         }
     }
 }
@@ -458,17 +455,19 @@ pub(crate) struct CaptureControllerFacts {
     infinite: bool,
     ignore_size: bool,
     release_victim: bool,
+    /// Runtime `RuleSet::phobos()` switch: Phobos capacity semantics apply
+    /// only while it is on. Stock YR uses the native finite-node gate.
+    phobos: bool,
 }
 
 impl CaptureControllerFacts {
     /// Capacity of a fresh recruit that can hold multiple victims.
     /// A single replacement link can hold only one at a time.
     pub(crate) fn new_multi(owner: InternedId, unit: &ObjectType, rules: &RuleSet) -> Option<Self> {
+        let phobos = rules.phobos();
         let manager = init_capture_manager(unit, rules)?;
         let max_control = manager.max_control();
-        if max_control <= 1
-            && (!manager.infinite() || (!cfg!(feature = "phobos") && max_control == 1))
-        {
+        if max_control <= 1 && (!manager.infinite() || (!phobos && max_control == 1)) {
             return None;
         }
         Some(Self {
@@ -477,12 +476,14 @@ impl CaptureControllerFacts {
             count: 0,
             total_size: 0,
             infinite: manager.infinite(),
-            #[cfg(feature = "phobos")]
-            ignore_size: rules.mind_control_ignore_size_for(unit),
-            #[cfg(not(feature = "phobos"))]
-            ignore_size: true,
+            ignore_size: if phobos {
+                rules.mind_control_ignore_size_for(unit)
+            } else {
+                true
+            },
             // There is no earlier victim to release.
             release_victim: false,
+            phobos,
         })
     }
 
@@ -496,36 +497,26 @@ impl CaptureControllerFacts {
         controller: &GameEntity,
         rules: &RuleSet,
     ) -> Option<Self> {
-        #[cfg(not(feature = "phobos"))]
-        let _ = interner;
-        #[cfg(not(feature = "phobos"))]
-        let _ = entities;
         let manager = controller.capture_manager()?;
-        #[cfg(feature = "phobos")]
-        let (ignore_size, release_victim) = {
+        let phobos = rules.phobos();
+        let (ignore_size, release_victim) = if phobos {
             let object = interner.object_type(controller.type_ref(), rules)?;
             (
                 rules.mind_control_ignore_size_for(object),
                 rules.multi_mind_control_release_victim_for(object),
             )
-        };
-        #[cfg(not(feature = "phobos"))]
-        let (ignore_size, release_victim) = {
-            let _ = rules;
+        } else {
             (true, false)
         };
         // Phobos sums sizes only in CanCapture's finite multi-slot
         // `IgnoreSize=no` branch.
-        #[cfg(feature = "phobos")]
-        let total_size = if manager.infinite || manager.max_control == 1 || ignore_size {
+        let total_size = if !phobos || manager.infinite() || manager.max_control() == 1 || ignore_size {
             0
         } else {
             manager.controlled_total_size(|victim| {
                 mind_control_size_of(entities, interner, victim, rules)
             })
         };
-        #[cfg(not(feature = "phobos"))]
-        let total_size = 0;
         Some(Self {
             owner: controller.owner(),
             max_control: manager.max_control(),
@@ -534,6 +525,7 @@ impl CaptureControllerFacts {
             infinite: manager.infinite(),
             ignore_size,
             release_victim,
+            phobos,
         })
     }
 }
@@ -550,8 +542,14 @@ pub(crate) fn can_capture_facts(
 /// Phobos `CanCapture`'s capacity gate: `MaxControlNodes <= 0` refuses;
 /// infinite or single-slot managers skip it; otherwise `MindControlSize=`
 /// decides when `IgnoreSize=false`, and node count otherwise.
-#[cfg(feature = "phobos")]
 fn capacity_admits(controller: CaptureControllerFacts, victim: CaptureVictimFacts) -> bool {
+    if !controller.phobos {
+        // Stock capacity gate: a finite manager below its limit, or one
+        // limited to a single victim, which CaptureUnit replaces.
+        return controller.infinite
+            || controller.count < controller.max_control
+            || controller.max_control == 1;
+    }
     if controller.max_control <= 0 {
         return false;
     }
@@ -572,11 +570,6 @@ fn capacity_admits(controller: CaptureControllerFacts, victim: CaptureVictimFact
 
 /// Stock capacity gate: a finite manager below its limit, or one limited to a
 /// single victim, which CaptureUnit replaces.
-#[cfg(not(feature = "phobos"))]
-fn capacity_admits(controller: CaptureControllerFacts, _victim: CaptureVictimFacts) -> bool {
-    controller.infinite || controller.count < controller.max_control || controller.max_control == 1
-}
-
 /// `TechnoClass::Init_Managers @ 0x006F3F40` (`0x006F4090..0x006F40F2`): a
 /// manager for every class (buildings too) whose `GetWeapon(0)` warhead is
 /// MindControl. It runs from the constructors and InitFromType
@@ -712,7 +705,6 @@ impl HouseControlWalk {
 }
 
 /// Phobos `GetControlledTotalSize` for one live victim.
-#[cfg(feature = "phobos")]
 fn mind_control_size_of(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -728,8 +720,8 @@ fn mind_control_size_of(
 impl Simulation {
     /// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
     /// controller type's `MindControl.IgnoreSize=` is false, then the sum of
-    /// the victims' `MindControlSize=`.
-    #[cfg(feature = "phobos")]
+    /// the victims' `MindControlSize=`. Behind the runtime `rules.phobos()`
+    /// switch; stock YR keeps the native node count.
     pub fn capture_effective_count(&self, controller_id: u64, rules: &RuleSet) -> Option<i32> {
         capture_effective_count(
             &self.substrate.entities,
@@ -742,8 +734,8 @@ impl Simulation {
 
 /// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
 /// controller type's `MindControl.IgnoreSize=` is false, then the sum of
-/// the victims' `MindControlSize=`.
-#[cfg(feature = "phobos")]
+/// the victims' `MindControlSize=`. Behind the runtime `rules.phobos()`
+/// switch; stock YR keeps the native node count.
 pub fn capture_effective_count(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -751,41 +743,17 @@ pub fn capture_effective_count(
     rules: &RuleSet,
 ) -> Option<i32> {
     let controller = entities.get(controller_id)?;
-    let object = interner.object_type(controller.type_ref(), rules)?;
     let manager = controller.capture_manager()?;
+    if !rules.phobos() {
+        return Some(manager.count());
+    }
+    let object = interner.object_type(controller.type_ref(), rules)?;
     Some(if rules.mind_control_ignore_size_for(object) {
         manager.count()
     } else {
         manager
             .controlled_total_size(|victim| mind_control_size_of(entities, interner, victim, rules))
     })
-}
-
-impl Simulation {
-    /// Non-Phobos builds keep the stock node count for shared callers.
-    #[cfg(not(feature = "phobos"))]
-    pub fn capture_effective_count(&self, controller_id: u64, _rules: &RuleSet) -> Option<i32> {
-        capture_effective_count(
-            &self.substrate.entities,
-            &self.interner,
-            controller_id,
-            _rules,
-        )
-    }
-}
-
-/// Non-Phobos builds keep the stock node count for shared callers.
-#[cfg(not(feature = "phobos"))]
-pub fn capture_effective_count(
-    entities: &EntityStore,
-    _interner: &StringInterner,
-    controller_id: u64,
-    _rules: &RuleSet,
-) -> Option<i32> {
-    entities
-        .get(controller_id)?
-        .capture_manager()
-        .map(CaptureManagerState::count)
 }
 
 /// `IsFull`/`CannotControlAnyMore` over the effective count.
@@ -1009,7 +977,6 @@ impl Simulation {
     /// oldest node only with `MultiMindControl.ReleaseVictim=`, and with
     /// `MindControl.IgnoreSize=no` keeps freeing until the target's
     /// `MindControlSize=` fits. `false` when the pair cannot be resolved.
-    #[cfg(feature = "phobos")]
     fn phobos_release_before_capture(
         &mut self,
         controller_id: u64,
@@ -1029,7 +996,7 @@ impl Simulation {
         };
         let ignore_size = rules.mind_control_ignore_size_for(controller_object);
         let release_victim = rules.multi_mind_control_release_victim_for(controller_object);
-        let (max_control, infinite) = (manager.max_control, manager.infinite);
+        let (max_control, infinite) = (manager.max_control(), manager.infinite());
         let Some(target_size) = self
             .substrate
             .entities
@@ -1052,7 +1019,7 @@ impl Simulation {
                 break;
             };
             let count = manager.count();
-            let Some(first) = manager.nodes.first().map(|node| node.victim) else {
+            let Some(first) = manager.victims().next() else {
                 break;
             };
             let should_release = if max_control == 1 {
@@ -1187,20 +1154,20 @@ impl Simulation {
         ) {
             return false;
         }
-        #[cfg(feature = "phobos")]
-        if !self.phobos_release_before_capture(
-            controller_id,
-            target_id,
-            rules,
-            registry,
-            frame_effects,
-        ) {
-            return false;
-        }
-        // 0x00471D8A: a single-victim manager releases its victim first,
-        // infinite or not.
-        #[cfg(not(feature = "phobos"))]
-        {
+        if rules.phobos() {
+            if !self.phobos_release_before_capture(
+                controller_id,
+                target_id,
+                rules,
+                registry,
+                frame_effects,
+            ) {
+                return false;
+            }
+        } else {
+            // 0x00471D8A: a single-victim manager releases its victim first,
+            // infinite or not. Stock YR releases before capture only here;
+            // the Phobos branch above replaces it under the runtime switch.
             let released: Vec<u64> = self
                 .substrate
                 .entities
@@ -1303,7 +1270,7 @@ impl Simulation {
 /// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
 /// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
 /// already controlled.
-pub(crate) fn can_be_perma_mind_controlled(
+pub fn can_be_perma_mind_controlled(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,

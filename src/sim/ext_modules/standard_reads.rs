@@ -28,6 +28,8 @@ use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
 use crate::sim::teams::{TeamRoster, TeamView};
 use crate::sim::world::{Simulation, entity_object_type, object_seen_by};
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 
 /// A seat's read-only view of the simulation for one host call.
 #[derive(Clone, Copy)]
@@ -35,6 +37,7 @@ pub(super) struct StandardSeatView<'a> {
     sim: &'a Simulation,
     rules: &'a RuleSet,
     pub(super) index: usize,
+    batch: Option<&'a BatchReadIndex>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +59,51 @@ struct IncomingShotRow {
     damage: i32,
 }
 
+/// For one immutable seat query or one synchronous StandardPlayer callback.
+/// No frame-global or persisted cache. The optional callback binding rejects a
+/// different frame/seat/house; a different Host has a fresh index. Bounded by
+/// number of distinct *lawful* keys, not raw hidden
+/// candidates. If the bound is exceeded, use the exact streaming read instead
+/// of interpreting a truncated index as an empty result.
+const MAX_BATCH_KEYS: usize = 4096;
+
+#[derive(Default)]
+pub struct BatchReadIndex {
+    scope: OnceCell<(u32, usize, InternedId)>,
+    rules_digest: OnceCell<i64>,
+    incoming: OnceCell<Option<BTreeMap<u64, IncomingShotSummary>>>,
+    gas: OnceCell<Option<BTreeMap<(u16, u16), i32>>>,
+}
+
+impl BatchReadIndex {
+    fn accepts(&self, view: &StandardSeatView<'_>) -> bool {
+        let scope = (view.sim.session().binary_frame(), view.index, view.house());
+        *self.scope.get_or_init(|| scope) == scope
+    }
+
+    #[cfg(test)]
+    pub(super) fn initialized(&self) -> (bool, bool, bool) {
+        (self.incoming.get().is_some(), self.gas.get().is_some(),
+            self.rules_digest.get().is_some())
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct IncomingShotSummary {
+    count: usize,
+    primary: Option<IncomingShotRow>,
+}
+
+impl IncomingShotSummary {
+    fn push(&mut self, row: IncomingShotRow) {
+        self.count += 1;
+        if self.primary.is_none_or(|first|
+            (row.frames, row.projectile_id) < (first.frames, first.projectile_id))
+        {
+            self.primary = Some(row);
+        }
+    }
+}
 
 /// Native `own_repair_bay_available(actor, bay)` predicate for one own bay:
 /// own, live, out-of-limbo, healthy `UnitRepair=` structure, not
@@ -98,78 +146,22 @@ fn repair_bay_available_for(
         .slot(0)
         .is_none_or(|assigned| assigned == actor)
 }
-/// H17 critical-facility replacement proof used by `StrikeSaleForecast`:
-/// for a Yard/Factory/Power/Refinery/Income building (native strategy
-/// `sell_doomed_strike_building`), another own live, healthy, orderable
-/// building of the same essential kind must lie strictly farther than
-/// `strike.radius + 4` cells from EVERY public stock strike centre. The
-/// candidate list is the own entity store (never hidden enemy state).
-fn strike_sale_replacement_safe(
+/// Native local entry admission for a bunker / repair bay: the actor's
+/// current cell must have the sender building as its first ground building
+/// (FootClass IsOccupied ROGER), and the building's CAN_LOAD receiver must
+/// ask the occupancy question (`CanLoad::AskOccupied`). Units standing on a
+/// free cell are not local entries even though their CAN_LOAD click query is
+/// Roger; units on a different own site's cell do not select this sender.
+fn load_here_for(
     sim: &Simulation,
     rules: &RuleSet,
-    house: InternedId,
-    id: u64,
-    object: &crate::rules::object_type::ObjectType,
-    strikes: &[(u8, (u16, u16), u16)],
+    actor: u64,
+    sender: u64,
 ) -> bool {
-    let critical = object.factory_type().is_some()
-        || object.power > 0
-        || object.refinery
-        || object.resource_destination
-        || object.produce_cash_amount > 0;
-    if !critical {
-        return true;
-    }
-    sim.entities().iter_sorted().any(|(other_id, other)| {
-        if other_id == id || other.owner() != house {
-            return false;
-        }
-        if !crate::sim::world::order_actor_admits(sim.entities(), other_id)
-            || other.in_construction_bstate()
-        {
-            return false;
-        }
-        let Some(hot) = sim.entities().hot_of(other_id) else {
-            return false;
-        };
-        if matches!(
-            hot.mission().effective().known(),
-            Some(
-                crate::sim::mission::MissionType::Construction
-                    | crate::sim::mission::MissionType::Selling
-            )
-        ) {
-            return false;
-        }
-        let Some(t) = entity_object_type(sim.interner(), other, rules) else {
-            return false;
-        };
-        if t.category != crate::rules::object_type::ObjectCategory::Building {
-            return false;
-        }
-        if let Some(kind) = object.factory_type() {
-            if t.factory_type() != Some(kind) {
-                return false;
-            }
-        }
-        if object.power > 0 && t.power <= 0 {
-            return false;
-        }
-        if (object.refinery || object.resource_destination)
-            && !(t.refinery || t.resource_destination)
-        {
-            return false;
-        }
-        if object.produce_cash_amount > 0 && t.produce_cash_amount <= 0 {
-            return false;
-        }
-        let at = (other.position.rx(), other.position.ry());
-        strikes.iter().all(|&(_, center, radius)| {
-            let dx = i32::from(at.0).abs_diff(i32::from(center.0));
-            let dy = i32::from(at.1).abs_diff(i32::from(center.1));
-            i64::from(dx.max(dy)) > i64::from(radius) + 4
-        })
-    })
+    crate::sim::radio::receive::can_load_here_query(
+        sim.occupancy(), sim.entities(), sim.interner(), sim.house_alliances(),
+        sim.ares_tunnels(), sender, actor, rules,
+    )
 }
 impl<'a> StandardSeatView<'a> {
     pub(super) fn new(
@@ -178,7 +170,14 @@ impl<'a> StandardSeatView<'a> {
         index: usize,
     ) -> Option<Self> {
         sim.houses().order().get(index)?;
-        Some(Self { sim, rules, index })
+        Some(Self { sim, rules, index, batch: None })
+    }
+
+    /// Attach only a Host-owned, callback-local cache. Refuse reuse with a
+    /// changed seat/house/frame, leaving the same exact streaming read path.
+    pub(super) fn with_callback_batch(mut self, batch: Option<&'a BatchReadIndex>) -> Self {
+        self.batch = batch.filter(|cache| cache.accepts(&self));
+        self
     }
 
     fn house(&self) -> InternedId {
@@ -234,15 +233,22 @@ impl<'a> StandardSeatView<'a> {
     }
 
     fn cell_in_sight(&self, x: u16, y: u16) -> bool {
-        self.sim
-            .fog()
-            .simulation_sight(self.house())
-            .shows_objects_at(
-                x,
-                y,
-                self.sim.effective_fog_of_war(Some(self.house())),
-                self.sim.resolved_terrain(),
-            )
+        // Current vision only: remembered/revealed-only cells are not in
+        // sight even when fog-of-war is disabled. Several callers previously
+        // used shows_objects_at alone, which also admitted revealed history.
+        let fog = self.sim.fog();
+        if fog.width() == 0 || fog.height() == 0 {
+            return false;
+        }
+        if !fog.is_cell_visible(self.house(), x, y) {
+            return false;
+        }
+        fog.simulation_sight(self.house()).shows_objects_at(
+            x,
+            y,
+            self.sim.effective_fog_of_war(Some(self.house())),
+            self.sim.resolved_terrain(),
+        )
     }
 
     fn cell_listed(&self, x: u16, y: u16) -> bool {
@@ -305,7 +311,12 @@ impl<'a> StandardSeatView<'a> {
     }
 
     fn object_exists(&self, entity: &GameEntity, status: HotStatus) -> bool {
-        self.house() == entity.owner() || self.sight(entity, status) != Sight::Unseen
+        // A pending-delete row (begin_uninit cleared object_alive) is not a
+        // live object for any seat, including its own house. Own objects
+        // still bypass fog and disguise, but never the liveness gate; own
+        // in-limbo objects stay readable (OnMap distinguishes them).
+        status.is_object_alive()
+            && (self.house() == entity.owner() || self.sight(entity, status) != Sight::Unseen)
     }
 
     fn projectile_exists(&self, projectile: &Projectile) -> bool {
@@ -394,29 +405,10 @@ impl<'a> StandardSeatView<'a> {
                     if !own && !self.projectile_exists(projectile) {
                         return Ok((0, Status::Gone));
                     }
-                    // StandardPlayer public ballistics: a projectile this
-                    // seat may already see answers where it is aimed and
-                    // whether it homes, without exposing its source. The
-                    // source, target and raw data stay own-only.
+                    // One target-disclosure rule for direct reads and query
+                    // clauses (ReadGate::clause_read calls this same path).
                     if name == "ImpactCell" {
-                        // Foreign projectile: its aimed cell is a public
-                        // observation only while that cell is in current
-                        // sight. A visible bullet aimed into fog must not
-                        // reveal the hidden target/landing cell.
-                        if !own {
-                            let aim = projectile.last_target_position();
-                            let visible = match (
-                                u16::try_from(aim.x.div_euclid(256)),
-                                u16::try_from(aim.y.div_euclid(256)),
-                            ) {
-                                (Ok(x), Ok(y)) => self.cell_in_sight(x, y),
-                                _ => return Ok((0, Status::Gone)),
-                            };
-                            if !visible {
-                                return Ok(HIDDEN);
-                            }
-                        }
-                        return Ok(self.standard_projectile_read(projectile, name));
+                        return Ok(self.projectile_impact_read(projectile, own));
                     }
                     if name == "Homing" {
                         return Ok(self.standard_projectile_read(projectile, name));
@@ -441,6 +433,12 @@ impl<'a> StandardSeatView<'a> {
                     (0, Status::Gone)
                 } else if PUBLIC_HOUSE.contains(&name) {
                     reader.read_in(reference, prop, at)?
+                } else if name == "ControlDomains" && self.index == index {
+                    // StandardPlayer must read the Host's current authorization
+                    // mask for its own seat (Bot native_grant depends on it).
+                    // This is the seat grant, not simulation metadata; foreign
+                    // houses still fall through to HIDDEN.
+                    (sim.ext_modules().claims().mask(index), Status::Ok)
                 } else if SIM_HOUSE.contains(&name) || self.index != index {
                     HIDDEN
                 } else if name == "PowerBlackout" {
@@ -483,6 +481,68 @@ impl<'a> StandardSeatView<'a> {
                         mask
                     });
                     (mask, Status::Ok)
+                } else if matches!(
+                    name,
+                    "SuperNukeTarget" | "SuperEmpTarget" | "SuperPreferredTarget"
+                        | "SuperPreferredKind" | "SuperDefenseCell" | "SuperDefenseFrame"
+                        | "HouseHasWon" | "HouseHasLost" | "HouseOutcome"
+                        | "HouseOutcomeTimerLeft" | "HouseLeftGame" | "HouseToDie"
+                        | "HouseCiviliansEvacuated"
+                ) {
+                    // Provisional Fast Track 470..475 / 482..488: own-house
+                    // only; every foreign house was refused HIDDEN above.
+                    let Some(house) = sim.houses().get(&self.house()) else {
+                        return Ok((0, Status::Gone));
+                    };
+                    match name {
+                        "SuperNukeTarget" => {
+                            let (x, y) = house.nuke_target();
+                            (cell_ref(x, y), Status::Ok)
+                        }
+                        "SuperEmpTarget" => {
+                            let (x, y) = house.emp_target();
+                            (cell_ref(x, y), Status::Ok)
+                        }
+                        "SuperPreferredTarget" => {
+                            let (x, y) = house.preferred_super_weapon_target();
+                            (cell_ref(x, y), Status::Ok)
+                        }
+                        "SuperPreferredKind" => (
+                            i64::from(house.preferred_super_weapon_target_kind()),
+                            Status::Ok,
+                        ),
+                        "SuperDefenseCell" => {
+                            let ((x, y), _) = house.super_weapon_defense();
+                            (cell_ref(x, y), Status::Ok)
+                        }
+                        "SuperDefenseFrame" => {
+                            let (_, frame) = house.super_weapon_defense();
+                            (i64::from(frame), Status::Ok)
+                        }
+                        "HouseHasWon" => (i64::from(house.has_won()), Status::Ok),
+                        "HouseHasLost" => (i64::from(house.has_lost()), Status::Ok),
+                        "HouseOutcome" => {
+                            use crate::sim::house_state::HouseOutcomeKind;
+                            let outcome = match house.outcome().map(|state| state.kind) {
+                                None => 0,
+                                Some(HouseOutcomeKind::Victory) => 1,
+                                Some(HouseOutcomeKind::Defeat) => 2,
+                            };
+                            (outcome, Status::Ok)
+                        }
+                        "HouseOutcomeTimerLeft" => (
+                            i64::from(house.outcome_timer_left(
+                                sim.session().binary_frame() as i32,
+                            )),
+                            Status::Ok,
+                        ),
+                        "HouseLeftGame" => (i64::from(house.left_game()), Status::Ok),
+                        "HouseToDie" => (i64::from(house.is_to_die()), Status::Ok),
+                        "HouseCiviliansEvacuated" => {
+                            (i64::from(house.civilians_evacuated()), Status::Ok)
+                        }
+                        _ => return Ok((0, Status::Unsupported)),
+                    }
                 } else if let Some(answer) = self.factory_read(None, name) {
                     answer
                 } else {
@@ -499,11 +559,41 @@ impl<'a> StandardSeatView<'a> {
                         return Ok((0, Status::Unsupported));
                     };
                     self.own_chrono_eligible_read(index, actor)
+                } else if matches!(
+                    name,
+                    "SuperSuspended" | "SuperChargeDrainState" | "SuperOneTime"
+                        | "SuperCanLose" | "SuperChargeOwner" | "SuperBuildingChargeCount"
+                ) {
+                    self.own_super_state_read(index, name)
                 } else {
                     reader.read_in(reference, prop, at)?
                 }
             }
             Ref::SuperWeapon { .. } => HIDDEN,
+            // Immutable resolved rule facts, not actor/site recommendations.
+            Ref::Type { kind: NAME_TECHNO_TYPE, id } if name == "EngineerTargetFlags" => {
+                let Some(object) = i32::try_from(id).ok().and_then(|id| techno_type(self.rules, id)) else {
+                    return Ok((0, Status::NotFound));
+                };
+                let flags = if object.category == crate::rules::object_type::ObjectCategory::Building {
+                    1 | (i64::from(object.is_engineer_repairable(self.rules.ares())) << 1)
+                      | (i64::from(object.is_1x1_with_undeploy()) << 2)
+                      | (i64::from(object.bridge_repair_hut) << 3)
+                      | (i64::from(object.can_be_occupied) << 4)
+                      | (i64::from(object.capturable) << 5)
+                } else { 0 };
+                (flags, Status::Ok)
+            }
+            Ref::Global if name == "ConditionRedBits" => (
+                self.rules.general.condition_red.to_bits() as i64, Status::Ok
+            ),
+            Ref::Global if name == "EngineerCaptureLevelBits" => {
+                if self.rules.ares() || self.rules.ares_form() {
+                    (0, Status::Unsupported)
+                } else {
+                    (i64::from(self.rules.general.engineer_capture_level.bits()), Status::Ok)
+                }
+            }
             Ref::Type { kind: NAME_TECHNO_TYPE, id } if name == "BuildCost" => {
                 // Cost is quoted for the authenticated seat, not a guest's
                 // requested viewpoint. It uses the same native owner
@@ -578,7 +668,12 @@ impl<'a> StandardSeatView<'a> {
                     (0, Status::Unsupported)
                 } else {
                     // Full u64 compatibility identity, bit-preserving i64 wire.
-                    (self.rules.simulation_config_hash() as i64, Status::Ok)
+                    let digest = self.batch.map_or_else(
+                        || self.rules.simulation_config_hash() as i64,
+                        |batch| *batch.rules_digest.get_or_init(
+                            || self.rules.simulation_config_hash() as i64),
+                    );
+                    (digest, Status::Ok)
                 }
             }
             Ref::Type { .. } | Ref::Global => reader.read_in(reference, prop, at)?,
@@ -601,7 +696,11 @@ impl<'a> StandardSeatView<'a> {
     ) -> Result<(i64, Status), Invalid> {
         let own = self.house() == entity.owner();
         let seen = if own {
-            Sight::AsItself
+            if status.is_object_alive() {
+                Sight::AsItself
+            } else {
+                Sight::Unseen
+            }
         } else {
             self.sight(entity, status)
         };
@@ -746,16 +845,14 @@ impl<'a> StandardSeatView<'a> {
             }
             return Ok(self.visible_bridge_needs_repair_read(entity));
         }
-        if name == "EngineeringSite" {
-            // Native `engineering_sites` mode projection: 1 = capturable
-            // non-allied hostile visible structure; 2 = own/passive badly
-            // damaged occupiable structure. Only own or currently visible,
-            // non-disguised live structures are read; no hidden occupant,
-            // upgrade, inventory or map authority is consulted.
+        if matches!(name, "EngineeringSite" | "EasyCaptureCandidate") {
+            // Reserved legacy strategy-filtered properties. Preserve visibility
+            // boundary, but never consult hidden foreign mission/warping state
+            // or use ConditionRed as the AI's repair policy.
             if !own && !matches!(seen, Sight::AsItself) {
                 return Ok(HIDDEN);
             }
-            return Ok(self.engineering_site_read(entity, own));
+            return Ok((0, Status::Unsupported));
         }
         if name == "VisibleEnemyInvulnerable" {
             // Native `visible_enemy_invulnerable`: only a currently visible,
@@ -950,6 +1047,18 @@ impl<'a> StandardSeatView<'a> {
             }
             return Ok(self.c4_plantable_by_read(entity, actor));
         }
+        if name == "EngineerRepairsBuildingBy" {
+            if !own && !matches!(seen, Sight::AsItself) {
+                return Ok(HIDDEN);
+            }
+            let Some(actor) = at.object else {
+                return Ok((0, Status::Unsupported));
+            };
+            if self.sim.entities().get(actor).is_none_or(|e| e.owner() != self.house()) {
+                return Ok(HIDDEN);
+            }
+            return Ok(self.engineer_repairs_building_by_read(entity, actor));
+        }
         if name == "EngineerTakesInOne" {
             // Pair query: target building subject (own or currently visible
             // non-disguised), own engineer actor viewpoint. Mirrors native
@@ -1046,7 +1155,7 @@ impl<'a> StandardSeatView<'a> {
             }
             return Ok(self.can_disarm_own_bomb_read(entity, actor));
         }
-        if name == "EasyCaptureCandidate" || name == "NavalContactVisible"
+        if name == "NavalContactVisible"
             || name == "SpyUniformMatchesVisibleEnemyBy"
         {
             // Visible-safe foreign observations: own objects answer 0; unseen
@@ -1056,9 +1165,6 @@ impl<'a> StandardSeatView<'a> {
             }
             if !matches!(seen, Sight::AsItself) {
                 return Ok(HIDDEN);
-            }
-            if name == "EasyCaptureCandidate" {
-                return Ok(self.easy_capture_candidate_read(entity));
             }
             if name == "NavalContactVisible" {
                 return Ok(self.naval_contact_visible_read(entity));
@@ -1313,20 +1419,48 @@ impl<'a> StandardSeatView<'a> {
         }
     }
 
-    /// A visible projectile's public aim point and homing flag. The
-    /// caller has already required `projectile_exists` for a foreign shot.
+    /// Native NukeMaker carriers carry a distant target during ascent.
+    /// Ares marks nuclear bullets independently of the warhead. Ordinary
+    /// shells do not use either mechanism.
+    fn delayed_nuke_projectile(&self, projectile: &Projectile) -> bool {
+        projectile.ares_nuke_sw().is_some()
+            || self.rules.warhead(self.sim.interner().resolve(projectile.payload().warhead))
+                .is_some_and(|warhead| warhead.nuke_maker)
+    }
+
+    /// Foreign delayed-strike target knowledge comes from the actual warning
+    /// attached to this projectile, not from its private aim or from any
+    /// unrelated warning that happens to have the same target cell.
+    fn projectile_impact_read(&self, projectile: &Projectile, own: bool) -> (i64, Status) {
+        if !own && self.delayed_nuke_projectile(projectile) {
+            // Ares-specific NukeMaker bullet markers are still not tied to
+            // the stock public warning. Stock NukeMaker carriers keep the
+            // warning attached to the live carrier under Ares as well: the
+            // Ares switch does not disable stock PSI warning detection.
+            if projectile.ares_nuke_sw().is_some() {
+                return HIDDEN;
+            }
+            return self.sim.anims().filter_map(|(_, anim)| {
+                if anim.attached_bullet() == Some(projectile.id()) {
+                    self.public_psi_warning_cell(anim)
+                } else {
+                    None
+                }
+            }).next().map_or(HIDDEN, |(x, y)| (cell_ref(x, y), Status::Ok));
+        }
+        let aim = projectile.last_target_position();
+        match (
+            u16::try_from(aim.x.div_euclid(256)),
+            u16::try_from(aim.y.div_euclid(256)),
+        ) {
+            (Ok(x), Ok(y)) if own || self.cell_in_sight(x, y) => (cell_ref(x, y), Status::Ok),
+            (Ok(_), Ok(_)) => HIDDEN,
+            _ => (0, Status::Gone),
+        }
+    }
+
     fn standard_projectile_read(&self, projectile: &Projectile, name: &str) -> (i64, Status) {
         match name {
-            "ImpactCell" => {
-                let aim = projectile.last_target_position();
-                match (
-                    u16::try_from(aim.x.div_euclid(256)),
-                    u16::try_from(aim.y.div_euclid(256)),
-                ) {
-                    (Ok(x), Ok(y)) => (cell_ref(x, y), Status::Ok),
-                    _ => (0, Status::Gone),
-                }
-            }
             "Homing" => (i64::from(projectile.tracks_target()), Status::Ok),
             _ => (0, Status::Unsupported),
         }
@@ -1339,7 +1473,7 @@ impl<'a> StandardSeatView<'a> {
     /// warning of that kind is centred on the cell, `>= 0` for the stock
     /// receiver HP delta (0 when invulnerable / receiver applies no object
     /// damage), or `Unsupported` when the stock receiver or its warhead/damage
-    /// is unknown (mod/Ares/empty payload).
+    /// is unknown (unsupported mod receiver/warhead, empty payload).
     fn strike_building_damage_read(
         &self,
         entity: &GameEntity,
@@ -1352,9 +1486,6 @@ impl<'a> StandardSeatView<'a> {
         }
         if !sim.entities().is_alive(id) || sim.entities().in_limbo(id) {
             return (0, Status::NotFound);
-        }
-        if self.rules.ares() || self.rules.ares_form() {
-            return (0, Status::Unsupported);
         }
         let (x, y) = (entity.position.rx(), entity.position.ry());
         if !self.cell_in_sight(x, y) && !self.psi_nuke_warning_at(x, y) {
@@ -1476,64 +1607,6 @@ impl<'a> StandardSeatView<'a> {
         (i64::from(can_repair), Status::Ok)
     }
 
-    /// Native `engineering_sites` mode projection: 0 = none, 1 = capture,
-    /// 2 = repair. Mirrors the public rule/ownership/current-health conditions;
-    /// own or currently visible non-disguised live structures only, never a
-    /// hidden occupant, upgrade, inventory or map authority.
-    fn engineering_site_read(&self, entity: &GameEntity, own: bool) -> (i64, Status) {
-        let sim = self.sim;
-        let house = self.house();
-        let id = entity.stable_id();
-        let cell = (entity.position.rx(), entity.position.ry());
-        let Some(hot) = sim.entities().hot_of(id) else {
-            return (0, Status::Gone);
-        };
-        if !sim.entities().is_alive(id)
-            || sim.entities().in_limbo(id)
-            || hot.health().current() <= 0
-            || hot.status().is_dying()
-        {
-            return (0, Status::Ok);
-        }
-        if entity.category() != EntityCategory::Structure {
-            return (0, Status::Ok);
-        }
-        if !self.cell_in_sight(cell.0, cell.1) {
-            return HIDDEN;
-        }
-        if entity.building_up(hot.mission()) || entity.building_down(hot.mission()) {
-            return (0, Status::Ok);
-        }
-        let Some(object) = entity_object_type(sim.interner(), entity, self.rules) else {
-            return (0, Status::NotFound);
-        };
-        if !object.is_engineer_repairable(self.rules.ares())
-            || object.is_1x1_with_undeploy()
-            || object.bridge_repair_hut
-        {
-            return (0, Status::Ok);
-        }
-        let owner = entity.owner();
-        let passive = sim
-            .houses()
-            .get(&owner)
-            .is_some_and(|house| house.multiplay_passive());
-        if object.can_be_occupied && (own || passive) {
-            let hp = f64::from(hot.health().current());
-            let full = f64::from(object.strength);
-            let red = self.rules.general.condition_red;
-            let repair = object.strength > 0 && hp < full && hp <= full * red;
-            return (if repair { 2 } else { 0 }, Status::Ok);
-        }
-        let allied = crate::map::houses::ally_test(
-            sim.house_alliances().as_map(),
-            sim.interner().resolve(house),
-        );
-        let capture = owner != house
-            && !allied(sim.interner().resolve(owner))
-            && object.capturable;
-        (i64::from(capture), Status::Ok)
-    }
     /// Pair `OwnPrimarySameGroupBy`: subject own primary factory peer,
     /// viewpoint own candidate building; native same_primary_group over public
     /// building types. Own-only, no Guest manual state and no hidden peers.
@@ -1964,7 +2037,7 @@ impl<'a> StandardSeatView<'a> {
         if yard.category != crate::rules::object_type::ObjectCategory::Building {
             return Err((0, Status::Unsupported));
         }
-        let Some(maker_yard) = crate::sim::mcv_deploy::deploys_into(
+        let Some(maker_yard) = crate::sim::world::deploys_into(
             self.sim.interner(),
             maker,
             self.rules,
@@ -2046,7 +2119,9 @@ impl<'a> StandardSeatView<'a> {
                 return (0, Status::Ok);
             }
             if cx >= fog.width() || cy >= fog.height() {
-                return (0, Status::Ok);
+                // On-map footprint cell absent from the viewer's fog buffer:
+                // unseen footprint, not a safe zero.
+                return HIDDEN;
             }
             let visible = fog.is_cell_visible(house, cx, cy)
                 && fog
@@ -2278,6 +2353,12 @@ impl<'a> StandardSeatView<'a> {
         let Some(ty) = entity_object_type(self.sim.interner(), building, self.rules) else {
             return (0, Status::Unsupported);
         };
+        let Some(bounds) = self.sim.playfield_bounds() else {
+            return (0, Status::Unsupported);
+        };
+        let Some(grid) = self.sim.path_grid() else {
+            return (0, Status::Unsupported);
+        };
         let (w, h) = ty.foundation.dimensions();
         let (w, h) = (w.max(1) as i32, h.max(1) as i32);
         let dx = i32::from(x) - i32::from(building.position.rx());
@@ -2288,12 +2369,6 @@ impl<'a> StandardSeatView<'a> {
         if dx >= 0 && dx < w && dy >= 0 && dy < h {
             return (0, Status::Ok);
         }
-        let Some(bounds) = self.sim.playfield_bounds() else {
-            return (0, Status::Unsupported);
-        };
-        let Some(grid) = self.sim.path_grid() else {
-            return (0, Status::Unsupported);
-        };
         let inside = crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(x), i32::from(y)),
             Some(bounds),
@@ -2329,63 +2404,83 @@ impl<'a> StandardSeatView<'a> {
         Some(type_ref(NAME_WARHEAD, index))
     }
 
-    /// Publicly visible projectiles targeting `target_id`, sorted by native
-    /// projection arrival (frames ascending, then projectile id). Mirrors native
-    /// `scan_shots_in_flight` fields: visible own/allied projectiles may aim
-    /// anywhere; foreign projectiles must also have a currently visible aim cell
-    /// (same rule as public ImpactCell). Hidden projectiles are skipped, never
-    /// counted or revealed.
-    fn incoming_shots_for(&self, target_id: u64) -> Vec<IncomingShotRow> {
-        let house = self.house();
-        let mut rows = Vec::new();
-        for (&projectile_id, projectile) in self.sim.projectiles().iter() {
-            if projectile.target().object_id() != Some(target_id) {
-                continue;
+    /// Lawful incoming row, shared by direct reads and query aggregation.
+    /// Non-own projectiles must pass the public impact gate; hidden projectiles
+    /// and delayed foreign nuke correlations are never counted or revealed.
+    fn public_incoming_row(
+        &self,
+        projectile_id: u64,
+        projectile: &Projectile,
+    ) -> Option<IncomingShotRow> {
+        if !self.projectile_exists(projectile) {
+            return None;
+        }
+        let source_owner = self.sim.entities().get(projectile.source_id()).map(GameEntity::owner);
+        if source_owner != Some(self.house())
+            && (self.delayed_nuke_projectile(projectile)
+                || self.projectile_impact_read(projectile, false).1 != Status::Ok)
+        {
+            // Public strike warnings identify cells, not a targeted object.
+            return None;
+        }
+        let aim = projectile.last_target_position();
+        let position = projectile.position();
+        Some(IncomingShotRow {
+            projectile_id,
+            source_id: projectile.source_id(),
+            aim: (aim.x, aim.y),
+            frames: shot_projection_frames(
+                (aim.x, aim.y),
+                (position.x, position.y),
+                projectile.speed_leptons_per_frame(),
+            ),
+            homing: projectile.tracks_target(),
+            warhead_ref: self.incoming_shot_warhead_ref(projectile),
+            damage: projectile.payload().area_damage(),
+        })
+    }
+
+    /// The legacy fields expose count and a single earliest row. A streaming
+    /// minimum preserves the (frames, id) tie-break without sorting/allocation.
+    fn incoming_shots_for(&self, target_id: u64) -> IncomingShotSummary {
+        if let Some(batch) = self.batch {
+            if let Some(index) = batch.incoming.get_or_init(|| self.build_incoming_index()) {
+                return index.get(&target_id).copied().unwrap_or_default();
             }
-            if !self.projectile_exists(projectile) {
-                continue;
-            }
-            let aim = projectile.last_target_position();
-            let position = projectile.position();
-            let source_owner = self
-                .sim
-                .entities()
-                .get(projectile.source_id())
-                .map(GameEntity::owner);
-            if source_owner != Some(house) {
-                let (Ok(cx), Ok(cy)) = (
-                    u16::try_from(aim.x.div_euclid(256)),
-                    u16::try_from(aim.y.div_euclid(256)),
-                ) else {
-                    continue;
-                };
-                if !self.cell_in_sight(cx, cy) {
-                    continue;
+        }
+        let mut summary = IncomingShotSummary::default();
+        for (&id, projectile) in self.sim.projectiles().iter() {
+            if projectile.target().object_id() == Some(target_id) {
+                if let Some(row) = self.public_incoming_row(id, projectile) {
+                    summary.push(row);
                 }
             }
-            rows.push(IncomingShotRow {
-                projectile_id,
-                source_id: projectile.source_id(),
-                aim: (aim.x, aim.y),
-                frames: shot_projection_frames(
-                    (aim.x, aim.y),
-                    (position.x, position.y),
-                    projectile.speed_leptons_per_frame(),
-                ),
-                homing: projectile.tracks_target(),
-                warhead_ref: self.incoming_shot_warhead_ref(projectile),
-                damage: projectile.payload().area_damage(),
-            });
         }
-        rows.sort_by_key(|row| (row.frames, row.projectile_id));
-        rows
+        summary
+    }
+
+    fn build_incoming_index(&self) -> Option<BTreeMap<u64, IncomingShotSummary>> {
+        let mut index = BTreeMap::<u64, IncomingShotSummary>::new();
+        let house = self.house();
+        for (&id, projectile) in self.sim.projectiles().iter() {
+            let Some(target_id) = projectile.target().object_id() else { continue };
+            if !self.sim.entities().get(target_id).is_some_and(|target| target.owner() == house) {
+                continue;
+            }
+            let Some(row) = self.public_incoming_row(id, projectile) else { continue };
+            if index.len() >= MAX_BATCH_KEYS && !index.contains_key(&target_id) {
+                return None;
+            }
+            index.entry(target_id).or_default().push(row);
+        }
+        Some(index)
     }
 
     fn incoming_shot_read(&self, entity: &GameEntity, name: &str) -> (i64, Status) {
-        let rows = self.incoming_shots_for(entity.stable_id());
-        let primary = rows.first();
+        let summary = self.incoming_shots_for(entity.stable_id());
+        let primary = summary.primary.as_ref();
         match name {
-            "IncomingShotCount" => (rows.len() as i64, Status::Ok),
+            "IncomingShotCount" => (summary.count as i64, Status::Ok),
             "IncomingShotMinFrames" => (
                 primary.map_or(-1, |row| i64::from(row.frames)),
                 Status::Ok,
@@ -2681,7 +2776,7 @@ impl<'a> StandardSeatView<'a> {
         if !observable(victim_entity, victim_status) || !observable(attacker_entity, attacker_status) {
             return (0, Status::Ok);
         }
-        if !crate::sim::combat::parasite::parasite_can_infect(
+        if !crate::sim::combat::parasite_can_infect(
             sim.entities(),
             sim.interner(),
             sim.resolved_terrain(),
@@ -2768,16 +2863,7 @@ impl<'a> StandardSeatView<'a> {
         {
             return (0, Status::Ok);
         }
-        let admitted = crate::sim::radio::receive::can_load_query(
-            sim.occupancy(),
-            sim.entities(),
-            sim.interner(),
-            sim.house_alliances(),
-            sim.ares_tunnels(),
-            site_id,
-            actor,
-            self.rules,
-        ) == crate::sim::radio::RadioResponse::Roger;
+        let admitted = load_here_for(sim, self.rules, actor, site_id);
         (i64::from(admitted), Status::Ok)
     }
 
@@ -2904,6 +2990,29 @@ impl<'a> StandardSeatView<'a> {
         }
     }
 
+    /// Own superweapon retained instance state (provisional Fast Track
+    /// 476..481): suspend / charge-drain / one-time / can-lose flags, the
+    /// per-building charge owner and the count of tracked secondary charges.
+    /// Own-only; foreign super references were refused HIDDEN. Constructed
+    /// ungranted instances keep their stored native defaults.
+    fn own_super_state_read(&self, index: usize, name: &str) -> (i64, Status) {
+        let Some((instance, _)) = self.own_super_instance(index) else {
+            return (0, Status::Gone);
+        };
+        let value = match name {
+            "SuperSuspended" => i64::from(instance.is_suspended()),
+            "SuperChargeDrainState" => i64::from(instance.charge_drain_state()),
+            "SuperOneTime" => i64::from(instance.is_one_time()),
+            "SuperCanLose" => i64::from(instance.can_lose()),
+            "SuperChargeOwner" => instance.charge_owner().map_or(0, |building| building as i64),
+            "SuperBuildingChargeCount" => {
+                i64::try_from(instance.building_charge_count()).unwrap_or(i64::MAX)
+            }
+            _ => return (0, Status::Unsupported),
+        };
+        (value, Status::Ok)
+    }
+
     /// Own superweapon native `chrono_source_cell` (SuperClass+0x62),
     /// encoded as a cell reference.
     fn chrono_source_cell_read(&self, index: usize) -> (i64, Status) {
@@ -2960,7 +3069,7 @@ impl<'a> StandardSeatView<'a> {
         {
             return (0, Status::Ok);
         }
-        if crate::sim::production::production_spawn::unit_in_contact_war_factory(
+        if crate::sim::production::unit_in_contact_war_factory(
             sim.occupancy(),
             sim.entities(),
             sim.interner(),
@@ -3065,58 +3174,6 @@ impl<'a> StandardSeatView<'a> {
             Some(false) => (0, Status::Ok),
             None => (0, Status::Unsupported),
         }
-    }
-
-    /// Visible foreign `EasyCaptureCandidate` (native easy_capture_candidate):
-    /// public target type/health/mission and owner passive facts only; Ares 0;
-    /// no hidden occupant/upgrade/inventory read.
-    fn easy_capture_candidate_read(&self, entity: &GameEntity) -> (i64, Status) {
-        let sim = self.sim;
-        let house = self.house();
-        let id = entity.stable_id();
-        if entity.owner() == house {
-            return (0, Status::Ok);
-        }
-        if !self.cell_in_sight(entity.position.rx(), entity.position.ry()) {
-            return HIDDEN;
-        }
-        let Some(hot) = sim.entities().hot_of(id) else {
-            return (0, Status::Ok);
-        };
-        if !sim.entities().is_alive(id)
-            || sim.entities().in_limbo(id)
-            || hot.health().current() <= 0
-            || hot.status().is_dying()
-            || hot.status().is_warped_out()
-        {
-            return (0, Status::Ok);
-        }
-        let Some(object) = entity_object_type(sim.interner(), entity, self.rules) else {
-            return (0, Status::Ok);
-        };
-        let passive = sim
-            .houses()
-            .get(&entity.owner())
-            .is_some_and(|h| h.multiplay_passive());
-        if !object.capturable
-            || object.category != crate::rules::object_type::ObjectCategory::Building
-            || entity.building_up(hot.mission())
-            || entity.building_down(hot.mission())
-            || object.is_1x1_with_undeploy()
-            || object.bridge_repair_hut
-            || (object.can_be_occupied && passive)
-            || self.rules.ares()
-            || !object.repairable
-            || object.strength <= 0
-        {
-            return (0, Status::Ok);
-        }
-        let health = f64::from(hot.health().current());
-        let full = f64::from(object.strength);
-        let threshold = f64::from(f32::from_bits(
-            self.rules.general.engineer_capture_level.bits(),
-        ));
-        (i64::from(health / full <= threshold), Status::Ok)
     }
 
     /// Visible foreign `NavalContactVisible`: hostile live foreign object in
@@ -3385,6 +3442,14 @@ impl<'a> StandardSeatView<'a> {
         if building.owner() != house {
             return HIDDEN;
         }
+        let building_id = building.stable_id();
+        if !sim.entities().is_alive(building_id)
+            || sim.entities().in_limbo(building_id)
+            || !sim.entities().hot_of(building_id)
+                .is_some_and(|hot| hot.health().current() > 0)
+        {
+            return (0, Status::Ok);
+        }
         if !crate::sim::world::order_actor_admits(sim.entities(), actor)
             || !sim.entities().hot_of(actor).is_some_and(|hot| hot.health().current() > 0)
         {
@@ -3408,6 +3473,39 @@ impl<'a> StandardSeatView<'a> {
         (i64::from(accepted), Status::Ok)
     }
 
+    /// Stock ordinary repair-entry branch for an exact own engineer and
+    /// current own/visible building. This is not the cursor action, strategic
+    /// HP threshold, a route promise or a repair receipt. Ares rubble paths
+    /// are outside this contract. Never evaluates hidden foreign warp/mission.
+    fn engineer_repairs_building_by_read(&self, target: &GameEntity, actor: u64) -> (i64, Status) {
+        let sim = self.sim;
+        if self.rules.ares() {
+            return (0, Status::Unsupported);
+        }
+        let Some(a) = sim.entities().get(actor) else { return (0, Status::Ok); };
+        if a.owner() != self.house() || !a.category().is_infantry()
+            || !crate::sim::world::order_actor_admits(sim.entities(), actor)
+            || !entity_object_type(sim.interner(), a, self.rules).is_some_and(|t| t.engineer)
+            || !target.category().is_structure()
+            || !crate::sim::world::order_actor_admits(sim.entities(), target.stable_id())
+        {
+            return (0, Status::Ok);
+        }
+        if target.owner() != self.house() && !self.cell_in_sight(target.position.rx(), target.position.ry()) {
+            return HIDDEN;
+        }
+        let Some(t) = entity_object_type(sim.interner(), target, self.rules) else {
+            return (0, Status::Unsupported);
+        };
+        if t.bridge_repair_hut || t.is_1x1_with_undeploy() || !t.is_engineer_repairable(false) {
+            return (0, Status::Ok);
+        }
+        let Some(hot) = sim.entities().hot_of(target.stable_id()) else { return (0, Status::Ok); };
+        let damaged = hot.health().current() > 0 && hot.health().current() < t.strength;
+        let repairs = sim.engineer_entry_repairs_house(a.owner(), target.owner(), t.can_be_occupied);
+        (i64::from(damaged && repairs), Status::Ok)
+    }
+
     /// Pair query `PairCanTakeBuilding`: own actor (viewpoint) against target
     /// building (subject), using module-seat engineer/infiltrator admission and
     /// public bridge/own-garrison facts. Foreign/visible targets never evaluate
@@ -3421,6 +3519,18 @@ impl<'a> StandardSeatView<'a> {
             || !sim.entities().hot_of(actor).is_some_and(|hot| hot.health().current() > 0)
         {
             return (0, Status::Ok);
+        }
+        if target.owner() != house
+            && entity_object_type(sim.interner(), target, self.rules)
+                .is_some_and(|t| t.can_be_occupied && !t.bridge_repair_hut)
+            && sim.houses().get(&target.owner()).is_some_and(|h| h.multiplay_passive())
+            && !sim.house_alliances().is_allied(sim.interner(), house, target.owner())
+            && sim.entities().get(actor).and_then(|a| entity_object_type(sim.interner(), a, self.rules))
+                .is_some_and(|a| a.engineer)
+        {
+            // Passive foreign cursor resolution depends on hidden warp.
+            // Use EngineerRepairsBuildingBy for the public entry branch.
+            return (0, Status::Unsupported);
         }
         let action = sim.module_seat_engineer_building_action(house, actor, target_id, self.rules);
         if matches!(action, Some(EngineerBuildingAction::Capture | EngineerBuildingAction::Damage)) {
@@ -3730,16 +3840,7 @@ impl<'a> StandardSeatView<'a> {
         }
         let available = sim.entities().iter_sorted().any(|(bay_id, bay)| {
             repair_bay_available_for(sim, self.rules, house, actor, bay_id, bay)
-                && crate::sim::radio::receive::can_load_query(
-                    sim.occupancy(),
-                    sim.entities(),
-                    sim.interner(),
-                    sim.house_alliances(),
-                    sim.ares_tunnels(),
-                    bay_id,
-                    actor,
-                    self.rules,
-                ) == crate::sim::radio::RadioResponse::Roger
+                && load_here_for(sim, self.rules, actor, bay_id)
         });
         (i64::from(available), Status::Ok)
     }
@@ -3775,16 +3876,7 @@ impl<'a> StandardSeatView<'a> {
             {
                 return false;
             }
-            crate::sim::radio::receive::can_load_query(
-                sim.occupancy(),
-                sim.entities(),
-                sim.interner(),
-                sim.house_alliances(),
-                sim.ares_tunnels(),
-                site_id,
-                actor,
-                self.rules,
-            ) == crate::sim::radio::RadioResponse::Roger
+            load_here_for(sim, self.rules, actor, site_id)
         });
         (i64::from(available), Status::Ok)
     }
@@ -3842,111 +3934,6 @@ impl<'a> StandardSeatView<'a> {
             (rx, ry)
         };
         (cell_ref(ox, oy), Status::Ok)
-    }
-    /// Static own-building sale forecast under a public Nuke centre warning
-    /// (native `forecast_strike_sale`, excluding Guest-only authority).
-    /// Returns `-1` for keep/no forecast (not own static sellable, cell not
-    /// visible, no public Nuclear warning at the cell, ineligible type, or
-    /// predicted damage below the native 125% strength threshold); `>0` for
-    /// the stock centre-hit damage meeting that threshold; `Unsupported` for
-    /// an unsupported/missing NukePayload receiver. Guest `production_enabled`
-    /// and `!owned_by_hand` (ManualHolds/player group/team script) are NOT
-    /// read or assumed here; econ/Runtime must require them before selling.
-    fn strike_sale_forecast_read(&self, entity: &GameEntity) -> (i64, Status) {
-        let sim = self.sim;
-        let house = self.house();
-        let id = entity.stable_id();
-        if self.rules.ares() || self.rules.ares_form() {
-            return (0, Status::Unsupported);
-        }
-        if entity.category() != EntityCategory::Structure
-            || !sim.entities().is_alive(id)
-            || sim.entities().in_limbo(id)
-        {
-            return (-1, Status::Ok);
-        }
-        let owner_active = sim
-            .houses()
-            .get(&house)
-            .is_some_and(|house| !house.multiplay_passive());
-        let not_busy = !entity.in_construction_bstate()
-            && sim.entities().hot_of(id).is_some_and(|hot| {
-                !matches!(
-                    hot.mission().effective().known(),
-                    Some(
-                        crate::sim::mission::MissionType::Construction
-                            | crate::sim::mission::MissionType::Selling
-                    )
-                )
-            });
-        if !owner_active
-            || !not_busy
-            || !crate::sim::production::can_sell_building(sim, self.rules, id)
-        {
-            return (-1, Status::Ok);
-        }
-        let (x, y) = (entity.position.rx(), entity.position.ry());
-        if !self.cell_in_sight(x, y) && !self.psi_nuke_warning_at(x, y) {
-            return (-1, Status::Ok);
-        }
-        let (kinds, _) = self.observed_superweapon_strike_at(x, y);
-        if kinds & 1 == 0 {
-            return (-1, Status::Ok);
-        }
-        let Some(object) = entity_object_type(sim.interner(), entity, self.rules) else {
-            return (0, Status::NotFound);
-        };
-        if object.category != crate::rules::object_type::ObjectCategory::Building
-            || object.construction_yard
-            || object.can_be_occupied
-            || object.build_const_eligible()
-            || object.undeploys_into.is_some()
-            || object.strength <= 0
-        {
-            return (-1, Status::Ok);
-        }
-        // H17: critical Yard/Factory/Power/Refinery/Income plans require a
-        // same-kind own healthy orderable replacement strictly beyond
-        // strike.radius + 4 from every public stock strike centre. The
-        // public strike list uses the same announcement/visibility rules as
-        // StrikeKind (never hidden enemy state); candidates are own entities.
-        let critical = object.factory_type().is_some()
-            || object.power > 0
-            || object.refinery
-            || object.resource_destination
-            || object.produce_cash_amount > 0;
-        if critical {
-            let strikes = self.public_stock_strikes();
-            if !strike_sale_replacement_safe(sim, self.rules, house, id, object, &strikes) {
-                return (-1, Status::Ok);
-            }
-        }
-        let stock = self.rules.weapon("NukePayload").and_then(|weapon| {
-            weapon
-                .warhead
-                .as_deref()
-                .map(|head| (weapon.damage, head))
-        });
-        let Some((damage, warhead)) = stock else {
-            return (0, Status::Unsupported);
-        };
-        if damage <= 0 || warhead.is_empty() {
-            return (0, Status::Unsupported);
-        }
-        let Some(predicted) = crate::sim::combat::stock_strike_damage_on_building(
-            sim,
-            self.rules,
-            id,
-            damage,
-            warhead,
-        ) else {
-            return (0, Status::Unsupported);
-        };
-        if i64::from(predicted) * 100 >= i64::from(object.strength) * 125 {
-            (i64::from(predicted), Status::Ok)
-        } else {
-            (-1, Status::Ok)
-        }
     }
     /// Broad authored firing / mind-control reach of the live weapon records
     /// for an OWN object only. Native `observed_weapon_ranges` shape
@@ -4036,120 +4023,41 @@ impl<'a> StandardSeatView<'a> {
 
     /// Public stock superweapon warning at cell (x, y): bitmask 1=Nuclear,
     /// 2=Lightning, 4=Dominator and max radius in cells. Mirrors native
-    /// observation.rs:1080-1128 exactly: stock non-Ares only; nuclear uses
+    /// observation.rs:1080-1128 for the stock mechanisms under every ruleset:
+    /// Ares gates only Ares-specific deferred warnings, not stock Nuke,
+    /// Lightning or Dominator; nuclear uses
     /// unfinished PSI warning anims admitted by `psi_warning_detected_by` and
     /// playfield; Lightning requires active announced storm and visible
     /// cell; Dominator requires stock Started/Rising announced pending strike
     /// and visible cell; owner must be hostile and cell in current sight.
     fn observed_superweapon_strike_at(&self, x: u16, y: u16) -> (u8, u16) {
-        let sim = self.sim;
-        let house = self.house();
-        let rules = self.rules;
-        if rules.ares() || rules.ares_form() {
-            return (0, 0);
-        }
-        let in_playfield = |cx: u16, cy: u16| match sim.playfield_bounds() {
-            None => true,
-            Some(bounds) => crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                (i32::from(cx), i32::from(cy)),
-                Some(bounds),
-                sim.resolved_terrain(),
-            ),
-        };
-        let spread = |name: &str| {
-            rules.warhead(name).map_or(0, |warhead| {
-                warhead.cell_spread_f64.ceil().clamp(0.0, 64.0) as i32
-            })
-        };
-        let mut kinds = 0u8;
-        let mut radius = 0u16;
-        let mut add = |kind: u8, cells: i32| {
-            if cells > 0 {
+        let (mut kinds, mut radius) = (0u8, 0u16);
+        self.visit_public_stock_strikes(|kind, cell, cells| {
+            if cell == (x, y) {
                 kinds |= kind;
-                radius = radius.max(u16::try_from(cells).unwrap_or(u16::MAX));
+                radius = radius.max(cells);
             }
-        };
-        if let Some(weapon) = rules.weapon("NukePayload") {
-            let cells = weapon.warhead.as_deref().map_or(0, spread);
-            if cells > 0 {
-                for (_, anim) in sim.anims() {
-                    if anim.completed()
-                        || !sim
-                            .interner()
-                            .resolve(anim.type_id())
-                            .eq_ignore_ascii_case(
-                                crate::rules::effect_asset_catalog::PSI_WARNING_ANIM,
-                            )
-                        || !sim.psi_warning_detected_by(house, anim, rules)
-                    {
-                        continue;
-                    }
-                    let world = anim.world_coord();
-                    let (Ok(ax), Ok(ay)) = (
-                        u16::try_from(world.x.div_euclid(256)),
-                        u16::try_from(world.y.div_euclid(256)),
-                    ) else {
-                        continue;
-                    };
-                    if in_playfield(ax, ay) && (ax, ay) == (x, y) {
-                        add(1, cells.saturating_add(1));
-                    }
-                }
-            }
-        }
-        let hostile = |owner: Option<InternedId>| {
-            owner.is_some_and(|owner| {
-                owner != house
-                    && !sim
-                        .house_alliances()
-                        .is_allied(sim.interner(), house, owner)
-            })
-        };
-        let observed = |cell: (i16, i16)| -> Option<(u16, u16)> {
-            let (Ok(cx), Ok(cy)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
-                return None;
-            };
-            (in_playfield(cx, cy) && self.cell_in_sight(cx, cy)).then_some((cx, cy))
-        };
-        if let Some((cell, owner)) = sim.psychic_dominator().announced_pending_strike() {
-            if hostile(owner)
-                && let Some((cx, cy)) = observed(cell)
-                && (cx, cy) == (x, y)
-            {
-                let cells = spread(&rules.general.dominator_warhead)
-                    .max(rules.general.dominator_capture_range.clamp(0, 64))
-                    .saturating_add(1);
-                add(4, cells);
-            }
-        }
-        for (cell, owner) in sim.lightning_storm().announced_strikes() {
-            if hostile(owner)
-                && let Some((cx, cy)) = observed(cell)
-                && (cx, cy) == (x, y)
-            {
-                let cells = (rules.general.lightning_cell_spread / 2).clamp(0, 64)
-                    + spread(&rules.general.lightning_warhead)
-                    + 2;
-                add(2, cells);
-            }
-        }
+        });
         (kinds, radius)
     }
 
     /// Every currently public stock superweapon warning as `(kind_bit,
     /// centre_cell, radius_in_cells)`, in the same public projection as
-    /// `StrikeKind`/`StrikeRadius`: stock non-Ares only; Nuclear warnings come
+    /// `StrikeKind`/`StrikeRadius`: Ares leaves the stock Nuke/Lightning/
+    /// Dominator mechanisms intact; Nuclear warnings come
     /// from unfinished PSIWARN anims admitted by `psi_warning_detected_by` and
     /// playfield; Lightning/Dominator require hostile announced strike and a
-    /// currently visible in-playfield centre cell. Used by the H17
-    /// critical-facility replacement proof.
+    /// currently visible in-playfield centre cell.
     fn public_stock_strikes(&self) -> Vec<(u8, (u16, u16), u16)> {
+        let mut out = Vec::new();
+        self.visit_public_stock_strikes(|kind, cell, radius| out.push((kind, cell, radius)));
+        out
+    }
+
+    fn visit_public_stock_strikes(&self, mut visit: impl FnMut(u8, (u16, u16), u16)) {
         let sim = self.sim;
         let house = self.house();
         let rules = self.rules;
-        if rules.ares() || rules.ares_form() {
-            return Vec::new();
-        }
         let in_playfield = |cx: u16, cy: u16| match sim.playfield_bounds() {
             None => true,
             Some(bounds) => crate::sim::cell_rect::cell_is_in_playfield_height_aware(
@@ -4163,38 +4071,12 @@ impl<'a> StandardSeatView<'a> {
                 warhead.cell_spread_f64.ceil().clamp(0.0, 64.0) as i32
             })
         };
-        let mut out = Vec::new();
         if let Some(weapon) = rules.weapon("NukePayload") {
             let cells = weapon.warhead.as_deref().map_or(0, spread);
             if cells > 0 {
                 for (_, anim) in sim.anims() {
-                    if anim.completed()
-                        || !sim
-                            .interner()
-                            .resolve(anim.type_id())
-                            .eq_ignore_ascii_case(
-                                crate::rules::effect_asset_catalog::PSI_WARNING_ANIM,
-                            )
-                        || !sim.psi_warning_detected_by(house, anim, rules)
-                    {
-                        continue;
-                    }
-                    let world = anim.world_coord();
-                    let (Ok(ax), Ok(ay)) = (
-                        u16::try_from(world.x.div_euclid(256)),
-                        u16::try_from(world.y.div_euclid(256)),
-                    ) else {
-                        continue;
-                    };
-                    if in_playfield(ax, ay) {
-                        let radius = cells.saturating_add(1);
-                        if radius > 0 {
-                            out.push((
-                                1,
-                                (ax, ay),
-                                u16::try_from(radius).unwrap_or(u16::MAX),
-                            ));
-                        }
+                    if let Some(cell) = self.public_psi_warning_cell(anim) {
+                        visit(1, cell, u16::try_from(cells.saturating_add(1)).unwrap_or(u16::MAX));
                     }
                 }
             }
@@ -4219,11 +4101,7 @@ impl<'a> StandardSeatView<'a> {
                     .max(rules.general.dominator_capture_range.clamp(0, 64))
                     .saturating_add(1);
                 if cells > 0 {
-                    out.push((
-                        4,
-                        cell,
-                        u16::try_from(cells).unwrap_or(u16::MAX),
-                    ));
+                    visit(4, cell, u16::try_from(cells).unwrap_or(u16::MAX));
                 }
             }
         }
@@ -4233,15 +4111,10 @@ impl<'a> StandardSeatView<'a> {
                     + spread(&rules.general.lightning_warhead)
                     + 2;
                 if cells > 0 {
-                    out.push((
-                        2,
-                        cell,
-                        u16::try_from(cells).unwrap_or(u16::MAX),
-                    ));
+                    visit(2, cell, u16::try_from(cells).unwrap_or(u16::MAX));
                 }
             }
         }
-        out
     }
     /// A repair pad both sides acknowledge (`own_repair_contact`): own, live,
     /// out-of-limbo actor and bay, bay type `UnitRepair=`, not building up,
@@ -4363,7 +4236,7 @@ impl<'a> StandardSeatView<'a> {
                     return (0, Status::NotFound);
                 };
                 let immune = entity.module_immune(
-                    crate::sim::ext_modules::modifiers::Immunity::MindControl,
+                    crate::sim::ext_state::modifiers::Immunity::MindControl,
                     object.immune_to_psionics,
                 );
                 (i64::from(immune), Status::Ok)
@@ -4625,7 +4498,8 @@ impl<'a> StandardSeatView<'a> {
                 // stock receiver or module-modifier read; unseen are Gone.
                 self.strike_building_damage_read(entity, name)
             }
-            "StrikeSaleForecast" => self.strike_sale_forecast_read(entity),
+            // Reserved provisional ID 357: never reinterpret it as raw damage.
+            "StrikeSaleForecast" => (0, Status::Unsupported),
             "RepairBayAvailable" => self.own_repair_bay_available_read(entity),
             "RepairBayVisitAvailable" => self.own_repair_bay_visit_available_read(entity),
             "BunkerEntryAvailable" => self.bunker_entry_available_read(entity),
@@ -4797,6 +4671,7 @@ impl<'a> StandardSeatView<'a> {
                 let structure = entity.category().is_structure();
                 let powered_down = entity
                     .seldom
+                    .ares
                     .powered_by
                     .as_ref()
                     .is_some_and(|source| !source.powered());
@@ -5016,35 +4891,38 @@ impl<'a> StandardSeatView<'a> {
             _ => return None,
         })
     }
-    /// Public psi-detected Nuclear PSIWARN at `(x, y)` (not requiring normal
-    /// cell sight): only unfinished PSIWARN anims admitted by
-    /// `psi_warning_detected_by` for this seat; no hidden source/anim identity
-    /// is returned. Used solely to avoid under-exposing a legally detected
-    /// warning over fog.
-    fn psi_nuke_warning_at(&self, x: u16, y: u16) -> bool {
+    /// A live, actually detected stock warning yields its public, in-playfield
+    /// cell, even through fog. This does not look at the missile's raw aim.
+    fn public_psi_warning_cell(
+        &self,
+        anim: &crate::sim::anim_class::AnimObject,
+    ) -> Option<(u16, u16)> {
         let sim = self.sim;
-        for (_, anim) in sim.anims() {
-            if anim.completed()
-                || !sim
-                    .interner()
-                    .resolve(anim.type_id())
-                    .eq_ignore_ascii_case(crate::rules::effect_asset_catalog::PSI_WARNING_ANIM)
-                || !sim.psi_warning_detected_by(self.house(), anim, self.rules)
-            {
-                continue;
-            }
-            let world = anim.world_coord();
-            let (Ok(ax), Ok(ay)) = (
-                u16::try_from(world.x.div_euclid(256)),
-                u16::try_from(world.y.div_euclid(256)),
-            ) else {
-                continue;
-            };
-            if (ax, ay) == (x, y) {
-                return true;
-            }
+        if anim.completed()
+            || !sim.interner().resolve(anim.type_id()).eq_ignore_ascii_case(
+                crate::rules::effect_asset_catalog::PSI_WARNING_ANIM,
+            )
+            || !sim.psi_warning_detected_by(self.house(), anim, self.rules)
+        {
+            return None;
         }
-        false
+        let world = anim.world_coord();
+        let cell = (
+            u16::try_from(world.x.div_euclid(256)).ok()?,
+            u16::try_from(world.y.div_euclid(256)).ok()?,
+        );
+        if sim.playfield_bounds().is_some_and(|bounds| {
+            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(cell.0), i32::from(cell.1)), Some(bounds), sim.resolved_terrain(),
+            )
+        }) {
+            return None;
+        }
+        Some(cell)
+    }
+
+    fn psi_nuke_warning_at(&self, x: u16, y: u16) -> bool {
+        self.sim.anims().any(|(_, anim)| self.public_psi_warning_cell(anim) == Some((x, y)))
     }
 
     fn cell_read(
@@ -5097,13 +4975,14 @@ impl<'a> StandardSeatView<'a> {
             if at.house.is_some_and(|house| house != self.index) {
                 return Ok(HIDDEN);
             }
-            return Ok(match name {
+            let gap_result = match name {
                 "BuildingPerimeterRows" => self.building_perimeter_row_read((x, y), at),
                 "ClearForDeploy" => reader.clear_for_deploy_gate(x, y, at),
                 "WallSiteAdmits" => reader.placeable_gate(x, y, at, false),
                 "PlacementAdmits" => reader.placeable_gate(x, y, at, true),
                 _ => unreachable!(),
-            });
+            };
+            return Ok(gap_result);
         }
         if name == "Placeable" || name == "KnownPlaceable" {
             // Safe placement preview: a foreign viewpoint never switches the
@@ -5149,7 +5028,11 @@ impl<'a> StandardSeatView<'a> {
             if terrain.cell(x, y).is_none() {
                 return Ok((0, Status::NotFound));
             }
-            if !self.cell_in_sight(x, y) {
+            let fog = self.sim.fog();
+            if fog.width() == 0 || fog.height() == 0 {
+                return Ok((0, Status::Unsupported));
+            }
+            if !fog.is_cell_visible(self.house(), x, y) {
                 return Ok(HIDDEN);
             }
             let Some(grid) = self.sim.path_grid() else {
@@ -5341,11 +5224,11 @@ impl<'a> StandardSeatView<'a> {
             // wall flag; WallUpperDamage returns the visible wall overlay_data
             // upper damage nibble (0 for non-wall/undamaged); WallOwnerAt reads
             // the grid owner only when an overlay exists (house ref or 0).
-            if !self.cell_in_sight(x, y) {
-                return Ok(HIDDEN);
-            }
             if self.sim.resolved_terrain().is_some_and(|terrain| terrain.cell(x, y).is_none()) {
                 return Ok((0, Status::NotFound));
+            }
+            if !self.cell_in_sight(x, y) {
+                return Ok(HIDDEN);
             }
             let Some(grid) = self.sim.overlay_grid() else {
                 return Ok((0, Status::Unsupported));
@@ -5402,10 +5285,7 @@ impl<'a> StandardSeatView<'a> {
             if !self.cell_in_sight(x, y) {
                 return Ok(HIDDEN);
             }
-            let density = self
-                .sim
-                .particle_systems()
-                .gas_cloud_density_at(self.rules, x, y);
+            let density = self.gas_density(x, y);
             return Ok((
                 if name == "GasDensity" { i64::from(density) } else { i64::from(density > 0) },
                 Status::Ok,
@@ -5417,11 +5297,6 @@ impl<'a> StandardSeatView<'a> {
             // only playfield cells can carry a strike. A visible cell without
             // a warned strike answers 0. Bitmask: 1=Nuclear, 2=Lightning,
             // 4=Dominator; radius is the max radius among strikes at this cell.
-            // Ares has no verified safe delayed warning projection here:
-            // report Unsupported (Unknown), never a fabricated 0.
-            if self.rules.ares() || self.rules.ares_form() {
-                return Ok((0, Status::Unsupported));
-            }
             // Nuclear PSIWARN detected by this seat's psychic sensors is a
             // legal public warning even over fog (only the warning cell is
             // exposed, never the hidden launch source). Dominator/Lightning
@@ -5521,6 +5396,31 @@ impl<'a> StandardSeatView<'a> {
         Ok(if readable { answer } else { HIDDEN })
     }
 
+    // The caller has already checked on-map and current sight. Only lawful
+    // visible cells enter the sparse index, so hidden particles cannot change
+    // the index's key bound or its observable answers.
+    fn gas_density(&self, x: u16, y: u16) -> i32 {
+        if let Some(batch) = self.batch {
+            if let Some(index) = batch.gas.get_or_init(|| {
+                let mut index = BTreeMap::<(u16, u16), i32>::new();
+                for (px, py) in self.sim.particle_systems().live_gas_cloud_cells(self.rules) {
+                    if !self.cell_in_sight(px, py) {
+                        continue;
+                    }
+                    if index.len() >= MAX_BATCH_KEYS && !index.contains_key(&(px, py)) {
+                        return None;
+                    }
+                    let density = index.entry((px, py)).or_default();
+                    *density = density.saturating_add(1);
+                }
+                Some(index)
+            }) {
+                return index.get(&(x, y)).copied().unwrap_or(0);
+            }
+        }
+        self.sim.particle_systems().gas_cloud_density_at(self.rules, x, y)
+    }
+
     pub(super) fn find(
         &self,
         query: &Query,
@@ -5541,11 +5441,151 @@ impl<'a> StandardSeatView<'a> {
         if !own_object {
             query.viewpoint = house_ref(self.index);
         }
+        // Pair/spatial properties that require an own active actor as the
+        // query viewpoint cannot be evaluated for the normalized house:
+        // report Unknown/Unsupported instead of silently making every clause
+        // false and returning a misleading empty Ok page.
+        let viewpoint_property = |names: &[&str]| {
+            query.clauses.iter().any(|clause| matches!(
+                clause.subject,
+                vera20k_wasm_ext::ClauseSubject::Property(prop)
+                    if property_name(prop).is_some_and(|name| names.contains(&name))
+            ))
+        };
+        if !own_object && viewpoint_property(&[
+            "CanReachBy", "ShoreReachBy", "CanControlNeutralBy",
+        ]) {
+            return Ok((FindPage::default(), Status::Unsupported));
+        }
+        if query.scope == vera20k_wasm_ext::SCOPE_CELLS
+            && viewpoint_property(&["CanReachBy", "ShoreReachBy"])
+            && (self.sim.resolved_terrain().is_none() || self.sim.zone_grid().is_none())
+        {
+            return Ok((FindPage::default(), Status::Unsupported));
+        }
+        if query.scope == SCOPE_OBJECTS
+            && let Ok(Some(Ref::Type { kind: NAME_SUPER_WEAPON, id })) =
+                decode_ref(query.type_ref)
+        {
+            let valid = usize::try_from(id).ok()
+                .and_then(|index| self.rules.super_weapon_order.get(index))
+                .and_then(|name| self.rules.super_weapon(name)).is_some();
+            if !valid {
+                return Ok((FindPage::default(), Status::Unsupported));
+            }
+        }
         if query.scope == SCOPE_OBJECTS && seen_filters(self, &mut query)?.is_some() {
             return Ok((FindPage::default(), Status::Gone));
         }
-        let mut reader = self.reader();
-        reader.gate = Some(self);
+        // Exact public-warning query: avoid a map-wide cell scan (and never
+        // count hidden warnings in its pagination or meter). Same row keys
+        // and seat gate as the general Cells query, including sensor PSIWARN.
+        if query.scope == vera20k_wasm_ext::SCOPE_CELLS
+            && query.area == vera20k_wasm_ext::Area::Map
+            && query.type_ref == 0 && query.owner == 0
+            && matches!(query.clauses.as_slice(), [Clause {
+                subject: ClauseSubject::Property(prop), op: Op::Ne, value: 0
+            }] if property_name(*prop) == Some("StrikeKind"))
+        {
+            if self.sim.resolved_terrain().is_none() {
+                return Ok((FindPage::default(), Status::Unsupported));
+            }
+            let mut cells: Vec<_> = self.public_stock_strikes().into_iter()
+                .map(|(_, (x, y), _)| (x, y))
+                .filter(|&(x, y)| self.cell_listed(x, y))
+                .map(|(x, y)| ((i64::from(y) << 16) | i64::from(x), cell_ref(x, y)))
+                .collect();
+            cells.sort_unstable();
+            cells.dedup();
+            let mut page = FindPage::default();
+            for (key, reference) in cells.into_iter().filter(|(key, _)| *key >= query.after) {
+                if page.found.len() == cap {
+                    page.resume = Some(key);
+                    break;
+                }
+                if !page.examine(key, &query) {
+                    break;
+                }
+                page.found.push((key, reference));
+            }
+            return Ok((page, Status::Ok));
+        }
+        // Exact visible-crate query: enumerate only currently visible crate
+        // cells instead of charging the scan meter for every fogged cell.
+        // Row keys and the seat gate match the general Cells query.
+        if query.scope == vera20k_wasm_ext::SCOPE_CELLS
+            && query.area == vera20k_wasm_ext::Area::Map
+            && query.type_ref == 0 && query.owner == 0
+            && matches!(query.clauses.as_slice(), [Clause {
+                subject: ClauseSubject::Property(prop), op: Op::Eq, value: 1
+            }] if property_name(*prop) == Some("VisibleCrate"))
+        {
+            if self.sim.resolved_terrain().is_none() {
+                return Ok((FindPage::default(), Status::Unsupported));
+            }
+            let mut cells: Vec<(i64, i64)> = Vec::new();
+            match self.sim.overlay_grid() {
+                Some(grid) => {
+                    let (w, h) = (grid.width(), grid.height());
+                    for y in 0..h {
+                        for x in 0..w {
+                            let is_crate = grid
+                                .cell(x, y)
+                                .overlay_id
+                                .and_then(|id| self.rules.overlay_registry().flags(id))
+                                .is_some_and(|flags| flags.crate_type);
+                            if is_crate && self.cell_in_sight(x, y) {
+                                cells.push(((i64::from(y) << 16) | i64::from(x), cell_ref(x, y)));
+                            }
+                        }
+                    }
+                }
+                None => {
+                    for slot in self.sim.crate_authority().slots() {
+                        let (Ok(sx), Ok(sy)) = (
+                            u16::try_from(slot.cell_x),
+                            u16::try_from(slot.cell_y),
+                        ) else {
+                            continue;
+                        };
+                        if !slot.is_empty() && self.cell_in_sight(sx, sy) {
+                            cells.push((
+                                (i64::from(sy) << 16) | i64::from(sx),
+                                cell_ref(sx, sy),
+                            ));
+                        }
+                    }
+                }
+            }
+            cells.sort_unstable();
+            cells.dedup();
+            let mut page = FindPage::default();
+            for (key, reference) in cells.into_iter().filter(|(key, _)| *key >= query.after) {
+                if page.found.len() == cap {
+                    page.resume = Some(key);
+                    break;
+                }
+                if !page.examine(key, &query) {
+                    break;
+                }
+                page.found.push((key, reference));
+            }
+            return Ok((page, Status::Ok));
+        }
+        // Prefer the callback index when present; standalone immutable
+        // queries still own a short-lived page index. Candidate order, scan
+        // budget, resume key and statuses remain owned by the generic Reader.
+        if self.batch.is_some() {
+            let mut reader = self.reader();
+            reader.gate = Some(self);
+            return reader.find(&query, cap);
+        }
+        let batch = BatchReadIndex::default();
+        let gated = StandardSeatView {
+            sim: self.sim, rules: self.rules, index: self.index, batch: Some(&batch),
+        };
+        let mut reader = gated.reader();
+        reader.gate = Some(&gated);
         reader.find(&query, cap)
     }
 }

@@ -182,7 +182,7 @@ impl PsychicDominatorState {
     /// Once Struck, no second damage prediction is made from the fade.
     /// Mirrors the native observation announcement (Started/Rising only,
     /// stock non-Ares).
-    pub(crate) fn announced_pending_strike(&self) -> Option<((i16, i16), Option<InternedId>)> {
+    pub fn announced_pending_strike(&self) -> Option<((i16, i16), Option<InternedId>)> {
         // The warning is public only while its actual first anim exists (status
         // Started/Rising alone must not expose a target if spawning failed).
         (self.ares_super.is_none()

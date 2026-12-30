@@ -1070,6 +1070,17 @@ impl Simulation {
     }
 }
 
+/// Whether the active offline trainer grants this owner the native
+/// build-anywhere exception. This is a read-only mechanism predicate.
+pub fn placement_build_anywhere(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    owner: InternedId,
+) -> bool {
+    debug_flags_for(session, debug_tools, houses, owner).build_anywhere
+}
+
 pub(crate) fn debug_flags_for(
     session: &ScenarioSession,
     debug_tools: &DebugTools,

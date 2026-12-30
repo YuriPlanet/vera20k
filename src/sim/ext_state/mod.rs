@@ -1425,6 +1425,11 @@ impl Simulation {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn errand_effect_observable_for_test(&self, rules: &RuleSet, actor: u64, target: u64) -> bool {
+        self.errand_effect_meta(rules, actor, target).is_some()
+    }
+
     /// Capture the own actor facts and target observability for one real
     /// errand effect event. Returns None unless the actor exists and the target
     /// exists as itself/own or as a currently visible non-disguised object for

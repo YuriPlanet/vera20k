@@ -129,11 +129,8 @@ pub(super) const SEEN_OBJECT: &[&str] = &[
     "TintIntensity",
     "LaserTrailType",
     "ImageOverride",
-    // Public object observations (StandardPlayer, and the same seen rule
-    // for a client): a visible enemy's currently selected weapon and its
-    // occupied building's reach.
-    "ActiveWeapon",
-    "OccupiedReach",
+    // ActiveWeapon and OccupiedReach are own-only. In particular, the
+    // actual weapon selection must not bypass a foreign object's disguise.
 ];
 pub(super) const SIM_OBJECT: &[&str] = &["Team", "Tag"];
 /// Projectile properties (appendix 7.4): `seen` and `sim`; the rest `own`.
@@ -596,7 +593,11 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
 
 /// Whether `entity` exists for this player: its own, or seen now.
 fn object_exists(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> bool {
-    view.me().id == Some(entity.owner()) || sight(view, entity, status) != Sight::Unseen
+    // Logical death (pending-delete row awaiting the frame-tail drain) is
+    // absent for every viewer, own house included; an own in-limbo object
+    // keeps its identity (OnMap=0).
+    status.is_object_alive()
+        && (view.me().id == Some(entity.owner()) || sight(view, entity, status) != Sight::Unseen)
 }
 
 /// The house a projectile belongs to: its source object's owner.
@@ -733,7 +734,11 @@ fn object_read(
     let id = entity.stable_id();
     let own = view.me().id == Some(entity.owner());
     let seen = if own {
-        Sight::AsItself
+        if status.is_object_alive() {
+            Sight::AsItself
+        } else {
+            Sight::Unseen
+        }
     } else {
         sight(view, entity, status)
     };
