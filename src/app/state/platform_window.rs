@@ -182,6 +182,13 @@ impl PlatformWindow {
     }
 
     #[cfg(target_os = "horizon")]
+    pub fn horizon_set_pad_diagnostic(&self, diagnostic: bool) {
+        if let Some(window) = self.winit() {
+            window.horizon_set_pad_diagnostic(diagnostic);
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
     pub fn set_ime_initial_text(&self, text: &str) {
         if let Some(window) = self.winit() {
             window.set_ime_initial_text(text);
@@ -192,6 +199,14 @@ impl PlatformWindow {
     pub fn set_ime_purpose(&self, purpose: winit::window::ImePurpose) {
         if let Some(window) = self.winit() {
             window.set_ime_purpose(purpose);
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_take_pad_sample(&self) -> (winit::platform::horizon::PadSample, u64, u64) {
+        match self.winit() {
+            Some(window) => window.horizon_take_pad_sample(),
+            None => (Default::default(), 0, 0),
         }
     }
 
@@ -262,6 +277,9 @@ impl PlatformWindow {
     pub fn set_visible(&self, visible: bool) {
         if let Some(window) = self.winit() {
             window.set_visible(visible);
+            if visible {
+                window.focus_window();
+            }
         }
     }
 
@@ -335,5 +353,19 @@ impl PlatformWindow {
             Some(window) => window.window_handle(),
             None => Err(HandleError::NotSupported),
         }
+    }
+
+    /// Whether this window is backed by Wayland, whose winit backend ignores
+    /// visibility changes and cannot hide the game window behind a modal one.
+    #[cfg(target_os = "linux")]
+    pub fn is_wayland(&self) -> bool {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        self.winit().is_some_and(|window| {
+            matches!(
+                window.window_handle().map(|handle| handle.as_raw()),
+                Ok(RawWindowHandle::Wayland(_))
+            )
+        })
     }
 }

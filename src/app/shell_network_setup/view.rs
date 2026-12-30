@@ -69,6 +69,7 @@ pub fn choice(
         SkirmishComboItem::SeatAction { action, .. } => action.code(),
         SkirmishComboItem::ProfileChoice(_)
         | SkirmishComboItem::CustomizeProfiles
+        | SkirmishComboItem::CopilotAutomation(_)
         | SkirmishComboItem::CopilotOff
         | SkirmishComboItem::CopilotChoice(_) => -1,
     };
@@ -834,6 +835,19 @@ pub fn view(
             }
         }
         let selected = players.iter().position(|item| item.value == slot_value);
+        // VERA: a player the host gave its own starting credits shows them
+        // after its name (`/hc`, `super::seat_credits`).
+        if let (Some(credits), Some(item)) = (
+            super::seat_credits::row_credits(launch, row).filter(|_| {
+                !observer && (ai.is_some() || human.is_some()) && !campaign && !cooperative
+            }),
+            selected.and_then(|index| players.get_mut(index)),
+        ) {
+            item.text = crate::i18n::tr_fill(
+                "VERA:SeatCreditsName",
+                &[("name", &item.text), ("credits", &credits)],
+            );
+        }
         combos.push(SetupCombo {
             id: SetupColumn::Player.control(visible_row),
             row,
@@ -1309,6 +1323,7 @@ pub fn view(
             options.host_rules.building_production_queue,
             options.host_rules.fix_original_bugs,
             options.host_rules.unit_rebalance,
+            options.host_rules.dropship_loadout,
         ],
         row_icons,
         headers,

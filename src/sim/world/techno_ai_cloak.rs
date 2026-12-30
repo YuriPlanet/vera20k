@@ -107,7 +107,7 @@ fn stock_cloak_tick_facts(
     {
         return None;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
+    let is_building = entity.category().is_structure();
     let object = interner.object_type(entity.type_ref(), rules)?;
     let rank_cloak = has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Cloak);
     let intrinsic_cloak = has_stealth_ability(entity, object, rules.ares());
@@ -248,6 +248,33 @@ fn stock_cloak_tick_facts(
     // the type seed and permanent crate grant share this capability owner.
     // Native also ORs raw +0x3D2 independently of vt+0x288: CloakStop can
     // suppress the moving Foot virtual without removing its retained ability.
+    //
+    // Phobos: a weapon with `DecloakToFire=no` keeps its firer in sight neither
+    // while it reloads (`0x006FCFE0`) nor while its target is in range
+    // (`0x006F7792`). Phobos asks the reload about the weapon last fired, here
+    // it is the one selected now.
+    let fires_cloaked = || {
+        use crate::sim::combat::combat_weapon;
+        rules.phobos()
+            && combat_weapon::select_weapon_against(
+                rules,
+                entity,
+                object,
+                &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
+                entities.attack_target_of(id).as_ref(),
+                entities,
+                terrain_objects,
+                overlays,
+                session.binary_frame(),
+                interner,
+                terrain,
+                Some(alliances),
+            )
+            .and_then(|(index, _)| {
+                combat_weapon::get_weapon(entity, object, index, entities, rules, interner)
+            })
+            .is_some_and(|weapon| !weapon.decloak_to_fire)
+    };
     let can_auto_cloak = ares_admission && (active_cloak || cloaked_by_own_house)
         // 2. already fully cloaked.
         && cloak_state != 2
@@ -255,17 +282,18 @@ fn stock_cloak_tick_facts(
         // it rejects before the retained-target weapon/range query.
         // Ares CloakAllowed10043990 asks recloak before weapon rearm.
         && (!rules.ares() || entity.cloak().is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
-        && entities
+        && (entities
             .rearm_timer(id)
             .is_none_or(|timer| timer.timer().expired(current_frame))
+            || fires_cloaked())
         // 4. `Target(+0x2B4) != 0 && CanFireAtTarget(vt+0x3AC)`.
         //    6FBEF4..6FBF01 calls the canonical selected-weapon/InRange owner
         //    (6F7780), not GetFireError. An ordinary Attack retains a distant
         //    target and must still permit cloak entry.
         //    Consumed original controls: tools/spatial_oracle/cloak_target_gate.
-        && !entities.attack_target_of(id).is_some_and(|target| {
+        && (!entities.attack_target_of(id).is_some_and(|target| {
             techno_can_fire_at_target(occupancy, entities, interner, terrain_objects, alliances, terrain, overlays, session.binary_frame(), id, target, rules, registry)
-        })
+        }) || fires_cloaked())
         // CanAutoCloak @006FBDC0 (6FBF0A..6FBF1C) exempts Buildings (WhatAmI
         // 6) from this progress gate; the three Foot categories use it.
         && (is_building || cloak_progress == 0)
@@ -559,7 +587,7 @@ fn tick_building_cloak(
 /// `CloakedByHouses` bit read by `ShouldUncloak @ 0x006FBDA2`, `CanAutoCloak @
 /// 0x006FBE90` and the vt+0x420 hook at `0x006F4F46`. Only a
 /// `CloakGenerator=yes` building's field expand/contract writes it
-/// (`BuildingClass::UpdateCloak @ 0x00454DB0`, `world::cloak_generator`), and no
+/// (`world::cloak_generator`), and no
 /// stock YR building carries the key — so this is constantly false in an
 /// ordinary skirmish, exactly as in gamemd.
 ///
@@ -716,8 +744,7 @@ pub(super) fn cloak_field_entry(
     if !owner_cloak_field_bit(&sim.fog, &sim.houses, owner, cell.0, cell.1) {
         return SensorCloakReevaluation::default();
     }
-    // Native keeps every Techno's cloak fields; VERA gives an object that
-    // never cloaked its runtime once a field reaches it.
+    // Allocate the cloak state of an ordinary unit only once a field reaches it.
     let frame = sim.session.binary_frame() as i32;
     sim.substrate.entities.install_cloak_state(id, frame, false);
     let Some(facts) = stock_cloak_tick_facts(
@@ -815,24 +842,19 @@ pub(super) fn cloak_field_ai_step(
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) {
-    // An object with no cloak runtime is in state 0; only its owner's cloak
-    // field can cloak it, so the field lookup stays out of the AI loop for
-    // the rest.
-    let Some((owner, cell, state)) = entities.get(id).and_then(|entity| {
-        Some((
-            entity.owner(),
-            super::lifecycle::object_get_coords_cell(entity)?,
-            entity.cloak().map(|cloak| cloak.state()),
-        ))
-    }) else {
+    let Some(entity) = entities.get(id) else {
         return;
     };
-    // No cloak field has ever been raised: the plane holds no word.
-    if state.is_none() && fog.cloaked_by_houses().is_empty() {
+    // With stock rules a unit without cloak state never needs a cell lookup.
+    let state = match entity.cloak() {
+        Some(cloak) => cloak.state(),
+        None if fog.cloaked_by_houses().is_empty() => return,
+        None => 0,
+    };
+    let Some(cell) = super::lifecycle::object_get_coords_cell(entity) else {
         return;
-    }
-    let in_field = || owner_cloak_field_bit(fog, houses, owner, cell.0, cell.1);
-    let state = state.unwrap_or(0);
+    };
+    let in_field = || owner_cloak_field_bit(fog, houses, entity.owner(), cell.0, cell.1);
     if (state == 0 && in_field()) || (state == 2 && !in_field()) {
         sensor_reevaluate_stock_cloak(
             entities,
@@ -1155,7 +1177,7 @@ pub(crate) fn cloak_producer_ticks(
     ares: bool,
 ) -> bool {
     cloak_virtual_ticks(entity, object, ares)
-        || entity.building.gap_generator.cloak_field().animating()
+        || (object.cloak_generator && entity.building.gap_generator.cloak_field().animating())
 }
 
 /// Whether [`tick_stock_cloak_producer`] calls the cloak virtual for
@@ -1207,21 +1229,41 @@ pub(super) fn tick_stock_cloak_producer(
     let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if category == EntityCategory::Structure {
-        let field_animates = entity.building.gap_generator.cloak_field().animating();
+    if category.is_structure() {
+        let field_due = object.cloak_generator && object.cloak_radius_in_cells > 0 && {
+            let field = entity.building.gap_generator.cloak_field();
+            // Older saves remember the power sample but have no field. Start
+            // just the missing sweep without replaying other power effects.
+            field.animating()
+                || (field.radius == 0
+                    && entity.building.building_last_operational.is_operational()
+                    && entity.building_art.stuff_enabled())
+        };
         if cloak_virtual_ticks(entity, object, rules.ares()) {
             let frame = sim.session.binary_frame() as i32;
             sim.substrate.entities.install_cloak_state(id, frame, false);
             tick_building_cloak(sim, id, rules, registry, effects);
         }
-        // `0x00455059`: then a `CloakGenerator=` field grows or shrinks.
-        if field_animates {
-            sim.step_cloak_field(id, rules, registry, false);
+        if field_due
+            && crate::sim::world::cloak_generator::step_cloak_field(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &mut sim.lifecycle_outputs,
+                &sim.houses,
+                &sim.power_states,
+                id,
+                rules,
+                registry,
+                crate::sim::world::cloak_generator::FieldVisit::Tick,
+            )
+        {
             sim.apply_call_follow_ups(rules, effects);
         }
         return;
     }
-    if !cloak_producer_ticks(entity, object, rules.ares()) {
+    if !cloak_virtual_ticks(entity, object, rules.ares()) {
         return;
     }
 
@@ -1292,7 +1334,7 @@ pub(super) fn tick_stock_cloak_producer(
             .substrate
             .entities
             .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Unit)
+            .filter(|entity| entity.category().is_unit())
             .map(|entity| entity.owner());
         if owner.is_some_and(|owner| !owner_is_human(&sim.session, &sim.houses, owner)) {
             sim.scatter(

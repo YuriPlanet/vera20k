@@ -72,18 +72,21 @@ pub(crate) fn set_building_stuff_enabled(
             Some(rules.overlay_registry()),
         );
     }
-    // `0x0045249D..0x004524CA`: a cloak generator's field starts to shrink.
-    if !enabled {
-        crate::sim::world::cloak_field_disable(&mut substrate.entities, interner, id, rules);
-    }
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
     entity.building_art.enable_stuff(enabled);
     let slots = *entity.building_art.anim_slots();
-    let gap = interner
-        .object_type(entity.type_ref(), rules)
-        .is_some_and(|object| object.gap_generator);
+    let object = interner.object_type(entity.type_ref(), rules);
+    if !enabled
+        && let Some(generator) = object.filter(|ty| ty.cloak_generator && ty.cloak_radius_in_cells > 0)
+    {
+        entity
+            .building
+            .gap_generator
+            .disable_cloak_field(generator.cloak_radius_in_cells);
+    }
+    let gap = object.is_some_and(|object| object.gap_generator);
     lighting_sources.set_building_light_active(id, enabled);
     if !enabled && gap {
         crate::sim::world::Simulation::remove_building_gap(
@@ -127,7 +130,7 @@ pub(crate) fn finish_authored_building_enable(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && !entity.building.building_has_engineer.is_set()
         && interner
             .object_type(entity.type_ref(), rules)
@@ -180,7 +183,7 @@ pub(crate) fn enable_building_after_owner_change(
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     entity.building.building_has_engineer.grant();
@@ -234,7 +237,7 @@ pub(crate) fn update_depot_raise_anim(
         return;
     };
     let slots = entity.building_art.anim_slots();
-    if entity.category() != crate::map::entities::EntityCategory::Structure
+    if !entity.category().is_structure()
         || !object.unit_repair
         || hot.mission().effective().known() == Some(crate::sim::mission::MissionType::Repair)
         || (slots[8].is_none() && slots[11].is_none())
@@ -337,7 +340,7 @@ pub(crate) fn update_building_absorb_anim(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure
+    if !entity.category().is_structure()
         || !object.infantry_absorb
         || object.extra_power.output() <= 0
         || !entity.building_art.actually_placed()

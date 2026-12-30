@@ -36,6 +36,11 @@ export function refreshActiveModal(): void {
   activeModalRefresh?.();
 }
 
+export function isModalOpen(): boolean {
+  const root = document.getElementById('modal-root');
+  return Boolean(root && !root.classList.contains('hidden'));
+}
+
 export function createModalSession(): {
   open: (html: string, onRefresh?: () => void) => HTMLElement;
   isActive: () => boolean;
@@ -48,10 +53,7 @@ export function createModalSession(): {
       activeModalRefresh = onRefresh ?? null;
       return root;
     },
-    isActive: () => {
-      const root = document.getElementById('modal-root');
-      return ownedGen === modalGeneration && Boolean(root && !root.classList.contains('hidden'));
-    },
+    isActive: () => ownedGen === modalGeneration && isModalOpen(),
   };
 }
 

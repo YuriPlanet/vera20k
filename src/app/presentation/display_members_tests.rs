@@ -1,4 +1,5 @@
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::anim_class::AnimWorldCoord;

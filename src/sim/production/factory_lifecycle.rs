@@ -15,7 +15,6 @@ use super::factory::{
 };
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::ProductionCategory;
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
@@ -74,7 +73,7 @@ impl HouseFactoryAbandonment {
                 |&stable_id| {
                     entities
                         .get(stable_id)
-                        .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                        .is_some_and(|entity| entity.category().is_structure())
                 },
             ),
         })
@@ -496,6 +495,11 @@ pub(super) fn start_active_production(
     // Resume and queue append never construct here or replace this quote.
     let product_owner = sim.substrate.entities.get(stable_id)?.owner();
     let start_price = cost_of(&sim.interner, &sim.houses, product_owner, obj, rules);
+    // i32::MIN is reserved for a native free-copy marker only in an
+    // approved B2 profile. A native indefinite/negative quote has no
+    // payable debt already; retain that zero-debt meaning without the tag.
+    let start_price = if start_price==i32::MIN
+        && rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) {0} else {start_price};
     let linked = sim
         .production
         .edit_factories()
@@ -1615,27 +1619,26 @@ pub(in crate::sim) fn update_single_factory_queue(
                 if !has_online_factory {
                     super::ActiveFactoryEligibility::OfflineOnly
                 } else {
-                    let resume_time_to_build = if production
-                        .automatic_resume_pending(owner, category)
-                    {
-                        production
-                            .factories()
-                            .view(owner, category)
-                            .and_then(|factory| factory.object)
-                            .map_or(0, |held| {
-                                held_time_to_build(
-                                    entities,
-                                    interner,
-                                    houses,
-                                    power_states,
-                                    production.live_rules(),
-                                    rules,
-                                    held,
-                                )
-                            })
-                    } else {
-                        0
-                    };
+                    let resume_time_to_build =
+                        if production.automatic_resume_pending(owner, category) {
+                            production
+                                .factories()
+                                .view(owner, category)
+                                .and_then(|factory| factory.object)
+                                .map_or(0, |held| {
+                                    held_time_to_build(
+                                        entities,
+                                        interner,
+                                        houses,
+                                        power_states,
+                                        production.live_rules(),
+                                        rules,
+                                        held,
+                                    )
+                                })
+                        } else {
+                            0
+                        };
                     let available_money = crate::sim::credit_income::available_money(houses, owner);
                     super::ActiveFactoryEligibility::Online {
                         resume_time_to_build,
@@ -1698,7 +1701,7 @@ pub(in crate::sim) fn update_single_factory_queue(
 /// holds first (`0x004C9A7F..0x004C9A8A` -> `0x004C9FF0`). The delete is left
 /// for the world caller after what the abandon leaves, so the settlement
 /// still finds the factory it refunds from.
-pub(in crate::sim) fn delete_building_factory(
+fn delete_building_factory(
     call_follow_ups: &mut CallFollowUps,
     production: &ProductionState,
     building: u64,
@@ -1710,6 +1713,29 @@ pub(in crate::sim) fn delete_building_factory(
     call_follow_ups.push(crate::sim::world::CallFollowUp::DeleteFactory {
         holder: FactoryHolder::Building(building),
     });
+}
+
+/// Building43BF40..43BF51 scalar-deletes its Factory (`+0x524`) after
+/// Remove_Tracking, outside the GameState gate. Limbo's Detach_All abandoned
+/// it for a placed building; one already in limbo kept it.
+pub(in crate::sim) fn delete_building_factory_at_destruction(
+    entities: &crate::sim::entity_store::EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
+    stable_id: u64,
+    game_state: i32,
+) {
+    if entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.category().is_structure())
+    {
+        delete_building_factory(
+            call_follow_ups,
+            production,
+            stable_id,
+            (game_state as u8) != 0,
+        );
+    }
 }
 
 /// BuildingDetach44EBF0's production prelude, shared by Conceal and the

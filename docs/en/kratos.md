@@ -70,6 +70,7 @@ a game loads carry it, so a save, a replay and every peer reach the same answer.
 - [Building range](kratos-building-range.md) (`BuildingRange.Mode`, `BuildingRange.Color`, `BuildingRange.Dashed`, `BuildingRange.SHP`, `BuildingRange.ZeroFrameIndex`)
 - [Aircraft pitch and spawn taking-off/landing facing](kratos-aircraft-attitude.md) (`DisableAircraftAutoPitch`, `SpawnTakingOffDir`, `SpawnLandingDir`)
 - [Damage text](kratos-damage-text.md) (`DamageText.*`)
+- [AttachEffectTypes](kratos-attach-effect.md) (`AttachEffectTypes`, effect keys)
 
 ## Original project and authors
 
@@ -129,6 +130,11 @@ The features ported here originate with:
   `src/Ext/TechnoType/DamageText.cpp`, `src/Ext/Common/PrintTextData.h`,
   `src/Ext/Common/PrintTextManager.cpp`, `src/Hooks/TechnoExtHook.cpp` and
   `src/Hooks/GScreenHook.cpp`.
+- AttachEffectTypes core and the implemented effect modules -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/EffectType/AttachEffectData.h`,
+  `src/Ext/ObjectType/AttachEffect.cpp`, `src/Ext/Helper/Finder.cpp`,
+  `src/Ext/Helper/Weapon.cpp`, `src/Ext/EffectType/Effect/ImmuneEffect.cpp`,
+  `DamageSelfEffect.cpp` and `src/Ext/StateType/State/DestroySelfState.cpp`.
 
 ## VERA20K porting credits
 
@@ -140,9 +146,9 @@ requests that carried each chain:
 (`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover, the AI friendly-target
   switch (`AllowAIAttackFriendlies`), debris water behavior/VXL debris
   (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
-  `AllowMakeVoxelDebrisByKratos`), mobile base nodes (`Allow*AsBaseNormal`, non-building
-  `BaseNormal`/`EligibileForAllyBuilding`), health text (`HealthText.*`), and
-  building range (`BuildingRange.*`).
+`AllowMakeVoxelDebrisByKratos`), mobile base nodes (`Allow*AsBaseNormal`, non-building
+  `BaseNormal`/`EligibileForAllyBuilding`), health text (`HealthText.*`),
+  building range (`BuildingRange.*`), and the AttachEffectTypes core.
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 

@@ -57,6 +57,27 @@ macro_rules! for_each_client_import {
 }
 pub(crate) use for_each_client_import;
 
+const _: () = {
+    let mut names = [""; vera20k_wasm_ext_abi::client::CLIENT_IMPORTS.len()];
+    let mut idx = 0usize;
+    macro_rules! record {
+        ($mod:ident, $name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+            assert!(
+                idx < names.len(),
+                "for_each_client_import! has more entries than abi::client::CLIENT_IMPORTS"
+            );
+            names[idx] = $name;
+            idx += 1;
+        };
+    }
+    for_each_client_import!(record);
+    assert!(
+        idx == names.len(),
+        "for_each_client_import! has fewer entries than abi::client::CLIENT_IMPORTS"
+    );
+    crate::host::assert_import_names_match(vera20k_wasm_ext_abi::client::CLIENT_IMPORTS, &names);
+};
+
 /// The client host, for the imports only the client world has.
 fn client<'a>(g: &'a mut dyn Guest) -> R<&'a mut dyn ClientHost> {
     match g.ctx().client {

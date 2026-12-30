@@ -141,6 +141,7 @@ pub(super) struct UiInstances {
     pub factory_rally_second: Vec<SurfaceStroke>,
     /// One stream per beacon row: each row has its own House Convert strip.
     pub beacons: Vec<Vec<SpriteInstance>>,
+    pub ice_charge_clocks: Vec<SpriteInstance>,
 }
 
 /// Sidebar chrome, cameos, text, minimap, and radar animation.
@@ -224,8 +225,7 @@ fn convenience_info_lines_admitted(
     viewer_allied: bool,
     category: crate::map::entities::EntityCategory,
 ) -> bool {
-    use crate::map::entities::EntityCategory;
-    convenience_help && viewer_allied && category != EntityCategory::Structure
+    convenience_help && viewer_allied && !category.is_structure()
 }
 
 /// Build all game-world sprite instances: terrain tiles, map overlays, bridges,
@@ -314,6 +314,13 @@ pub(super) fn build_world_instances(
             terrain_buffer,
             smooth_lighting,
             has_z_data_fn,
+            match_state.sim_runtime.presentation().and_then(|rt| {
+                rt.resources
+                    .rules
+                    .general
+                    .ice
+                    .strength_pattern(rt.view().simulation().session().ice_layout_seed())
+            }),
         )
     } else {
         Default::default()
@@ -329,6 +336,22 @@ pub(super) fn build_world_instances(
     let cached_frame = match_state
         .match_presentation
         .frame(&match_state.sim_runtime);
+    if let (Some(runtime), Some(frame)) = (
+        match_state.sim_runtime.presentation(),
+        cached_frame.as_deref(),
+    ) {
+        let sim = &runtime.simulation;
+        let enabled = !match_state.sandbox_full_visibility()
+            && sim.session().uses_match_fog()
+            && config.fog_conceals_objects(sim.session());
+        match_state.match_presentation.fog_memory_mut().observe(
+            sim,
+            &runtime.resources.rules,
+            frame,
+            enabled,
+            match_state.sim_runtime.world_generation(),
+        );
+    }
     let display_order = match match_state.sim_runtime.presentation() {
         Some(rt) => {
             let world = rt.view().simulation();
@@ -661,6 +684,7 @@ pub(super) fn build_world_instances(
             prepared_building_anims,
             stats,
             smooth_lighting,
+            instances::MatchEffectSight::new(input.sim, match_state.sandbox_full_visibility()),
         );
     }
 
@@ -732,7 +756,7 @@ pub(super) fn build_world_instances(
     {
         let full_visibility = match_state.sandbox_full_visibility();
         let shows = |object: &crate::app::presentation::frame::ObjectRecord| {
-            object.category() != crate::map::entities::EntityCategory::Structure
+            !object.category().is_structure()
                 && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                     sim,
                     object,
@@ -771,6 +795,7 @@ pub(super) fn build_world_instances(
             debug_assert_eq!(Some(viewer), sim.session().current_house());
             let rules = &rt.resources.rules;
             let fog_of_war = sim.effective_fog_of_war(Some(viewer));
+            let effects = instances::MatchEffectSight::new(sim, false);
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
                 entity.seen.translucent_fog_concealed
             };
@@ -795,29 +820,48 @@ pub(super) fn build_world_instances(
                     }
                     return true;
                 }
-                // Particles owned by an object follow it out of the fog.
+                // A system and its drifting particles have separate draw
+                // positions. Check each one, including detached particles.
                 if let Some(place) = members.particle_place(id) {
-                    let owner = sim
-                        .particle_systems()
-                        .display_particle_at(id, place)
-                        .and_then(|(system, _)| system?.owner_entity());
+                    let Some((system, particle)) =
+                        sim.particle_systems().display_particle_at(id, place)
+                    else {
+                        return effects.is_none();
+                    };
+                    let owner = system.and_then(|system| system.owner_entity());
+                    if let Some(sight) = effects {
+                        let at = particle.coords();
+                        return sight.shows_particle(frame, owner, at.x, at.y);
+                    }
                     return owner.is_none_or(|owner_id| {
                         frame.object(owner_id).is_none_or(|e| !concealed(e))
                     });
                 }
                 let Some(anim) = sim.anim(id) else {
+                    if let Some(sight) = effects {
+                        if let Some(system) = sim.particle_systems().get(id) {
+                            let at = system.coords();
+                            return sight.shows_particle(frame, system.owner_entity(), at.x, at.y);
+                        }
+                        if let Some(light) = frame.scene.spotlights.get(&id) {
+                            return sight.shows(light.beam_origin[0], light.beam_origin[1])
+                                && sight.shows(light.coord[0], light.coord[1]);
+                        }
+                    }
                     return true;
                 };
                 // Building-attached AnimClass parts (idle components, damage
                 // fire) follow their owner object out of the fog, whether the
                 // attachment is the Anim object pointer or a Building slot.
-                if let Some(owner_id) = anim
+                let owner = anim
                     .owner_entity()
-                    .or_else(|| anim.building_slot().map(|(owner, _)| owner))
-                {
-                    return frame
-                        .object(owner_id)
-                        .is_none_or(|entity| !concealed(entity));
+                    .or_else(|| anim.building_slot().map(|(owner, _)| owner));
+                if let Some(owner_id) = owner {
+                    let entity = frame.object(owner_id);
+                    let Some(sight) = effects else {
+                        return entity.is_none_or(|entity| !concealed(entity));
+                    };
+                    return sight.shows_attachment(entity, frame.anim_coord(id));
                 }
                 // Standalone effect (explosion, fire, smoke): hidden over an
                 // unseen cell unless rules declare it as a superweapon effect.
@@ -826,8 +870,11 @@ pub(super) fn build_world_instances(
                     return true;
                 }
                 let Some(coord) = frame.anim_coord(id) else {
-                    return true;
+                    return effects.is_none();
                 };
+                if let Some(sight) = effects {
+                    return sight.shows(coord.x, coord.y);
+                }
                 let cell = instances::lepton_cell(coord.x, coord.y);
                 !instances::translucent_fog_conceals_cell(
                     Some(viewer),
@@ -943,7 +990,7 @@ pub(super) fn build_world_instances(
                 // gain over it (`[VERA] UpgradeSymbols=`).
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if settings.upgrade_symbols()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && !entity.category().is_structure()
                     && entity.details().upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
                     && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                         sim,
@@ -1142,6 +1189,7 @@ pub(super) fn build_world_instances(
         renderer,
         screen,
         match_state.as_view(),
+        cached_frame.as_deref(),
         settings,
         config.high_terrain_building_lift(),
     );
@@ -1251,8 +1299,12 @@ fn build_pixel_fx_sparkle_instances(
         return Vec::new();
     };
     let sim = &runtime.simulation;
+    // The load-time template still shows a frozen sheet after a blast.
+    // Follow the same live terrain that draws the opening and its regrowth.
     let (Some(resolved_terrain), Some(overlays), Some(map_size)) = (
-        runtime.presentation_terrain(),
+        sim.resolved_terrain()
+            .filter(|terrain| terrain.uses_bundled_ice())
+            .or_else(|| runtime.presentation_terrain()),
         sim.overlay_grid(),
         sim.map_size_diamond(),
     ) else {
@@ -1467,22 +1519,21 @@ pub(super) fn prepare_minimap(
         );
     }
 
-    // VERA's HD radar draws at the sidebar's whole scale while it is on; a
-    // fractional surface has none (a 1.5x radar has no whole pixel grid).
+    use crate::app::presentation::sidebar_surface;
+
+    let capture = platform.capture.choices();
     let hd_scale = settings
-        .draws_hd_radar(platform.capture.choices())
+        .draws_hd_radar(capture)
         .then(|| {
-            crate::app::presentation::sidebar_surface::sidebar_frame(
+            sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
                 screen,
                 match_state.match_presentation.sidebar_layout_spec(),
             )
-            .draw_scale()
         })
-        .filter(|scale| scale.fract() == 0.0)
-        .map(|scale| scale as u32);
+        .and_then(|frame| sidebar_surface::hd_radar_scale(frame, capture));
     if let Some(minimap) = match_state.match_presentation.radar_mut().minimap_mut() {
         minimap.set_hd_scale(
             renderer.gpu.device(),
@@ -1501,7 +1552,6 @@ pub(super) fn update_minimap(
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility();
-    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(
         match_state.match_presentation.beacons(),
         match_state.sim_runtime,
@@ -1546,7 +1596,7 @@ pub(super) fn update_minimap(
                 view.resolved_terrain(),
                 beacon_art.map(|art| (art, beacon_draws.as_slice())),
                 colors.relation_color_generation(),
-                translucent_fog && effective_fog_of_war,
+                effective_fog_of_war && config.fog_conceals_objects(view.session()),
             ))
         });
         match transaction {
@@ -1705,7 +1755,9 @@ pub(super) fn build_ui_instances(
         }
     };
     let build_area_line = build_area_lines::build(
-        match_state.as_view(),
+        match_state.input,
+        match_state.sim_runtime,
+        match_state.match_presentation,
         active_rules,
         settings.effective_build_perimeter(),
         view,
@@ -1723,20 +1775,24 @@ pub(super) fn build_ui_instances(
         wall_ms,
     );
     target_line.extend(ferry_lines::build_paths(match_state.as_view(), view, wall_ms));
+    let line_sim = match_state
+        .sim_runtime
+        .presentation()
+        .map(|rt| &rt.simulation);
     let action_lines = crate::app::presentation::target_lines::build_target_line_strokes(
         Some(match_state.match_presentation.effects().unit_motion()),
         match_state.match_presentation.effects().target_lines(),
         match_state.input.planning().active(),
-        match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
+        line_sim,
         cached_frame.as_deref(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         match_state.match_presentation.surface_palette(),
         match_state.match_presentation.house_color_map(),
         wall_ms,
         view,
+        line_sim.and_then(|sim| {
+            instances::MatchEffectSight::new(sim, match_state.sandbox_full_visibility())
+        }),
         if interleave_enabled {
             Some(&mut after_entity)
         } else {
@@ -1786,6 +1842,7 @@ pub(super) fn build_ui_instances(
         factory_rally_first,
         factory_rally_second,
         beacons: build_beacon_instances(match_state.as_view()),
+        ice_charge_clocks: build_ice_charge_clocks(match_state.as_view()),
     }
 }
 
@@ -1891,6 +1948,28 @@ fn build_beacon_instances(match_state: PresentationMatch<'_>) -> Vec<Vec<SpriteI
         }
     }
     rows
+}
+
+fn build_ice_charge_clocks(match_state: PresentationMatch<'_>) -> Vec<SpriteInstance> {
+    let (Some(runtime), Some(rules), Some(strip)) = (
+        match_state.sim_runtime.presentation(),
+        match_state.sim_runtime.rules(),
+        match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.bomb_clock()),
+    ) else {
+        return Vec::new();
+    };
+    runtime
+        .simulation
+        .ice_charge_clocks(rules)
+        .filter_map(|(coord, frame)| {
+            let point = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+            strip.instance(frame, point, 0.0)
+        })
+        .collect()
 }
 
 /// The PLACE cells and, when Phobos plays, the preview artwork drawn after them.
@@ -2053,7 +2132,7 @@ fn placement_grid_alpha(
 /// `build_area_lines::active_building_target`), so only a placement with a
 /// live issuer may draw a ghost.
 fn active_placement_ghost_type(input: &crate::app::input::state::MatchInputState) -> Option<&str> {
-    input.building_placement_issuer()?;
+    input.cheat_building_owner().or_else(|| input.building_placement_issuer())?;
     input.armed_building_type()
 }
 
@@ -2147,11 +2226,12 @@ fn build_placement_ghost(
     let Some(assets) = process_assets.manager() else {
         return Vec::new();
     };
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(sim_runtime);
-    // The placement ghost is a building of the local player's, so it follows
-    // the relation colours like the finished building will.
-    let remap_house = local_owner
-        .as_deref()
+    // The trainer can place for another house. Match the finished building's colours.
+    let owner = match input.cheat_building_owner() {
+        Some(id) => sim_runtime.runtime().and_then(|rt| rt.simulation.interner().try_resolve(id)),
+        None => sim_runtime.local_player_owner(),
+    };
+    let remap_house = owner
         .and_then(|owner| {
             match_presentation
                 .effective_house_color_map()
@@ -2203,7 +2283,7 @@ pub(super) fn build_sidebar_instances(
             shell_rules,
             match_state.sim_runtime.rules(),
         );
-        let six_tabs = settings.effective_six_tabs();
+        let six_tabs = match_state.match_presentation.sidebar_layout_spec().six_tabs;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
             match_state.as_view(),
             rules,
@@ -2234,6 +2314,10 @@ pub(super) fn build_sidebar_instances(
             rules,
             settings,
         );
+        match_state
+            .match_presentation
+            .unit_panel_mut()
+            .reserve_strip(frame, command_bar.as_ref());
         let render_size = renderer.render_size(screen);
         crate::app::presentation::per_factory_bar::build_instances(
             renderer,
@@ -3101,6 +3185,12 @@ mod tests {
         assert!(input.begin_building_placement("GAPOWR", 8, owner));
         assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
         assert!(input.cancel_building_placement());
+        assert_eq!(active_placement_ghost_type(&input), None);
+
+        input.arm_cheat_building_placement("GAPOWR".into(), owner);
+        assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
+        assert_eq!(input.building_placement_issuer(), None);
+        input.clear_targeting_mode();
         assert_eq!(active_placement_ghost_type(&input), None);
     }
 

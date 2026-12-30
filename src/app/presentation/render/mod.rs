@@ -44,6 +44,8 @@ mod building_shadow_gpu_tests;
 mod building_slot_native_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]
 mod building_viewport_bounds_tests;
+#[path = "../replay_hud.rs"]
+mod replay_hud;
 mod draw_passes;
 #[cfg(all(test, tests_app_presentation_render))]
 mod magnetic_wave_gpu_tests;
@@ -259,37 +261,19 @@ pub fn render_game<S>(
     // around the view (ALL06, SOV03) or jump the camera in the same trigger
     // (SOV01 SP3.6, action 112); only SOV01's SP4.5b and base-gained shrinks
     // can leave the view outside, until the player scrolls. VERA moves it at once.
-    // HD voxels (`render::vxl_raster::VxlHd`): pictures the unit atlas
-    // rasterizes from here on (this frame's first draws included) also make
-    // their 2x picture once the camera has zoomed in or HD art has been on
-    // during this run, so they show at once when it zooms in
-    // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
     let hd_art_on = crate::app::presentation::sidebar_surface::hd_art_on(state.settings).0;
-    // The camera's zoom: the wheel's times the Options zoom's.
-    let zooms_in = state.match_state.input.zoom_level()
-        * state.renderer.frame_scale(state.frontend.screen)
-        > 1.0;
-    let hd_voxels = state
-        .renderer
-        .hd_art_zoom
-        .note_camera_zoom(zooms_in || hd_art_on);
-    if let Some(atlas) = state.match_state.match_presentation.atlases_mut().unit_atlas_mut() {
-        atlas.set_hd_voxels(hd_voxels);
-    }
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.set_zoom_immediate(zoom);
     }
-    // Posed voxels are drawn afresh each frame: make their HD picture only
-    // while the camera zooms in (`VxlPoseFrameCache::set_hd_switches`).
-    // The capture zoom above may have changed the wheel's zoom.
     let zooms_in = state.match_state.input.zoom_level()
         * state.renderer.frame_scale(state.frontend.screen)
         > 1.0;
-    let hd = crate::render::unit_pose_cache::HdSwitches {
-        voxels: hd_voxels,
-        poses: zooms_in,
-    };
-    state.renderer.unit_frame.set_hd_switches(hd);
+    // The stable pictures keep their subpixel coverage from first use.
+    // Their second texture is only needed once the camera can sample it.
+    if let Some(atlas) = state.match_state.match_presentation.atlases_mut().unit_atlas_mut() {
+        atlas.set_hd_voxels(zooms_in);
+    }
+    state.renderer.unit_frame.set_hd_voxels(zooms_in);
     let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::clamp_camera_to_playable_area(
         state.platform,
@@ -333,7 +317,6 @@ pub fn render_game<S>(
     );
 
     let local_owner = preferred_local_owner_name(state.match_state.sim_runtime);
-    let translucent_fog = state.config.translucent_fog_enabled();
     let sandbox = state.match_state.sandbox_full_visibility();
     // Effective viewport in world pixels — zoom shrinks what's visible.
     let z = state.match_state.input.zoom_level();
@@ -341,6 +324,9 @@ pub fn render_game<S>(
     let vsh = sh / z;
 
     let world_camera = state.renderer.batch_renderer.camera_uniform();
+    // VERA's radar coverage, off by default. The minimap and the draw passes
+    // below read what it works out here.
+    crate::app::presentation::radar_coverage::present(state, times.radar_ms, world_camera);
 
     // Phase 1: Build game-world instances (terrain, overlays, entities).
     let phase1_started = render_started.map(|_| Instant::now());
@@ -353,7 +339,10 @@ pub fn render_game<S>(
         state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let cursor_targets = state.match_state.as_view().cursor_targets(state.config, rules);
+    let cursor_targets = state
+        .match_state
+        .as_view()
+        .cursor_targets(state.config, rules);
     // A selected building is in the selection, so only its few members are
     // asked, not every record of the frame.
     let selected_building = state
@@ -362,7 +351,7 @@ pub fn render_game<S>(
         .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
             let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
                     && entity.selected
             };
             let found = cursor_targets
@@ -598,7 +587,9 @@ pub fn render_game<S>(
             state.renderer.batch_renderer.camera_uniform().zoom,
             cells.as_ref(),
             fog_options,
+            times.radar_ms,
         );
+        shroud_buf.animate_mist(state.renderer.gpu.queue(), view.session().uses_match_fog());
     }
 
     // One A plane feeds the world palette blitters, surface lines and A-gated
@@ -755,6 +746,18 @@ pub fn render_game<S>(
         );
         (ui, sidebar, after_ui)
     };
+    // Place the drawer only once both the factory queue and client panels
+    // have their frame-pixel bounds. Their paint order stays unchanged.
+    crate::app::ui_modules::paint::build(
+        state.renderer,
+        state.frontend.screen,
+        &mut state.match_state,
+        rules_source,
+        state.shell_rules,
+        state.process_assets,
+        state.strings,
+    );
+    crate::app::presentation::unit_panel::present(state, &cursor_targets.selected);
     let after_sidebar = render_started.map(|_| Instant::now());
 
     // Phase 6: Upload all instances to GPU buffer pool.
@@ -774,13 +777,22 @@ pub fn render_game<S>(
         combat_lights.extend_from_slice(&layer.light_records);
     }
     let persistent_light_start = combat_lights.len();
+    let match_sight = state
+        .match_state
+        .sim_runtime
+        .presentation()
+        .and_then(|runtime| {
+            crate::app::presentation::instances::MatchEffectSight::new(&runtime.simulation, sandbox)
+        });
     {
         let presentation = &state.match_state.match_presentation;
         combat_lights.extend(
             presentation
                 .effects()
                 .combat_lights()
-                .draw_records(&mut presentation.detail_mut()),
+                .draw_records(&mut presentation.detail_mut())
+                .into_iter()
+                .filter(|draw| match_sight.is_none_or(|s| s.shows(draw.coord.x, draw.coord.y))),
         );
     }
     let persistent_lights = persistent_light_start..combat_lights.len();
@@ -927,12 +939,17 @@ pub fn render_game<S>(
     let viewer = local_owner
         .as_deref()
         .and_then(|name| sim?.interner().get(name));
+    let conceal_objects =
+        sim.is_some_and(|sim| state.config.fog_conceals_objects(sim.session()));
     // Use the same authoritative cell visibility as object admission. The
     // shaded screen A plane can include edge blends and height projection;
     // its brightness is not a separate visibility decision.
     let effect_hidden = |x: i32, y: i32| {
+        if let Some(sight) = match_sight {
+            return !sight.shows(x, y);
+        }
         let (rx, ry) = crate::app::presentation::instances::lepton_cell(x, y);
-        translucent_fog
+        conceal_objects
             && !sandbox
             && sim.is_some_and(|sim| {
                 crate::app::presentation::instances::translucent_fog_conceals_cell(
@@ -944,6 +961,12 @@ pub fn render_game<S>(
                     sim.resolved_terrain(),
                 )
             })
+    };
+    let beam_visible = |from, to: crate::sim::projectile::ProjectileCoord| {
+        match_sight.map_or_else(
+            || !effect_hidden(to.x, to.y),
+            |sight| sight.shows_beam(from, to),
+        )
     };
     // Each composite runs Tactical's order: LaserDraw550240 (6D4669) and
     // EBolt (6D466E) request process Main, then the Airstrike shades follow
@@ -968,13 +991,13 @@ pub fn render_game<S>(
     for _ in 0..steps {
         lasers.composite(&mut main);
         electric_bolts.composite(viewport, bolt_palette, &mut main, |birth| {
-            !effect_hidden(birth.to.x, birth.to.y)
+            beam_visible(birth.from, birth.to)
         });
         airstrike_shades.step(&ui.tactical_line_calls, &main, phobos);
         line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
-            |owner, coord| {
-                if !translucent_fog || sandbox {
+            |owner, [newer, older]| {
+                if !conceal_objects || sandbox {
                     return true;
                 }
                 let Some(sim) = sim else {
@@ -984,21 +1007,24 @@ pub fn render_game<S>(
                     owner.and_then(|id| sim.projectiles().get(id)),
                     trail_frame.as_deref(),
                 ) {
-                    return !crate::app::presentation::instances::translucent_fog_conceals_bullet(
-                        sim,
-                        frame,
-                        bullet,
-                        [coord.x, coord.y, coord.z],
-                        local_owner.as_deref(),
-                        viewer,
-                        crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
-                    );
+                    let visible = |coord: crate::sim::projectile::ProjectileCoord| {
+                        !crate::app::presentation::instances::translucent_fog_conceals_bullet(
+                            sim,
+                            frame,
+                            bullet,
+                            [coord.x, coord.y, coord.z],
+                            local_owner.as_deref(),
+                            viewer,
+                            crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
+                        )
+                    };
+                    return visible(newer) && (match_sight.is_none() || visible(older));
                 }
-                !effect_hidden(coord.x, coord.y)
+                beam_visible(older, newer)
             },
         );
         radiation_beams.composite(frame_rate, viewport, &main, |birth| {
-            !effect_hidden(birth.to.x, birth.to.y)
+            beam_visible(birth.from, birth.to)
         });
     }
     // The effects above that age or take Main draws in each composite count
@@ -1021,6 +1047,7 @@ pub fn render_game<S>(
         clock_ms as u32,
         airstrike_shades,
         viewport,
+        |from, to| match_sight.is_none_or(|sight| sight.shows_link(from, to)),
     );
     let segments = line_trails.shown();
     let beam_draws = radiation_beams.shown(viewport.camera);
@@ -1030,7 +1057,7 @@ pub fn render_game<S>(
     terrain.set_surface_line_subpixel_offset(surface_line_subpixel_offset(viewport, world_camera));
     let laser_draws = lasers
         .draws()
-        .filter(|draw| !effect_hidden(draw.to.x, draw.to.y));
+        .filter(|draw| beam_visible(draw.from, draw.to));
     let detail_level = toggles.in_game_options().detail_level;
     let surface_effects = terrain.prepare_surface_lines(
         gpu.device(),
@@ -1597,7 +1624,36 @@ fn upload_to_gpu(
         .match_presentation
         .huds_mut()
         .take_message_hud();
-    let (mut message_fill, mut message_text) =
+    // The experimental chat box sits at the battlefield's bottom left. It
+    // takes typing in a network match, and online it can add buddies.
+    if state.match_state.messages.chat_box_on() {
+        let can_type = state.match_state.session_mode().is_network();
+        let online_buddies = state.frontend.online_buddies;
+        state
+            .match_state
+            .messages
+            .chat_box_mut()
+            .set_modes(can_type, online_buddies);
+    }
+    let chat_box_scene = state.match_state.messages.chat_box_on().then(|| {
+        let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.match_presentation.sidebar_layout_spec(),
+            state.settings,
+        );
+        crate::app::presentation::messages_render::ChatBoxScene {
+            chat_box: state.match_state.messages.chat_box(),
+            tactical: crate::ui::chat_box::BoxRect::new(x as i32, y as i32, w as i32, h as i32),
+            owns_edit: state.match_state.messages.box_owns_edit(),
+            now_ms: state
+                .match_state
+                .match_diagnostics
+                .presentation_now_ms(state.diag, state.match_state.sim_runtime),
+        }
+    });
+    let (mut message_fill, mut message_text, chat_box_drawn) =
         crate::app::presentation::messages_render::build_message_instances(
             &state.platform.ime,
             &state.renderer.bit_font,
@@ -1605,13 +1661,53 @@ fn upload_to_gpu(
             state.match_state.messages.list(),
             show_messages,
             [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
+            chat_box_scene,
             &mut message_hud,
         );
+    match chat_box_drawn {
+        Some(drawn) => {
+            let chat_box = state.match_state.messages.chat_box_mut();
+            chat_box.set_rows(drawn.counted.key, &drawn.counted.rows);
+            chat_box.set_drawn(drawn.layout, drawn.names);
+        }
+        None => state.match_state.messages.chat_box_mut().clear_drawn(),
+    }
     state
         .match_state
         .match_presentation
         .huds_mut()
         .return_message_hud(message_hud);
+    if *state.frontend.screen == GameScreen::InGame
+        && let Some(time) = state.match_state.match_diagnostics.replay_time()
+        && let Some(bar) = state.match_state.match_diagnostics.replay_bar(
+            crate::app::input::camera::tactical_viewport_px(
+                state.platform, state.renderer, state.frontend.screen,
+                state.match_state.match_presentation.sidebar_layout_spec(), state.settings,
+            ),
+            state.renderer.bit_font.cell_height() as i32,
+        )
+    {
+        let mut names = Vec::new();
+        if let Some(runtime) = state.match_state.sim_runtime.presentation() {
+            let sources = crate::app::match_protocol::house_ui::HouseUiSources::new(
+                state.match_state.match_presentation.house_color_map(),
+                state.match_state.sim_runtime.rules(),
+                state.strings.table(),
+                "Computer",
+            );
+            let sim = &runtime.simulation;
+            for (owner, name) in state.match_state.match_diagnostics.controller_names() {
+                if let Some(id) = sim.interner().get(owner) {
+                    names.push((name.as_str(), sources.text_rgb(sim, id)));
+                }
+            }
+        }
+        replay_hud::draw(
+            bar, time, &state.renderer.bit_font,
+            [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
+            &names, &mut message_fill, &mut message_text,
+        );
+    }
     let verdict =
         crate::app::presentation::outcome_banner::visible_verdict(state.match_state.as_view());
     let mut banner_huds = state
@@ -1664,6 +1760,19 @@ fn upload_to_gpu(
             rules,
             &mut tooltip_hud,
         );
+    if state
+        .match_state
+        .match_presentation
+        .unit_panel()
+        .over_controls(
+            state.match_state.input.cursor_x(),
+            state.match_state.input.cursor_y(),
+        )
+    {
+        tooltip_fill.clear();
+        tooltip_border.clear();
+        tooltip_text.clear();
+    }
     if let Some([w, h]) = tooltip_sticky {
         state
             .match_state
@@ -1835,18 +1944,6 @@ fn upload_to_gpu(
     } else {
         (&sidebar.left_sw_bar, &sidebar.per_factory)
     };
-    // The client modules' panels and the map's overlay (`ui.wasm`, map
-    // `[VeraUI]`): laid out and painted at the frame's pixels, as the
-    // sidebar's text is.
-    crate::app::ui_modules::paint::build(
-        state.renderer,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.process_assets,
-        state.strings,
-    );
     let [
         message_fill,
         tooltip_fill,
@@ -2056,6 +2153,7 @@ fn upload_to_gpu(
     }
 
     // UI overlays
+    pool.upload("ice_charge_clocks", &ui.ice_charge_clocks);
     for (house, beacons) in ui.beacons.iter().enumerate() {
         pool.upload_page("beacons", house, beacons);
     }
@@ -2130,6 +2228,9 @@ fn upload_to_gpu(
     pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
     pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
     pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);
+    for (key, layer) in state.match_state.match_presentation.unit_panel().layers() {
+        pool.upload_following(key, if map_picture { &[] } else { layer }, ui_camera);
+    }
     pool.upload("message_text", &message_text);
     pool.upload("message_fill", &message_fill);
     pool.upload("outcome_shape", &outcome_shape);

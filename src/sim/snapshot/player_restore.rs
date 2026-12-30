@@ -59,6 +59,79 @@ impl From<SnapshotRestoreError> for PlayerSavePrepareError {
     }
 }
 
+/// Project a save's retained rules and bind this game's art and assets.
+fn bind_saved_rules(
+    rules_owner: &NativeRulesProcessOwner,
+    processed: &ProcessedRulesLayers,
+    scheduler_anim_roots: &[String],
+    phase: TerrainAssetLoadPhase,
+    assets: &AssetManager,
+    theater_extension: &str,
+    theater_name: &str,
+) -> Result<RuleSet, PlayerSavePrepareError> {
+    let mut rules = rules_owner.project_saved_scenario_rules(processed)?;
+    bind_rules_art_metadata(
+        &mut rules,
+        rules_owner.fixed_art(),
+        assets,
+        theater_extension,
+        theater_name,
+    );
+    bind_rules_asset_closure(
+        &mut rules,
+        scheduler_anim_roots,
+        &[],
+        assets,
+        theater_extension,
+        theater_name,
+        phase,
+    )
+    .map_err(|error| PlayerSavePrepareError::Resources(error.to_string()))?;
+    Ok(rules)
+}
+
+/// The rules of a match that was saved and loaded `loads` times, made from
+/// the rules `fresh` it began with. A load reads the images of its Types
+/// again, which can change what the match runs on
+/// ([`ProcessedRulesLayers::restore_object_image_loads`]), so a replay that
+/// continues a saved game repeats it. `rules_owner` holds the fresh match's
+/// processed rules.
+pub fn rules_after_loads(
+    rules_owner: &NativeRulesProcessOwner,
+    fresh: &RuleSet,
+    loads: u32,
+    assets: &AssetManager,
+    theater_name: &str,
+) -> anyhow::Result<RuleSet> {
+    use crate::util::save_codec;
+    use anyhow::Context;
+
+    let retained = rules_owner
+        .saved_scenario_rules()
+        .context("the match has no rules to load")?;
+    let mut processed: ProcessedRulesLayers =
+        save_codec::deserialize(&save_codec::serialize(retained)?)?;
+    for _ in 0..loads {
+        processed.restore_object_image_loads(theater_name)?;
+    }
+    let roots: Vec<String> = fresh.art().scheduler_anim_types().iter().cloned().collect();
+    let extension = theater::theater_extension(theater_name)
+        .with_context(|| format!("unknown theater {theater_name}"))?;
+    Ok(bind_saved_rules(
+        rules_owner,
+        &processed,
+        &roots,
+        if loads == 0 {
+            TerrainAssetLoadPhase::VerifySaved
+        } else {
+            TerrainAssetLoadPhase::Saved
+        },
+        assets,
+        extension,
+        theater_name,
+    )?)
+}
+
 /// Decoded player-save envelope before theater/rules binding and world restore.
 ///
 /// The app caller takes and validates client-only local-view fields before
@@ -186,33 +259,24 @@ impl StagedPlayerSave {
         .ok_or_else(|| {
             PlayerSavePrepareError::Resources(format!("cannot load theater {theater_name}"))
         })?;
-        let mut rules = rules_owner
-            .project_saved_scenario_rules(saved.processed_rules())
-            .map_err(PlayerSavePrepareError::from)?;
-        bind_rules_art_metadata(
-            &mut rules,
-            rules_owner.fixed_art(),
-            assets,
-            theater.extension,
-            &theater_name,
-        );
-        bind_rules_asset_closure(
-            &mut rules,
+        let rules = bind_saved_rules(
+            rules_owner,
+            saved.processed_rules(),
             saved.scheduler_anim_roots(),
-            &[],
+            TerrainAssetLoadPhase::VerifySaved,
             assets,
             theater.extension,
             &theater_name,
-            TerrainAssetLoadPhase::Saved,
-        )
-        .map_err(|error| PlayerSavePrepareError::Resources(error.to_string()))?;
+        )?;
         // Asset-dependent simulation metadata participates in this digest.
-        // Compare after binding, not against the outgoing world's rules.
-        // A converted save takes the rules this game has.
+        // Check the saved rules after binding the incoming assets.
+        // A converted offline profile must still match the original digest.
+        // Rebuilding terrain below can legitimately change that digest.
         let expected = rules.simulation_config_hash();
         if snapshot.rules_hash != expected
-            && snapshot.rules_hash != CONVERTED_RULES_HASH
-            && !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash)
+            && (rules.match_cheat().is_some()
+                || (snapshot.rules_hash != CONVERTED_RULES_HASH
+                    && !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash)))
         {
             return Err(PlayerSavePrepareError::from(SnapshotError::RulesMismatch {
                 expected,
@@ -227,29 +291,18 @@ impl StagedPlayerSave {
         saved
             .restore_object_image_loads(&theater_name)
             .map_err(PlayerSavePrepareError::from)?;
-        let mut rules = rules_owner
-            .project_saved_scenario_rules(saved.processed_rules())
-            .map_err(PlayerSavePrepareError::from)?;
         // OverlayLoad5FEB45 and MouseLoad5BE668 can replace the restored
         // shape policy. Refresh this immutable projection from the same
         // incoming record, rather than retaining its pre-load registry.
-        bind_rules_art_metadata(
-            &mut rules,
-            rules_owner.fixed_art(),
-            assets,
-            theater.extension,
-            &theater_name,
-        );
-        bind_rules_asset_closure(
-            &mut rules,
+        let rules = bind_saved_rules(
+            rules_owner,
+            saved.processed_rules(),
             saved.scheduler_anim_roots(),
-            &[],
+            TerrainAssetLoadPhase::Saved,
             assets,
             theater.extension,
             &theater_name,
-            TerrainAssetLoadPhase::Saved,
-        )
-        .map_err(|error| PlayerSavePrepareError::Resources(error.to_string()))?;
+        )?;
         // Only a live-value capture can run the native user-file Cell reset.
         // Baseline-only headless payloads remain on their separate adapter.
         let saved_land = saved
@@ -303,7 +356,7 @@ impl StagedPlayerSave {
                 .expect("saved terrain restored")
                 .clone();
             snapshot
-                .restore_player_world(
+                .restore_player_world_after_digest_check(
                     process,
                     rules,
                     terrain_template,

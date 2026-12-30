@@ -15,7 +15,6 @@
 
 use super::{EntityDamageEvent, TerrainDamageEvent, cell_spread};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -36,6 +35,7 @@ use crate::sim::rng::SimRng;
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{CELL_CENTER_LEPTON, LEPTONS_PER_LEVEL, ground_height_leptons};
 use crate::util::native_x87::distance_3d_leptons;
+use vera20k_sim_world::sim::game_entity::foot_air_state::NATIVE_NULL_CELL;
 
 const BUILDING_CENTER_HEIGHT_ALLOWANCE_LEPTONS: i32 = 2 * LEPTONS_PER_LEVEL as i32;
 
@@ -544,6 +544,13 @@ pub(crate) struct AoECollector {
     spread_leptons: i64,
     exact_impact: AoEAirImpact,
     native_occupancy: bool,
+    /// Phobos visits every cell's ground list and then its bridge list
+    /// (0x4896BF, 0x4899B3); the original picks one from the impact height.
+    both_lists: bool,
+    /// Phobos `MapClass_DamageArea_LowAirFix` (0x489710): once the blast has
+    /// asked for airborne units, one low enough to stand in a cell's list as
+    /// well is not taken from there again.
+    skips_airborne: bool,
     /// Whether Ares plays in this game, read once at the entry: the cells
     /// walked and the record limit must not change under the collector.
     ares: bool,
@@ -615,6 +622,15 @@ fn retained_overlay(
                 .0,
         )
         .ok(),
+    }
+}
+
+/// The object lists of a spread cell a blast reaches, in visiting order.
+pub(super) fn lists_hit(chosen: ListLayer, both: bool) -> &'static [MovementLayer] {
+    match (chosen, both) {
+        (_, true) => &[MovementLayer::Ground, MovementLayer::Bridge],
+        (ListLayer::Ground, false) => &[MovementLayer::Ground],
+        (ListLayer::Bridge, false) => &[MovementLayer::Bridge],
     }
 }
 
@@ -708,9 +724,10 @@ impl AoECollector {
         let native_occupancy = layer_context
             .occupancy
             .filter(|_| layer_context.terrain.is_some());
+        let mut air_queried = false;
         if native_occupancy.is_some() {
-            // Native enters the entire airborne query only when the exact impact
-            // coordinate is strictly above GetGroundHeight at that same XY. Keep
+            // Native enters the entire airborne query only when the impact Z is
+            // strictly above GetGroundHeight at the impact cell's centre. Keep
             // this gate outside bucket materialization: equality observes no air
             // vector at all.
             if let Some(air_impact) = layer_context.air_impact
@@ -720,6 +737,7 @@ impl AoECollector {
                     )
                 })
             {
+                air_queried = true;
                 // Native appends airborne receiver records before entering the
                 // spread cell loop. Damage dispatch happens only after collection,
                 // so walls still mutate during the later cell walk before any
@@ -736,6 +754,7 @@ impl AoECollector {
                         .terrain
                         .map(|terrain| (terrain.width(), terrain.height()))
                         .expect("checked terrain Apply_area_damage context"),
+                    rules.phobos(),
                 ) {
                     let terrain = layer_context
                         .terrain
@@ -770,6 +789,8 @@ impl AoECollector {
             spread_leptons,
             exact_impact,
             native_occupancy: native_occupancy.is_some(),
+            both_lists: rules.phobos(),
+            skips_airborne: rules.phobos() && air_queried,
             ares: rules.ares(),
             collapse_isolated_fences: rules.general.collapse_isolated_fences,
             adjacent_wall_damage: rules.adjacent_wall_damage(),
@@ -853,13 +874,6 @@ impl AoECollector {
         }
     }
 
-    fn selected_layer(&self) -> MovementLayer {
-        match self.result.object_list_layer {
-            ListLayer::Ground => MovementLayer::Ground,
-            ListLayer::Bridge => MovementLayer::Bridge,
-        }
-    }
-
     pub fn capture_cell(
         &mut self,
         cell: &AoESpreadCell,
@@ -878,9 +892,32 @@ impl AoECollector {
         let (rx, ry) = cell
             .real_coord
             .expect("native real cell has its canonical coordinate");
-        let mut terrain_inserted = self.selected_layer() != MovementLayer::Ground;
+        for &layer in lists_hit(self.result.object_list_layer, self.both_lists) {
+            self.capture_list(
+                layer,
+                (rx, ry),
+                cell.center,
+                occupancy,
+                entities,
+                context.terrain,
+                terrain_objects,
+            );
+        }
+    }
+
+    fn capture_list(
+        &mut self,
+        layer: MovementLayer,
+        (rx, ry): (u16, u16),
+        center: bool,
+        occupancy: &OccupancyGrid,
+        entities: &EntityStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        terrain_objects: Option<TerrainCollectionView<'_>>,
+    ) {
+        let mut terrain_inserted = layer != MovementLayer::Ground;
         if let Some(cell_occ) = occupancy.get(rx, ry) {
-            for occupant in cell_occ.iter_layer(self.selected_layer()) {
+            for occupant in cell_occ.iter_layer(layer) {
                 // TerrainClass was revealed before map technos. Native
                 // AddContent prepends later nonbuildings and appends
                 // Buildings, so the captured Terrain record sits at this
@@ -900,6 +937,13 @@ impl AoECollector {
                     );
                     terrain_inserted = true;
                 }
+                if self.skips_airborne
+                    && entities
+                        .get(occupant.entity_id)
+                        .is_some_and(|entity| entity.air_tracker_cell() != NATIVE_NULL_CELL)
+                {
+                    continue;
+                }
                 push_entity_aoe_damage(
                     &mut self.result,
                     entities,
@@ -908,9 +952,9 @@ impl AoECollector {
                     self.impact_ry,
                     rx,
                     ry,
-                    cell.center,
+                    center,
                     self.exact_impact,
-                    context.terrain,
+                    terrain,
                     self.spread_leptons,
                     self.base_damage,
                     self.origin.source_id,
@@ -1231,9 +1275,16 @@ fn impact_is_above_ground(
     rules: &RuleSet,
 ) -> bool {
     let cells = NativeCellQuery::canonical(terrain);
+    // `0x00489377..0x004893B5` samples the impact cell's centre; only the
+    // object list choice (`0x0048956D`) samples the exact impact point.
+    let center = AoEAirImpact {
+        sub_x: CELL_CENTER_LEPTON,
+        sub_y: CELL_CENTER_LEPTON,
+        ..impact
+    };
     let Ok(floor) = crate::sim::movement::ground_pose::query_ground_height(
         &cells,
-        impact.world_point(impact_rx, impact_ry),
+        center.world_point(impact_rx, impact_ry),
     ) else {
         return false;
     };
@@ -1344,7 +1395,7 @@ fn push_airborne_aoe_damage(
     // category test belongs to THIS site, not to `is_high_flying` — the native
     // predicate itself is universal over `ObjectClass`, so a Jumpjet
     // `UnitClass` like the stock Kirov is high-flying but is not halved here.
-    let distance_leptons = if entity.category() == EntityCategory::Aircraft
+    let distance_leptons = if entity.category().is_aircraft()
         && crate::sim::movement::air_movement::is_high_flying(
             entity,
             status,
@@ -1408,7 +1459,7 @@ fn push_entity_aoe_damage(
     // the Harvester Truce) is set, a Unit whose type is in Rules'
     // `HarvesterUnit=` list gets no record, so no weapon or splash damage. The
     // airborne phase has no such skip.
-    if entity.category() == EntityCategory::Unit && truce_harvesters.contains(&entity.type_ref()) {
+    if entity.category().is_unit() && truce_harvesters.contains(&entity.type_ref()) {
         return;
     }
 
@@ -1420,7 +1471,7 @@ fn push_entity_aoe_damage(
     // coordinate. The center record alone gets a two-Level vertical allowance
     // before storing the remaining exact 3D distance. Ordinary objects use
     // their virtual +A4 coordinate, including exact subcell XY and absolute Z.
-    let target_xyz = if entity.category() == EntityCategory::Structure {
+    let target_xyz = if entity.category().is_structure() {
         let x = i32::from(scan_rx)
             .wrapping_mul(256)
             .wrapping_add(CELL_CENTER_LEPTON.to_num::<i32>());
@@ -1439,7 +1490,7 @@ fn push_entity_aoe_damage(
             crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         [location.x, location.y, location.z]
     };
-    let distance_leptons = if entity.category() == EntityCategory::Structure && center_cell {
+    let distance_leptons = if entity.category().is_structure() && center_cell {
         let height_above_cell = impact.z_leptons.wrapping_sub(target_xyz[2]);
         if height_above_cell <= BUILDING_CENTER_HEIGHT_ALLOWANCE_LEPTONS {
             0

@@ -9,7 +9,7 @@
 //! each call to its owner:
 //!
 //! - [`tree`]: nodes, the cursor, pointer routing (`Click`, `Hover`,
-//!   `Dismiss`, `MapClick`).
+//!   `Dismiss`, `MapClick`, the drags of `Draggable` nodes).
 //! - [`reads`]: `client_get`/`find`/`var_get`/`lookup` under this player's
 //!   view.
 //! - [`local`]: client actions, camera and local settings, hotkeys,
@@ -69,7 +69,8 @@
 //! Input reaches the tree before the game ([`pointer_moved`],
 //! [`pointer_button`], [`key_escape`]); a key the game did not use goes to
 //! the modules' hotkeys ([`key_unused`]), which know the game's bound keys
-//! ([`rebind_game_keys`]).
+//! ([`rebind_game_keys`]). While a `Draggable` node holds the pointer
+//! ([`holds_pointer`]) nothing else in the match follows it.
 
 pub(crate) mod field;
 pub(crate) mod host;
@@ -87,6 +88,113 @@ use vera20k_gui::Gui;
 use vera20k_wasm_ext::{ClientEvent, ClientModule, Fault, Limits};
 
 pub(crate) use vera20k_wasm_ext::client::Source;
+
+/// Check the host interface and resource limits before a downloaded module
+/// becomes selectable. No match callbacks or player orders run here.
+pub fn validate_library_guest(
+    kind: crate::util::mod_library::PackageKind,
+    bytes: &[u8],
+) -> Result<(), String> {
+    use crate::util::mod_library::PackageKind;
+    use vera20k_wasm_ext::{Export, SimModule};
+    let has_callback = match kind {
+        PackageKind::Bot => SimModule::load(bytes, Limits::BOT).map(|module| {
+            [Export::ScenarioStart, Export::Events, Export::Frame]
+                .into_iter()
+                .any(|export| module.has_export(export))
+        }),
+        PackageKind::Copilot => ClientModule::load(
+            bytes,
+            Limits::PLAYER,
+            vera20k_wasm_ext::client::CLIENT_FRAME_BUDGET,
+        )
+        .map(|module| {
+            ["client_on_start", "client_on_events", "client_on_render"]
+                .into_iter()
+                .any(|export| module.has_export(export))
+        }),
+        PackageKind::Mod => return Err("Expected a bot or co-pilot".into()),
+    }
+    .map_err(|error| error.to_string())?;
+    has_callback
+        .then_some(())
+        .ok_or_else(|| "Missing bot or co-pilot callbacks".into())
+}
+
+/// Host-internal identity of a loaded client `ui.wasm` slot.
+///
+/// Preserves the guest ABI (`vera20k_wasm_ext_abi::Source` stays unchanged:
+/// every mod layer still sees `Source::Mod`) while isolating GUI nodes,
+/// events, hotkeys, faults, rate-limit windows, and `Command::ModuleMessage`
+/// routing across stacked Multi-Mod `ui.wasm` layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum SlotOrigin {
+    Mod(u8),
+    Map,
+    Player,
+}
+
+impl SlotOrigin {
+    pub(crate) const fn of_source(source: Source) -> Self {
+        match source {
+            Source::Mod => Self::Mod(0),
+            Source::Map => Self::Map,
+            Source::Player => Self::Player,
+        }
+    }
+
+    pub(crate) const fn abi_source(self) -> Source {
+        match self {
+            Self::Mod(_) => Source::Mod,
+            Self::Map => Source::Map,
+            Self::Player => Source::Player,
+        }
+    }
+
+    pub(crate) const fn gui_origin(self) -> vera20k_gui::Origin {
+        match self {
+            Self::Mod(0) => tree::MOD_MODULE,
+            Self::Mod(k) => vera20k_gui::Origin::External(100 + k as u16),
+            Self::Map => tree::MAP_MODULE,
+            Self::Player => tree::PLAYER_MODULE,
+        }
+    }
+
+    /// Wire source byte for `Command::ModuleMessage`, or `None` when this slot
+    /// cannot send messages to a simulation module (e.g. a co-pilot, or a
+    /// Multi-Mod `ui.wasm` whose source mod ships no `rules.wasm`).
+    pub(crate) const fn message_wire_source(self, rules_layer: Option<u8>) -> Option<u8> {
+        match self {
+            Self::Mod(_) => match rules_layer {
+                Some(0) => Some(0),
+                Some(k) => Some(crate::sim::command::MODULE_MESSAGE_MOD_LAYER_BASE + k),
+                None => None,
+            },
+            Self::Map => Some(1),
+            Self::Player => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn is_mod(self) -> bool {
+        matches!(self, Self::Mod(_))
+    }
+
+    pub(crate) const fn is_player(self) -> bool {
+        matches!(self, Self::Player)
+    }
+}
+
+/// One staged Multi-Mod `ui.wasm` layer read from `vera-multimod/wasm-order.ini`.
+#[derive(Clone)]
+pub struct UiModLayer {
+    pub bytes: Arc<[u8]>,
+    pub label: String,
+    pub storage_key: String,
+    /// Paired `rules.wasm` layer index (`0` -> `Mod`, `k >= 1` -> `ModLayer(k)`),
+    /// or `None` when this mod ships no `rules.wasm`.
+    pub rules_layer: Option<u8>,
+}
 
 use crate::app::PlatformState;
 use crate::app::config::Config;
@@ -143,6 +251,9 @@ const MAP_LAYOUT_PREFIX: &str = "VeraUI";
 #[derive(Default)]
 pub struct UiModuleSources {
     pub mod_module: Option<Arc<[u8]>>,
+    /// Ordered Multi-Mod `ui.wasm` layers when `vera-multimod/wasm-order.ini`
+    /// lists `[UI]` entries; empty on single-mod launches.
+    pub mod_layers: Vec<UiModLayer>,
     pub map_module: Option<Vec<u8>>,
     /// The map's `[VeraUI]` and `[VeraUI.<part>]` sections, if any.
     pub map_layout: Option<IniFile>,
@@ -169,10 +280,44 @@ impl UiModuleSources {
         map_source: &crate::map::source::LoadedMapSource,
     ) -> Self {
         let mut sources = Self::default();
-        match assets.read_mod_file_bounded("ui.wasm", crate::map::ext_module_pack::MAX_MODULE_BYTES)
-        {
-            Ok(bytes) => sources.mod_module = bytes,
-            Err(error) => sources.problems.push(format!("the mod's ui.wasm: {error}")),
+        let mut loaded_from_manifest = false;
+        if let Some(mod_dir) = assets.mod_dir() {
+            match crate::util::multi_mod_manifest::WasmOrderManifest::read_from_mod_dir(mod_dir) {
+                Ok(Some(manifest)) if !manifest.ui.is_empty() => {
+                    loaded_from_manifest = true;
+                    for entry in manifest.ui {
+                        match crate::util::multi_mod_manifest::read_staged_file_bounded(
+                            mod_dir,
+                            &entry.relative_path,
+                            crate::map::ext_module_pack::MAX_MODULE_BYTES,
+                        ) {
+                            Ok(Some(bytes)) => sources.mod_layers.push(UiModLayer {
+                                bytes,
+                                label: entry.label,
+                                storage_key: entry.storage_key,
+                                rules_layer: entry.rules_layer,
+                            }),
+                            Ok(None) => sources.problems.push(format!(
+                                "the mod's {}: missing from staged folder",
+                                entry.relative_path
+                            )),
+                            Err(error) => sources
+                                .problems
+                                .push(format!("the mod's {}: {error}", entry.relative_path)),
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => sources.problems.push(format!("the mod's ui.wasm manifest: {error}")),
+            }
+        }
+        if !loaded_from_manifest {
+            match assets
+                .read_mod_file_bounded("ui.wasm", crate::map::ext_module_pack::MAX_MODULE_BYTES)
+            {
+                Ok(bytes) => sources.mod_module = bytes,
+                Err(error) => sources.problems.push(format!("the mod's ui.wasm: {error}")),
+            }
         }
         match crate::map::ext_module_pack::ui_module(map) {
             Ok(bytes) => sources.map_module = bytes,
@@ -234,6 +379,7 @@ impl UiModuleSources {
 
     fn is_empty(&self) -> bool {
         self.mod_module.is_none()
+            && self.mod_layers.is_empty()
             && self.map_module.is_none()
             && self.map_layout.is_none()
             && self.mod_status.is_none()
@@ -278,7 +424,11 @@ fn map_file_name(source: &crate::map::source::LoadedMapSource) -> String {
 
 /// One loaded client module.
 struct Slot {
+    origin: SlotOrigin,
     source: Source,
+    /// Paired `rules.wasm` layer index for `SlotOrigin::Mod(_)`, or `None`.
+    rules_layer: Option<u8>,
+    label: Option<String>,
     module: ClientModule,
     storage: Storage,
 }
@@ -376,6 +526,26 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Native panel actions and mod UI actions share the same message limits.
+    pub fn try_mod_message(&mut self, frame: u32, send: impl FnOnce() -> bool) -> bool {
+        self.local.try_message_slot(Source::Mod, frame, send)
+    }
+
+    /// Visible drawers in frame pixels. Decorative overlays do not claim a dock.
+    pub(crate) fn panel_rects<'a>(
+        &'a self,
+        gui: &'a Gui,
+    ) -> impl Iterator<Item = crate::ui::sidebar::Rect> + 'a {
+        self.tree
+            .panel_rects(gui)
+            .map(|r| crate::ui::sidebar::Rect {
+                x: r.x as f32,
+                y: r.y as f32,
+                w: r.w as f32,
+                h: r.h as f32,
+            })
+    }
+
     /// Forget the pictures, drawn on a device that is gone: the nodes name
     /// them again on the next paint (`App::recover_graphics`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -488,7 +658,9 @@ impl UiModules {
             };
             let result = {
                 let mut host = FrameHost {
+                    origin: slot.origin,
                     source: slot.source,
+                    rules_layer: slot.rules_layer,
                     map_ui: *map_ui,
                     view: &view,
                     inputs,
@@ -514,11 +686,17 @@ impl UiModules {
         }
         for (index, fault) in failed.into_iter().rev() {
             let slot = self.slots.remove(index);
-            self.tree.remove_source(gui, slot.source);
-            self.local.deactivate(slot.source);
-            self.status
-                .remove_origin(status::StatusOrigin::of_module(slot.source));
-            let reason = format!("{} ui.wasm {fault}", source_label(slot.source));
+            self.tree.remove_origin_slot(gui, slot.origin);
+            self.local.deactivate_origin(slot.origin);
+            if matches!(slot.origin, SlotOrigin::Mod(0) | SlotOrigin::Map | SlotOrigin::Player) {
+                self.status
+                    .remove_origin(status::StatusOrigin::of_module(slot.source));
+            }
+            let who = slot
+                .label
+                .as_deref()
+                .unwrap_or_else(|| source_label(slot.source));
+            let reason = format!("{who} ui.wasm {fault}");
             log::warn!(target: "ext_module", "client module stopped: {reason}");
             out.lines.push((reason, true));
         }
@@ -544,32 +722,32 @@ impl UiModules {
         self.local.observe_selection(selected);
         self.local
             .observe_placement(inputs.placement, inputs.placement_submits);
-        let mut tree_events = self.tree.take_events();
-        let mut per_source: Vec<(Source, Vec<ClientEvent>)> = self
+        let mut tree_events = self.tree.take_events_by_origin();
+        let mut per_origin: Vec<(SlotOrigin, Vec<ClientEvent>)> = self
             .slots
             .iter()
             .map(|slot| {
-                let mut events = std::mem::take(&mut tree_events[slot.source as usize]);
-                self.local.take_events(slot.source, &mut events);
-                (slot.source, events)
+                let mut events = tree_events.remove(&slot.origin).unwrap_or_default();
+                self.local.take_events_for_origin(slot.origin, &mut events);
+                (slot.origin, events)
             })
             .collect();
         // Render-frame interpolation: the picture shows the latest finished
         // simulation frame as it is, so no fraction of the next one.
         let alpha = 0.0;
         self.call_each(gui, view, inputs, out, |module, host| {
-            let events = per_source
+            let events = per_origin
                 .iter_mut()
-                .find(|(source, _)| *source == host.source)
+                .find(|(origin, _)| *origin == host.origin)
                 .map(|(_, events)| std::mem::take(events))
                 .unwrap_or_default();
             module.begin_frame();
             if !events.is_empty() {
                 let clicks = events
                     .iter()
-                    .filter(|event| host.tree.module_input(host.source, event))
+                    .filter(|event| host.tree.module_input_for_origin(host.origin, event))
                     .count();
-                host.local.begin_input(host.source, &events, clicks);
+                host.local.begin_input_for_origin(host.origin, &events, clicks);
                 let handled = module.events(host, &events);
                 host.local.end_input();
                 handled?;
@@ -621,10 +799,12 @@ fn copilot_storage_stem(file: &str) -> &str {
 }
 
 /// Whether this match may load the local player's `[VERA] Copilot=` module
-/// (`Source::Player`). Co-pilots run only in offline single-player matches
-/// (Skirmish or Campaign), never in online/LAN/WOL/Quick Match rooms, replays,
-/// live watching, or observer/spectator seats.
+/// (`Source::Player`). Co-pilots run only where they may give orders: in
+/// offline single-player matches with Allow Automation on, never in
+/// online/LAN/WOL/Quick Match rooms, replays, live watching, or
+/// observer/spectator seats. A campaign plays with the switch off.
 fn copilot_session_allowed(
+    automation_allowed: bool,
     session_mode: crate::app::match_runtime::session::SessionMode,
     lockstep_topology: bool,
     live_network_active: bool,
@@ -632,7 +812,8 @@ fn copilot_session_allowed(
     replay: bool,
     spectator_or_observer: bool,
 ) -> bool {
-    session_mode.is_single_player()
+    automation_allowed
+        && session_mode.is_single_player()
         && !lockstep_topology
         && !live_network_active
         && !watching
@@ -642,23 +823,22 @@ fn copilot_session_allowed(
 
 /// Loads the configured player co-pilot module bytes, if any.
 ///
-/// While the co-pilot UI is hidden (`!ui_visible`), a missing file (for
-/// example a stale `Copilot=autoplay_copilot.wasm` saved before bundled
-/// co-pilot packaging was dropped) or missing Copilots folder is logged rather
-/// than pushing a per-match red error line to the in-game console. Existing
-/// unreadable, symlink, non-file, or oversized entries still report their
-/// error.
+/// Without `report_missing`, a missing file (for example a stale
+/// `Copilot=autoplay_copilot.wasm` saved before bundled co-pilot packaging was
+/// dropped) or missing Copilots folder is logged rather than pushing a
+/// per-match red error line to the in-game console. Existing unreadable,
+/// symlink, non-file, or oversized entries still report their error.
 fn load_copilot_bytes(
     copilot_file: &str,
     dirs: Option<Vec<PathBuf>>,
-    ui_visible: bool,
+    report_missing: bool,
     lines: &mut Vec<(String, bool)>,
 ) -> Option<Vec<u8>> {
     if copilot_file.is_empty() {
         return None;
     }
     let Some(dirs) = dirs else {
-        if ui_visible {
+        if report_missing {
             lines.push((
                 format!("co-pilot {copilot_file}: no Copilots folder configured"),
                 true,
@@ -674,7 +854,7 @@ fn load_copilot_bytes(
     match crate::bot_files::try_read_wasm_in_dirs(&dirs, copilot_file) {
         Ok(Some(bytes)) => Some(bytes),
         Ok(None) => {
-            if ui_visible {
+            if report_missing {
                 let searched: Vec<String> =
                     dirs.iter().map(|dir| dir.display().to_string()).collect();
                 lines.push((
@@ -765,6 +945,27 @@ fn battlefield_cell(
     })
 }
 
+/// Client nodes still get first refusal over the unit drawer, but the
+/// terrain behind it cannot receive a map hover or a captured map click.
+/// The viewport's camera cell is independent of pointer occlusion.
+fn pointer_cell(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    settings: &RetailOptionsProfile,
+) -> Option<(u16, u16)> {
+    let (x, y) = input.cursor_position();
+    if presentation.unit_panel().over_controls(x, y) {
+        return None;
+    }
+    battlefield_cell(
+        platform, renderer, screen, input, sim_runtime, presentation, settings, x, y,
+    )
+}
+
 /// The battlefield's frame-pixel rect.
 fn viewport(
     platform: &PlatformState,
@@ -780,6 +981,33 @@ fn viewport(
         presentation.sidebar_layout_spec(),
         settings,
     )
+}
+
+/// A direct network game sends several local ticks together. Reserve
+/// mod message capacity on their common transfer frame. Solo and relay
+/// games already dispatch every frame.
+pub fn message_frame(
+    runtime: &SimHost,
+    live: Option<&crate::net::live_commands::LiveCommandSession>,
+) -> u32 {
+    let Some(game) = runtime.runtime() else {
+        return 0;
+    };
+    let clock = game.simulation.session();
+    let frame = clock.binary_frame();
+    let rate = live
+        .filter(|session| !session.dispatches_every_frame())
+        .and_then(|_| clock.network_command_timing())
+        .map(|timing| timing.frame_send_rate());
+    transfer_frame(frame, rate)
+}
+
+fn transfer_frame(frame: u32, rate: Option<std::num::NonZeroU8>) -> u32 {
+    let Some(rate) = rate else {
+        return frame;
+    };
+    let cadence = u32::from(rate.get());
+    frame.div_ceil(cadence).saturating_mul(cadence)
 }
 
 /// What the camera and settings references read this frame.
@@ -806,6 +1034,7 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
     };
     let (submits, submitted) = input.building_placement_submits();
     LocalInputs {
+        message_frame: message_frame(ctx.match_state.sim_runtime, ctx.match_state.live_network),
         camera_cell: battlefield_cell(
             ctx.platform,
             ctx.renderer,
@@ -826,8 +1055,8 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
 /// are installed (`loading::transitions::apply_map_load_result` for a new
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
 /// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
-/// player's co-pilot (only in offline non-replay, non-watcher playing
-/// sessions), the map's `[VeraUI]` parts, then `client_init` for each module.
+/// player's co-pilot (`copilot_session_allowed`), the map's `[VeraUI]` parts,
+/// then `client_init` for each module.
 pub fn install(
     ctx: &mut UiModuleCtx<'_>,
     mod_key: &str,
@@ -853,13 +1082,16 @@ pub fn install(
     };
     let copilot_allowed = allow_player_copilot && {
         let match_view = ctx.match_state.as_view();
-        let sim_session = match_view
+        let simulation = &match_view
             .sim_runtime
             .runtime()
             .expect("checked above")
-            .simulation
-            .session();
+            .simulation;
+        let sim_session = simulation.session();
         copilot_session_allowed(
+            // A save keeps the switch its match began with, so the player's
+            // current choice counts too.
+            simulation.ext_modules().automation_allowed() && ctx.settings.automation_allowed(),
             match_view.session_mode(),
             sim_session.execution_topology().is_lockstep(),
             match_view.live_network.is_some(),
@@ -875,6 +1107,9 @@ pub fn install(
     let copilot_file = if copilot_allowed {
         ctx.settings.copilot().trim()
     } else {
+        if allow_player_copilot && !ctx.settings.copilot().trim().is_empty() {
+            log::info!("The picked co-pilot stays out of this match: it may not give orders here");
+        }
         ""
     };
     let copilot_bytes = load_copilot_bytes(
@@ -882,7 +1117,7 @@ pub fn install(
         ctx.config
             .game_config()
             .map(|cfg| cfg.paths.copilots_dirs()),
-        crate::ui::skirmish_shell::SkirmishShellState::COPILOT_UI_VISIBLE,
+        false, // A stale saved selection should not interrupt a match.
         &mut lines,
     );
     if sources.is_empty() && lines.is_empty() && copilot_bytes.is_none() {
@@ -913,26 +1148,68 @@ pub fn install(
     });
     let storage_root = storage_root(ctx.config);
     let mut ui = UiModules::new(map_ui);
-    let mut load = |source: Source, bytes: &[u8], limits: Limits, root: &std::path::Path, key: &str| {
+    let mut load = |origin: SlotOrigin,
+                    rules_layer: Option<u8>,
+                    label: Option<String>,
+                    bytes: &[u8],
+                    limits: Limits,
+                    root: &std::path::Path,
+                    key: &str| {
+        let source = origin.abi_source();
         match ClientModule::load(bytes, limits, policy.ui_budget_of(source)) {
             Ok(module) => ui.slots.push(Slot {
+                origin,
                 source,
+                rules_layer,
+                label,
                 module,
                 storage: Storage::open(root, key),
             }),
             Err(error) => {
-                lines.push((format!("{} ui.wasm: {error}", source_label(source)), true));
+                let who = label.as_deref().unwrap_or_else(|| source_label(source));
+                lines.push((format!("{who} ui.wasm: {error}"), true));
             }
         }
     };
-    if let Some(bytes) = sources.mod_module.as_deref() {
-        load(Source::Mod, bytes, Limits::MOD, &storage_root, mod_key);
+    if !sources.mod_layers.is_empty() {
+        for (idx, layer) in sources.mod_layers.iter().enumerate() {
+            if idx >= crate::util::multi_mod_manifest::MAX_MOD_LAYERS {
+                break;
+            }
+            let key = if layer.storage_key.is_empty() {
+                mod_key
+            } else {
+                &layer.storage_key
+            };
+            let label = (!layer.label.is_empty()).then(|| layer.label.clone());
+            load(
+                SlotOrigin::Mod(idx as u8),
+                layer.rules_layer,
+                label,
+                &layer.bytes,
+                Limits::MOD,
+                &storage_root,
+                key,
+            );
+        }
+    } else if let Some(bytes) = sources.mod_module.as_deref() {
+        load(
+            SlotOrigin::Mod(0),
+            Some(0),
+            None,
+            bytes,
+            Limits::MOD,
+            &storage_root,
+            mod_key,
+        );
     }
     let map_allowed = map_ui != MapUi::No;
     if let Some(bytes) = sources.map_module.as_deref() {
         if map_allowed {
             load(
-                Source::Map,
+                SlotOrigin::Map,
+                None,
+                None,
                 bytes,
                 Limits::MAP,
                 &storage_root,
@@ -948,19 +1225,27 @@ pub fn install(
     if let Some(bytes) = copilot_bytes.as_deref() {
         let copilot_root = storage_root.join("copilots");
         load(
-            Source::Player,
+            SlotOrigin::Player,
+            None,
+            None,
             bytes,
             Limits::PLAYER,
             &copilot_root,
             copilot_storage_stem(copilot_file),
         );
     }
-    let mut active = [false; Source::COUNT];
-    for slot in &ui.slots {
-        active[slot.source as usize] = true;
-    }
-    ui.local.set_active_sources(active);
-    ui.tree.set_player_loaded(active[Source::Player as usize]);
+    let active_origins: Vec<SlotOrigin> = ui.slots.iter().map(|slot| slot.origin).collect();
+    let player_loaded = active_origins.contains(&SlotOrigin::Player);
+    let mod_layers: Vec<u8> = active_origins
+        .iter()
+        .filter_map(|origin| match origin {
+            SlotOrigin::Mod(k) if *k > 0 => Some(*k),
+            _ => None,
+        })
+        .collect();
+    ui.local.set_active_origins(&active_origins);
+    ui.tree.set_player_loaded(player_loaded);
+    ui.tree.set_active_mod_layers(mod_layers);
     let map_layout = sources.map_layout.filter(|_| map_allowed);
     if let Some(layout) = map_layout.as_ref() {
         let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
@@ -1052,9 +1337,9 @@ pub fn drop_modules(
     sim_runtime: &SimHost,
     match_presentation: &mut MatchPresentationState,
 ) {
-    if ui_modules.take().is_none() {
+    let Some(old) = ui_modules.take() else {
         return;
-    }
+    };
     match_presentation
         .effects_mut().frame_cache_mut()
         .set_local_looks(sim_runtime, Default::default());
@@ -1062,6 +1347,9 @@ pub fn drop_modules(
         .effects_mut().frame_cache_mut()
         .capture_status_amounts(sim_runtime, false);
     let gui = match_presentation.dialog_ui_mut().gui_mut();
+    for slot in &old.slots {
+        gui.remove_origin(slot.origin.gui_origin());
+    }
     for origin in [
         tree::MOD_MODULE,
         tree::MAP_MODULE,
@@ -1128,6 +1416,10 @@ pub fn render_frame(
     // probe judges the picture by the frames due now (`paint::layers_key`).
     let now = ui.clock_ms();
     ui.tree.set_clock(now);
+    // A page or another window can take the release of a held press.
+    if !ctx.match_state.input.tactical_mouse().left_held() {
+        ui.tree.cancel_pointer();
+    }
     let pending = ctx
         .match_state
         .ui_modules
@@ -1379,7 +1671,7 @@ pub fn pointer_moved(
         return;
     };
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1387,17 +1679,33 @@ pub fn pointer_moved(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let gui = match_presentation.dialog_ui().gui();
     ui.tree.pointer_move(gui, x as i32, y as i32, cell);
 }
 
+/// Whether a node of the modules or the map holds the pointer
+/// (`Draggable`): the pointer is that node's until the button comes up, so
+/// nothing under it hovers and the view does not scroll.
+pub fn holds_pointer(ui_modules: &Option<UiModules>) -> bool {
+    ui_modules.as_ref().is_some_and(|ui| ui.tree.holds_pointer())
+}
+
+/// Whether a press where the pointer is would go to a node of the modules
+/// or the map, not to the game: the game shows its arrow there.
+pub fn pointer_over(
+    ui_modules: &Option<UiModules>,
+    match_presentation: &MatchPresentationState,
+) -> bool {
+    ui_modules
+        .as_ref()
+        .is_some_and(|ui| ui.tree.over_node(match_presentation.dialog_ui().gui()))
+}
+
 /// A left or right button edge over the match, before the game sees it.
-/// True: the tree took it (a clickable node, a `Dismiss`, a captured map
-/// click), and the game must not see it; a consumed press's release is
-/// taken too.
+/// True: the tree took it (a clickable or draggable node, a `Dismiss`, a
+/// captured map click), and the game must not see it; a consumed press's
+/// release is taken too.
 pub fn pointer_button(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1419,7 +1727,7 @@ pub fn pointer_button(
         return false;
     }
     let (x, y) = (input.cursor_x(), input.cursor_y());
-    let cell = battlefield_cell(
+    let cell = pointer_cell(
         platform,
         renderer,
         screen,
@@ -1427,8 +1735,6 @@ pub fn pointer_button(
         sim_runtime,
         match_presentation,
         settings,
-        x,
-        y,
     );
     let Some(ui) = ui_modules.as_mut() else {
         return false;
@@ -1437,7 +1743,7 @@ pub fn pointer_button(
     let bit = 1 << index;
     if !pressed {
         // A held button comes up wherever the release is.
-        ui.tree.pointer_up(index);
+        ui.tree.pointer_up(gui, x as i32, y as i32, index);
         let consumed = ui.consumed_buttons & bit != 0;
         ui.consumed_buttons &= !bit;
         return consumed;
@@ -1445,8 +1751,11 @@ pub fn pointer_button(
     let consumed = ui
         .tree
         .pointer_down(gui, x as i32, y as i32, index, cell);
+    // Not left from a press whose release went elsewhere either.
     if consumed {
         ui.consumed_buttons |= bit;
+    } else {
+        ui.consumed_buttons &= !bit;
     }
     consumed
 }
@@ -1496,6 +1805,23 @@ pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputSt
 mod tests {
     use super::*;
     use crate::sim::vision_fixtures::FogStateFixtures;
+
+    #[test]
+    fn library_guest_roles_require_the_expected_callbacks() {
+        use crate::util::mod_library::PackageKind::{Bot, Copilot};
+        for (var, expected, other) in [
+            ("VERA20K_VALIDATE_CLIENT_WASM", Copilot, Bot),
+            ("VERA20K_VALIDATE_BOT_WASM", Bot, Copilot),
+        ] {
+            assert!(validate_library_guest(expected, b"\0asm\x01\0\0\0").is_err());
+            if let Some(path) = std::env::var_os(var) {
+                let bytes = std::fs::read(path).unwrap();
+                validate_library_guest(expected, &bytes).unwrap();
+                assert!(validate_library_guest(other, &bytes).is_err());
+            }
+        }
+    }
+
     #[test]
     fn map_layout_sections_are_veraui_and_its_parts() {
         assert!(is_map_layout_section("VeraUI"));
@@ -1751,12 +2077,15 @@ mod tests {
         let mut effects = LocalEffects::default();
         let mut log = Vec::new();
         let inputs = LocalInputs {
+            message_frame: 0,
             camera_cell: None,
             placement: None,
             placement_submits: (0, None),
         };
         let mut host = FrameHost {
+            origin: SlotOrigin::Mod(0),
             source: Source::Mod,
+            rules_layer: Some(0),
             map_ui: MapUi::Overlay,
             view: &view,
             inputs: &inputs,
@@ -1824,6 +2153,7 @@ mod tests {
         let mut effects = LocalEffects::default();
         let mut log = Vec::new();
         let inputs = LocalInputs {
+            message_frame: 0,
             camera_cell: None,
             placement: None,
             placement_submits: (0, None),
@@ -1914,7 +2244,9 @@ mod tests {
             rules_gate: None,
         };
         let mut host = FrameHost {
+            origin: SlotOrigin::Player,
             source: Source::Player,
+            rules_layer: None,
             map_ui: MapUi::Full,
             view: &view,
             inputs: &inputs,
@@ -2304,20 +2636,22 @@ mod tests {
     fn copilot_session_gate_allows_only_offline_playing_sessions() {
         use crate::app::match_runtime::session::SessionMode;
 
-        // Offline Skirmish and Campaign playing sessions allow loading a co-pilot.
+        // Offline playing sessions with Allow Automation on load a co-pilot.
         for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
-            assert!(copilot_session_allowed(mode, false, false, false, false, false));
+            assert!(copilot_session_allowed(true, mode, false, false, false, false, false));
+            // Without the permission it could only show controls that do nothing.
+            assert!(!copilot_session_allowed(false, mode, false, false, false, false, false));
             // Any lockstep, live network, watching, replay, or spectator/observer flag blocks it.
-            assert!(!copilot_session_allowed(mode, true, false, false, false, false));
-            assert!(!copilot_session_allowed(mode, false, true, false, false, false));
-            assert!(!copilot_session_allowed(mode, false, false, true, false, false));
-            assert!(!copilot_session_allowed(mode, false, false, false, true, false));
-            assert!(!copilot_session_allowed(mode, false, false, false, false, true));
+            assert!(!copilot_session_allowed(true, mode, true, false, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, true, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, true, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, true, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, false, true));
         }
         // Online / LAN / WOL (including Quick Match) and Other sessions never allow co-pilots.
         for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
-            assert!(!copilot_session_allowed(mode, false, false, false, false, false));
-            assert!(!copilot_session_allowed(mode, true, true, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, true, true, false, false, false));
         }
     }
 
@@ -2331,7 +2665,7 @@ mod tests {
         std::fs::write(copilots.join("custom.wasm"), b"\0asm\x01\0\0\0").unwrap();
         std::fs::create_dir_all(copilots.join("bad_dir.wasm")).unwrap();
 
-        // Missing pre-#6561 autoplay_copilot.wasm while UI is hidden produces no chat error spam.
+        // Missing pre-#6561 autoplay_copilot.wasm produces no chat error spam unless asked to.
         let mut lines = Vec::new();
         assert_eq!(
             load_copilot_bytes(
@@ -2344,14 +2678,14 @@ mod tests {
         );
         assert!(lines.is_empty());
 
-        // Missing Copilots folder config while UI is hidden also stays quiet.
+        // Missing Copilots folder config also stays quiet.
         assert_eq!(
             load_copilot_bytes("autoplay_copilot.wasm", None, false, &mut lines),
             None
         );
         assert!(lines.is_empty());
 
-        // When co-pilot UI is visible, missing file reports an error notice.
+        // With `report_missing`, a missing file reports an error notice.
         assert_eq!(
             load_copilot_bytes(
                 "autoplay_copilot.wasm",
@@ -2364,7 +2698,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].1);
 
-        // An actually installed file still loads cleanly even while UI is hidden (RFC 0.6.7).
+        // An actually installed file still loads cleanly (RFC 0.6.7).
         lines.clear();
         assert_eq!(
             load_copilot_bytes(
@@ -2408,5 +2742,177 @@ mod tests {
         assert_eq!(copilot_storage_stem("short"), "short");
         assert_eq!(copilot_storage_stem("日本語"), "日本語");
         assert_eq!(copilot_storage_stem("äbcde"), "äbcde");
+    }
+
+    #[test]
+    fn multi_mod_slot_origins_isolate_nodes_messages_and_faults() {
+        use vera20k_wasm_ext::Status;
+        use vera20k_wasm_ext::client::node_kind;
+        let mut gui = Gui::new(256);
+        let mut tree = UiTree::new();
+        let mut local = LocalState::new();
+        let m0 = SlotOrigin::Mod(0);
+        let m1 = SlotOrigin::Mod(1);
+        assert_eq!(m0.abi_source(), Source::Mod);
+        assert_eq!(m1.abi_source(), Source::Mod);
+        assert_eq!(m0.gui_origin(), tree::MOD_MODULE);
+        assert_eq!(m1.gui_origin(), vera20k_gui::Origin::External(101));
+        assert_eq!(m0.message_wire_source(Some(0)), Some(0));
+        assert_eq!(m0.message_wire_source(Some(1)), Some(129));
+        assert_eq!(m0.message_wire_source(None), None);
+        assert_eq!(m1.message_wire_source(Some(1)), Some(129));
+        assert_eq!(SlotOrigin::Map.message_wire_source(None), Some(1));
+        assert_eq!(SlotOrigin::Player.message_wire_source(None), None);
+
+        let (h0, s0) = tree
+            .create_for_origin(&mut gui, m0, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        let (h1, s1) = tree
+            .create_for_origin(&mut gui, m1, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        assert_eq!(s0, Status::Ok);
+        assert_eq!(s1, Status::Ok);
+        assert_ne!(h0, h1);
+
+        // Removing layer 0 leaves layer 1's node intact.
+        tree.remove_origin_slot(&mut gui, m0);
+        let x_prop = vera20k_wasm_ext::property_id("X").unwrap();
+        assert_eq!(
+            tree.get_with_origin(&gui, m1, h1, x_prop, None).unwrap().1,
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get_with_origin(&gui, m1, h0, x_prop, None).unwrap().1,
+            Status::Gone
+        );
+
+        // Separate message wire sources & rate limits.
+        local.set_active_origins(&[m0, m1]);
+        let viewer = Viewer {
+            house: 1,
+            spectator: false,
+            sees_whole_map: false,
+        };
+        let mut effects = LocalEffects::default();
+        assert_eq!(
+            local.message_for_origin(&mut effects, viewer, 1, m0, Some(0), b"a"),
+            Status::Ok
+        );
+        // Mod(0) paired with rules_layer=Some(1) routes wire source 129 (decoupled from UI slot index).
+        assert_eq!(
+            local.message_for_origin(&mut effects, viewer, 1, m0, Some(1), b"b"),
+            Status::Ok
+        );
+        // Mod(1) with no paired rules.wasm refuses messages cleanly.
+        assert_eq!(
+            local.message_for_origin(&mut effects, viewer, 1, m1, None, b"c"),
+            Status::Refused
+        );
+        assert_eq!(effects.commands.len(), 2);
+        assert!(matches!(
+            &effects.commands[0].command,
+            crate::sim::command::Command::ModuleMessage { source: 0, data } if data == b"a"
+        ));
+        assert!(matches!(
+            &effects.commands[1].command,
+            crate::sim::command::Command::ModuleMessage { source: 129, data } if data == b"b"
+        ));
+
+        // Re-create layer 0 and verify find_for_origin, set_bytes_for_origin(Name),
+        // and MAP_CLICK capture/delivery for ModLayer(1).
+        let name_prop = vera20k_wasm_ext::property_id("Name").unwrap();
+        let (h0, _) = tree
+            .create_for_origin(&mut gui, m0, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        tree.set_active_mod_layers(vec![1]);
+        // Layer 0 cannot name layer 1's node; layer 1 can name its own.
+        assert_eq!(
+            tree.set_bytes_for_origin(&mut gui, m0, MapUi::Full, h1, name_prop, b"shared")
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.set_bytes_for_origin(&mut gui, m1, MapUi::Full, h1, name_prop, b"shared")
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.set_bytes_for_origin(&mut gui, m0, MapUi::Full, h0, name_prop, b"shared")
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(tree.find_for_origin(&gui, m0, "shared"), (h0, Status::Ok));
+        assert_eq!(tree.find_for_origin(&gui, m1, "shared"), (h1, Status::Ok));
+        let capture_prop = vera20k_wasm_ext::property_id("CaptureMapClick").unwrap();
+        let cursor_ref = (vera20k_wasm_ext::client::REF_KIND_CLIENT_GLOBAL << 48)
+            | vera20k_wasm_ext::client::CLIENT_CURSOR;
+        assert_eq!(
+            tree.set_with_origin(
+                &mut gui,
+                m1,
+                MapUi::Full,
+                cursor_ref,
+                capture_prop,
+                1,
+                None,
+            )
+            .unwrap(),
+            Status::Ok
+        );
+        assert!(tree.pointer_down(&mut gui, 10, 10, 0, Some((1, 2))));
+        let evs = tree.take_events_by_origin();
+        assert!(
+            evs.get(&m1)
+                .is_some_and(|list| list.iter().any(|e| e.kind == vera20k_wasm_ext::client::client_event::MAP_CLICK))
+        );
+    }
+
+    #[test]
+    fn ui_module_sources_read_loads_nested_vera_multimod_layers_via_asset_manager() {
+        use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
+
+        let base = TestDirectory::new("ui-multimod-base");
+        let staged = TestDirectory::new("ui-multimod-staged");
+        let manifest_dir = staged.path().join(crate::util::multi_mod_manifest::DIR_NAME);
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(manifest_dir.join("00-ui.wasm"), b"ui-zero").unwrap();
+        std::fs::write(manifest_dir.join("01-ui.wasm"), b"ui-one").unwrap();
+        let manifest = crate::util::multi_mod_manifest::WasmOrderManifest {
+            rules: Vec::new(),
+            ui: vec![
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/00-ui.wasm".into(),
+                    label: "ModA".into(),
+                    storage_key: "ModA".into(),
+                    rules_layer: Some(0),
+                },
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/01-ui.wasm".into(),
+                    label: "ModB".into(),
+                    storage_key: "ModB".into(),
+                    rules_layer: Some(1),
+                },
+            ],
+        };
+        std::fs::write(
+            staged.path().join(crate::util::multi_mod_manifest::WASM_MANIFEST),
+            manifest.encode(),
+        )
+        .unwrap();
+
+        let assets = AssetManager::from_loose_roots_with_mod_for_test(base.path(), staged.path());
+        let empty = IniFile::empty();
+        let map_source = crate::map::source::LoadedMapSource::Bundled {
+            logical_name: "test.map".to_owned(),
+            payload_len: 0,
+            source_sha256: String::new(),
+        };
+        let sources = UiModuleSources::read(&assets, &empty, &map_source);
+        assert!(sources.problems.is_empty(), "{:?}", sources.problems);
+        assert_eq!(sources.mod_layers.len(), 2);
+        assert_eq!(&*sources.mod_layers[0].bytes, b"ui-zero");
+        assert_eq!(sources.mod_layers[0].rules_layer, Some(0));
+        assert_eq!(&*sources.mod_layers[1].bytes, b"ui-one");
+        assert_eq!(sources.mod_layers[1].rules_layer, Some(1));
     }
 }

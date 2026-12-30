@@ -198,11 +198,11 @@ export function createFileDropAndStartupController(deps: FileDropAndStartupDeps)
     }
     showToast(
       L(
-        'Dropped item is not a .map/.mpr/.yrm map, .json/.json.gz replay, or valid retail RA2/YR folder',
-        '拖入的文件不是有效的地图 (.map/.mpr/.yrm)、录像 (.json/.json.gz) 或原版 RA2/YR 目录',
-        'Abgelegtes Element ist weder eine .map/.mpr/.yrm-Karte, ein .json/.json.gz-Replay noch ein gültiger RA2/YR-Ordner',
-        'รายการที่วางไม่ใช่แผนที่ (.map/.mpr/.yrm) รีเพลย์ (.json/.json.gz) หรือโฟลเดอร์ RA2/YR ที่ถูกต้อง',
-        'Mục thả vào không phải bản đồ (.map/.mpr/.yrm), replay (.json/.json.gz) hoặc thư mục RA2/YR hợp lệ'
+        'Dropped item is not a .map/.mpr/.yrm map, .vrep/.json/.json.gz replay, or valid retail RA2/YR folder',
+        '拖入的文件不是有效的地图 (.map/.mpr/.yrm)、录像 (.vrep/.json/.json.gz) 或原版 RA2/YR 目录',
+        'Abgelegtes Element ist weder eine .map/.mpr/.yrm-Karte, ein .vrep/.json/.json.gz-Replay noch ein gültiger RA2/YR-Ordner',
+        'รายการที่วางไม่ใช่แผนที่ (.map/.mpr/.yrm) รีเพลย์ (.vrep/.json/.json.gz) หรือโฟลเดอร์ RA2/YR ที่ถูกต้อง',
+        'Mục thả vào không phải bản đồ (.map/.mpr/.yrm), replay (.vrep/.json/.json.gz) hoặc thư mục RA2/YR hợp lệ'
       ),
       'info'
     );
@@ -283,11 +283,11 @@ export function createFileDropAndStartupController(deps: FileDropAndStartupDeps)
         } else {
           showToast(
             L(
-              'Drop a .map/.mpr/.yrm map or .json/.json.gz replay in the desktop app',
-              '请在桌面客户端中拖入 .map/.mpr/.yrm 地图或 .json/.json.gz 录像',
-              'Lege eine .map/.mpr/.yrm-Karte oder ein .json/.json.gz-Replay in der Desktop-App ab',
-              'ลากไฟล์แผนที่ (.map/.mpr/.yrm) หรือรีเพลย์ (.json/.json.gz) มาวางในแอปเดสก์ท็อป',
-              'Kéo thả bản đồ (.map/.mpr/.yrm) hoặc replay (.json/.json.gz) vào ứng dụng máy tính'
+              'Drop a .map/.mpr/.yrm map or .vrep/.json/.json.gz replay in the desktop app',
+              '请在桌面客户端中拖入 .map/.mpr/.yrm 地图或 .vrep/.json/.json.gz 录像',
+              'Lege eine .map/.mpr/.yrm-Karte oder ein .vrep/.json/.json.gz-Replay in der Desktop-App ab',
+              'ลากไฟล์แผนที่ (.map/.mpr/.yrm) หรือรีเพลย์ (.vrep/.json/.json.gz) มาวางในแอปเดสก์ท็อป',
+              'Kéo thả bản đồ (.map/.mpr/.yrm) hoặc replay (.vrep/.json/.json.gz) vào ứng dụng máy tính'
             ),
             'info'
           );

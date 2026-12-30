@@ -1038,3 +1038,478 @@ fn force_fire_preserves_unarmed_entry_and_tote_while_deployed_alt_preserves_serv
         "deployed elite Deployer + Alt over Armory must still answer NoEnter"
     );
 }
+
+/// In RA2 an admitting friendly depot takes priority over Ctrl and
+/// Ctrl+Alt. Neither modifier should make the unit board a transport.
+#[test]
+fn ra2_mode_unit_building_entry_runs_under_ctrl_and_ctrl_alt() {
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::CursorFeedbackKind;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::world::EntryClickAction;
+
+    const RULES_INI: &str = "\
+[Sides]
+GDI=Americans
+Nod=Russians
+
+[Countries]
+0=Americans
+1=Russians
+
+[Americans]
+Side=GDI
+
+[Russians]
+Side=Nod
+
+[Warheads]
+0=AP
+
+[AP]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+
+[Weapons]
+0=Cannon
+
+[Cannon]
+Damage=50
+ROF=30
+Range=5
+Speed=40
+Warhead=AP
+
+[InfantryTypes]
+0=GI
+
+[GI]
+Name=GI
+Strength=125
+Armor=none
+Primary=Cannon
+Speed=4
+TechLevel=1
+Sight=5
+Owner=Americans
+
+[VehicleTypes]
+0=MTNK
+1=FV
+
+[MTNK]
+Name=Grizzly Tank
+Strength=300
+Armor=heavy
+Primary=Cannon
+Speed=7
+TechLevel=1
+Sight=6
+Owner=Americans
+Locomotor={4A582745-9839-11d1-B709-00A024DDAFD1}
+
+[FV]
+Name=IFV
+Strength=200
+Armor=light
+Passengers=1
+SizeLimit=1
+Speed=8
+TechLevel=1
+Sight=6
+Owner=Americans
+Locomotor={4A582745-9839-11d1-B709-00A024DDAFD1}
+
+[BuildingTypes]
+0=DEPOT
+1=POWR
+
+[DEPOT]
+Name=Service Depot
+Strength=900
+Armor=wood
+UnitRepair=yes
+NumberOfDocks=1
+TechLevel=1
+Sight=5
+Owner=Americans
+
+[POWR]
+Name=Power Plant
+Strength=750
+Armor=wood
+TechLevel=1
+Sight=4
+Owner=Americans
+";
+
+    const ART_INI: &str = "\
+[DEPOT]
+Foundation=3x3
+[POWR]
+Foundation=2x2
+";
+
+    let mut yr_rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES_INI),
+        &IniFile::from_str(ART_INI),
+    )
+    .unwrap();
+    let mut ra2_rules = yr_rules.clone();
+    ra2_rules.set_ra2_for_test(true);
+    yr_rules.set_ra2_for_test(false);
+
+    for (mode, rules) in [("YR", &yr_rules), ("RA2", &ra2_rules)] {
+        let mut sim = arena(rules);
+        let tank = sim.spawn_object("MTNK", "Americans", 10, 10, 0, rules).unwrap();
+        let gi = sim.spawn_object("GI", "Americans", 10, 12, 0, rules).unwrap();
+        let depot = sim.spawn_object("DEPOT", "Americans", 13, 10, 0, rules).unwrap();
+        let powr = sim.spawn_object("POWR", "Americans", 16, 16, 0, rules).unwrap();
+        let fv = sim.spawn_object("FV", "Americans", 12, 12, 0, rules).unwrap();
+
+        let depot_hover = hover_object_by_id(&sim, depot, "Americans")
+            .and_then(|object| object.techno())
+            .unwrap();
+
+        let expected = if rules.ra2() {
+            Some(EntryClickAction::Enter)
+        } else {
+            None
+        };
+        assert_eq!(
+            entry_action(&sim, rules, tank, depot, OrderModifier::ForceFire, false, None),
+            expected,
+            "{mode}: armed tank + Ctrl over admitting Service Depot"
+        );
+        assert_eq!(
+            entry_action(&sim, rules, tank, depot, OrderModifier::GuardArea, false, None),
+            expected,
+            "{mode}: armed tank + Ctrl+Alt over admitting Service Depot"
+        );
+
+        let expected_ctrl_cursor = if rules.ra2() {
+            CursorFeedbackKind::Enter
+        } else {
+            CursorFeedbackKind::EnemyUnit
+        };
+        let expected_guard_cursor = if rules.ra2() {
+            CursorFeedbackKind::Enter
+        } else {
+            CursorFeedbackKind::GuardArea
+        };
+        assert_eq!(
+            capability_cursor_for_hover(
+                &sim,
+                &[tank],
+                Some(tank),
+                &depot_hover,
+                Some(rules),
+                None,
+                OrderModifier::ForceFire,
+                false,
+                false,
+                &mut Default::default(),
+            ),
+            expected_ctrl_cursor,
+            "{mode}: cursor for armed tank + Ctrl over Service Depot"
+        );
+        assert_eq!(
+            capability_cursor_for_hover(
+                &sim,
+                &[tank],
+                Some(tank),
+                &depot_hover,
+                Some(rules),
+                None,
+                OrderModifier::GuardArea,
+                false,
+                false,
+                &mut Default::default(),
+            ),
+            expected_guard_cursor,
+            "{mode}: cursor for armed tank + Ctrl+Alt over Service Depot"
+        );
+
+        // Non-admitting building (Power Plant) and passenger transport (IFV)
+        // must NOT enter under Ctrl / Ctrl+Alt in either mode.
+        assert_eq!(
+            entry_action(&sim, rules, tank, powr, OrderModifier::ForceFire, false, None),
+            None,
+            "{mode}: Ctrl over non-admitting building stays Attack"
+        );
+        assert_eq!(
+            entry_action(&sim, rules, tank, powr, OrderModifier::GuardArea, false, None),
+            None,
+            "{mode}: Ctrl+Alt over non-admitting building stays GuardArea"
+        );
+        assert_eq!(
+            entry_action(&sim, rules, tank, fv, OrderModifier::ForceFire, false, None),
+            None,
+            "{mode}: Ctrl over transport skips passenger row"
+        );
+        assert_eq!(
+            entry_action(&sim, rules, tank, fv, OrderModifier::GuardArea, false, None),
+            None,
+            "{mode}: Ctrl+Alt over transport skips passenger row"
+        );
+
+        // Mixed selection [gi, tank] (GI owns the cursor) under Ctrl and Ctrl+Alt:
+        // in RA2 mode the tank enters the Service Depot while the GI stays in `selected`.
+        for modifier in [OrderModifier::ForceFire, OrderModifier::GuardArea] {
+            let mut selected = vec![gi, tank];
+            let orders = super::entry_orders(
+                &sim,
+                rules,
+                &[gi, tank],
+                &mut selected,
+                &depot_hover,
+                modifier,
+                false,
+                None,
+            );
+            if rules.ra2() {
+                let orders = orders.unwrap_or_default();
+                assert!(
+                    matches!(
+                        orders.as_slice(),
+                        [crate::sim::command::Command::MegaMission {
+                            entity_id,
+                            mission: crate::sim::mission::MissionType::Enter,
+                            ..
+                        }] if *entity_id == tank
+                    ),
+                    "{mode}: mixed selection {modifier:?} sends tank into depot, got {orders:?}"
+                );
+                assert_eq!(
+                    selected,
+                    vec![gi],
+                    "{mode}: mixed selection {modifier:?} leaves GI for attack/guard"
+                );
+            } else {
+                assert_eq!(
+                    orders, None,
+                    "{mode}: mixed selection {modifier:?} does not enter depot"
+                );
+            }
+        }
+
+        // A warping unit can lose the guard action. Falling through the key
+        // checks still must not turn Ctrl+Alt into a boarding order.
+        use crate::sim::game_entity::GameEntityFixtures;
+        use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+        sim.entity_mut_for_test(tank)
+            .unwrap()
+            .install_teleport_state_for_test(Some(TeleportState::for_test(
+                TeleportPhase::ChronoDelay,
+                8,
+                8,
+                1,
+            )));
+        assert_eq!(
+            entry_action(&sim, rules, tank, fv, OrderModifier::GuardArea, false, None),
+            None,
+            "{mode}: a tank arriving by teleport skips the transport row"
+        );
+    }
+}
+
+#[test]
+fn ctrl_alt_over_campaign_shrouded_carrier_runs_passenger_entry_rows() {
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::CursorFeedbackKind;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::vision_fixtures::FogStateFixtures;
+    use crate::sim::world::EntryClickAction;
+
+    const RULES_INI: &str = r"
+[General]
+Name=Test
+
+[Sides]
+GDI=Americans
+
+[Countries]
+0=Americans
+
+[Americans]
+Side=GDI
+
+[InfantryTypes]
+0=GI
+
+[VehicleTypes]
+0=MTNK
+1=FV
+
+[Warheads]
+0=AP
+
+[AP]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+
+[Gun]
+Damage=25
+ROF=30
+Range=5
+Speed=100
+Warhead=AP
+
+[GI]
+Name=GI
+Owner=Americans
+Cost=200
+Strength=125
+Armor=none
+Speed=4
+Sight=5
+Size=1
+Category=Soldier
+Primary=Gun
+MoveToShroud=yes
+
+[MTNK]
+Name=Grizzly
+Owner=Americans
+Cost=700
+Strength=300
+Armor=heavy
+Speed=7
+Sight=6
+Size=3
+Category=AFV
+Primary=Gun
+MoveToShroud=yes
+
+[FV]
+Name=IFV
+Owner=Americans
+Cost=600
+Strength=200
+Armor=light
+Speed=10
+Sight=6
+Passengers=5
+SizeLimit=3
+Category=Transport
+";
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES_INI),
+        &IniFile::from_str(""),
+    )
+    .unwrap();
+
+    let mut sim = arena(&rules);
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
+
+    let gi = sim.spawn_object("GI", "Americans", 10, 10, 0, &rules).unwrap();
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 10, 12, 0, &rules)
+        .unwrap();
+    let fv = sim.spawn_object("FV", "Americans", 12, 12, 0, &rules).unwrap();
+    // Reset fog after spawning so the carrier's cell is shrouded.
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    let fv_hover = hover_object_by_id(&sim, fv, "Americans")
+        .and_then(|object| object.techno())
+        .unwrap();
+
+    // In a campaign, Foot's shroud rung rewrites Ctrl+Alt's GuardArea to
+    // Move/NoMove over a shrouded carrier, so both cursor and click still run
+    // the passenger entry rows.
+    for (label, actor) in [("GI", gi), ("MTNK", tank)] {
+        assert_eq!(
+            entry_action(&sim, &rules, actor, fv, OrderModifier::GuardArea, false, None),
+            Some(EntryClickAction::Enter),
+            "{label}: Ctrl+Alt over shrouded campaign carrier enters"
+        );
+        assert_eq!(
+            capability_cursor_for_hover(
+                &sim,
+                &[actor],
+                Some(actor),
+                &fv_hover,
+                Some(&rules),
+                None,
+                OrderModifier::GuardArea,
+                false,
+                false,
+                &mut Default::default(),
+            ),
+            CursorFeedbackKind::Enter,
+            "{label}: cursor for Ctrl+Alt over shrouded campaign carrier is Enter"
+        );
+        let mut selected = vec![actor];
+        let orders = entry_orders(
+            &sim,
+            &rules,
+            &[actor],
+            &mut selected,
+            &fv_hover,
+            OrderModifier::GuardArea,
+            false,
+            None,
+        )
+        .unwrap_or_default();
+        assert!(
+            matches!(
+                orders.as_slice(),
+                [crate::sim::command::Command::MegaMission {
+                    entity_id,
+                    mission: crate::sim::mission::MissionType::Enter,
+                    ..
+                }] if *entity_id == actor
+            ),
+            "{label}: Ctrl+Alt click over shrouded campaign carrier emits Enter, got {orders:?}"
+        );
+        assert!(
+            selected.is_empty(),
+            "{label}: entering actor is consumed from selected"
+        );
+    }
+
+    // Once revealed, Ctrl+Alt's guard rung answers GuardArea and skips the
+    // passenger entry rows again.
+    let americans = sim.intern("Americans");
+    sim.fog_mut_for_test().reveal_all_for_owner(americans);
+    for (label, actor) in [("GI", gi), ("MTNK", tank)] {
+        assert_eq!(
+            entry_action(&sim, &rules, actor, fv, OrderModifier::GuardArea, false, None),
+            None,
+            "{label}: Ctrl+Alt over revealed carrier skips passenger entry"
+        );
+        assert_eq!(
+            capability_cursor_for_hover(
+                &sim,
+                &[actor],
+                Some(actor),
+                &fv_hover,
+                Some(&rules),
+                None,
+                OrderModifier::GuardArea,
+                false,
+                false,
+                &mut Default::default(),
+            ),
+            CursorFeedbackKind::GuardArea,
+            "{label}: cursor for Ctrl+Alt over revealed carrier is GuardArea"
+        );
+        let mut selected = vec![actor];
+        assert_eq!(
+            entry_orders(
+                &sim,
+                &rules,
+                &[actor],
+                &mut selected,
+                &fv_hover,
+                OrderModifier::GuardArea,
+                false,
+                None,
+            ),
+            None,
+            "{label}: Ctrl+Alt click over revealed carrier produces no entry order"
+        );
+    }
+}

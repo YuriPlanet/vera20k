@@ -225,7 +225,7 @@ impl SimTeamAttack for Simulation {
                 };
                 self.entities()
                     .get(id)
-                    .filter(|entity| entity.category() == EntityCategory::Structure)
+                    .filter(|entity| entity.category().is_structure())
                     .map(|_| TeamTarget::Object(id))
             });
             self.team_assign_mission_target(team_id, target.map(TeamTarget::target_kind), rules);
@@ -519,7 +519,7 @@ impl SimTeamAttack for Simulation {
             && has_members
             && leader
                 .and_then(|leader| self.entities().get(leader))
-                .is_some_and(|entity| entity.category() != EntityCategory::Aircraft)
+                .is_some_and(|entity| !entity.category().is_aircraft())
             && let Some(BlockingObject::Entity(object) | BlockingObject::Terrain(object)) =
                 find_blocking_object(
                     self.occupancy(),
@@ -614,7 +614,7 @@ impl SimTeamAttack for Simulation {
                 // order given below reads it again.
                 let mut aimed = core.attack_target().target().is_some();
                 let infiltrates = action == 15
-                    && entity.category() == EntityCategory::Infantry
+                    && entity.category().is_infantry()
                     && self
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| object.infiltrate);
@@ -661,7 +661,7 @@ impl SimTeamAttack for Simulation {
                     };
                     entity = aimed;
                 }
-                let spent_aircraft = entity.category() == EntityCategory::Aircraft
+                let spent_aircraft = entity.category().is_aircraft()
                     && self
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| {

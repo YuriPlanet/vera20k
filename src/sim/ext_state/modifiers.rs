@@ -27,9 +27,13 @@
 //!   base 1.0, truncated toward zero): Fly's paid speed each frame
 //!   (`fly_process`), Jumpjet's speed cap and target speeds (`JumpjetSpeed=`,
 //!   `jumpjet_flight`), Rocket's type speed. As on the ground the factor is
-//!   the movement speed; Phobos' own speed effects keep not reaching them.
-//!   Lead and range estimates that read Fly's speed (FireAt's lead, Hunter
-//!   Seeker, aircraft release) keep the type speed.
+//!   the movement speed. With Phobos on, its own speed effects reach Fly's paid
+//!   speed (`fly_process::paid_fly_speed`, `0x4CDA78`) and `JumpjetSpeed=`
+//!   (`0x54D138`) too, through `foot_speed::phobos_speed_factor`, which leaves
+//!   the module modifiers out. The speed of a bomb released in level flight
+//!   (`0x415F5C`) gets the Phobos effects but no module modifier. Hunter
+//!   Seeker's range estimate keeps the type speed.
+//!   FireAt's lead asks the target's GetCurrentSpeed.
 //! - `ROFMultiplier`: the Phobos `TechnoClass_RearmDelay_ROF` factor
 //!   (`0x006FD0B5`) GetROF multiplies `ROF=` by (`rof::RofQuery::ae_rof`).
 //!   Phobos' `ROFMultiplier.ApplyOnCurrentTimer` is not applied: a modifier
@@ -667,7 +671,7 @@ impl Simulation {
             return;
         };
         let desired = u16::from(facing) << 8;
-        if entity.category() == crate::map::entities::EntityCategory::Structure {
+        if entity.category().is_structure() {
             body.set(desired, frame);
             return;
         }
@@ -712,7 +716,11 @@ impl Simulation {
             );
         }
         if stat == Stat::Selectable {
-            self.deselect_unselectable(target);
+            deselect_unselectable(
+                &mut self.substrate.entities,
+                &mut self.lifecycle_outputs,
+                target,
+            );
         }
         self.end_module_modifiers(rules, frame_effects, &replaced);
         if let Some((modifier, start)) =
@@ -828,24 +836,29 @@ impl Simulation {
         // An older modifier may apply again.
         for (_, modifier) in removed {
             if modifier.stat == Stat::Selectable {
-                self.deselect_unselectable(modifier.target);
+                deselect_unselectable(
+                    &mut self.substrate.entities,
+                    &mut self.lifecycle_outputs,
+                    modifier.target,
+                );
             }
         }
         for event in ModuleEvent::modifiers_expired(removed) {
             self.raise_module_event(rules, frame_effects, event);
         }
     }
+}
 
-    /// Takes `target` out of the selection when its modifiers make it
-    /// unselectable.
-    fn deselect_unselectable(&mut self, target: u64) {
-        let entities = &mut self.substrate.entities;
-        if entities
-            .get(target)
-            .is_some_and(|entity| !entity.module_selectable())
-        {
-            crate::sim::world::object_deselect(entities, &mut self.lifecycle_outputs, target);
-        }
+fn deselect_unselectable(
+    entities: &mut EntityStore,
+    outputs: &mut crate::sim::world::FrameChannel<crate::sim::world::LifecycleOutput>,
+    target: u64,
+) {
+    if entities
+        .get(target)
+        .is_some_and(|entity| !entity.module_selectable())
+    {
+        crate::sim::world::object_deselect(entities, outputs, target);
     }
 }
 

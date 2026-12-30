@@ -130,6 +130,7 @@ pub mod insignia_type;
 pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
 pub mod kratos_aircraft_attitude;
+pub mod kratos_attach_effect;
 pub mod kratos_base_normal;
 pub mod kratos_building_range;
 pub mod kratos_crawling_flh;
@@ -166,6 +167,7 @@ mod phobos_crush_tilt_tests;
 #[path = "phobos_custom_wake_tests.rs"]
 mod phobos_custom_wake_tests;
 pub mod phobos_damaged_speed;
+pub mod phobos_dropship_loadout;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_explodes_tests.rs"]
 mod phobos_explodes_tests;
@@ -310,6 +312,8 @@ pub mod jumpjet_params;
 mod kratos_ai_attack_friendlies_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_aircraft_attitude_tests;
+#[cfg(all(test, tests_rules_a_n))]
+mod kratos_attach_effect_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_base_normal_tests;
 #[cfg(all(test, tests_rules_a_n))]

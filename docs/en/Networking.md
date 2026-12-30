@@ -10,8 +10,9 @@ pacing, checksums, disconnects, results and rematches.
 
 Legacy IPX sockets and the IPX protocol are excluded. Shared behavior in
 IPX-named classes remains relevant. Retail's Network menu constructs the IPX
-interface (`52E3D2`); VERA uses IPv4 UDP for this LAN entry point. That replacement,
-including limited broadcast on port 1234, is an explicit transport adaptation.
+interface (`52E3D2`); VERA uses dual-family UDP for this LAN entry point. That
+replacement, with IPv4 limited broadcast on port 1234 for automatic discovery
+and IPv4 or IPv6 for gameplay and Direct Connect, is an explicit transport adaptation.
 Online play uses the Cloudflare HTTPS lobby and authenticated UDP gameplay relays;
 the lobby gives each match a relay near its players, or spreads it over several
 relays when they are far apart. Relay admission handles client source-address changes;
@@ -28,6 +29,21 @@ which opens the account page: sign in there, or create an account, reset its
 password or delete it ([Accounts](lobby-protocol.md#accounts)). Players then create
 or join a game. A host can select Easy, Normal or Hard AI from an open player slot in
 Battle or Free For All.
+
+**Direct Connect** is a third button on the LAN lobby's right panel. It opens an
+address box whose text is passed to the OS resolver as typed: an IPv4 or IPv6
+address (an IPv6 link-local address needs a scope or zone id such as
+`fe80::1%3`), a hostname, or either with an explicit port (default port 1234;
+IPv6 literals with a port use brackets, such as `[2001:db8::1]:1234`, and an
+unbracketed colon-separated IPv6 string is read as one address with the default
+port). The result must identify a single host with a nonzero port. Confirming sends a
+unicast join request straight to the resolved endpoint, skipping broadcast
+discovery; the normal join timeout, denial and cancellation paths still apply.
+A hostname with both A and AAAA records keeps the IPv4 preference; an
+AAAA-only hostname resolves to IPv6. Automatic LAN discovery still uses IPv4
+broadcast, so use Direct Connect for IPv6. All guests in a room must use
+the same address family because they send game traffic directly to each
+other. For link-local play, use the interface number on your own computer.
 
 In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
 the website's categories on native builds. Skirmish fetches the library only
@@ -274,7 +290,35 @@ its map or rules differ), the game finishes that specific pending match. Its
 player sees the local reason, and the lobby tells the others the start was
 cancelled. An older game that refuses locally still leaves everyone waiting for
 the admission timeout. No packets or lobby changes are needed.
-A start whose 30-second relay admission runs out tells a player whose `relay_ready` the
+Once the lobby has begun the match, a game that cannot start, load or install it ends
+the start for everybody within seconds, and so does a desktop game that its player closes
+while it loads or waits for the others. Such a game tells the others over the relay at once,
+several times, and leaves the relay a quarter of a second later
+(`LanUdpTransport::abandon_start`). They stop loading, or keep the message until they do
+load, go back to the lobby with "The match was canceled…" and report `start_cancelled`.
+A launched game that still loads has no lobby to go back to: it shows that line in a box,
+and tells the lobby and closes after the OK, or after 15 seconds without one. It waits
+with both because a room opens again once every player's game has finished. A player who
+has loaded and waits at the start reads why in the match's own box, which stays until the
+OK. With three or more players the start ends for all of them too: the others do not start
+one player short. If they have already begun without that player, whose slow PC still
+loads, a failed load or a close ends only that player's own place, but another slow PC that
+also still loads stops loading as well. Everyone can start or join
+another match without signing in again, except a player whose relay admission failed
+after the lobby had begun the match (below). The next match waits until the last one is
+left, normally well under a second and at most
+five. A slow load that goes on is no failure and ends nothing. A game that lost its
+graphics device keeps its place. One that was coming back to a match gives up only its own
+place, once it closes: because its player closed that second load, or because the load
+failed. Nobody could return then, as the lobby has its `finish`. Only the relay hears of it,
+so a slow PC that still loads a running match goes on. If the match has not begun and the
+relay has not given this player up, it calls the start off: who waits at the start hears it
+at once, and who is still on the loading screen hears it when that wait for the others ends,
+up to two minutes after the last progress of any player. If the relay has already given
+this player up, the others begin without them. The relay's limits below remain for a game
+that crashes or is killed while it loads, for a closed browser tab and for matches between
+older games.
+A start whose 60-second relay admission runs out tells a player whose `relay_ready` the
 lobby took that another player's game could not reach the game server, a player whose
 relay answered but whose `relay_ready` the lobby never took that the lobby is busy or not
 responding, and a player whose relay never answered that their own game could not reach
@@ -284,10 +328,23 @@ reasons (a player left, cancelled, could not reach the relay or could not finish
 latency check) show as their own lines ([lobby protocol](lobby-protocol.md)); any other
 reason keeps the general line. A start that times out connecting also names, in
 `start_rejected`'s optional `phrases`, the players whose games never sent `relay_ready`,
-so every player reads the same names after their line. A failed start leaves the room and
-its chat, so the game keeps its line for the chat the player lands in next. Released games
+so every player reads the same names after their line. Released games
 read only `message` and show their earlier line, and a lobby rolled back to before this
 sends no names, so current games show their own line alone. Nothing else new travels.
+
+A start that fails in a VERA Online room ends in that room: everyone still there stays
+signed in and reads the line in the room's chat. The lobby gives the room a new revision,
+so each game sends its map status and Ready again, as after any settings change, and the
+host can press Start again. The original game leaves the room and signs out here. What
+the start drew for the Random picks (country, colour, start position) goes back to Random,
+and the host's game publishes its options once more to say so. A game whose own deadline
+passes before the lobby's `start_rejected` arrives also finishes the pending match, and
+sends nothing for the room but a leave until the lobby has ended that start.
+
+Two failed starts still leave their room, and keep their line for the chat the player
+lands in next. A Quick Match start returns to the online lobby, still signed in. A game
+whose match the lobby began without it finishes that match for itself, leaves and signs
+out, since its room is closed until the match ends.
 
 In network games, the trigger actions that only play audio (19, 20, 21, 98 and 99)
 keep the map's sound, EVA or theme name, or its numeric sound slot, until the local
@@ -383,10 +440,12 @@ lobby-certified relay clock
 and one immutable relay command stream. Every originally admitted client that
 finishes loading must agree to the initial world, its build, its rules
 (`agreement::local`) and what its simulation reads from its picture and model files
-(`RuleSet::file_inputs_hash`) before it starts. A player who
-never finishes loading leaves in the first frame once silent for 60 seconds, or 3
-minutes after the first client was ready; the native loading timeout leaves that
-departure to the relay. A match spread over several relays is cancelled instead.
+(`RuleSet::file_inputs_hash`) before it starts. Three or more
+players do not wait for one whose game is silent for 60 seconds while it loads, or
+still loads 3 minutes after the first client was ready: the others start without
+them. That player keeps their seat and units, as one does who drops out later, and
+can still join (relay README "Missing players"); the native loading timeout leaves
+both to the relay. A match spread over several relays is cancelled instead.
 At each relay, a loading player's Ready must agree with the first player's
 initial world and signed match settings, including pacing. Only certificate
 expiry may change on renewal. If these checks fail, or ready players on
@@ -409,9 +468,14 @@ loading within the relay's three-minute limit, the relay cancels the start.
 The single-source mode for watching AI is unaffected.
 Before the clock is scheduled, a player missing ordering status for three
 seconds retries the relay handshake. After a minute spent listening without
-status the game reports a connection failure. Status replies keep the wait
-open for a slow loader. Rejoining and playing keep their existing recovery
-windows.
+status the game reports a connection failure. In a match that keeps the
+player's seat (three or more players on one relay), time without any contact
+with the relay does not count: the loaded game shows Reconnecting and waits as
+it does during play, until the connection is back, the player quits or ten
+minutes have passed. It also enters such a match when the relay is out of reach
+as it finishes loading, which otherwise refuses the start. An older game gives
+up at either point. Status replies keep the wait open for a slow loader.
+Rejoining and playing keep their existing recovery windows.
 A relay keeps a startup closed for 24 hours after it was cancelled before any Ready
 reached that relay, or after the relay cleaned up its match, even once its room is
 gone: a player who arrives later gets the cancelled-start message (0.2.7 and 0.2.8,
@@ -433,26 +497,25 @@ facing this one included. Its box (`VERA:MatchStartMismatch`) names the version 
 files and, for a launcher's match, Terrain Deformation and the Superweapon Limit.
 Players of one build agree as before, also after a rollback, and nothing new is
 exchanged.
-The same identity carries what each game's simulation took from the contents of its
-picture and model files (`RuleSet::file_inputs_hash`), reported as the `asset_files`
-start part. No room compares those files: the rules digest covers INI text, and SHP
-and VXL files only inside a mod's folder. Yet the simulation reads them. A Buildup
-SHP's frame count times a building's unfolding and its sale, the frame count of an
-animation that affects play its end, that of a deployment's, the Psychic Dominator's
-or the Lightning Storm's what waits for it, a resource spawner's its growth, a main voxel model's load and
-first limb's size a shot's origin, a LeaveRubble image's length its rubble, a
-scorching or cratering animation's large or small frame its smudge, the first weather bolt's
-height the storm's clouds, and in an Ares game a particle's loaded AlphaImage its
-simulation. Two games whose files differed in one of these used to start and leave
-step in mid-match; now they are refused at the start, by LAN's startup handshake and
-by the relay alike, with the start-mismatch box. The number folds nothing that only
-draws: other pixels, another palette, a model's other parts, which file supplied an
-image, the frames of an effect animation that changes nothing but its picture, or a
-smudging animation's frame size on the same side of the size test the smudge pick
-makes. A graphics pack that keeps the folded values plays with games without it. Of
-the picture-only animations something in the simulation waits on, only a unit's
-`DeployingAnim=`, the Psychic Dominator's two and the Lightning Storm's clouds are
-folded yet. A refused game is not told which part differed, so its box names what its
+The `asset_files` part of the start identity compares values the simulation reads
+from graphics files (`RuleSet::file_inputs_hash`). LAN and relay matches reject
+a mismatch at startup. Players on builds that calculate different digests must
+use matching builds. The packet layout and the 32-byte identity stay the same.
+
+Animation lengths can change construction and sale times, deployment, firing
+delays, resource growth and the lifetime of rubble. The check includes a unit's
+`DeployingAnim=` and `DeployingAnims=`, the regular `ActiveAnim` and `SpecialAnim`
+slots and their variants on buildings with `IsAnimDelayedFire=yes`, both Psychic
+Dominator animations, Lightning Storm clouds, and the Ares `Lightning.Clouds=`,
+`Lightning.Bolts=` and `Lightning.Debris=` lists. The first bolt's image height
+sets the cloud elevation unless a nonnegative `Lightning.CloudHeight` overrides it.
+
+Other inputs include whether the main voxel loads, its first limb's dimensions
+for shot origins, the frame-size class used for smudges and the presence of an
+Ares particle's AlphaImage. Cosmetic packs remain compatible when they preserve
+these values, even if pixels, palettes or file locations differ.
+
+A refused game is not told which part differed, so its box names what its
 own folder changes: before the changed game files, every game-folder file whose
 picture or model gives the number another value than the copy a retail install reads,
 or one a retail install lacks (`RuleSet::file_input_folder_files`; each binder holds
@@ -542,7 +605,7 @@ in all. History packs encode each record relative to the previous one and decode
 alone. The receiving client rebuilds the same canonical records, so journal,
 replay and federation are unchanged.
 
-In a match played through one relay, any player
+In a match played through relays, any player
 can use the Pause key or Options' **Pause All Players** / **Resume All Players**
 button, or type `/pause` or `/resume` as a whole line in match chat. Such a line
 goes out as chat to its recipients like any other, so they read who asked; in a
@@ -560,9 +623,13 @@ running; accepted gameplay inputs wait for their assigned frames after resume.
 Opening Options alone remains local. After a resume nobody can pause again for
 30 seconds. Confirming Leave resumes as needed until the queued EXIT executes.
 Shared paused time is excluded from the score-screen duration.
-A direct LAN match and a match spread over several relays cannot pause.
+A match spread over several relays pauses the same way: its first relay decides
+for all, every relay stops after the same frame, and the match runs on once each
+has heard of the resume, a few tenths of a second after it was asked for. While
+relays are being updated, a match that still has an older one among several
+cannot pause. A direct LAN match cannot pause.
 
-In a match played through one relay, any player still in it can set the match's
+In a match played through relays, any player still in it can set the match's
 game speed for everyone from the Esc menu: the Game Speed slider on Game
 Controls, the page the menu opens on, runs from Slowest up to the speed the
 lobby set. In gamemd the same slider sends the GAMESPEED event for every change
@@ -579,8 +646,9 @@ refuses a change sooner than 10 seconds after that player's last, or while the
 match is paused, and their game says why in a line. The slowdown below still
 works under it: it slows the match below the speed set and raises it back to
 that speed, never faster. The slider shows only once the relay says every
-player's game takes speed changes, and stays hidden in a match spread over
-several relays, which never changes speed; a direct LAN match keeps native
+player's game takes speed changes. In a match spread over several relays the
+first one decides for all, and the slider stays hidden while an older relay is
+among them; a direct LAN match keeps native
 GAMESPEED, whose line now names a sender too. These matches have no
 Connection and Speed pair on the Game Options page (FF's): the relay reads
 neither. All players and watchers run one build ([build check](#build-check)),
@@ -687,7 +755,8 @@ in the message list while its state lasts; it comes and goes only once the
 state has held for a second, so a short dip adds no row. Once the relay has
 heard nothing from a player of a started match for 10 seconds, the other
 players read "<name> is not responding.", and "<name> is back." when it hears
-them again; watchers read neither. The relay
+them again; watchers read neither. The other players read the same of a player
+their match began without, until that player's game has loaded. The relay
 names silent players in each player's status (relay README "Silence"). A
 released game ignores the names. An older relay names nobody, so a game on it
 shows no such line; in a match spread over several relays, players homed on an
@@ -703,8 +772,8 @@ the match. A crash also silences a LAN match's sockets. A healthy game
 whose window is minimised or covered after relay admission continues its
 connection checks, loads its map and enters the match without a redraw.
 The game thread services that work and the crash/stall limits stay in effect.
-An older game can still fall silent in that window and be dropped before it
-starts.
+An older game can still fall silent in that window, and the others can start
+without it.
 The relay and the packets are unchanged. A released game keeps sending for a
 crashed or frozen game, so it is never named.
 The keepalive is a PING every two seconds, which the relay answers with READY.
@@ -725,22 +794,28 @@ relay. Like a native lost connection, a removal for silence
 destroys the player's House and shows "connection lost"; a player who quits still
 leaves through EXIT. While Reconnecting, the relay cannot sequence that EXIT, so
 a confirmed Abort Mission returns to the shell once the relay has been silent for
-three seconds; the client's relay Leave, or else that silence, removes the player. Silence that long, explicit Leave, joining another online
+three seconds; the client's relay Leave, or else that silence, removes the player. A
+relay that answers counts as unreachable too once the running match's stream has
+stood still for five seconds, or a resume has gone unanswered that long, as
+when another relay of the match is out of reach. Silence that long, explicit Leave, joining another online
 match on the same relay, or the match's final frame after 24 hours of play ends
 membership. The relay
 remains required for progress.
 
-A closed desktop game first sends the relay its Leave and the lobby its `finish`,
-waiting up to three seconds for them. A process that left a match without Leave (a
-crash, a closed browser tab, or a closed game whose Leave did not arrive in time) can
-be replaced within that silence limit. The launcher receives a fresh `[Relay]`
-section with `ResumePings`, the timing vector every client started with, and
-`ResumeCursor`, the end of the lobby events that process already consumed. The new
-process skips the start barriers, loads the same world without reporting progress to
-the others, and reads the whole stream from sequence 1 as ordinary catch-up. It
-learns its batch counter from that stream, so it submits nothing until the world has
-caught up; local orders given until then are dropped, and effects and voices stay
-silent. It asks to pause or resume only once the relay's pause status has named the
+A closed desktop game first sends the lobby its `finish` and the relay its Leave, also
+while it still loads, waiting up to three seconds for them. On macOS, Quit in the menu bar
+or the Dock counts as a close only while an online match loads or waits to begin. A process
+that left a match without Leave (a crash, a closed browser tab, or a closed game whose Leave
+did not arrive in time) can be replaced within that silence limit. In a match of three or
+more on one relay that includes a process that ended while it loaded, whether or not the
+others have begun.
+The launcher receives a fresh `[Relay]` section with `ResumePings`, the timing vector
+every client started with, and `ResumeCursor`, the end of the lobby events that process
+already consumed. The new process skips the start barriers, loads the same world
+without reporting progress to the others, and reads the whole stream from sequence 1 as
+ordinary catch-up. It learns its batch counter from that stream, so it submits nothing
+until the world has caught up; local orders given until then are dropped, and effects
+and voices stay silent. It asks to pause or resume only once the relay's pause status has named the
 last request the process it replaces sent, and numbers its own past it. The relay
 refuses a different world, build or rules as an agreement mismatch.
 Abort Mission during this replay leaves as it does while Reconnecting.
@@ -754,8 +829,10 @@ Signing out or signing into a new session cancels recovery on this computer.
 
 The launcher keeps one private recovery file in its local application data.
 It contains the current lobby session, roster, seed, map location, mod and
-room settings. The player process adds the agreed timing, holds a separate
-lock during play and updates the record's timestamp while connected. Recovery requires
+room settings. The player process adds the agreed timing before it loads the match,
+holds a separate lock from then on and updates the record's timestamp while
+connected during play. After a crash while loading, a reopened launcher counts its
+ten minutes from that timing. Recovery requires
 the same lobby and a fresh grant for the original match and seat. The
 launcher discards the file on expiry when it next checks, on dismissal or
 when the lobby refuses the session or match. A normal quit or a final
@@ -764,13 +841,26 @@ match from the lobby has no player seat to recover.
 
 ### Diagnostic replays
 
-Authored matches record reconstructible JSON replays in `replays/`,
-offline skirmishes against computer players included.
-A replay is written when its match ends or the game closes, and also when an
-internal error (a panic) closes the game; the folder keeps the newest 20.
-`vera20k --replay <replay.json> --ra2-dir <retail-directory>` opens read-only
+A battle on an authored map, offline or over the network, leaves one `.vrep`
+file in `replays/` when it ends, when the player quits it or closes the game, and
+when another match or save is loaded in its place. The file holds the whole
+match and its map; there is no other file beside it. The folder keeps the newest
+20 that the game named (`replay_tick…`). Rename a file to keep it, or change the
+number with `[VERA] ReplayKeepSegments=` in `VERA.INI`; `CompressReplays=no`
+keeps every file. The game's Replays page lists the newest 20 of them; the launcher
+lists them all.
+An offline skirmish loaded from a save does the same, and its replay begins
+where the save was loaded. A replay that begins at a save opens only in a
+version of the game with the same save layout. A save from before this has no
+replay, nor has a loaded match with mod or map modules.
+What cannot be played back leaves a JSON log of its commands and hashes for a bug
+report: campaign missions, generated maps, a network match from the point where
+the player rejoined it, and a match that an internal error cut off. So does a
+match whose `.vrep` could not be written. The folder keeps as many of those, counted
+apart.
+`vera20k --replay <replay> --ra2-dir <retail-directory>` opens read-only
 playback with camera controls and Escape to close.
-`vera20k --replay-verify <replay.json> --ra2-dir <retail-directory>` reconstructs the
+`vera20k --replay-verify <replay> --ra2-dir <retail-directory>` reconstructs the
 accepted launch and replays the production frame transaction without connecting
 to the lobby. Startup version, rules, map bytes, seed and initial state must
 match. Playback checks the recorded state hashes.
@@ -782,10 +872,31 @@ its ordinary cadence, including pictures between logic ticks. Keep a Multiplayer
 Campaign map at its recorded logical path under `campaigns/<series>/`. When names
 collide, the loader chooses an installed copy by the recorded digest. For
 recordings with a bare map filename, the launcher can use an exact SHA-256
-match from the replay directory or its parent. Generated maps, solo campaigns and
-restored mid-match segments lack standalone diagnostic startup.
+match from the replay directory or its parent. Generated maps and solo campaigns
+lack standalone diagnostic startup.
 `--replay-verify` uses the recorded room rules when present. Older recordings
 use the installation’s rules and still check the recorded simulation hash.
+
+An offline skirmish records what its bots and computer players do next to the
+player's commands, so its replay runs neither: a bot may change, or be gone.
+It also keeps one restorable world a minute, so playback can jump.
+Team missions the original AI sends out are still simulated, not recorded, and
+so are the rules; a change there shows as a state hash mismatch. LAN and online
+matches, and recordings from before this, name their bots and run every
+computer player again.
+
+`vera20k --replay-convert <recording> <new.vrep> --ra2-dir <retail-directory>`
+turns such a recording into one file that no longer needs them. It plays the
+recording with its original bots, plays the result again without them, and
+checks every recorded state hash and the final score both times. If this version
+of the game does not reproduce the recording, it names the first tick that
+differs and writes nothing. It never changes the recording and never replaces an
+existing file. The new file can jump like that of an offline skirmish.
+Convert while the bots are still installed. The command looks for them in the
+`Bots` folder of your settings, or of the folder that `--settings-dir` names.
+Solo campaigns, matches with mod or map modules and recordings in an older
+replay format cannot be converted. `--replay` and `--replay-verify` open `.vrep`
+and JSON files, and the replay list shows those in `replays/`.
 
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The
@@ -1162,9 +1273,10 @@ A network room plays its host's rules (`skirmish_launch::HostRules`): the host's
 Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Building Production Queue](phobos-building-queue.md),
 [Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
-Allow Automation, and `[VERA] WasmBudget=` (read from `VERA.INI`). The room switches
-open as the host's skirmish Game Options and Options page have them (except Allow
-Automation, which opens off in every hosted room so a host opts in per room), and the
+[Dropships](dropship-loadout.md), Allow Automation, and `[VERA] WasmBudget=` (read from
+`VERA.INI`). The room switches
+open as the host's skirmish Game Options and Options page have them (except Dropships and
+Allow Automation, which open off so a host opts in per room), and the
 host can change them in the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
 Each room starts on VERA20K, independent of the last skirmish.
 These choices travel with the host's options, online as
@@ -1182,7 +1294,7 @@ are (`MatchSession::network_personal_rules`). A launcher's network game
 room's official ruleset ([external launches](spawn.md#online-rooms)). Without one it has no host
 to share them, so each player plays their own, which its
 `ExpectedRulesDigest` compares, and the start barrier compares again; it plays
-without the Building Production Queue, which its probe leaves out too, so a player's
+without the Building Production Queue and Dropships, which its probe leaves out too, so a player's
 Options page cannot keep a launch from starting. Each computer uses the
 [AI selected in its slot](vera-ai.md). The probe also reports the digest in
 [parts](spawn.md#rules-parts), which only explain a difference; a launch the digest
@@ -1251,6 +1363,16 @@ On refusal from an older lobby, the host drops `automation_allowed` first, then
 `unit_rebalance`, and then `fix_original_bugs`, so a lobby that supports Retail can keep the
 selected pathfinder.
 
+Dropships came after that, as `host_rules.dropship_loadout` (`true`, left out while off). It
+gives two dropships where no mod, mode or map sets its own count, through
+`[General] DropshipDefaultCount=2` in the scenario root, so the network rules digest covers it. It opens off in every new hosted room; a room that
+comes back after a match keeps it for the player who hosted that match
+(`MatchSession::keep_network_dropships`). In the game's own rooms, a player who takes over as
+host starts with it off. It makes online custom rooms unranked and ineligible for survival scores. An older guest cannot read options
+that carry it, and an older LAN guest is refused at the build check. A lobby from before it
+refuses the field; the host's game turns Dropships off before any other option, says so and
+sends its options again.
+
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the
 rules digest. The room choice takes precedence over map and mode settings. Changing it
@@ -1272,6 +1394,26 @@ the host's game turns it off whenever the lobby refuses options that carry it, b
 the Building Production Queue, says so and sends its options again
 (`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
 rollback of the lobby refuses it again, which the host's game handles the same way.
+
+A room's host can give players their own starting credits with the `/hc` chat
+command, for a handicap or a bid for a side or a start: `/hc 9050/10950` gives the
+players one amount each in seat order, `/hc -950` or `/hc +950` moves that much from
+the first of two players to the second or back, from the room's Credits, and `/hc off`
+gives everyone the room's Credits again. A player is a House: spectators are passed
+over, and players who share a start count once. The line is never sent as chat; the
+host's chat log answers it. Amounts range from 0 to 1,000,000. An amount equal to
+the room's Credits follows later changes to that setting. Other amounts stay fixed
+while the same person (or an AI) occupies the seat. A new player starts with the
+room's Credits. Each such player's
+roster row shows its credits after its name, and its House starts with them in place of
+the room's Credits (`NormalizedSkirmishSlot::starting_credits`); an AI's difficulty
+bonus still comes on top, as it does on the room's Credits. A cooperative mission
+ignores them. They travel online as `launch.options.seat_credits` and on LAN as
+`body.room.options.seat_credits`, a list of `{row, player, credits}` (`row` the
+`raw_slot_index`, `player` the person's name, left out for an AI), left out while
+empty; replays record them. A change retires the guests' acceptance. A lobby from before them refuses options that carry them; the host's
+game drops them first, says so and sends its options again
+(`lobby_refused_newest_option`).
 
 The player's [Ares setting](ares.md#the-ares-setting) (`[VERA] Ares=`, or a launch
 file's `[Settings] Ares=`) is not a room rule: like the mod, each game reads it at start
@@ -1333,7 +1475,7 @@ already know, so nothing new is exchanged; this version's `LobbyChangeIniRoots` 
 names RA2 Mode with the INI files. An older game reads no RA2 Mode and plays
 Yuri's Revenge; it has another build and is refused by the build check first.
 
-Until VERARULES.INI was retired for [New Mod](modding.md#start-a-new-mod), `host_rules`
+Until VERARULES.INI was retired for [new mods](modding.md#start-a-new-mod), `host_rules`
 also carried the host's file as `personal_rules`. This version never sends it, and
 refuses a room or a replay whose `host_rules` still has it: an older host's room is
 refused at the build check before that, and an older replay plays without it and fails
@@ -1518,23 +1660,29 @@ this feature, host on LAN with the same installed series and matching builds.
 
 Campaign controls share the existing global channel. Each record
 carries a stage attempt and either the LAN room scope or the authenticated WOL
-match identity. Stage and narrative aborts are sent directly over that route
-before teardown. These final UDP notifications are best effort. A stage
-abort that arrives during the outcome is retained for the result. Narrative
-readiness also carries the boundary ordinal and
-simulation tick. The host releases the hold when the playing sources have
+match identity. A stage abort is sent directly over that route before teardown.
+This final UDP notification is best effort. A stage abort that arrives during
+the outcome is retained for the result. Narrative readiness also carries the
+boundary ordinal and simulation tick. The host releases the hold when the playing sources have
 reported readiness for that boundary. The simulation records the resulting
 scenario service inputs at the same point for diagnostic replay. Playing
 clients exclude the hold from lag reporting. On an ordered WOL match that
 supports shared pause, the host requests a relay pause and resumes the clock
-after all playing peers acknowledge the release. The host leaves an existing
-player pause in place. The relay stops sealing at its acknowledged frontier
+after all playing peers acknowledge the release, or after 3 seconds. The host
+leaves an existing player pause in place. The relay stops sealing at its acknowledged frontier
 and continues from there without counting the stopped wall time. A connection
 watcher reconstructs the scenario services locally, without playing the clips
 or sending readiness, and follows the relay's sealed frontier. Frames already
 sealed before the pause remain available to watchers. If the relay cannot
-pause (for example, in a federated match or during its pause cooldown), the
-frontier can advance while the players are held.
+pause (for example, with an older relay among several or during its pause
+cooldown), the frontier can advance while the players are held.
+
+When a game leaves a hold changes how long its world stands still at that tick,
+never the world: a chrono effect, which does change it, always runs to its end.
+So the games need not agree on the moment, and they wait for each other only as
+long as it helps the players. A player who is there, however slow their PC, has
+180 seconds from the time each other game is ready; after that the others go
+on. Nobody is sent back to the menu.
 
 `MatchSession::NetworkPhase` owns the result vote and stage handoff. **Retry**
 reuses the current stage’s entry record. A route uses the carry-over captured
@@ -1552,8 +1700,69 @@ that receives Begin late still has time to send and retry its receipt. The
 reopened room publishes the chosen
 stage and carry-over. It auto-starts only if its playing roster still
 matches the voted roster. A LAN successor uses the connected playing sources
-and must meet the target stage’s player limits. Departure during the vote or
+and must meet the target stage’s player limits. Departure during a LAN vote or
 an expired handoff aborts it. Watcher departure leaves the quorum alone.
+
+A start can also be called off before its mission begins: one game cannot load
+it, a player closes the game meanwhile, or one never reaches the match and the
+others do not begin without them. The host's room then comes back on that stage
+(`session::CampaignResume`), online and on the LAN, with its difficulty and
+carry-over. It waits for the host to start it: by itself it would try again and
+again with a PC that cannot load the stage. On the LAN a game whose load failed
+tells nobody, so the others wait until their own loading screens give up.
+
+Once a game's match has begun, its way back to the room names no campaign, so a
+mission that was left or lost stays over. A game whose load fails after the
+others began without it cannot know that they did, and keeps the stage.
+
+#### Missing players
+
+`session::CampaignQuorum` decides for holds and the result vote whom the games
+wait for and who leads. On an ordered match a playing source is absent once it
+has left, or once the relay's Status has named it silent for 20 seconds without
+a break ([Missing players and silence](https://github.com/YuriPlanet/vera20k/blob/main/services/relay/README.md#missing-players)).
+The relay names a player 10 seconds after their last packet, so the others wait
+about half a minute. The network thread of a slow PC goes on answering the
+relay through a long frame or loading step, so being slow alone does not get a
+PC named. Three cases do: a game stuck in one step for more than a minute, a
+browser page that stands still, since it has no such thread, and a player the
+others already started the match without, until their game has loaded. A
+game that was itself cut off starts counting again when it hears the relay
+again. A player heard again is waited for again. A direct LAN match has no
+relay to say so and keeps its own reconnect dialog.
+
+The host leads while it is not absent; otherwise the first remaining playing
+source does, and sends what the host would have sent. The ready games repeat
+their readiness and their vote every few seconds, so one who starts to lead
+learns what the others said earlier. Whoever leads also stops the relay's clock
+at a hold. Another player's game does so when nobody has within 5 seconds, and
+lifts the pause of a hold whose maker is absent. The others may have left a hold
+long before a returning or late player comes to it. So a game stops no clock
+while its connection is gone or back for less than 5 seconds, nor once it has
+told the others to go on. A lead who is back or joined late, and still more than
+5 seconds behind, waits like any other player.
+
+A returning player replays the match from where they lost it. Each game that had
+stopped waiting for them tells them the last hold that is over, again and again
+until the message has arrived, and one that is asked about a hold that is over
+answers the same. The returning game then passes every hold up to that one
+without playing its clips.
+
+Online the vote and the handoff go on without an absent player, whoever leads.
+Each step is repeated every 3 seconds to those who have not answered it, and
+nobody takes back what they said, so a new lead goes on where the last one
+stopped, and a player who comes back in the middle answers from where they are.
+A player who was cut off earlier in the match and has not voted when the 120
+seconds of the vote are over is left out too, even while they are back and
+catching up. A player the relay never lost touch with ends the campaign for
+everyone by choosing **Leave** or by not voting in that time. One it did lose
+touch with leaves alone, and the others go on. The next stage's recipe still
+names everyone who played the last one to its end: the reopened room is where
+its host sees to who plays on, and it starts by itself only once they are all
+back. The lobby opens the room again when the last player has finished the
+match, so the others can wait there for the absent one until they are back or
+the lobby lets them go after 10 minutes of silence
+([lobby protocol](lobby-protocol.md)).
 
 #### Releases and rollback
 
@@ -1580,8 +1789,17 @@ command stream above is an intentional adaptation.
   `sim::command`: 0x30 paid superweapon, 0x31 bunker eject (still decoded so older
   recordings play; no input sends it), 0x32 producer cycle, and 0x33 explicit
   target-House economic order. Record 0x34 carries a client module message with
-  a source byte, a length byte and a 96-byte data field. The 0x33 body is a native House slot byte, an
-  inner economic opcode byte, and 21 bytes of inner payload with zero padding.
+  a source byte, a length byte and a 96-byte data field. Record 0x35 carries a
+  per-building superweapon launch. Record 0x36 is Move Together and 0x37 the
+  planning batch. Record 0x38 carries one player's dropship loadout in a
+  32-byte body: the picks, then the picks they were changed from, each a count
+  and up to fifteen candidate indices. A list is positional:
+  entry `k` is slot `k` (dropship `k / 5`), 255 an empty slot, 254 the map's
+  fixed unit kept in that slot, 200 + n the House's initial unit n, counted
+  from 0 across its dropships in order, and any value below 200 a candidate
+  index. Record 0x39 has the same body and carries a player's picks while they
+  still choose. The 0x33 body is a native House slot byte, an inner economic
+  opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
   superweapon records continue to use the source's primary House. The build
@@ -1601,7 +1819,11 @@ command stream above is an intentional adaptation.
   conditional primary-global response-time reads and signed versus unsigned
   arithmetic. Guest GO completion gives the primary global channel its separate
   timing. After gameplay peers are installed, `52EA18`/`52EA4F` select independent
-  private and primary-global retry intervals.
+  private and primary-global retry intervals. An online match takes both from its
+  players' pings, so between players close to each other a message can be given up
+  before its receipt is back. A campaign's holds and votes wait for receipts. So
+  there a primary-global message is sent again after a quarter of a second at the
+  earliest, and given up after about 10 seconds at the earliest.
 - The initial successful player barrier resets response history through the
   shared `48BAA0` owner. This preserves pending traffic, original send timestamps,
   sequence counters and receive history. WOL's periodic reset scheduling and its
@@ -1639,9 +1861,75 @@ command stream above is an intentional adaptation.
   retaining the portable socket bindings. A returning guest waits for the
   admitted host's discovery ID. Same-named games keep their own advertisements.
 - The lobby lists at most 64 advertised games and keeps at most 256 player
-  observations, and at most 4 games and 8 observations from one IPv4 address.
+  observations, and at most 4 games and 8 observations from one IP address.
   While a list (or an address's share) is full, a new sender is ignored until a
   listed one stops sending and expires; listed rows keep refreshing.
+
+### Dropship loadout phase
+
+A match with a dropship loadout opens with a loadout phase, online, on LAN and
+offline alike. Frames, the sync checksum and the network exchange run as
+always, but the frame runs only its command steps and Queue_AI: no trigger
+poll, no Logic, no House update. The phase reads `[General] DropshipWait`,
+`DropshipCountdown` and `DropshipStartCountdown` from the agreed rules. Its
+clock adds each frame's length, in whole milliseconds, at the match's agreed
+rate, so every peer reads the same time from the same frames. A match that runs
+below that rate, as when a relay slows for a late computer, makes the countdown
+longer in real time, never shorter.
+
+While a player chooses, their client sends a 0x39 draft record on the next
+frame after each change. A 0x38 record accepts the picks and spends the money.
+The players are ready when every human House still in the match, and not lost
+to a broken connection, has sent its 0x38 record, or when the countdown has
+run: the match then accepts the last draft of each of the others on that
+frame, so no client has to send anything in time. The last draft of a House
+whose player left or lost the connection is accepted on the next phase frame.
+
+On an ordered match a player can drop out and keep their place. So the client of
+a player who still chooses also sends a 0x39 record every 5 seconds in which both
+lists hold the picks made so far. It changes nothing, and the match does not count
+it among the records heard from that sender; it only shows that the player is
+there. Once at least one House is ready and none of the others has sent such a
+record for 30 seconds of the phase, those count as ready with their last drafts.
+For one that has sent none yet, as a PC still loading, the 30 seconds count from
+the start of the phase. Where no game sends these records (offline, on direct LAN
+and in older recordings) the countdown alone decides.
+
+`DropshipWait=All` lifts the time limit only while one player chooses alone.
+The phase closes `DropshipStartCountdown` seconds later, and every peer enters
+the battle on the same frame. On closing, the trigger timers, the
+Houses' start timers, the crate timers, superweapon charges and buildings' cash
+timers are delayed by the phase's length, and the elapsed-time trigger event and VERA AI count from the battle's first
+frame, so the battle times them as if the phase had not been. VERA AI and
+modules start with the battle. Residual: ore and ice growth, fog regrowth and
+client-module timers count the phase. The phase itself refuses no other
+command: the loadout screen keeps the player from giving any, and one that a
+changed client sends runs alike for every peer.
+
+Both records carry two pick lists of 16 bytes: the player's picks, and the
+picks they were changed from. Players who share a House send records for the
+same loadout, so a record applies only what differs between its two lists to
+the House's picks at that frame: a teammate's changes that the sender had not
+seen yet stay, a unit whose slot a teammate took goes to a free one, and new
+purchases are paid for after the units already there. The first 0x38 locks the
+loadout, whoever sent it. The match counts the records it has heard from each
+sender, so a client knows when its own have arrived and shows the House's
+picks again. A House that another player still controls stays, still choosing,
+when one of its players leaves or is lost.
+
+The phase and the drafts are in the saved game and the sync hash; a replay
+plays them from its records. A record outside the phase, a draft from a player
+who has continued, and any record of an observer House are refused. Observer
+Houses and live watchers never choose a loadout, are not counted as loadout
+players and do not hold the phase open; they, and a replay, show every
+player's picks in an overlay over the match.
+
+### Dropship loadout compatibility
+
+The build check refuses a mixed room before play, so an older peer never
+receives these records and never meets the phase. Rolling back the feature
+removes the loadout screen and the phase again; a map's dropship team then
+arrives as an ordinary one, empty.
 
 ## Reproducible validation tools
 

@@ -53,6 +53,15 @@ pub struct FireCoordinate {
     pub offset_y: i32,
 }
 
+pub use crate::sim::kratos_attach_effect::CustomFireLaunch;
+
+/// Computed custom launch coordinate and its building `ZAdjust` Y delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CustomLaunchOverride {
+    pub coord: ProjectileCoord,
+    pub offset_y: i32,
+}
+
 /// The target virtual shared by SpawnLaser6FD210 and CreateElectricBolt6FD460.
 /// Object+A4 is GetCoords; Building4500A0 adds TargetCoordOffset to its
 /// foundation centre. Cell+58 keeps its separate structural-bridge query.
@@ -114,13 +123,13 @@ pub(crate) fn effect_z_adjust(
     clamp_positive: bool,
 ) -> i32 {
     if projection == EffectDepthProjection::ClampedBuilding
-        && source.category() != EntityCategory::Structure
+        && !source.category().is_structure()
     {
         return 0;
     }
     let location =
         crate::sim::movement::ground_pose::object_location(source, source_on_bridge, terrain);
-    let base = if source.category() == EntityCategory::Structure {
+    let base = if source.category().is_structure() {
         crate::sim::movement::ground_pose::building_render_order_parts(location, false, false).0
     } else {
         location
@@ -277,7 +286,7 @@ pub fn turret_pivot_coordinate(
         hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
         hot.and_then(|hot| hot.attack_target().target()),
     );
-    if entity.category() == EntityCategory::Infantry {
+    if entity.category().is_infantry() {
         return Some(
             fire_coordinate(
                 entities,
@@ -305,7 +314,7 @@ pub fn turret_pivot_coordinate(
         &source,
         obj,
     );
-    let building = entity.category() == EntityCategory::Structure;
+    let building = entity.category().is_structure();
     if building {
         if let Some((px, py)) = building_pixel_offset(base.art, &source) {
             let (dx, dy) = PixelConversionBounds::isometric_pixel_to_leptons(px, py);
@@ -479,7 +488,7 @@ pub fn fire_coordinate(
 
     // GetFLH6F3B28 reads virtual GetWeapon's complete record, including an
     // installed upgrade's normal FLH (Building4526F0), at this query point.
-    let (flh, turret_space) = if weapon_index < 0 {
+    let (flh, burst_flh_override, turret_space) = if weapon_index < 0 {
         // Phobos `TechnoClass_GetFLH` (`Ext/Techno/Hooks.Firing.cpp:1062-1071`)
         // reads `AlternateFLH.OnTurret` only for the alternate arm. Its
         // `GetFLHAbsoluteCoords` applies the turret matrix only when
@@ -490,6 +499,7 @@ pub fn fire_coordinate(
         let on_turret = alternate_flh_on_turret(rules, obj);
         (
             obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize, rules.phobos()),
+            false,
             flh_turret_space(rules, obj, snap.category, on_turret),
         )
     } else {
@@ -510,14 +520,23 @@ pub fn fire_coordinate(
         // still applies `(pType->Turret || !isFoot)`. A Phobos game therefore
         // keeps turret space for a building or a `Turret=yes` mobile type and
         // uses hull space for a turretless one; stock keeps its old transform.
+        let use_elite = snap.veterancy >= crate::sim::combat::veterancy::RANK_ELITE_U16;
+        let burst_override = if rules.phobos() {
+            obj.burst_flh(weapon_index, use_elite, burst_index)
+        } else {
+            None
+        };
+        let flh =
+            burst_override.unwrap_or_else(|| record.map_or_else(Flh::default, |record| record.flh));
         (
-            record.map_or_else(Flh::default, |record| record.flh),
+            flh,
+            burst_override.is_some(),
             flh_turret_space(rules, obj, snap.category, true),
         )
     };
     // Phobos mirrors the weapon's own offset before adding the launch
-    // offset. Alternate ports never mirror in a Phobos game.
-    let lateral = if rules.phobos() && weapon_index >= 0 {
+    // offset. Alternate ports and explicit `Burst.FLH` overrides never mirror.
+    let lateral = if rules.phobos() && weapon_index >= 0 && !burst_flh_override {
         crate::util::flh_transform::flh_lateral_for_burst(flh.lateral, burst_index as u8)
     } else {
         flh.lateral
@@ -544,7 +563,7 @@ pub fn fire_coordinate(
         base.locomotor_basis,
     )
     .unwrap_or((0, 0, 0));
-    if snap.category == EntityCategory::Structure
+    if snap.category.is_structure()
         && let Some((px, py)) = building_pixel_offset(art, snap)
     {
         let (dx, dy) = PixelConversionBounds::isometric_pixel_to_leptons(px, py);
@@ -578,7 +597,7 @@ pub fn fire_coordinate(
     // unset, which is exactly `building_pixel_offset` answering None (an
     // occupied building keeps its muzzle-port arm above). The checked stock
     // Battle layers leave the flag unset.
-    if snap.category == EntityCategory::Structure
+    if snap.category.is_structure()
         && building_pixel_offset(art, snap).is_none()
         && obj.barrel_anim_is_voxel
         && let Some(fire) = barrel_voxel_coordinate(entities, binary_frame, snap, obj, &base)
@@ -593,7 +612,7 @@ pub fn fire_coordinate(
     // return above, and an armed `BarrelAnimIsVoxel` type returned before
     // this block. Without ART, an occupied building retains its zero-port
     // fallback and must not enter this arm either.
-    let (voxel_x, voxel_y) = if snap.category == EntityCategory::Structure
+    let (voxel_x, voxel_y) = if snap.category.is_structure()
         && snap.garrison_fire_index.is_none()
         && obj.turret_anim_is_voxel
     {
@@ -637,7 +656,8 @@ fn fly_locomotor_basis(
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
-    kratos_enabled: bool,
+    aircraft_pitch: f32,
+    rocking_angles: [f32; 2],
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
         crash_fly_locomotor_matrix, fly_aircraft_attitude_matrix, normal_fly_locomotor_matrix,
@@ -648,18 +668,13 @@ fn fly_locomotor_basis(
     if crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) <= 0 {
         return voxel_body_facing(step);
     }
-    let aircraft_pitch = if kratos_enabled {
-        entity.kratos_aircraft_pitch()
-    } else {
-        0.0
-    };
     let pitching = entity
         .locomotor
         .as_ref()
         .and_then(|loco| loco.current_fly_speed())
         .is_some_and(|speed| f64::from_bits(speed.bits()) > obj.fly_pitch_speed());
     if entity.crash.is_crashing() {
-        let mut angles = entity.rocking().map_or([0.; 2], |r| r.angles_native());
+        let mut angles = rocking_angles;
         if pitching {
             use crate::util::native_x87::{NativeF32Bits, X87Chop53 as X};
             let single =
@@ -728,7 +743,7 @@ fn fire_coordinate_base<'r>(
         y: i32::from(snap.ry) * 256 + snap.sub_y.to_num::<i32>(),
         z: source_z,
     };
-    let base = if snap.category == EntityCategory::Structure {
+    let base = if snap.category.is_structure() {
         crate::sim::movement::ground_pose::building_render_order_parts(location, false, false).0
     } else {
         location
@@ -764,6 +779,12 @@ fn fire_coordinate_base<'r>(
     // pivot also serves the presentation's target lines: a miss, which needs a
     // Location outside every allocated cell, stamps that query's Dummy, not
     // the simulation's as GetFLH's lookups would natively.
+    let rocking_angles = entities.rocking_angles_native(snap.stable_id);
+    let aircraft_pitch = if rules.kratos() {
+        entities.kratos_aircraft_pitch(snap.stable_id)
+    } else {
+        0.0
+    };
     let locomotor_basis = source_entry.and_then(|(entity, status)| {
         use crate::rules::locomotor_type::LocomotorKind;
         let on_bridge = status.on_bridge();
@@ -776,21 +797,40 @@ fn fire_coordinate_base<'r>(
                 obj,
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
-                rules.kratos(),
+                aircraft_pitch,
+                rocking_angles,
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
+        use crate::map::voxel_slope::ramp_row;
         use crate::sim::movement::slope_transition::{SlopeRenderPhase, phase_for_entity};
+        // The original Jumpjet matrix is the hull's facing alone, which is
+        // what no basis stands for.
+        if kind == LocomotorKind::Jumpjet && rules.phobos() {
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+            return crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                cells.as_ref(),
+                body_facing16,
+                binary_frame,
+            )
+            .map(|stance| {
+                let half_sizes = rules.object_voxel_half_sizes(&obj.id).unwrap_or_default();
+                stance.matrix(rocking_angles, half_sizes)
+            });
+        }
         if !matches!(
             kind,
             LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover
         ) {
             return None;
         }
-        let half_sizes = rules.object_voxel_half_sizes(&obj.id)?;
-        let angles = entity
-            .rocking()
-            .map_or([0.; 2], |state| state.angles_native());
+        // GetFLH6F3B6C tests only for a locomotor, not for a voxel, so a sprite
+        // vehicle's offset follows the slope too. Its half sizes stay the zeros
+        // the type constructor writes (`0x00710C4E..0x00710C60`): only a loaded
+        // VXL replaces them (`0x007160BE..0x0071611D`).
+        let half_sizes = (rules.object_voxel_half_sizes(&obj.id)).unwrap_or_default();
+        let angles = rocking_angles;
         let (slope, blend) = if kind == LocomotorKind::Hover {
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             (
@@ -822,15 +862,20 @@ fn fire_coordinate_base<'r>(
                 None => (0, None),
             }
         };
+        let phobos = rules.phobos();
         Some(ground_locomotor_matrix(
-            slope,
-            blend,
+            ramp_row(slope, phobos),
+            blend.map(|blend| VxlSlopeBlend {
+                from_slope: ramp_row(blend.from_slope, phobos),
+                to_slope: ramp_row(blend.to_slope, phobos),
+                ..blend
+            }),
             crate::util::direction_tables::step32_from_facing16(body_facing16),
             angles,
             half_sizes,
         ))
     });
-    let (flh_facing16, fire_facing) = if snap.category == EntityCategory::Structure {
+    let (flh_facing16, fire_facing) = if snap.category.is_structure() {
         building_fire_facings(
             entities,
             interner,
@@ -855,7 +900,7 @@ fn fire_coordinate_base<'r>(
             body: body_facing16,
             matrix: matrix_facing16,
         },
-        locomotor_basis: if snap.category == EntityCategory::Structure {
+        locomotor_basis: if snap.category.is_structure() {
             crate::util::flh_transform::FlhBasis::NoLocomotor
         } else {
             crate::util::flh_transform::FlhBasis::Locomotor(locomotor_basis)
@@ -871,6 +916,189 @@ pub fn firer_art<'r>(rules: &'r RuleSet, obj: &ObjectType) -> Option<&'r ArtEntr
         .art()
         .get(&obj.image)
         .or_else(|| rules.art().get(&obj.id))
+}
+
+/// Kratos `AttachFire::FireCustomWeapon` (`AttachFire.cpp:15`): resolve its
+/// launch coordinate through `GetSourcePos` / `GetSourcePosOnTarget` using
+/// Kratos `GetFLHAbsoluteCoords` (`Helper/FLH.cpp:107`). Returns the coordinate
+/// and the Y delta `Fire_At` applies for a building's `ZAdjust`.
+///
+/// - `OnTarget` rotates the FLH around the target coordinate by the source ->
+///   target direction (`GetSourcePosOnTarget`, no turret offset or matrix).
+/// - A building rotates the FLH by its `PrimaryFacing` with no turret offset.
+/// - Every other Techno uses the locomotor matrix (identity without one),
+///   moves to ART `TurretOffset`, rotates by `TurretFacing - PrimaryFacing`
+///   when `HasTurret`, and applies the FLH. An empty FLH returns the object's
+///   own coord unchanged, as `GetFLHAbsoluteCoords` skips the whole block when
+///   both the FLH and its caller-supplied turret offset are empty.
+pub(crate) fn kratos_custom_fire_coordinate(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    source: &FireSource,
+    obj: &ObjectType,
+    launch: CustomFireLaunch,
+    target: Option<ProjectileCoord>,
+) -> Option<CustomLaunchOverride> {
+    let base = fire_coordinate_base(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        source,
+        obj,
+    );
+    if let Some(pos) = launch.source_pos.filter(|pos| *pos != [0, 0, 0]) {
+        return Some(CustomLaunchOverride {
+            coord: ProjectileCoord::new(pos[0], pos[1], pos[2]),
+            offset_y: pos[1].wrapping_sub(base.y),
+        });
+    }
+    if launch.is_on_target {
+        let target = target?;
+        let facing = facing16_between([base.x, base.y], [target.x, target.y]);
+        let (dx, dy, dz) = crate::util::native_trig::kratos_flh_world_delta(launch.flh, facing);
+        let coord = ProjectileCoord::new(
+            target.x.wrapping_add(dx),
+            target.y.wrapping_add(dy),
+            target.z.wrapping_add(dz),
+        );
+        return Some(CustomLaunchOverride {
+            offset_y: coord.y.wrapping_sub(base.y),
+            coord,
+        });
+    }
+    if launch.flh == [0, 0, 0] {
+        return Some(CustomLaunchOverride {
+            coord: ProjectileCoord::new(base.x, base.y, base.z),
+            offset_y: 0,
+        });
+    }
+    let delta = if source.category == EntityCategory::Structure {
+        let facing = base.facings.body;
+        crate::util::native_trig::kratos_flh_world_delta(launch.flh, facing)
+    } else {
+        let has_locomotor = entities
+            .get(source.stable_id)
+            .and_then(|entity| entity.locomotor.as_ref())
+            .is_some();
+        let [forward, lateral, height] = if launch.on_body {
+            [0, 0, 0]
+        } else {
+            base.art.map_or([0, 0, 0], |art| art.turret_offset)
+        };
+        let facings = crate::util::flh_transform::FlhFacings {
+            aim: if !launch.on_body && obj.has_turret {
+                base.facings.aim
+            } else {
+                base.facings.body
+            },
+            body: base.facings.body,
+            matrix: base.facings.matrix,
+        };
+        let basis = if has_locomotor {
+            base.locomotor_basis
+        } else {
+            crate::util::flh_transform::FlhBasis::Locomotor(Some(glam::Mat4::IDENTITY))
+        };
+        let Some(delta) = crate::util::flh_transform::native_flh_world_delta_xyz(
+            launch.flh[0],
+            launch.flh[1],
+            launch.flh[2],
+            [forward as f32, lateral as f32, height as f32],
+            facings,
+            0,
+            basis,
+        ) else {
+            return None;
+        };
+        delta
+    };
+    Some(CustomLaunchOverride {
+        coord: ProjectileCoord::new(
+            base.x.wrapping_add(delta.0),
+            base.y.wrapping_add(delta.1),
+            base.z.wrapping_add(delta.2),
+        ),
+        offset_y: delta.1,
+    })
+}
+
+/// Kratos `RadialFire::GetBulletVelocity` (`Ext/Helper/Weapon.cpp:150`):
+/// a `Burst` fan spread over `RadialAngle` degrees around `facing`, with
+/// optional per-shot Z tilt (`RadialZ`). The native helper returns an
+/// unnormalised vector that `BulletClass::MoveTo` normalises before scaling
+/// by the bullet's speed; VERA's velocity owns both direction and magnitude,
+/// so this returns the direction scaled to `speed` leptons per frame.
+pub(crate) fn kratos_radial_fire_velocity(
+    facing: u16,
+    burst: i32,
+    split_angle: i32,
+    radial_z: bool,
+    index: i32,
+    speed: i32,
+) -> crate::sim::projectile::ProjectileVelocity {
+    use crate::sim::projectile::{ProjectileVelocity, projectile_velocity_magnitude};
+    use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X};
+    let burst = burst.max(1);
+    let index = index.clamp(0, burst - 1);
+    let delta = split_angle / (burst + 1);
+    let angle = delta.wrapping_mul(index + 1);
+    let dir_rad = X::load_f64(crate::util::direction_tables::radians_from_facing16(facing))
+        .expect("a facing's radians are finite");
+    let split_rad = X::load_f64(NativeF64Bits::from_bits(
+        (f64::from(split_angle) * 0.5).to_radians().to_bits(),
+    ))
+    .expect("split angle radians are finite");
+    let angle_rad = X::load_f64(NativeF64Bits::from_bits(
+        f64::from(angle).to_radians().to_bits(),
+    ))
+    .expect("fan angle radians are finite");
+    let total = X::sub(X::add(dir_rad, split_rad), angle_rad);
+    let trig = crate::util::retail_trig::TrigTable::embedded();
+    let cos = f64::from_bits(
+        X::store_f64(trig.cos_from_table(total))
+            .expect("cosine table value is finite")
+            .bits(),
+    );
+    let sin = f64::from_bits(
+        X::store_f64(trig.sin_from_table(total))
+            .expect("sine table value is finite")
+            .bits(),
+    );
+    // `Math::Matrix3D::Translate(256, 0, 0)` and the float `deltaZ` scale.
+    let (mut x, mut y) = (256.0 * cos, -256.0 * sin);
+    let z = if radial_z {
+        let half = burst as f32 / 2.0;
+        if index as f32 - half < 0.0 {
+            index
+        } else {
+            (index - burst + 1).abs()
+        }
+    } else {
+        0
+    };
+    let delta_z = 1.0f32 / (burst as f32 / 2.0 + 1.0);
+    let z = f64::from(delta_z) * f64::from(z);
+    let raw = ProjectileVelocity::from_native(
+        [x, y, z].map(|value| NativeF64Bits::from_bits(value.to_bits())),
+    );
+    let magnitude = projectile_velocity_magnitude(raw);
+    if magnitude == 0.0 || !magnitude.is_finite() {
+        return ProjectileVelocity::new(0, 0, 0);
+    }
+    let scale = f64::from(speed) / magnitude;
+    x = x * scale;
+    y = y * scale;
+    let z = z * scale;
+    ProjectileVelocity::from_native(
+        [x, y, z].map(|value| NativeF64Bits::from_bits(value.to_bits())),
+    )
 }
 
 /// A building's two fire facings, from `+0x388`'s current facing `current`:
@@ -1014,7 +1242,7 @@ fn flh_turret_space(
     category: EntityCategory,
     on_turret: bool,
 ) -> bool {
-    !rules.phobos() || (on_turret && (category == EntityCategory::Structure || obj.has_turret))
+    !rules.phobos() || (on_turret && (category.is_structure() || obj.has_turret))
 }
 
 /// `AlternateFLH.OnTurret`: the type's ART override, else `[General]`, default
@@ -1142,7 +1370,7 @@ fn open_topped_port_coordinate(
     // keeps the carrier port regardless of ApplyVehicle; an Aircraft rider
     // keeps its own FLH because the Phobos override is installed on
     // UnitClass only.
-    if rider.category() == EntityCategory::Unit
+    if rider.category().is_unit()
         && !(rules.phobos()
             && transport_obj
                 .alternate_flh_apply_vehicle()
@@ -1157,7 +1385,7 @@ fn open_topped_port_coordinate(
     if rules.phobos() {
         let mut visited = vec![transport_id];
         loop {
-            if transport.category() != EntityCategory::Unit {
+            if !transport.category().is_unit() {
                 break;
             }
             let Some(outer_id) = transport.passenger_role().open_transport_id() else {
@@ -2016,7 +2244,7 @@ mod tests {
             (INNER_ID, "INNER", EntityCategory::Unit),
             (
                 RIDER_ID,
-                if rider_category == EntityCategory::Infantry {
+                if rider_category.is_infantry() {
                     "GI"
                 } else {
                     "RIDE"
@@ -2901,6 +3129,14 @@ mod building_tests;
 mod hover_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "fire_coord_jumpjet_tests.rs"]
+mod jumpjet_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "fire_coord_sprite_tests.rs"]
+mod sprite_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod control_link_port_tests {
     use super::*;
     use crate::rules::art_data::ArtRegistry;
@@ -2949,11 +3185,8 @@ mod control_link_port_tests {
                 )
                 .unwrap();
             let actor_target = sim.substrate.entities.attack_target_of(id);
-            let (actor, actor_facing) = sim
-                .substrate
-                .entities
-                .get_mut_with_body_facing(id)
-                .unwrap();
+            let (actor, actor_facing) =
+                sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
             actor.position.put_world_xy([2688, 2688]);
             actor.position.set_exact_z_leptons_for_test(Some(416));
             let pose = crate::sim::movement::ground_pose::position_world_coord(&actor.position);

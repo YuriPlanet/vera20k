@@ -269,6 +269,11 @@ pub const fn unit_composite(packed_gradient: u32) -> bool {
 /// (`render::draw_state::DrawState`).
 pub const Z_GRADIENT_RAW_FRAME_FLAG: u32 = 0x4000;
 
+/// On extended building bodies, bits 16..25 select the half-tile columns
+/// where a Construction Yard meets a cliff. Only linear overlays use the
+/// same bits for stride, in a separate shader branch.
+pub const Z_GRADIENT_YARD_PAD_SHIFT: u32 = 16;
+
 /// The flag an SHP frame's format adds to its gradient word; `extended` is
 /// format bit 0x02.
 pub const fn shp_frame_flag(extended: bool) -> u32 {

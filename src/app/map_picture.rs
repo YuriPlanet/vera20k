@@ -54,7 +54,7 @@ const GENERATION_LEN: usize = 16;
 /// The pictures' version. Bump it when a change to how VERA draws a picture
 /// (its framing, size or marks) should redraw the pictures kept so far;
 /// until then every build shows them.
-const PICTURE_VERSION: u32 = 1;
+const PICTURE_VERSION: u32 = 2;
 
 /// One hidden run's job: `vera20k --map-picture <map> --sha256 <hex> --output
 /// <png>`, and for tools/map_render.py `--area view`, `--max-size <w>x<h>` and
@@ -591,14 +591,16 @@ mod tests {
     fn each_picture_version_and_game_folder_keeps_its_own_pictures() {
         let pictures =
             std::env::temp_dir().join(format!("vera20k-map-pictures-{}", std::process::id()));
-        let older = pictures.join("0123456789abcdef");
+        // Version 1 of the same game's pictures predates ice shading.
+        let older = pictures.join("15dae2fa124079a9");
         let not_ours = pictures.join("Notes");
         std::fs::create_dir_all(&older).unwrap();
         std::fs::create_dir_all(&not_ours).unwrap();
         let folder = generation_folder(&pictures, Path::new("/games/yr"), None);
-        // Named by the pictures' version 1 and the game folder alone, so
+        // Named by the pictures' version 2 and the game folder alone, so
         // every build of that version shows the same pictures.
-        assert_eq!(folder, pictures.join("15dae2fa124079a9"));
+        assert_eq!(folder, pictures.join("932cd6eb52ab97bd"));
+        assert!(!older.exists(), "another version's pictures stayed");
         assert_ne!(
             folder,
             generation_folder(&pictures, Path::new("/games/modded"), None)
@@ -612,7 +614,6 @@ mod tests {
                 Some(Path::new("/mods/a"))
             )
         );
-        assert!(!older.exists(), "another version's pictures stayed");
         assert!(not_ours.exists());
         std::fs::remove_dir_all(&pictures).unwrap();
     }

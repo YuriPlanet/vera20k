@@ -5,6 +5,32 @@ use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
 #[test]
+fn occupied_house_keeps_its_civilian_colours_on_a_fresh_atlas() {
+    use crate::sim::game_entity_state::GameEntity;
+    use crate::sim::intern::{test_intern, test_interner};
+
+    let mut world = crate::sim::entity_store::EntityStore::new();
+    let mut house = GameEntity::test_default(1, "HOUSE", "Neutral", 5, 5);
+    house.set_category_for_test(EntityCategory::Structure);
+    house.set_is_voxel_for_test(false);
+    house
+        .passenger_role_mut()
+        .set_occupants_for_test(vec![2], 0);
+    world.insert(house);
+    world.change_owner(1, test_intern("Russians"));
+    let colors = HouseColorMap::from([
+        ("Neutral".into(), HouseColorIndex(1)),
+        ("Russians".into(), HouseColorIndex(2)),
+    ]);
+    let interner = test_interner();
+    let pairs = object_pairs(&world, &colors, &[], Some(&interner)).collect::<Vec<_>>();
+    assert_eq!(
+        pairs,
+        [("HOUSE", HouseColorIndex(2)), ("HOUSE", HouseColorIndex(1))]
+    );
+}
+
+#[test]
 fn static_preview_keeps_animation_timing_and_live_shadow_frames() {
     let mut needed = HashSet::new();
     let mut counts = HashMap::new();
@@ -662,6 +688,50 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
         );
         assert_eq!(needed.len(), if cell_drawer == "yes" { 8 } else { 4 });
     }
+}
+
+/// An animation can hold on the frame its empty loop names. That frame is past
+/// the `LoopEnd` frames that time the animation, and the slot still draws it.
+#[test]
+fn a_building_anim_that_holds_on_its_loop_end_has_that_frame() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(
+        directory.0.join("HOLDTEST.SHP"),
+        raw_shp(&[([2, 2], 1); 24]),
+    )
+    .expect("write 24 physical animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[HOLDTEST]\nShadow=no\nLoopStart=21\nLoopEnd=21\nLoopCount=-1\n\
+         ShouldUseCellDrawer=no\n",
+    ));
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    let mut files = HashMap::new();
+    register_building_anim(
+        &mut needed,
+        &mut counts,
+        &mut files,
+        &assets,
+        &art,
+        None,
+        "HOLDTEST",
+        21,
+        HouseColorIndex(1),
+        &HouseColorMap::new(),
+        "tem",
+        "TEMPERATE",
+        false,
+        None,
+    );
+    assert_eq!(counts["HOLDTEST"], (21, 24));
+    assert!(needed.contains(&ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "HOLDTEST".into(),
+        facing: 0,
+        frame: 21,
+        house_color: HouseColorIndex(0),
+    }));
 }
 
 #[test]
@@ -2577,4 +2647,71 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
             .is_none(),
         "stock/no-rules atlas key collection does not add AltPalette variants"
     );
+}
+
+#[test]
+fn new_sprite_pages_use_short_bands_until_demand_grows() {
+    assert_eq!(growth_page_rows(60, 4096), 256);
+    assert_eq!(growth_page_rows(256, 4096), 256);
+    assert_eq!(growth_page_rows(257, 4096), 512);
+    assert_eq!(growth_page_rows(513, 4096), 1024);
+    assert_eq!(growth_page_rows(4015, 4096), 4096);
+    assert_eq!(growth_page_rows(10, 3000), 3000);
+    assert_eq!(growth_page_rows(6000, 6000), 6000);
+}
+
+#[test]
+#[ignore = "requires GPU texture readback"]
+fn small_sprite_refresh_preserves_pixels_and_aliases_across_sustained_growth() {
+    use crate::render::batch::BatchRenderer;
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let batch = BatchRenderer::new_with_device(
+        &gpu.device,
+        &gpu.queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    );
+    let mut atlas = SpriteAtlas::from_test_entries(HashMap::new());
+    let palette = Palette::from_rgb(|i| [i, i, i]);
+    let add = |atlas: &mut SpriteAtlas, name: &str, value| {
+        let key = make_shp_key(name, 0);
+        let bytes = raw_shp(&[([64, 250], value)]);
+        let source = ShpSource::decode(
+            std::sync::Arc::<[u8]>::from(bytes).into(),
+            format!("{name}.SHP"),
+            (0, 0),
+        )
+        .unwrap();
+        let mut palettes = atlas.palettes.clone();
+        let sprite = render_shp_key(&source, &palette, false, &key, None, &mut palettes).unwrap();
+        atlas.append_sprites(&gpu.device, &gpu.queue, &batch, vec![sprite], palettes);
+        key
+    };
+    let first = add(&mut atlas, "FIRST", 1);
+    assert_eq!(atlas.pages[0].height, 256);
+    let second = add(&mut atlas, "SECOND", 2);
+    assert_eq!(atlas.pages[0].height, 512);
+    let alias = add(&mut atlas, "ALIAS", 2);
+    for value in 3..=16 {
+        add(&mut atlas, &format!("FRAME{value}"), value);
+    }
+    assert_eq!(atlas.pages.len(), 1);
+    assert_eq!(atlas.pages[0].height, GROWTH_PAGE_SIZE);
+    let late = add(&mut atlas, "LATE", 2);
+    let view = &atlas.pages[0].source_indices;
+    for (key, y, value) in [
+        (&first, 0, 1),
+        (&second, 251, 2),
+        (&alias, 251, 2),
+        (&late, 251, 2),
+    ] {
+        let e = atlas.get(key).unwrap();
+        assert_eq!(e.page, 0);
+        assert_eq!(e.uv_origin[1], y as f32 / 4096.);
+        assert_eq!(e.uv_size[1], 250. / 4096.);
+        assert_eq!(gpu.read_uint_texels(view, [0, y], [4, 1]), [value; 4]);
+    }
+    assert_eq!(gpu.read_uint_texels(view, [0, 4014], [4, 1]), [16; 4]);
+    let overflow = add(&mut atlas, "NEXT", 17);
+    assert_eq!(atlas.get(&overflow).unwrap().page, 1);
+    assert_eq!(atlas.pages[1].height, 256);
 }

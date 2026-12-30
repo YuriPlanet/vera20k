@@ -185,7 +185,8 @@ decision.
   The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
   `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs`, `UnitRebalance` and `WasmBudget`. With
   [Fix Original Gameplay Bugs](original-bug-fixes.md) on, the settings also carry
-  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; while
+  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; with
+  Dropships on, `dropship_loadout: true`, which only an offline game or a room's host turns on; while
   off, each field is omitted. A launcher can show
   a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key
@@ -404,13 +405,17 @@ options:
 | `NumPlayers` | 2 to 120; a map for more than 30 plays offline |
 | `Seed` | 0 to 65535; required |
 | `MapType` | 0 archipelago, 1 continent, 2 team continent, 3 inland, 4 mountainous |
-| `Theater` | 0 temperate, 1 snow |
+| `Theater` | 0 temperate, 1 snow, 2 urban, 3 desert |
 | `VeraFair` | `yes` for Fair Starts |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | optional, as the dialog's sliders |
+| `VeraUrban`, `UrbanPresence` | `yes` and 0 to 100 for Urban Presence (the Buildings slider) |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | optional, 0 to 100, as the Neutral tab's sliders |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | optional, as the [Extras](random-map-extras.md) choices; omitted or 0 is off or Original |
 
-Out-of-range numbers are clamped as the dialog clamps them. Another theater, Urban Presence
-(`VeraUrban`) and the [Extras](random-map-extras.md) are refused for now, and so is a map that
-cannot place every player. Generation uses the same default mode and its rules as the probe.
+Out-of-range numbers are clamped as the dialog clamps them. A theater outside 0 to 3 and a map
+that cannot place every player are refused. Every option and Extra the Generate Map dialog offers
+is accepted with the dialog's meaning; Ares's Urban Areas box is not read, as the options come
+from the code without Ares. Generation uses the same default mode and its rules as the probe.
 If that mode disallows random maps, generation reports the mode id and refuses the request.
 
 It writes the map to `--output`, replacing that file only once the new one is complete: a
@@ -449,6 +454,12 @@ Room=room.json   ; the room's options, in spawn.ini's folder
 Cursor=4096      ; where the launcher stopped reading the session's events
 BackToRoom=Yes   ; optional: ask the lobby for `room_reopened` on `finish` (custom rooms)
 ```
+
+The lobby waits up to 60 seconds from `game_started` for all players to connect.
+The launcher's preparation and the engine's startup both count toward that limit.
+`[Relay] AdmissionTimeout` sets the client's local connection timeout in seconds
+(default 60, range 30–180). A longer local timeout cannot extend the lobby's deadline.
+After all players connect, the game has a fresh 30 seconds to measure peer latency.
 
 `Room` names a file in spawn.ini's folder (a name without a folder, at most 256 KiB) that holds
 the room's `official_ruleset` and `options` as the lobby last sent them:
@@ -508,12 +519,19 @@ left out, as before, and cannot go with `ResumeCursor`, which a returning game r
 `finish` without sending `leave`). Leave it out (or `No`) for Quick Match or standalone spawners.
 It cannot go with a watch ticket.
 
+If another player ends the match while this game loads it, the game tells its player so in a box. It
+sends `finish` and exits after the OK, or after 15 seconds without one, with the result
+`disconnected`. A game that has loaded and waits for the others says so in the match's own box and
+waits for the OK.
+
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID
 without acting, or refuses it). If the lobby has lost the session's event history, the game stops
-using the session and leaves it to the launcher instead of logging it out. Its `finish` also says
-whether every opponent had left (`opponents_left`), for a launcher's own game service; the lobby
-refuses that field, and the game then finishes again without it.
+using the session and leaves it to the launcher instead of logging it out. With `Room`, its `finish`
+carries the [`network_quality`](lobby-protocol.md) report of a match that was played, the one in
+`spawn_result.json`. Without it, for a launcher's own game service, `finish` says instead whether
+every opponent had left (`opponents_left`); a service that refuses that field gets the same `finish`
+again without it.
 
 Probe the room to learn what the game will report to it:
 

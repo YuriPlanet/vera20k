@@ -17,6 +17,7 @@ already entered.
 | `/build` | Toggles instant build for your house. |
 | `/build anywhere open` | Toggles build-anywhere for your house (`close` turns it off; the bare form toggles). Placement still keeps occupancy and map bounds. |
 | `/power` | Toggles infinite power for your house; the panel's Infinite Power card is the same switch. |
+| `/repair` or `/autorepair` | Repairs your damaged buildings for free by 1% of maximum health per tick. While active, it replaces paid repairs. |
 | `/reveal` | Toggles persistent full-map visibility; `/spysat` is the one-shot reveal. |
 | `/ai easy` | Moves every computer player to that difficulty. |
 | `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |
@@ -28,7 +29,7 @@ already entered.
 | `/spawn ZEP 100` | Places up to 100 Kirov Airships where you click. |
 | `/help` | Lists the commands. |
 
-`/build` (including `/build anywhere`), `/power`, `/ore`, `/reveal`, `/elite`, `/ai`, and `/money` without an amount
+`/build` (including `/build anywhere`), `/power`, `/repair`, `/ore`, `/reveal`, `/elite`, `/ai`, and `/money` without an amount
 are trainer writes: they need **Allow cheat codes**, close replay recording for
 the match, and never enter a network match. `/money <amount>` stays a recorded
 cheat command that replays like `/spysat`.
@@ -48,9 +49,18 @@ the cell's ore or gem type while the cell keeps its density, and a density-0
 cell still yields nothing. `/reveal` also accepts `/map` and `/fullmap`;
 `/build` accepts `/instantbuild`; `/elite` accepts `/promote`.
 
-`/spawn` accepts infantry, vehicle, ship and aircraft IDs from the active rules,
-including units added by a mod. Both `/spawn` and `/rhino` accept 1 to 1,000
-units per order.
+`/spawn` accepts infantry, vehicle, ship, aircraft and building IDs from the
+active rules, including units and buildings added by a mod. Both `/spawn` and
+`/rhino` accept 1 to 2,000 objects per order.
+
+Building IDs (including walls and building upgrades) arm the same foundation
+placement cursor as ordinary construction, with its occupied-area grid and
+ghost preview. Cheat placement skips the completed factory product and the
+build-area proximity ring and shroud, but keeps the terrain, slope, bridge,
+occupancy and map-bounds checks. Unexplored cells show their foundation preview
+and accept placement. The first building aligns its foundation with the clicked
+cell; further buildings fill suitable origins around it. The Cheat Panel's
+**Unit Spawner** lists these buildings under the **BLD** filter.
 
 To place a group, type the command and press **Enter**. You can move the camera
 to find your spot, then **left-click the battlefield** to spawn the group.
@@ -63,3 +73,43 @@ how many units fit. The units belong to your house, whichever side you play.
 Cheat codes default off. The checkbox saves to `[VERA] SkirmishCheats=` in
 `VERA.INI` and applies only to offline skirmishes. Replays play back the cheats
 you used.
+
+## Local JSON-RPC endpoint
+
+On the desktop, open **General → JSON-RPC** in the Cheat Panel and choose
+**Start RPC**. The game listens only on this computer. The panel shows
+the address and port. Use **Copy token** to paste the current token into
+a trusted local tool. Clipboard history may retain it. Choose **Stop RPC**
+to revoke it. Each start creates a new token.
+
+Closing the panel leaves the listener running. Leaving the match or losing
+access to offline cheats stops it. It is unavailable during network play,
+replays and spectating. To start it automatically in eligible offline matches,
+set `CheatRpc=yes` in the `[VERA]` section of `VERA.INI`.
+
+Send a JSON-RPC 2.0 `POST` to `http://127.0.0.1:<port>/rpc` with the
+`Authorization: Bearer <token>` header. Keep the token out of URLs, command
+lines and logs. The game never displays it or saves it to a file.
+
+Local tools can inspect a running match or trigger panel actions, including
+from a streaming integration. Skirmish actions recorded by the panel are
+also recorded through RPC. Trainer actions end the recording.
+Use `rpc.capabilities` to list the methods.
+
+| Method | Purpose |
+| --- | --- |
+| `rpc.capabilities` | List methods and parameter shapes |
+| `match.get_state` | Tick, map size, local player, houses, selected units |
+| `match.get_houses` | Detailed house rows (credits, power, roster) |
+| `match.get_entities` | Filter by `owner`, `category`, `type_id`, `limit` |
+| `match.get_catalog` | Active rules' spawnable unit and building IDs |
+| `cheat.add_credits` / `cheat.set_credits` | `{"amount": integer}` |
+| `cheat.spawn` | `{"type_id": "GAPOWR", "count": 4, "x": 30, "y": 28}`. Omit `x`/`y` for At Base |
+| `cheat.set_flag` | `{"toggle": "infinite_money", "on": true}` |
+| `cheat.trainer_action` | `{"action": "heal_all"}` (also `veteran_all`, `promote_selected`, `superweapons_ready`, `reveal_map_once`) |
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"match.get_state","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"cheat.spawn","params":{"type_id":"GAPOWR","count":4,"x":30,"y":28}}
+{"jsonrpc":"2.0","id":2,"result":{"placed":4,"requested":4,"type_id":"GAPOWR"}}
+```

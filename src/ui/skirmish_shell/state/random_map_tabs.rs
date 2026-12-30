@@ -48,9 +48,10 @@ const LAND: [TabRow; 7] = [
     TabRow::Slider(AdvancedField::OreFields),
     TabRow::Entry(ExtrasRow::Choice(Extra::OreVariant)),
 ];
-const TOWNS: [TabRow; 6] = [
+const TOWNS: [TabRow; 7] = [
     TabRow::Slider(AdvancedField::Buildings),
     TabRow::Entry(ExtrasRow::Choice(Extra::TownVariant)),
+    TabRow::Entry(ExtrasRow::Choice(Extra::TownStyle)),
     TabRow::Entry(ExtrasRow::Choice(Extra::Countryside)),
     TabRow::Entry(ExtrasRow::Choice(Extra::Landmark)),
     TabRow::Entry(ExtrasRow::Choice(Extra::Fences)),

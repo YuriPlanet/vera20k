@@ -123,6 +123,10 @@ impl TeamRoster for TeamScriptVm {
         Self::member_team_loadable(self, entity_id)
     }
 
+    fn member_team_focuses(&self, entity_id: u64, target: TargetKind) -> bool {
+        Self::member_team_focuses(self, entity_id, target.into())
+    }
+
     fn member_team_type(&self, entity_id: u64) -> Option<TeamTypeDefinition> {
         Self::member_team_type(self, entity_id).copied()
     }
@@ -816,6 +820,16 @@ pub fn driver() -> &'static crate::sim::drivers::TeamDriver {
         chrono_reinforcements: |sim, team_type, waypoint, rules, registry, effects| {
             super::passes::SimTeamReinforcements::spawn_chrono_team_reinforcements(
                 sim, team_type, waypoint, rules, registry, effects,
+            )
+        },
+        dropship_transport: |sim, team_type, ship, persistent, owner, rules, registry, effects| {
+            super::passes::SimTeamReinforcements::spawn_dropship_loadout_transport(
+                sim, team_type, ship, persistent, owner, rules, registry, effects,
+            )
+        },
+        chrono_arrival: |sim, owner, units, cell, rules, registry, effects| {
+            super::passes::SimTeamReinforcements::warp_in_loadout(
+                sim, owner, units, cell, rules, registry, effects,
             )
         },
     };

@@ -119,6 +119,41 @@ fn chat_preserves_utf16_and_uses_field_capacity_before_color() {
 }
 
 #[test]
+fn a_scope_tag_rides_behind_the_text_and_native_readers_skip_it() {
+    let plain = LanMessage::in_game_chat("Host", 3, "Game", "gg").unwrap();
+    assert_eq!(
+        plain.in_game_chat_fields().unwrap().scope(),
+        ChatScope::Unknown
+    );
+    for scope in [ChatScope::All, ChatScope::Allied, ChatScope::Private] {
+        let mut tagged = plain.clone();
+        assert!(tagged.tag_chat_scope(scope));
+        let read = LanMessage::decode(tagged.as_bytes()).unwrap();
+        let fields = read.in_game_chat_fields().unwrap();
+        assert_eq!(fields.scope(), scope);
+        assert_eq!(fields.text(), "gg");
+        assert_eq!(fields.color, 3);
+    }
+    // A line that reaches the tag's units keeps its text and carries no tag.
+    let long = "x".repeat(CHAT_SCOPE_SLOT);
+    let mut full = LanMessage::in_game_chat("Host", 3, "Game", &long).unwrap();
+    assert!(!full.tag_chat_scope(ChatScope::Allied));
+    let fields = full.in_game_chat_fields().unwrap();
+    assert_eq!((fields.text(), fields.scope()), (long, ChatScope::Unknown));
+    let short = "x".repeat(CHAT_SCOPE_SLOT - 1);
+    let mut fits = LanMessage::in_game_chat("Host", 3, "Game", &short).unwrap();
+    assert!(fits.tag_chat_scope(ChatScope::Private));
+    assert_eq!(
+        fits.in_game_chat_fields().unwrap().scope(),
+        ChatScope::Private
+    );
+    assert_eq!(fits.in_game_chat_fields().unwrap().text(), short);
+    // Other records take no tag.
+    let mut taunt = LanMessage::in_game_taunt("Host", 1, "Game", 4).unwrap();
+    assert!(!taunt.tag_chat_scope(ChatScope::All));
+}
+
+#[test]
 fn taunt_preserves_raw_byte_and_does_not_repack_it() {
     let made = LanMessage::in_game_taunt("Host", u32::MAX, "Game", 0xff).unwrap();
     let mut raw = made.into_bytes();

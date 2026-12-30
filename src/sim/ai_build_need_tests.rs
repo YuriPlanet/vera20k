@@ -521,6 +521,40 @@ fn the_rebuild_sells_from_the_last_node_until_it_can_pay() {
     assert!(!hunting(&sim, owner));
 }
 
+/// A replay takes the new plan from the recording and does the rest itself.
+#[test]
+fn a_replay_rebuilds_from_the_recorded_plan() {
+    let (mut live, rules, owner) = fixture(1000);
+    plan(
+        &mut live,
+        &rules,
+        owner,
+        &[
+            ("YARD", (10, 10)),
+            ("PLAIN", (14, 10)),
+            ("PLAIN", (18, 10)),
+            ("PLAIN", (22, 10)),
+        ],
+    );
+    let mut viewer = live.clone();
+    live.begin_action_capture().unwrap();
+    viewer.play_computer_inputs().unwrap();
+    manage_build_queue(&mut live, &rules, owner, None, &mut FrameEffects::default());
+    let recorded = live.take_frame_actions().computers;
+    assert_eq!(recorded.len(), 1);
+    viewer.queue_computer_inputs(&recorded).unwrap();
+    manage_build_queue(&mut viewer, &rules, owner, None, &mut FrameEffects::default());
+    viewer.check_computer_inputs().unwrap();
+    let (seen, played) = (&live.houses[&owner], &viewer.houses[&owner]);
+    assert_eq!(played.ai_production().mode(), 1);
+    assert_eq!(
+        played.ai_production().building_choice(),
+        seen.ai_production().building_choice()
+    );
+    assert_eq!(played.base_plan(), seen.base_plan());
+    assert_eq!(viewer.state_hash(), live.state_hash());
+}
+
 /// With a refinery and a war factory standing, the house rebuilds its
 /// harvester: the Unit choice in production mode 2.
 #[test]
@@ -1042,6 +1076,42 @@ fn vera_ai_sells_no_battle_bunker_from_under_its_crew() {
             crew(&sim, ids[2]),
             usize::from(kept),
             "all to hunt, {profile:?}"
+        );
+    }
+}
+
+#[test]
+fn a_commander_waits_for_its_own_refinery_to_deliver_the_first_miner() {
+    for own in [true, false] {
+        let (mut sim, rules, owner) = fixture(0);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &rules, 0, 0);
+        let other = sim.interner.intern("Other");
+        let country = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(other, 0, Some(country), false, 0, 10));
+        let theirs = spawn(&mut sim, &rules, "REFN", "Other", (24, 24));
+        spawn(&mut sim, &rules, "YARD", "AIHouse", (10, 10));
+        let ours = spawn(&mut sim, &rules, "REFN", "AIHouse", (14, 10));
+        sim.substrate
+            .mission_assign_exact(
+                if own { ours } else { theirs },
+                MissionId::from_known(MissionType::Construction),
+                sim.session.binary_frame(),
+            )
+            .unwrap();
+        assert_eq!(
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner,
+            ),
+            !own
         );
     }
 }

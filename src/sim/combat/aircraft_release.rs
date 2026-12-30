@@ -60,7 +60,12 @@ fn select_shot_against<'r>(
         rules,
         entity,
         obj,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            entities.mission_at(slot),
+            obj,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -142,6 +147,7 @@ fn live_shot<'r>(
             target.unwrap(),
             None,
         ),
+        attacker_override: None,
         obj,
         selected,
         target_coords,
@@ -246,10 +252,11 @@ fn strike_answers(
             subject.rules,
             subject.firer,
             subject.obj,
-            &combat_weapon::attacker_facts(
+            &combat_weapon::attacker_facts_with_gattling_stage(
                 subject.firer,
                 subject.entities.mission_at(slot),
                 subject.obj,
+                subject.entities.gattling_at(slot).stage(),
             ),
             subject.target.as_ref(),
             subject.entities,
@@ -414,6 +421,7 @@ pub(super) fn visit(
                             &world.interner,
                             &world.terrain_objects,
                             &world.houses,
+                            world.session.rule_policy(),
                             &world.map.resolved_terrain,
                             id,
                             target,
@@ -442,7 +450,20 @@ pub(super) fn visit(
             }
         }
         seen.ammo = live_ammo(&world.substrate.entities, id);
-        strike_visit(&facts, code, &seen)
+        if facts.state == 4
+            && code == fire_error::FireError::Ok
+            && facts.strafe
+            && obj.flight_weapons.is_some()
+            && world
+                .flight_panel(id, rules)
+                .is_some_and(|p| p.loaded == crate::sim::world::FlightLoad::Bomb)
+        {
+            // Complete the release and spend its round without the extra
+            // four drops of a strafing run.
+            Visit::to(10, 1)
+        } else {
+            strike_visit(&facts, code, &seen)
+        }
     };
     let (entity, mission) = world.substrate.entities.get_mut_with_mission(id).unwrap();
     mission.set_handler_state(u32::from(visit.state));
@@ -491,27 +512,25 @@ fn kicks_out_passengers(
 /// `ROT=0`'s course: Fly's Apparent_Speed (`0x004CFE20`) along
 /// SecondaryFacing. RESIDUAL: another Locomotor answers its own speed
 /// natively and 0 here; no aircraft that fires flies one (the Rocket missiles
-/// carry no weapon).
+/// carry no weapon). Phobos `AircraftClass_FireAt_SpeedModifiers` (hook
+/// `0x415F5C`) applies the speed bonuses the aircraft flies with.
 ///
 /// An aircraft's SecondaryFacing is its `barrel_facing`, which every
 /// aircraft gets at construction (`world_spawn::construction`); a
 /// fixture without one stands in with its body.
 fn level_course(
     entities: &EntityStore,
+    houses: &crate::sim::houses::Houses,
+    rules: &RuleSet,
     obj: &ObjectType,
     id: u64,
     frame: u32,
 ) -> AircraftBulletCourse {
     let aircraft = entities.get_in_hot_slot(id);
-    let fraction = aircraft
-        .and_then(|(_, entity)| entity.locomotor.as_ref())
-        .and_then(|locomotor| locomotor.fly_runtime())
-        .map_or(NativeF64Bits::POSITIVE_ZERO, |fly| fly.current_speed());
     AircraftBulletCourse::Level {
-        apparent_speed: crate::sim::movement::air_movement::current_fly_speed(
-            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),
-            fraction,
-        ),
+        apparent_speed: aircraft.map_or(0, |(_, entity)| {
+            crate::sim::world::fly_process::paid_fly_speed(houses, entity, Some(obj), rules)
+        }),
         facing: aircraft.map_or(0, |(slot, entity)| {
             entity.barrel_facing.map_or_else(
                 || entities.body_facing_current_at(slot, frame),
@@ -670,6 +689,7 @@ fn shoot(
             out,
             Some(rules.overlay_registry()),
             run.effects(),
+            true,
         )
         .map(|bullet| (bullet, rot));
     }
@@ -688,8 +708,19 @@ fn shoot(
         match act {
             FireAtAct::LevelCourse => {
                 if let Some((bullet, _)) = fired {
-                    let course = level_course(&world.substrate.entities, obj, id, binary_frame);
-                    set_course(&mut world.projectiles, bullet, course);
+                    if let Some(bomb) = world.flight_bomb_run(id, rules) {
+                        world.projectiles.redirect(bullet, bomb.release_velocity());
+                    } else {
+                        let course = level_course(
+                            &world.substrate.entities,
+                            &world.houses,
+                            rules,
+                            obj,
+                            id,
+                            binary_frame,
+                        );
+                        set_course(&mut world.projectiles, bullet, course);
+                    }
                 }
             }
             FireAtAct::TargetCourse => {

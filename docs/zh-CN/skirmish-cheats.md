@@ -19,6 +19,7 @@ lang: zh-CN
 | `/build` | 切换立即建造。 |
 | `/build anywhere open` | 切换任意位置建造（`close` 关闭，省略参数则取反）；仍保留占地与地图边界限制。 |
 | `/power` | 切换无限电力；和面板的 Infinite Power 是同一个开关。 |
+| `/repair` 或 `/autorepair` | 每帧免费恢复己方受损建筑最大生命值的 1%。开启后将取代付费修理。 |
 | `/ore` | 切换无限矿石：矿车照常装车，但矿格密度不减少。 |
 | `/reveal` | 切换全局可见（持久开图；`/spysat` 是一次性开图）。 |
 | `/elite` | 把选中的单位提升到精英（三星）。 |
@@ -32,10 +33,40 @@ lang: zh-CN
 
 `/ai income` 只作用于电脑：人类房屋、被动房屋、使用玩家规则的 Brutal 指挥官和机器人座位的房屋仍按原版结算；低百分比会四舍五入，并保证一车矿至少结算 1 bale。
 
-`/build`、`/power`、`/ore`、`/reveal`、`/elite`、`/ai` 以及不带参数的 `/money` 属于训练器写入：需要**允许作弊码**，会关闭本局录像，网络对局中不可用；`/money <金额>` 仍是会写进录像的作弊命令。`/ai` 会立即改变战斗倍率和按难度索引的 AI 表（机器人座位的房屋仍用玩家的战斗倍率），但当前出兵计时器不重置，下一波兵可能仍按旧节奏到来；从困难降到低档会撤掉 Brutal 指挥官，从低档升到困难不会重新立座。`/ore` 对所有采矿车生效（人和电脑都算），密度为 0 的矿格不产矿。`/reveal` 也接受 `/map`、`/fullmap`；`/build` 接受 `/instantbuild`；`/elite` 接受 `/promote`。
+`/build`、`/power`、`/repair`、`/ore`、`/reveal`、`/elite`、`/ai` 以及不带参数的 `/money` 属于训练器写入：需要**允许作弊码**，会关闭本局录像，网络对局中不可用；`/money <金额>` 仍是会写进录像的作弊命令。`/ai` 会立即改变战斗倍率和按难度索引的 AI 表（机器人座位的房屋仍用玩家的战斗倍率），但当前出兵计时器不重置，下一波兵可能仍按旧节奏到来；从困难降到低档会撤掉 Brutal 指挥官，从低档升到困难不会重新立座。`/ore` 对所有采矿车生效（人和电脑都算），密度为 0 的矿格不产矿。`/reveal` 也接受 `/map`、`/fullmap`；`/build` 接受 `/instantbuild`；`/elite` 接受 `/promote`。
 
-`/spawn` 接受当前规则中的步兵、车辆、舰船和飞机 ID，包括 mod 新增的单位。`/spawn` 与 `/rhino` 每条命令都接受 1 到 1,000 个单位。
+`/spawn` 接受当前规则中的步兵、车辆、舰船、飞机和建筑 ID，包括 mod 新增的单位与建筑。`/spawn` 与 `/rhino` 每条命令都接受 1 到 2,000 个对象。
+
+使用建筑 ID（含围墙与建筑升级）时，会启用与普通建造相同的地基放置光标、占地格网与半透明预览。作弊放置跳过工厂成品、建造范围与迷雾限制，但仍保留地形、坡度、桥梁、占用与地图边界校验；未探索区域也能显示地基预览并放置。第一栋建筑的地基与点击格对齐，其余建筑从周围合适的格子向外铺开。作弊面板的 **Unit Spawner** 在 **BLD** 筛选中列出这些建筑。
 
 要放置一批单位，输入命令并按 **Enter**。你可以先移动镜头找到位置，再**左键点击战场**生成队伍。舰船请点水面。放置前**右键**或按 **Esc** 可取消。再次打开聊天同样会取消待放置的队伍。生成从所点的格子开始，向周围合适的格子铺开，并报告放得下多少单位。无论你玩哪一方，这些单位都属于你的阵营。`/money`、`/spysat` 与 `/help` 在按下 **Enter** 后立即生效。
 
 作弊码默认关闭。该勾选框保存到 `VERA.INI` 的 `[VERA] SkirmishCheats=`，且只对离线遭遇战生效。录像会重放你用过的作弊码。
+
+## 本地 JSON-RPC 端口
+
+在桌面版的作弊面板中，打开**常规 → JSON-RPC**，点击**启动 RPC**。游戏仅监听本机，面板会显示地址和端口。点击**复制令牌**，将令牌粘贴到受信任的本地工具中。剪贴板历史记录可能保留令牌。点击**停止 RPC** 即可使其失效。每次启动都会生成新令牌。
+
+关闭作弊面板后服务仍会运行。退出对局或失去离线作弊权限时，服务会自动停止。联机、回放和观战时无法使用此功能。如需在允许作弊的离线对局中自动启动，请在 `VERA.INI` 的 `[VERA]` 节中设置 `CheatRpc=yes`。
+
+向 `http://127.0.0.1:<端口>/rpc` 发送 JSON-RPC 2.0 `POST` 请求，在请求头中设置 `Authorization: Bearer <令牌>`。请勿将令牌放入网址、命令行或日志。游戏不会显示令牌或将令牌写入文件。
+
+本地工具可以读取对局状态，也可以通过直播互动等方式触发作弊面板的操作。遭遇战中，面板会录像的操作通过 RPC 执行时也会录像，训练器操作会结束录像。调用 `rpc.capabilities` 可查看方法列表。
+
+| 方法 | 用途 |
+| --- | --- |
+| `rpc.capabilities` | 列出方法与参数格式 |
+| `match.get_state` | tick、地图尺寸、本地玩家、阵营摘要、选中单位 |
+| `match.get_houses` | 阵营详情（资金、电力、单位构成） |
+| `match.get_entities` | 可按 `owner`、`category`、`type_id`、`limit` 过滤 |
+| `match.get_catalog` | 当前规则中可刷的单位与建筑 ID |
+| `cheat.add_credits` / `cheat.set_credits` | `{"amount": 整数}` |
+| `cheat.spawn` | `{"type_id": "GAPOWR", "count": 4, "x": 30, "y": 28}`；省略 `x`/`y` 为基地出兵 |
+| `cheat.set_flag` | `{"toggle": "infinite_money", "on": true}` |
+| `cheat.trainer_action` | `{"action": "heal_all"}`（另有 `veteran_all`、`promote_selected`、`superweapons_ready`、`reveal_map_once`） |
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"match.get_state","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"cheat.spawn","params":{"type_id":"GAPOWR","count":4,"x":30,"y":28}}
+{"jsonrpc":"2.0","id":2,"result":{"placed":4,"requested":4,"type_id":"GAPOWR"}}
+```

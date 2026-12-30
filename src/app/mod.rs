@@ -52,6 +52,7 @@ pub mod content_decoder;
 pub(crate) mod campaign_victory;
 pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
 pub(crate) use vera20k_app_leaf::app::cheat_panel;
+pub(crate) use vera20k_app_leaf::app::cheat_rpc;
 pub(crate) use vera20k_app_input::app::cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
 #[cfg(any(
@@ -71,6 +72,9 @@ pub(crate) mod diagnostics;
 /// Which screen the game opens on: the Display list's own translation between
 /// VERA's profile value and the window system's monitors.
 pub(crate) use vera20k_app_leaf::app::display_target;
+pub(crate) mod dropship_driver;
+pub(crate) mod dropship_overlay;
+pub(crate) mod dropship_screen;
 pub(crate) use vera20k_app_leaf::app::external_launch;
 mod frame;
 pub mod frontend;
@@ -119,6 +123,8 @@ pub(crate) mod match_runtime;
 pub(crate) mod menus_driver;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
 pub(crate) use vera20k_app_leaf::app::mods;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) use vera20k_app_leaf::app::mod_import_picker;
 pub(crate) use vera20k_app_leaf::app::movie_playback;
 pub(crate) use vera20k_app_leaf::app::movie_subtitles;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -157,6 +163,7 @@ pub(crate) mod shell_capture_driver;
 pub(crate) mod shell_cursor_context;
 pub(crate) mod shell_driver;
 pub(crate) use vera20k_app_online::app::shell_lan;
+pub(crate) use vera20k_app_frontend::app::shell_get_mods;
 pub(crate) use vera20k_app_frontend::app::shell_load_saved_game;
 pub(crate) use vera20k_app_frontend::app::shell_main_menu;
 pub(crate) use vera20k_app_frontend::app::shell_maps;
@@ -168,6 +175,7 @@ pub(crate) use vera20k_app_frontend::app::shell_menu;
     target_os = "android"
 ))]
 pub(crate) use vera20k_app_frontend::app::shell_mod_import;
+pub(crate) use vera20k_app_frontend::app::shell_mix_mods;
 pub(crate) use vera20k_app_frontend::app::shell_mods;
 pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
 pub(crate) use vera20k_app_frontend::app::shell_play_profiles;
@@ -188,7 +196,10 @@ pub(crate) mod spawn_probe;
 pub(crate) mod start_probe;
 pub(crate) use vera20k_app_services::app::spawn_room;
 use vera20k_app_leaf::app::startup;
+pub(crate) use vera20k_app_leaf::app::startup_timing;
 mod state;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) mod startup_popup;
 pub(crate) use vera20k_app_leaf::app::strings;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use vera20k_app_leaf::app::system_dialog;
@@ -209,7 +220,6 @@ pub(crate) use vera20k_app_leaf::app::ui_sound;
 pub(crate) use vera20k_app_frontend::app::updater;
 #[cfg(any(target_os = "linux", all(test, tests_app)))]
 mod wayland_decorations;
-pub(crate) use vera20k_app_leaf::app::web_link;
 use vera20k_app_leaf::app::window_icon;
 
 /// Main window title. The single-instance gate finds a running copy's window by
@@ -249,6 +259,8 @@ pub struct App {
     /// multiplayer state.
     canonical_dummy_guard: Option<crate::map::resolved_terrain::CanonicalWriteGuard>,
     pending_initialization: Option<initialize::InitializationJob>,
+    /// Shell startup work waiting until the splash hold is on screen.
+    startup_preparation: Option<initialize::DeferredStartup>,
     shell_capture:
         hidden_run::DesktopRun<crate::app::diagnostics::shell_capture::ShellCaptureSession>,
     /// A tactical capture or a map picture, which the app drives itself.
@@ -334,6 +346,7 @@ impl App {
             state: None,
             canonical_dummy_guard: None,
             pending_initialization: None,
+            startup_preparation: None,
             shell_capture: hidden_run::DesktopRun::NONE,
             hidden_run: hidden_run::DesktopRun::NONE,
             capture_render_not_before: None,
@@ -363,6 +376,7 @@ impl App {
             state: None,
             canonical_dummy_guard: None,
             pending_initialization: None,
+            startup_preparation: None,
             shell_capture: hidden_run::DesktopRun::new(
                 crate::app::diagnostics::shell_capture::ShellCaptureSession::new(request),
             ),
@@ -394,6 +408,7 @@ impl App {
             state: None,
             canonical_dummy_guard: None,
             pending_initialization: None,
+            startup_preparation: None,
             shell_capture: hidden_run::DesktopRun::NONE,
             hidden_run: hidden_run::DesktopRun::new(hidden_run::HiddenRun::Capture(Box::new(
                 crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession::new(
@@ -426,6 +441,7 @@ impl App {
             state: None,
             canonical_dummy_guard: None,
             pending_initialization: None,
+            startup_preparation: None,
             shell_capture: hidden_run::DesktopRun::NONE,
             hidden_run: hidden_run::DesktopRun::new(hidden_run::HiddenRun::Picture(Box::new(
                 crate::app::map_picture::session::MapPictureSession::new(request),

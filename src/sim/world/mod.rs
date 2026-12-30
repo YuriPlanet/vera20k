@@ -27,6 +27,8 @@
 pub use vera20k_sim_world::sim::world::world_state::ChangedLooks;
 pub use vera20k_sim_world::sim::world::world_state::CommandQueueRoute;
 pub(crate) mod authored_load_host;
+mod fuel;
+pub use fuel::{FlightLoad, FlightPanel, FuelFlow, FuelGauge, FuelReadings};
 mod replay_hooks;
 pub mod bounce_terrain;
 pub mod bridge_orchestrator;
@@ -43,8 +45,13 @@ mod crash;
 mod death_frames;
 mod disk_laser;
 pub use disk_laser::DiskLaserObservation;
+pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
+#[cfg(all(test, tests_sim_world_c_o))]
+mod casualty_cell_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod falling_radiation_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
 pub mod entry_test_fixture;
 use vera20k_sim_world::sim::world::frame_channel;
@@ -117,8 +124,7 @@ pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresP
 #[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
 mod atlas_world;
-mod cloak_generator;
-pub(crate) use cloak_generator::cloak_field_disable;
+pub(crate) mod cloak_generator;
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::{GapGeneratorRuntime, create_building_gap_on_grand_opening};
@@ -151,7 +157,7 @@ mod display_registry;
 mod expiry_listeners;
 mod fly_landing;
 mod fly_orders;
-mod fly_process;
+pub(crate) mod fly_process;
 mod follow_ups;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -280,13 +286,19 @@ mod house_ai_activation_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod lifecycle_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
+mod phobos_death_weapon_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_degenerates_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_trailer_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
+mod shore_shot_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
 mod squid_grapple_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod suicide_fire_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
+mod phobos_second_death_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -411,6 +423,7 @@ pub struct TickResult {
 pub(crate) struct MasterFrameOutput {
     tick: TickResult,
     admitted_commands: Vec<CommandEnvelope>,
+    actions: crate::sim::computer_inputs::FrameActions,
     network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     network_waiting: bool,
     outcome_waiting: bool,
@@ -525,6 +538,7 @@ pub struct SimFrameOutput {
     /// acknowledge the client modal, then resume the remaining frame tail once.
     pub network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     admitted_commands: Vec<CommandEnvelope>,
+    actions: crate::sim::computer_inputs::FrameActions,
     pub tick: TickResult,
     pub trigger_effects: Vec<TriggerEffect>,
     pub lifecycle_outputs: Vec<LifecycleOutput>,
@@ -564,6 +578,11 @@ pub struct FrameSyncChecksum {
 impl SimFrameOutput {
     pub fn take_admitted_commands(&mut self) -> Vec<CommandEnvelope> {
         std::mem::take(&mut self.admitted_commands)
+    }
+
+    /// Empty unless the world captures its controllers' actions.
+    pub fn take_actions(&mut self) -> crate::sim::computer_inputs::FrameActions {
+        std::mem::take(&mut self.actions)
     }
 }
 
@@ -1258,6 +1277,9 @@ pub struct Simulation {
     /// serialized or hashed.
     #[serde(skip)]
     commander_driver: crate::sim::commander_bridge::CommanderDriverSlot,
+    /// Offline replay input source. Never installed in a match or a save.
+    #[serde(skip)]
+    pub(crate) computer_inputs: crate::sim::computer_inputs::ComputerInputs,
     /// Attached team scripts, never serialized or hashed.
     #[serde(skip)]
     team_driver: Option<&'static crate::sim::drivers::TeamDriver>,
@@ -1309,7 +1331,7 @@ pub struct Simulation {
     pub(crate) kamikaze: crate::sim::kamikaze::KamikazeTracker,
     /// DiskLaser Save4A7C10 retains delayed shots; emitted LaserDraws remain
     /// copied presentation facts. This owner has no Logic/Display membership.
-    disk_lasers: disk_laser::DiskLasers,
+    pub(crate) disk_lasers: disk_laser::DiskLasers,
     /// The map's isometric playfield diamond ([Map] Size width + the raw
     /// LocalSize rect), set at map init. Threaded into the cell-rect occupancy
     /// validator's final playfield-corner test (the engine diamond, not a
@@ -1985,6 +2007,7 @@ const WAKE_DRAW_FLAGS: u32 = 0x600;
 /// `TechnoTypeExt::Wake`, else `[General] Wake`.
 pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     body_facing: crate::sim::movement::FacingClass,
     on_bridge: bool,
     object: &'a crate::rules::object_type::ObjectType,
@@ -2005,7 +2028,7 @@ pub(crate) fn wake_anchor_for<'a>(
         // Hover Process 514705..514717 exits before its wake on entering
         // a tube. The Drive/Ship tails have no such check.
         crate::rules::locomotor_type::LocomotorKind::Hover => {
-            binary_frame.is_multiple_of(10) && entity.active_tube().is_none()
+            binary_frame.is_multiple_of(10) && active_tube.is_none()
         }
         crate::rules::locomotor_type::LocomotorKind::Ship => {
             binary_frame.is_multiple_of(8) && !underwater
@@ -2107,6 +2130,9 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        if self.computer_inputs.playing() {
+            return self.play_commander_inputs(rules, effects);
+        }
         match self.commander_driver.tick_fn() {
             Some(tick) => tick(self, rules, effects),
             None => {

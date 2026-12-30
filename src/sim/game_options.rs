@@ -15,8 +15,8 @@ const NORMALIZED_DELAY_SHORT: [[u16; 8]; 4] = [
 ];
 
 pub use vera20k_values::values::game_options::{
-    GAME_SPEED_90_TPS, IN_GAME_OPTIONS_MAX_SPEED, clamp_game_speed, is_selectable_game_speed,
-    is_stored_game_speed,
+    GAME_SPEED_90_TPS, IN_GAME_OPTIONS_MAX_SPEED, clamp_game_speed, frame_rate_for_game_speed,
+    game_speed_for_frame_rate, is_selectable_game_speed, is_stored_game_speed,
 };
 
 /// Per-match game settings from the lobby / `[MultiplayerDialogSettings]`.

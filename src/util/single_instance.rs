@@ -74,6 +74,24 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[cfg(windows)]
+const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x0000_0001;
+#[cfg(windows)]
+const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
+#[cfg(any(windows, test))]
+const ERROR_LOCK_VIOLATION: u32 = 33;
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct LockOverlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: u32,
+    offset_high: u32,
+    event: *mut core::ffi::c_void,
+}
+
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CreateMutexW(
@@ -83,6 +101,155 @@ unsafe extern "system" {
     ) -> *mut core::ffi::c_void;
     fn GetLastError() -> u32;
     fn CloseHandle(object: *mut core::ffi::c_void) -> i32;
+    fn LockFileEx(
+        file: *mut core::ffi::c_void,
+        flags: u32,
+        reserved: u32,
+        bytes_low: u32,
+        bytes_high: u32,
+        overlapped: *mut LockOverlapped,
+    ) -> i32;
+    fn UnlockFileEx(
+        file: *mut core::ffi::c_void,
+        reserved: u32,
+        bytes_low: u32,
+        bytes_high: u32,
+        overlapped: *mut LockOverlapped,
+    ) -> i32;
+}
+
+/// Holds `logs/ra2.lock` for the lifetime of the main game process.
+///
+/// Unlike the Windows-only named mutex [`acquire`] this is a real file lock on
+/// every desktop platform, so it also protects development copies on Linux and
+/// macOS. The hidden map-picture helper and automation capture modes do not
+/// take it.
+#[derive(Debug)]
+pub struct LogLock {
+    #[cfg(any(all(unix, not(target_os = "horizon")), windows))]
+    file: std::fs::File,
+}
+
+impl Drop for LogLock {
+    fn drop(&mut self) {
+        #[cfg(all(unix, not(target_os = "horizon")))]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor belongs to `self.file` and is open here.
+            unsafe {
+                let _ = libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            // SAFETY: the handle is the open file's handle; the overlapped
+            // structure is stack-owned for this synchronous unlock.
+            unsafe {
+                let handle = self.file.as_raw_handle() as *mut core::ffi::c_void;
+                let mut overlapped = LockOverlapped::default();
+                let _ = UnlockFileEx(handle, 0, u32::MAX, u32::MAX, &mut overlapped);
+            }
+        }
+        #[cfg(not(any(all(unix, not(target_os = "horizon")), windows)))]
+        {
+            let _ = self;
+        }
+    }
+}
+
+/// Acquire the main game's exclusive `logs/ra2.lock`.
+///
+/// Returns an `io::ErrorKind::WouldBlock` error when another copy holds the
+/// lock. This is a non-blocking lock: startup never waits for the other copy.
+#[cfg(any(all(unix, not(target_os = "horizon")), windows))]
+pub fn acquire_log_lock(log_dir: &std::path::Path) -> std::io::Result<LogLock> {
+    use std::fs::OpenOptions;
+    let path = log_dir.join("ra2.lock");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    #[cfg(all(unix, not(target_os = "horizon")))]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `file` owns the descriptor for the duration of the call.
+        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if result != 0 {
+            let error = std::io::Error::last_os_error();
+            let kind = match error.raw_os_error() {
+                Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN => {
+                    std::io::ErrorKind::WouldBlock
+                }
+                _ => std::io::ErrorKind::Other,
+            };
+            return Err(std::io::Error::new(
+                kind,
+                format!("VERA20K is already running ({path:?}): {error}"),
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        let handle = file.as_raw_handle() as *mut core::ffi::c_void;
+        // SAFETY: `handle` is the open file's handle; `overlapped` is a valid
+        // stack-owned structure and the call is synchronous.
+        let result = unsafe {
+            let mut overlapped = LockOverlapped::default();
+            LockFileEx(
+                handle,
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                u32::MAX,
+                u32::MAX,
+                &mut overlapped,
+            )
+        };
+        if result == 0 {
+            let error = std::io::Error::last_os_error();
+            let kind = if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+                std::io::ErrorKind::WouldBlock
+            } else {
+                std::io::ErrorKind::Other
+            };
+            return Err(std::io::Error::new(
+                kind,
+                format!("VERA20K is already running ({path:?}): {error}"),
+            ));
+        }
+    }
+    Ok(LogLock { file })
+}
+
+/// Non-desktop platforms (browser preview and Nintendo Switch) have no process file lock.
+#[cfg(not(any(all(unix, not(target_os = "horizon")), windows)))]
+pub fn acquire_log_lock(_log_dir: &std::path::Path) -> std::io::Result<LogLock> {
+    Ok(LogLock {})
+}
+
+/// Raise an already-running copy's main window on Windows; no-op elsewhere.
+pub fn raise_existing_window(window_title: &str) {
+    #[cfg(windows)]
+    {
+        let title = wide(window_title);
+        // SAFETY: a null class name matches any class; `title` is NUL-terminated
+        // and outlives the call. A null result means no such window, which is
+        // tolerated by skipping the raise.
+        unsafe {
+            let existing = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !existing.is_null() {
+                SetForegroundWindow(existing);
+                ShowWindow(existing, SW_RESTORE);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window_title;
+    }
 }
 
 #[cfg(windows)]
@@ -133,6 +300,48 @@ pub fn acquire(window_title: &str) -> SingleInstance {
     SingleInstance::AlreadyRunning
 }
 
+/// The dedicated launcher creates this marker exclusively in a fresh profile.
+/// Lock it before reading spawn.ini or writing any launch result. Never create
+/// a lock in, or silently adopt, an existing ordinary settings directory.
+#[cfg(any(windows, all(test, tests_util, not(target_arch = "wasm32"))))]
+pub fn lock_isolated_spawn(
+    requested: &std::path::Path,
+    working: &std::path::Path,
+) -> anyhow::Result<std::fs::File> {
+    use anyhow::Context;
+
+    anyhow::ensure!(
+        requested.canonicalize()? == working.canonicalize()?,
+        "isolated Spawn must run from its own settings directory"
+    );
+    let marker = super::file_system::regular_file(&requested.join(".vera20k-isolated-spawn"))
+        .context("missing dedicated Spawn profile marker")?;
+    marker
+        .try_lock()
+        .context("cannot lock isolated Spawn profile")?;
+    Ok(marker)
+}
+
+/// Validate the actual, fully loaded settings destination, not the
+/// preliminary INI discovery path. No migration may write to another root.
+#[cfg(any(windows, all(test, tests_util, not(target_arch = "wasm32"))))]
+pub fn validate_isolated_profile(
+    config: &super::config::GameConfig,
+    requested: &std::path::Path,
+) -> anyhow::Result<()> {
+    let directory = config.paths.settings_dir();
+    let profile = super::config::profile_path(directory);
+    let metadata = profile.symlink_metadata()?;
+    anyhow::ensure!(
+        metadata.is_file()
+            && !super::file_system::is_link(&metadata)
+            && directory.canonicalize()? == requested.canonicalize()?
+            && config.paths.migration_source().is_none(),
+        "isolated Spawn requires an existing independent VERA.INI, without profile redirects or migration"
+    );
+    Ok(())
+}
+
 /// Non-Windows hosts have no gate: the native mechanism is a Win32 named mutex
 /// and retail ships only for Windows. Development builds on other targets are
 /// deliberately ungated.
@@ -145,6 +354,65 @@ pub fn acquire(_window_title: &str) -> SingleInstance {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn isolated_spawn_only_locks_marked_profiles_and_releases_on_drop() {
+        let root = tempfile::tempdir().unwrap();
+        let player = root.path().join("player");
+        let observer = root.path().join("observer");
+        for dir in [&player, &observer] {
+            std::fs::create_dir(dir).unwrap();
+            assert!(lock_isolated_spawn(dir, dir).is_err());
+            assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+            std::fs::write(dir.join(".vera20k-isolated-spawn"), []).unwrap();
+        }
+        assert!(lock_isolated_spawn(&player, &observer).is_err());
+        let first = lock_isolated_spawn(&player, &player).unwrap();
+        let _second = lock_isolated_spawn(&observer, &observer).unwrap();
+        assert!(lock_isolated_spawn(&player.join("."), &player).is_err());
+        drop(first);
+        assert!(lock_isolated_spawn(&player, &player).is_ok());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn isolated_profile_rejects_resolved_redirect_and_retail_relocation() {
+        use super::super::config::{GameConfig, profile_path};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let requested = root.join("requested");
+        let redirected = root.join("redirected");
+        let retail = root.join("retail");
+        let platform = root.join("platform");
+        for folder in [&requested, &redirected, &retail, &platform] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let game_ini = format!("[Paths]\nGameDir=\"{}\"\n", retail.display());
+        std::fs::write(profile_path(&requested), &game_ini).unwrap();
+        let cfg = GameConfig::for_installation(&requested, &platform).unwrap();
+        validate_isolated_profile(&cfg, &requested).unwrap();
+        std::fs::write(profile_path(&redirected), &game_ini).unwrap();
+        std::fs::write(
+            profile_path(&requested),
+            format!("{game_ini}SettingsDir=\"{}\"\n", redirected.display()),
+        )
+        .unwrap();
+        let cfg = GameConfig::for_installation(&requested, &platform).unwrap();
+        assert_eq!(
+            cfg.paths.settings_dir().canonicalize().unwrap(),
+            redirected.canonicalize().unwrap()
+        );
+        assert!(validate_isolated_profile(&cfg, &requested).is_err());
+        std::fs::write(profile_path(&retail), &game_ini).unwrap();
+        std::fs::write(profile_path(&platform), &game_ini).unwrap();
+        let cfg = GameConfig::for_installation(&retail, &platform).unwrap();
+        assert_eq!(
+            cfg.paths.settings_dir().canonicalize().unwrap(),
+            platform.canonicalize().unwrap()
+        );
+        assert!(validate_isolated_profile(&cfg, &retail).is_err());
+    }
+
     #[test]
     fn only_error_already_exists_reports_a_running_copy() {
         assert!(another_copy_owns_gate(ERROR_ALREADY_EXISTS));
@@ -153,5 +421,25 @@ mod tests {
         assert!(!another_copy_owns_gate(5)); // ERROR_ACCESS_DENIED
         assert!(!another_copy_owns_gate(0xb6)); // adjacent status, not the gate
         assert!(!another_copy_owns_gate(0xb8));
+    }
+
+    #[test]
+    fn log_lock_blocks_a_second_owner_until_released() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-lock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = acquire_log_lock(&dir).expect("first owner takes the lock");
+        let second = acquire_log_lock(&dir).expect_err("second owner must be refused");
+        assert_eq!(second.kind(), std::io::ErrorKind::WouldBlock);
+        drop(first);
+        let _third = acquire_log_lock(&dir).expect("released lock can be taken again");
+        drop(_third);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

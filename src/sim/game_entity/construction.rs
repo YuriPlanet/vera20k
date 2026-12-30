@@ -38,7 +38,7 @@ impl GameEntity {
             frame: construction_frame,
         } = init;
         let (stable_id, native_unique_id, techno_ctor_random_word) = identity.into_parts();
-        let sub_cell = (category == EntityCategory::Infantry).then_some(2);
+        let sub_cell = (category.is_infantry()).then_some(2);
         let (init_sub_x, init_sub_y) = crate::util::lepton::subcell_lepton_offset(sub_cell);
         let hot = HotRow::constructed_with_facing(construction_frame, health.current(), facing);
         let entity = Self {
@@ -56,7 +56,7 @@ impl GameEntity {
             barrel_facing: None,
             building: {
                 let mut building = Sparse::<BuildingPart>::default();
-                if category == EntityCategory::Structure {
+                if category.is_structure() {
                     building.building_body = Some(Default::default());
                 }
                 building
@@ -66,7 +66,7 @@ impl GameEntity {
             stealth_ability: StealthAbility::default(),
             crash: crate::sim::world::crash_state::CrashLatch::default(),
             bunker: Default::default(),
-            infantry: (category == EntityCategory::Infantry)
+            infantry: (category.is_infantry())
                 .then(crate::sim::infantry_state::InfantryRuntime::new),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
@@ -79,6 +79,7 @@ impl GameEntity {
             // a zero-length clock has no time left, whatever its anchor.
             attachments: None,
             seldom: Box::new(Seldom {
+                fuel_starved: false,
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),
                 phobos_placement: Default::default(),
@@ -91,6 +92,7 @@ impl GameEntity {
                 ares: Sparse::default(),
                 saved_shield: None,
                 phobos_attach_effects: Sparse::default(),
+                kratos_attach_effects: Sparse::default(),
                 techno_ctor_random_word,
                 object_group: -1,
                 local_control_group: None,

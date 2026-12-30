@@ -204,8 +204,8 @@ pub(super) fn occupant_hit(
         return None;
     };
     let building = entities
-        .get(building_id)
-        .filter(|building| building.category() == EntityCategory::Structure)?;
+        .get_if_object_alive(building_id)
+        .filter(|building| building.category().is_structure())?;
     let ext = interner
         .object_type(building.type_ref(), rules)?
         .building_type_ext();
@@ -224,9 +224,12 @@ pub(super) fn occupant_hit(
     }
     let pick = rng.next_range_i32_inclusive(0, occupants.len() as i32 - 1) as usize;
     let victim = *occupants.get(pick)?;
+    if !entities.is_object_alive(victim) {
+        return None;
+    }
     let fatal_rate = f64::from_bits(ext.uc_fatal_rate.bits());
     let damage = if fatal_rate > 0.0 && rng.random_double() < fatal_rate {
-        if let Some(building) = entities.get_mut(building_id) {
+        if let Some(building) = entities.get_mut_if_object_alive(building_id) {
             building
                 .passenger_role_mut()
                 .occupants_mut()
@@ -272,7 +275,7 @@ pub(super) fn announce_dead_occupant(
     rules: &RuleSet,
     victim: u64,
 ) {
-    let event = entities.get(victim).and_then(|entity| {
+    let event = entities.get_if_object_alive(victim).and_then(|entity| {
         death_announcement_event(
             interner.object_type(entity.type_ref(), rules)?,
             entity.type_ref(),
@@ -295,7 +298,7 @@ pub(super) fn settle_hit_garrison(
     houses: &Houses,
     building_id: u64,
 ) {
-    if let Some(building) = entities.get_mut(building_id) {
+    if let Some(building) = entities.get_mut_if_object_alive(building_id) {
         building
             .passenger_role_mut()
             .occupants_mut()
@@ -316,7 +319,7 @@ pub(super) fn special_detonation_target(
 ) -> SpecialDetonationTarget {
     SpecialDetonationTarget {
         is_unit: matches!(target, ProjectileTarget::Entity(id)
-            if entities.get(id).is_some_and(|entity| entity.category() == EntityCategory::Unit)),
+            if entities.get(id).is_some_and(|entity| entity.category().is_unit())),
     }
 }
 

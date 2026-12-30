@@ -24,6 +24,13 @@ pub(in crate::app::diagnostics::tactical_capture::session) struct MapObservation
     pub(super) audio_tail_started: Option<Instant>,
     pub(super) audio_tail_draws: u32,
     pub(super) audio: Option<Value>,
+    pub(super) dropship_loadout: Option<MapDropshipCapture>,
+}
+
+pub(super) struct MapDropshipCapture {
+    pub(super) open: Vec<u8>,
+    pub(super) picked: Vec<u8>,
+    pub(super) receipt: Value,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -78,7 +85,7 @@ pub(super) fn sound_state(
                 let hot = sim.entities().hot_of(id).unwrap_or_default();
                 json!({"stable_id": id, "body_counter": hot.body_frame_counter(),
                     "active": hot.move_sound().is_active(), "countdown": hot.move_sound().countdown(),
-                    "gattling_stage": entity.gattling().stage(), "gattling_value": entity.gattling().value()})
+                    "gattling_stage": sim.entities().gattling(id).stage(), "gattling_value": sim.entities().gattling(id).value()})
             })
     }).collect::<Vec<_>>();
     let mut coordinate_requests = sfx_player.map(|sfx| sfx.coordinate_sound_observation());

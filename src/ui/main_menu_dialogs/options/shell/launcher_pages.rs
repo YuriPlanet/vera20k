@@ -87,7 +87,9 @@ pub(super) fn controls(
                 column(CATEGORY_BUTTONS[slot], button);
                 slot += 1;
             };
-            next_slot(Exit(Profiles));
+            if plan.shows_profiles() {
+                next_slot(Exit(Profiles));
+            }
             if plan.shows_option(OptionsControlKey::EnhancementsPage) {
                 next_slot(Link(Category::Enhancements));
             }
@@ -136,7 +138,9 @@ pub(super) fn controls(
         Category::LauncherMain => {
             let x = 137;
             let right = 352;
-            profile_selector(&mut row, 36, 600);
+            if plan.shows_profiles() {
+                profile_selector(&mut row, 36, 600);
+            }
             // Give the short Display section some of the room normally taken
             // by the hardware controls. The full page keeps its original rows.
             let plain_display = !plan.shows_system(SystemElement::VSync)
@@ -291,13 +295,14 @@ pub(super) fn controls(
                 next_y += 50;
             }
             slider(&mut row, Slider::EvaNotificationCompensation, x, next_y, width);
+            // The right column is free beside the last slider.
+            check(&mut row, Check::DistanceSound, right, next_y + 22);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
             heading(&mut row, "VERA:ExperimentalHeading", 46);
             let top = 74;
             for (i, id) in [
-                Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,
@@ -343,7 +348,12 @@ pub(super) fn controls(
                 302
             };
             check_with_width(&mut row, Check::PerFactoryQueues, x, below, 420);
-            let next_y = below + 26;
+            // The chat box and its top-left list share a row: a three-row
+            // list opening any lower would run past the status line at 800x600.
+            let chat_y = below + 26;
+            check_with_width(&mut row, Check::ChatBox, x, chat_y, 200);
+            combo(&mut row, Combo::ChatBoxTopLeft, right, chat_y);
+            let next_y = chat_y + 62;
             check_with_width(&mut row, Check::LeftSupportPowerBar, x, next_y, 420);
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
@@ -397,6 +407,22 @@ pub(super) fn controls(
             // VERA's HD art switch (`render::hd_switch`).
             let hd_y = lower + 34 + touch_checks.len() as i32 * pitch;
             combo(&mut row, Combo::HdLook, right, hd_y);
+            // The co-pilot and its permission to give orders, beside Phobos.
+            row(
+                Control::Label(PageLabel::Localized("VERA:Copilot")),
+                RectPx::new(right, under_npatch, OPTIONS_COMBO_W, 17),
+            );
+            row(
+                Control::Setting(Setting::List(Combo::Copilot)),
+                RectPx::new(right, under_npatch + 28, OPTIONS_COMBO_W, COMBO_FACE_H),
+            );
+            check_with_width(
+                &mut row,
+                Check::AutomationAllowed,
+                right - 7,
+                under_npatch + 60,
+                OPTIONS_COMBO_W,
+            );
             #[cfg(target_os = "android")]
             {
                 // Start under Phobos's open three-row dropdown and keep the
@@ -462,7 +488,9 @@ impl WideColumns {
     /// The main page's controls, each once, as the 4:3 page has them.
     fn main(&self, plan: MenuPlan, row: &mut impl FnMut(Control, RectPx)) {
         let [display, middle, audio] = self.0;
-        profile_selector(row, display, audio + WIDE_COLUMN_W);
+        if plan.shows_profiles() {
+            profile_selector(row, display, audio + WIDE_COLUMN_W);
+        }
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
         let lists = [

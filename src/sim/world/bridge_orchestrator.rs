@@ -31,6 +31,9 @@ mod ground_fallout;
 pub mod live_publication;
 
 /// Rebuild the derived bridge record vector after a crate overlay mark batch.
+/// Returns true only when the records or their source size change, so callers do
+/// not force a navigation rebuild for an ordinary crate that left every
+/// bridge endpoint untouched.
 pub fn refresh_bridge_runtime_after_crate_mark(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -55,8 +58,55 @@ pub fn refresh_bridge_runtime_after_crate_mark(
         bridge_strength,
         (bounds.base, size_height),
     );
+    let unchanged = bridge_state_slot.as_ref().is_some_and(|current| {
+        current.endpoint_records() == bridges.endpoint_records()
+            && current.native_zone_source_size() == bridges.native_zone_source_size()
+    });
+    if unchanged {
+        return false;
+    }
     crate::sim::world::install_bridge_runtime(bridge_state_slot, bridges);
     true
+}
+
+/// A bridge image can change the local deck without changing any endpoints.
+/// Always publish those cells to navigation. A tunnel or bridge tile touched
+/// by an ordinary crate only needs publication if the scan finds a change.
+pub(super) fn refresh_bridges_after_crate_regeneration(
+    bounds: Option<PlayfieldBounds>,
+    size_height: Option<i32>,
+    terrain: &ResolvedTerrainGrid,
+    grid: &crate::sim::overlay_grid::OverlayGrid,
+    bridge_state: &mut Option<BridgeRuntimeState>,
+) -> bool {
+    let tunnel = crate::rules::terrain_rules::LandType::Tunnel.as_index();
+    let mut scan_endpoints = false;
+    let mut deck_changed = false;
+    for &(rx, ry) in grid.pending_dirty_cells() {
+        if grid
+            .cell(rx, ry)
+            .overlay_id
+            .is_some_and(crate::rules::overlay_types::is_bridge_overlay_index)
+        {
+            deck_changed = true;
+            break;
+        }
+        if let Some(cell) = terrain.cell(rx, ry) {
+            if cell.bridge_facts.has_structural_bridge() {
+                deck_changed = true;
+                break;
+            }
+            scan_endpoints |= cell.base_land_type == tunnel
+                || cell.land_type == tunnel
+                || terrain.high_bridge_tile_offset(cell).is_some();
+        }
+    }
+    if !scan_endpoints && !deck_changed {
+        return false;
+    }
+    let records_changed =
+        refresh_bridge_runtime_after_crate_mark(bounds, size_height, Some(terrain), bridge_state);
+    deck_changed || records_changed
 }
 
 pub use live_publication::repair_from_engineer;
@@ -2077,3 +2127,142 @@ mod tests {
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_deck_tests.rs"]
 mod deck_tests;
+
+#[cfg(all(test, tests_sim_world_a_b))]
+mod crate_bridge_refresh_tests {
+    use super::*;
+    use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::overlay_grid::OverlayGrid;
+
+    const BOUNDS: PlayfieldBounds = PlayfieldBounds {
+        base: 6,
+        off_fc: 0,
+        off_100: 0,
+        off_104: 6,
+        off_108: 6,
+    };
+
+    #[test]
+    fn unchanged_bridge_records_do_not_request_navigation_rebuild() {
+        let terrain = test_grid(6, 6, test_flat_cell);
+        let mut state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+            &terrain,
+            true,
+            1000,
+            (6, 6),
+        ));
+        assert!(
+            !refresh_bridge_runtime_after_crate_mark(
+                Some(BOUNDS),
+                Some(6),
+                Some(&terrain),
+                &mut state
+            ),
+            "an unchanged bridge record vector must not request a rebuild"
+        );
+
+        // A stale connection must be removed even if the dimensions match.
+        use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
+        state
+            .as_mut()
+            .unwrap()
+            .test_set_endpoint_records(vec![BridgeEndpointRecord {
+                endpoint_a: (1, 2),
+                endpoint_b: (4, 2),
+                active: true,
+                bridge_kind: BridgeRecordKind::Low,
+            }]);
+        assert!(refresh_bridge_runtime_after_crate_mark(
+            Some(BOUNDS),
+            Some(6),
+            Some(&terrain),
+            &mut state
+        ));
+        assert!(state.as_ref().unwrap().endpoint_records().is_empty());
+
+        // A change in source map dimensions must still publish the new records.
+        assert!(refresh_bridge_runtime_after_crate_mark(
+            Some(BOUNDS),
+            Some(7),
+            Some(&terrain),
+            &mut state
+        ));
+        assert_eq!(state.unwrap().native_zone_source_size(), Some((6, 7)));
+    }
+
+    #[test]
+    fn ordinary_crates_skip_the_scan_until_a_tunnel_or_bridge_tile_is_dirty() {
+        let mut terrain = test_grid(6, 6, test_flat_cell);
+        let mut grid = OverlayGrid::new(6, 6);
+        // A different stored height makes a rescan observable even on flat ground.
+        let mut state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+            &terrain,
+            true,
+            1000,
+            (6, 5),
+        ));
+        grid.place_overlay(1, 1, 10, 0);
+        grid.place_overlay(4, 4, 10, 0);
+        terrain.cell_mut_for_test(2, 2).unwrap().base_land_type = LandType::Tunnel.as_index();
+        assert!(!refresh_bridges_after_crate_regeneration(
+            Some(BOUNDS),
+            Some(6),
+            &terrain,
+            &grid,
+            &mut state
+        ));
+        grid.place_overlay(2, 2, 10, 0);
+        assert!(refresh_bridges_after_crate_regeneration(
+            Some(BOUNDS),
+            Some(6),
+            &terrain,
+            &grid,
+            &mut state
+        ));
+        assert!(!refresh_bridges_after_crate_regeneration(
+            Some(BOUNDS),
+            Some(6),
+            &terrain,
+            &grid,
+            &mut state
+        ));
+
+        let _ = grid.take_dirty_cells();
+        terrain.test_set_high_bridge_set_starts(Some(100), None);
+        terrain.cell_mut_for_test(4, 4).unwrap().final_tile_index = 100;
+        grid.place_overlay(4, 4, 10, 0);
+        assert!(refresh_bridges_after_crate_regeneration(
+            Some(BOUNDS),
+            Some(7),
+            &terrain,
+            &grid,
+            &mut state
+        ));
+    }
+
+    #[test]
+    fn bridge_overlay_republishes_navigation_even_without_endpoint_changes() {
+        for id in [0x18, 0x4a] {
+            let mut terrain = test_grid(6, 6, test_flat_cell);
+            let mut grid = OverlayGrid::new(6, 6);
+            let mut state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+                &terrain,
+                true,
+                1000,
+                (6, 6),
+            ));
+            grid.place_overlay(2, 2, id, 0);
+            terrain.set_runtime_overlay_bridge_identity(2, 2, id);
+            assert!(terrain.cell(2, 2).unwrap().has_bridge_deck);
+            assert!(refresh_bridges_after_crate_regeneration(
+                Some(BOUNDS),
+                Some(6),
+                &terrain,
+                &grid,
+                &mut state
+            ));
+            assert!(state.unwrap().endpoint_records().is_empty());
+        }
+    }
+}

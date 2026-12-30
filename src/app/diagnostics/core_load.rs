@@ -247,7 +247,47 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "horizon")]
+mod platform {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct RawCoreTicks {
+        busy: u64,
+        total: u64,
+    }
+
+    unsafe extern "C" {
+        fn platform_core_ticks(out: *mut RawCoreTicks, max: u32) -> u32;
+    }
+
+    pub(super) fn core_ticks() -> Option<Vec<super::CoreTicks>> {
+        let mut raw = [RawCoreTicks::default(); 4];
+        // SAFETY: `raw` is valid for `raw.len()` writable `RawCoreTicks`
+        // entries and `platform_core_ticks` returns the count written (clamped
+        // below).
+        let count = unsafe { platform_core_ticks(raw.as_mut_ptr(), raw.len() as u32) } as usize;
+        let count = count.min(raw.len());
+        if count == 0 {
+            return None;
+        }
+        Some(
+            raw[..count]
+                .iter()
+                .map(|entry| super::CoreTicks {
+                    busy: entry.busy,
+                    total: entry.total,
+                })
+                .collect(),
+        )
+    }
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "horizon"
+)))]
 mod platform {
     pub(super) fn core_ticks() -> Option<Vec<super::CoreTicks>> {
         None

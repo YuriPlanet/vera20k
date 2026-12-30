@@ -482,6 +482,22 @@ struct SpyGains {
     building_veterancy: bool,
 }
 
+impl SpyGains {
+    fn gain_lab(&mut self, planning_side: i32) {
+        match planning_side {
+            0 => self.allied_tech = true,
+            1 => self.soviet_tech = true,
+            _ => self.third_tech = true,
+        }
+    }
+
+    fn meets(self, obj: &crate::rules::object_type::ObjectType) -> bool {
+        (!obj.requires_stolen_allied_tech || self.allied_tech)
+            && (!obj.requires_stolen_soviet_tech || self.soviet_tech)
+            && (!obj.requires_stolen_third_tech || self.third_tech)
+    }
+}
+
 // The five native bytes fold as a derive would; the Ares bytes only once
 // one is set, so a house in a game without Ares folds what it always did.
 impl std::hash::Hash for SpyGains {
@@ -651,6 +667,14 @@ pub struct HouseState {
     /// An older save has no commander and continues with its original teams.
     #[serde(default)]
     vera_commander: Option<Box<crate::sim::commander_state::CommanderState>>,
+    // In action playback retain the controller's seat rules and its public
+    // last-stand order, with no private model, strategy or route history.
+    #[serde(skip)]
+    recorded_commander: Option<bool>,
+    // Action recordings predate player-style crate entry for VERA infantry.
+    // Derived from the recording on both startup and checkpoint restore.
+    #[serde(skip)]
+    legacy_crate_entry: bool,
     /// VERA improvement, test only: what sim-bench takes from a computer
     /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
     /// so it changes nothing, in every game a player starts.
@@ -1785,6 +1809,17 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.smart_macro)
     }
 
+    /// Whether VERA AI's commander holds each kind of base defense to a
+    /// count the threat it has seen sets (`TowerCaps=`,
+    /// `sim::ai_tower_caps`).
+    pub(crate) fn commander_caps_towers(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.tower_caps)
+    }
+
     /// Whether VERA AI's commander leaves tank bunkers (`Bunker=`) out of
     /// its base defenses (`SkipTankBunkers=`).
     pub(crate) fn commander_skips_tank_bunkers(
@@ -1814,10 +1849,57 @@ impl HouseState {
     /// house's factories build and leads its army, and the house draws none
     /// of the match's global AI triggers.
     pub fn plays_commander(&self) -> bool {
-        !self.is_human && self.vera_commander.is_some()
+        !self.is_human && (self.vera_commander.is_some() || self.recorded_commander.is_some())
+    }
+
+    /// The recorded last stand of a house whose commander's actions play back.
+    pub(crate) fn recorded_commander(&self) -> Option<bool> {
+        self.recorded_commander
+    }
+
+    /// Bind the replay rule at startup or after seeking. A later change in
+    /// last-stand orders must leave this recording's movement rules intact.
+    pub(crate) fn start_recorded_commander(&mut self, last_stand: bool, crate_entry: bool) {
+        self.use_recorded_commander(last_stand);
+        self.legacy_crate_entry = !crate_entry;
+    }
+
+    pub(crate) fn commander_allows_crate_entry(&self) -> bool {
+        self.recorded_commander.is_none() || !self.legacy_crate_entry
+    }
+
+    /// Plays this house's commander from a recording.
+    pub(crate) fn use_recorded_commander(&mut self, last_stand: bool) {
+        self.vera_commander = None;
+        self.recorded_commander = Some(last_stand);
+    }
+
+    /// Hands over the live commander and leaves its recorded stand-in.
+    pub(crate) fn lend_commander(
+        &mut self,
+    ) -> Option<Box<crate::sim::commander_state::CommanderState>> {
+        if !self.plays_commander() {
+            return None;
+        }
+        let last_stand = self.commander_last_stand();
+        let live = self.vera_commander.take()?;
+        self.recorded_commander = Some(last_stand);
+        Some(live)
+    }
+
+    /// Takes back what [`Self::lend_commander`] handed over.
+    pub(crate) fn return_commander(
+        &mut self,
+        live: Box<crate::sim::commander_state::CommanderState>,
+    ) {
+        self.vera_commander = Some(live);
+        self.recorded_commander = None;
     }
 
     pub(crate) fn commander_last_stand(&self) -> bool {
+        if let Some(active) = self.recorded_commander {
+            return !self.is_human && active;
+        }
         self.plays_commander()
             && self.vera_commander().is_some_and(|commander| {
                 commander.army.strategy.approach == crate::sim::commander_state::Approach::LastStand
@@ -2214,6 +2296,31 @@ impl HouseState {
 
     pub(crate) fn set_ui_name(&mut self, name: HouseUiName) {
         self.ui_name = name;
+    }
+
+    /// The House's own start timers count `frames` later (the dropship
+    /// loadout phase): strategy, enemy search, team creation, EVA funds,
+    /// repair latch, fire sale, result and attack timers.
+    pub(crate) fn delay_timers(&mut self, frames: i32) {
+        if let Some(construction) = self.native_construction.as_mut() {
+            construction.attack_timer.delay(frames);
+        }
+        if let Some(timer) = self.strategy_emergency.ai_fire_sale_delay_timer.as_mut() {
+            timer.delay(frames);
+        }
+        // A House whose player left in that time dies as the battle starts.
+        if !self.to_die {
+            self.allow_win_timer.delay(frames);
+        }
+        for timer in [
+            &mut self.strategy_timer,
+            &mut self.enemy_search_timer,
+            &mut self.eva_funds_timer,
+            &mut self.repair_latch_timer,
+        ] {
+            timer.delay(frames);
+        }
+        self.team_creation.delay_timer(frames);
     }
 
     pub fn left_game(&self) -> bool {
@@ -2740,21 +2847,33 @@ impl HouseState {
     /// accepted infiltration then requests House+1FC, even if already gained.
     /// Native execution: tools/spy_infiltration_oracle.md.
     pub(crate) fn steal_tech(&mut self, planning_side: i32) {
-        match planning_side {
-            0 => self.spy_gains.allied_tech = true,
-            1 => self.spy_gains.soviet_tech = true,
-            _ => self.spy_gains.third_tech = true,
-        }
+        self.spy_gains.gain_lab(planning_side);
         self.request_tech_recheck();
+    }
+
+    /// The planning side of a lab determines which technology it grants.
+    pub fn has_lab_technology(&self, side: i32) -> bool {
+        let mut projected = self.spy_gains;
+        projected.gain_lab(side);
+        projected == self.spy_gains
     }
 
     /// `HouseClass::CanBuild`'s `RequiresStolen*Tech=` gates
     /// (`0x004F7976..0x004F79E2`): whether this house has stolen what
     /// `obj` requires.
     pub(crate) fn has_stolen_tech_for(&self, obj: &crate::rules::object_type::ObjectType) -> bool {
-        (!obj.requires_stolen_allied_tech || self.spy_gains.allied_tech)
-            && (!obj.requires_stolen_soviet_tech || self.spy_gains.soviet_tech)
-            && (!obj.requires_stolen_third_tech || self.spy_gains.third_tech)
+        self.spy_gains.meets(obj)
+    }
+
+    /// Project only the lab reward. No house state or tech notifications change.
+    pub(crate) fn lab_completes_tech(
+        &self,
+        side: i32,
+        product: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        let mut projected = self.spy_gains;
+        projected.gain_lab(side);
+        !self.spy_gains.meets(product) && projected.meets(product)
     }
 
     /// Infiltrate's factory arm on a `Factory=InfantryType` building
@@ -3590,6 +3709,8 @@ impl HouseState {
             personality: None,
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
+            recorded_commander: None,
+            legacy_crate_entry: false,
             bench_handicap: BenchHandicap::default(),
             bot_seat: false,
             multiplay_passive: false,
@@ -3744,7 +3865,7 @@ impl MatchStatistics {
     /// RecordKill70305C/7031A9 increment one native loss counter. Callers own
     /// DontScore, Insignificant and sale admission; this owner only mutates it.
     pub(crate) fn record_loss(&mut self, category: crate::map::entities::EntityCategory) {
-        let counter = if category == crate::map::entities::EntityCategory::Structure {
+        let counter = if category.is_structure() {
             &mut self.buildings_lost
         } else {
             &mut self.units_lost
@@ -3767,7 +3888,7 @@ impl MatchStatistics {
     /// trigger events 15 and 16 read; VERA does not reproduce that write past
     /// the table. Both callers share this mutation.
     pub(crate) fn record_kill(&mut self, category: crate::map::entities::EntityCategory) {
-        let counter = if category == crate::map::entities::EntityCategory::Structure {
+        let counter = if category.is_structure() {
             &mut self.buildings_killed
         } else {
             &mut self.units_killed

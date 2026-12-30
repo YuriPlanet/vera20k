@@ -7,7 +7,6 @@
 //! `fly_height`, the target speed in `fly_target_speed`, the whole Process
 //! in `fly_process`.
 
-use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 #[cfg(test)]
 use crate::util::fixed_math::SimFixed;
@@ -45,7 +44,7 @@ pub(crate) fn fly_speed_facts(
         &crate::sim::intern::StringInterner,
     )>,
 ) -> FlySpeedFacts {
-    let aircraft = entity.category() == EntityCategory::Aircraft;
+    let aircraft = entity.category().is_aircraft();
     let object =
         rules_context.and_then(|(rules, interner)| interner.object_type(entity.type_ref(), rules));
     let strafe_or_fighter = aircraft
@@ -272,6 +271,7 @@ pub(crate) fn update_fly_height(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
+    climb: Option<i32>,
 ) -> super::fly_height::HeightOutput {
     let xy = super::ground_pose::position_world_xy(&entity.position);
     let ground_z = super::ground_pose::ground_surface_z_at(xy, false, terrain, None).unwrap_or(0);
@@ -284,7 +284,7 @@ pub(crate) fn update_fly_height(
     let object =
         rules_context.and_then(|(rules, interner)| interner.object_type(entity.type_ref(), rules));
     let flight_level = type_flight_level(entity, rules_context);
-    let has_passenger = entity.category() == crate::map::entities::EntityCategory::Aircraft
+    let has_passenger = entity.category().is_aircraft()
         && entity
             .passenger_role()
             .cargo()
@@ -298,22 +298,25 @@ pub(crate) fn update_fly_height(
     let output = loco
         .fly_runtime()
         .expect("Fly process owns Fly state")
-        .step_height(super::fly_height::HeightInput {
-            world_z,
-            ground_z,
-            on_bridge,
-            bridge_deck_z,
-            health: health.current(),
-            has_passenger,
-            is_dropship: object.is_some_and(|o| o.is_dropship),
-            flight_level,
-            hunter_seeker: rules_context
-                .filter(|(rules, _)| rules.ares_form())
-                .and_then(|(rules, _)| {
-                    let o = object.filter(|o| o.hunter_seeker)?;
-                    Some(o.techno_combat().hunter_seeker_climb(rules.ares_general()))
-                }),
-        });
+        .step_height_with_climb(
+            climb,
+            super::fly_height::HeightInput {
+                world_z,
+                ground_z,
+                on_bridge,
+                bridge_deck_z,
+                health: health.current(),
+                has_passenger,
+                is_dropship: object.is_some_and(|o| o.is_dropship),
+                flight_level,
+                hunter_seeker: rules_context
+                    .filter(|(rules, _)| rules.ares_form())
+                    .and_then(|(rules, _)| {
+                        let o = object.filter(|o| o.hunter_seeker)?;
+                        Some(o.techno_combat().hunter_seeker_climb(rules.ares_general()))
+                    }),
+            },
+        );
     entity.position.put_z(output.world_z);
     status.on_bridge_mut().store(output.on_bridge);
     output

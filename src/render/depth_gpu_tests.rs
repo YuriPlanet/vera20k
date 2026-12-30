@@ -43,7 +43,7 @@ impl Shader {
         use super::tactical_shader::{sprite_source, world_source};
         match self {
             Self::Batch => sprite_source(include_str!("batch_shader.wgsl")),
-            Self::Terrain => world_source(include_str!("zdepth_shader.wgsl")),
+            Self::Terrain => world_source(super::batch::ZDEPTH_SHADER),
             Self::SpriteRead | Self::SpriteWrite => {
                 sprite_source(include_str!("zsprite_shader.wgsl"))
             }
@@ -625,6 +625,70 @@ fn building_depth_mask_trims_the_extent_without_moving_the_draw_point() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn yard_pad_shift_matches_the_production_sprite_shader() {
+    use super::native_z::Z_GRADIENT_YARD_PAD_SHIFT;
+
+    // Check the instance/shader contract even on machines without an adapter.
+    let source = Shader::SpriteWrite.source();
+    let source =
+        format!("{source}\nconst_assert Z_GRADIENT_YARD_PAD_SHIFT == {Z_GRADIENT_YARD_PAD_SHIFT}u;");
+    let module = naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .expect("validate the assembled SHP shader");
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn yard_pad_beats_the_cliff_without_covering_its_animation_or_nearer_units() {
+    let gpu = Gpu::new();
+    for fixed in [false, true] {
+        let mut yard = Layer::solid(Shader::SpriteWrite, BLUE, -2.0);
+        yard.instance.z_gradient = super::native_z::pack_building_z_gradient(true, true);
+        // The eight-row body starts at -9 relative to the default depth.
+        // Recessed corners lose to a cliff at -6. A raised detail at -13
+        // must keep its depth against an animation at -14.
+        yard.z_bytes.fill(128 - 14);
+        yard.z_bytes[1] = 128 + 4;
+        yard.z_bytes[2] = 128 + 4;
+        let cliff = Layer::solid(Shader::Terrain, RED, -6.0);
+        let mut layers = vec![cliff, yard.clone()];
+        if fixed {
+            // Only the left half of this eight-pixel mask meets the cliff.
+            yard.shader = Shader::SpriteRead;
+            yard.instance.z_gradient |= 1 << (super::native_z::Z_GRADIENT_YARD_PAD_SHIFT + 4);
+            layers.push(yard);
+        }
+        let mut front = Layer::solid(Shader::SpriteRead, GREEN, -14.0);
+        front.hole(0, 0);
+        front.hole(2, 0);
+        front.hole(3, 0);
+        front.hole(4, 0);
+        let mut behind_detail = Layer::solid(Shader::SpriteRead, RED, -11.0);
+        behind_detail.hole(0, 0);
+        behind_detail.hole(4, 0);
+        behind_detail.hole(3, 0);
+        // This unit beats the cliff but would lose to the corrected corner
+        // if the overlay wrote its own depth.
+        let mut unit = Layer::solid(Shader::SpriteRead, GREEN, -8.0);
+        for x in [0, 1, 2, 4] {
+            unit.hole(x, 0);
+        }
+        layers.extend([behind_detail, front, unit]);
+        let pixels = gpu.render(&layers);
+        assert_eq!(pixels[0], if fixed { BLUE } else { RED }, "pad corner");
+        assert_eq!(pixels[1], GREEN, "animation over the body");
+        assert_eq!(pixels[2], BLUE, "raised detail");
+        assert_eq!(pixels[3], GREEN, "unit in front of the corner");
+        assert_eq!(pixels[4], RED, "unaffected side");
     }
 }
 
@@ -1930,6 +1994,46 @@ pub fn render_terrain_lighting_probe(
         twin: false,
     };
     Gpu::new().render_sized(&[layer], [tile.width, tile.height])
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn broken_ice_shows_the_same_lit_sea_as_an_open_tile() {
+    // Left slot is the old dark opening with one bright piece of ice.
+    // Right slot has two water colours to catch an offset atlas sample.
+    let mut layer = Layer::solid(Shader::Terrain, BLUE, 0.0);
+    layer.source_size = [120, 30];
+    layer.z_bytes = vec![0; 120 * 30];
+    layer.rgba = (0..30)
+        .flat_map(|_| {
+            (0..120).flat_map(|x| match x {
+                44 => [220, 235, 244, 255],
+                0..60 => [13, 20, 33, 255],
+                60..90 => [22, 57, 108, 255],
+                _ => [39, 90, 144, 255],
+            })
+        })
+        .collect();
+    layer.instance.size = [60., 30.];
+    layer.instance.uv_size = [0.5, 1.];
+    layer.instance.tint = [0.8, 0.9, 1.0];
+    layer.instance.zshape_origin = [-1.; 2];
+    let gpu = Gpu::new();
+    let draw = |layer| gpu.render_sized(&[layer], [60, 30]);
+    let mut sea = layer.clone();
+    sea.instance.uv_origin = [0.5, 0.];
+    let reference = draw(sea);
+    let at = |x: usize| 15 * 60 + x;
+    assert_ne!(reference[at(29)], reference[at(30)]);
+    // Nine neighbours, with only the centre wet. The high bit preserves
+    // the painted rim of a single break, unlike a through channel.
+    layer.instance.draw_state.remap_row = (1 << 31) | (16 << 9) | (511 ^ 16);
+    layer.instance.draw_state.fx_flags = 32768 + 1;
+    let hole = draw(layer);
+    for x in [23, 29, 30, 31] {
+        assert_eq!(hole[at(x)], reference[at(x)]);
+    }
+    assert_ne!(hole[at(44)], reference[at(44)]);
 }
 
 /// A tile's HD twin covers exactly the target pixels its 1x page covers at

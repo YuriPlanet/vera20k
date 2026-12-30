@@ -62,11 +62,13 @@ pub mod module_projectile;
 pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
 pub use vera20k_sim_combat_core::sim::combat::line_of_fire;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod multi_weapon_tests;
 mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;
 pub(crate) mod parasite;
-mod phobos_airburst;
+pub(crate) mod phobos_airburst;
 mod projectile_delivery;
 pub mod radiation_beam;
 pub(crate) mod railgun;
@@ -166,6 +168,7 @@ mod walk_attack_tests;
 mod weapon_selection_world_tests;
 
 pub use attack_target::object_distance_to;
+pub use attack_target::object_distance_to_point;
 pub use attack_target::{TarCom, TargetKind};
 pub(crate) use attack_target::{
     resolve_target_coords, resolved_target_coords, target_cell_target_coord, target_present,
@@ -189,8 +192,6 @@ pub use receiver_call::{
 };
 pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
-#[cfg(test)]
-pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
 pub(crate) use techno_death::{
@@ -214,15 +215,18 @@ use projectile_delivery::{
     ProjectileDelivery, bullet_type, classify_projectile_delivery, projectile_arm_delay,
 };
 #[cfg(test)]
+use receiver_call::apply_building_receive_prelude;
+#[cfg(test)]
 use receiver_call::resolve_receive_damage;
-use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
-    BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, postmortem_duration_for_event, receiver_anger_delta,
+    BuildingReceivePrelude, ResolvedReceiveDamage, area_near_center_ic_isolation_armed,
+    postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use vera20k_sim_world::sim::combat::BerserkState;
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
     install_cell_attack_target_for_test, install_entity_attack_target_for_test,
@@ -506,4 +510,23 @@ pub fn can_target_house(
     } else {
         flags.contains(AffectedHouse::ENEMIES)
     }
+}
+
+/// Preview a single receiver packet without mutating health or firing callbacks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn forecast_packet(
+    event: &EntityDamageEvent,
+    entities: &EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    no_damage: bool,
+    tick: u64,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<i32> {
+    let hit = receiver_call::resolve_receive_damage(
+        event, entities, rules, interner, houses, alliances, no_damage, tick, terrain, None,
+    )?.outcome;
+    hit.apply_object_damage.then_some(hit.hp_delta)
 }

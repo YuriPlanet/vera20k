@@ -4,7 +4,6 @@ import './features/socialDock.css';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
   DEFAULT_ENGINE_SETTINGS,
-  cancelQuickMatchQueue,
   configureDiscordRpc,
   detectInstall,
   fetchLobbyStats,
@@ -12,7 +11,6 @@ import {
   getDiscordRpcStatus,
   getEngineStatus,
   isTauriRuntime,
-  joinLobbyRoom,
   loadConfig,
   onDeepLink,
   onEngineExited,
@@ -32,7 +30,6 @@ import {
   sendLobbyCommand,
   takePendingDeepLinks,
   type DeepLinkAction,
-  type RetailArchiveStatus,
 } from './backend/tauriBridge';
 import { createAudioAndPresenceController } from './controllers/audioAndPresenceController';
 import { createEngineController } from './controllers/engineController';
@@ -72,13 +69,13 @@ import type { SettingsTab } from './features/settingsModal';
 import { updateLiveDownloadProgressDom } from './features/updateModal';
 import { detectSystemUiLang, normalizeUiLang, type UiLang } from './i18n/translations';
 import type { ChatMessage, HostMapDraft } from './state/catalog';
+import { applyManualInstallDetection, programSelection, selectGameProgram } from './state/gameProgram';
 import { hydrateSkirmishSetup, persistConfig, recordRecentMap } from './state/persistence';
 import { hydratePreferences, isPage, pages } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
   normalizeBackdropMode,
-  normalizePathForCompare,
   preserveFocusedInputSelection,
   restoreScrollPositions,
   setStageDelegation,
@@ -161,6 +158,7 @@ function syncEarthBackdropState(): void {
 function getPreflightSnapshot(): PreflightEngineSnapshot {
   return {
     veraBin: state.engine.veraBin,
+    rejectedVeraBin: state.engine.rejectedVeraBin,
     ra2Dir: state.engine.ra2Dir,
     ra2Valid: state.engine.ra2Valid,
     versionStr: state.engine.versionStr,
@@ -170,35 +168,6 @@ function getPreflightSnapshot(): PreflightEngineSnapshot {
     backdropMode: state.engine.backdropMode,
     backdropPaused: earthCtrl?.isPaused() ?? false,
   };
-}
-
-function applyManualInstallDetection(
-  det: {
-    ra2Dir: string | null;
-    ra2Valid: boolean;
-    isAppBundle: boolean;
-    veraDataDir: string | null;
-    retailArchives?: RetailArchiveStatus[];
-  } | null
-): void {
-  if (!det) return;
-  state.engine.isAppBundle = Boolean(state.engine.veraBin && det.isAppBundle);
-  state.engine.veraDataDir = det.veraDataDir;
-  if (!state.engine.ra2Dir) {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-    return;
-  }
-  const sameRa2 =
-    Boolean(det.ra2Dir) &&
-    normalizePathForCompare(det.ra2Dir) === normalizePathForCompare(state.engine.ra2Dir);
-  if (sameRa2) {
-    state.engine.ra2Valid = det.ra2Valid;
-    state.engine.retailArchives = det.retailArchives ?? [];
-  } else {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-  }
 }
 
 function hostRoomWithMap(draft: HostMapDraft): void {
@@ -403,7 +372,7 @@ function leaveQuickMatchQueueIfActive(notifyServer: boolean): void {
   stopQuickMatchSearchTimer();
   state.online.qm.inQueue = false;
   if (notifyServer && wasQueued && isLiveOnline() && state.online.connected) {
-    void cancelQuickMatchQueue().catch(() => {});
+    onlineCtrl.cancelQuickMatch();
   }
 }
 
@@ -474,19 +443,16 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
       authModals.openOnlineAuthModal('signin');
       return;
     }
-    if (!action.password) {
-      const targetLower = action.roomName.toLowerCase();
-      const lockedMatch = getDisplayLobbies().find(
-        (r) => r.name.toLowerCase() === targetLower && r.locked
-      );
-      if (lockedMatch) {
-        authModals.openJoinPasswordModal(lockedMatch.name);
-        return;
-      }
+    const targetLower = action.roomName.toLowerCase();
+    // Joining the room again would bring it back without its settings.
+    if (onlineCtrl.staysIn(action.roomName)) {
+      leaveQuickMatchQueueIfActive(true);
+      openActiveRoom();
+      return;
     }
-    try {
-      const ev = await joinLobbyRoom(action.roomName, action.password || '');
-      onlineCtrl.applyLobbyEvents(ev);
+    const joined = () => {
+      // The page of a search begun since stays open, and the room may have closed.
+      if (state.qm.searching || !hasActiveRoom()) return;
       openActiveRoom();
       showToast(
         L(
@@ -498,9 +464,12 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
         ),
         'success'
       );
-    } catch (err) {
-      showToast(String(err), 'warning');
-    }
+    };
+    const locked = !action.password && getDisplayLobbies().find(
+      (r) => r.name.toLowerCase() === targetLower && r.locked
+    );
+    if (locked) authModals.openJoinPasswordModal(locked.name, joined);
+    else await onlineCtrl.joinRoom(action.roomName, action.password || '', joined);
     return;
   }
 
@@ -591,6 +560,8 @@ const engineCtrl = createEngineController({
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
   applyLobbySnapshot: (snap) => onlineCtrl.applyLobbySnapshot(snap),
   ensureMyProfileLoaded: (force) => onlineCtrl.ensureMyProfileLoaded(force),
+  abandonUnstartedMatch: (matchId) => onlineCtrl.abandonUnstartedMatch(matchId),
+  leaveQuickMatchRoom: (match) => onlineCtrl.leaveQuickMatchRoom(match),
 });
 
 const dropAndStartupCtrl = createFileDropAndStartupController({
@@ -605,7 +576,6 @@ const dropAndStartupCtrl = createFileDropAndStartupController({
 const updatesCtrl = createUpdatesController({
   renderChrome: () => renderChrome(),
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
-  resetLastVersionProbedBin: () => engineCtrl.resetLastVersionProbedBin(),
 });
 
 const onlineCtrl = createOnlineController({
@@ -616,6 +586,7 @@ const onlineCtrl = createOnlineController({
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab?: OnlineAuthTab) => authModals.openOnlineAuthModal(tab),
   openCreateRoomModal: (opts) => mapModals.openCreateRoomModal(opts),
+  openJoinPasswordModal: (roomName, joined) => authModals.openJoinPasswordModal(roomName, joined),
   getInstalledEngineVersionString: () => updatesCtrl.getInstalledEngineVersionString(),
   refreshUpdates: (silent) => updatesCtrl.refreshUpdates(silent),
   ensureQuickMatchProbeReady: () => engineCtrl.ensureQuickMatchProbeReady(),
@@ -633,9 +604,15 @@ const roomActions = createRoomActions({
   renderAll: () => renderAll(),
   openActiveRoom,
   openOnlineAuthModal: (tab?: OnlineAuthTab) => authModals.openOnlineAuthModal(tab),
-  openJoinPasswordModal: (roomName) => authModals.openJoinPasswordModal(roomName),
+  openJoinPasswordModal: (roomName, joined) => authModals.openJoinPasswordModal(roomName, joined),
   openWatchLaunchModal: (id) => authModals.openWatchLaunchModal(id),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
+  newPicks: () => onlineCtrl.newPicks(),
+  outdatePicks: (heard) => onlineCtrl.outdatePicks(heard),
+  staysIn: (name) => onlineCtrl.staysIn(name),
+  failQuickMatch: (err) => onlineCtrl.failQuickMatch(err),
   publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
   sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
   isQuickMatchQueued,
@@ -648,6 +625,7 @@ const roomActions = createRoomActions({
 const authModals = createAuthAndPlayerModals({
   renderAll: () => renderAll(),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
   clearLocalOnlineSessionState: () => onlineCtrl.clearLocalOnlineSessionState(),
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   performSignIn: (req) => onlineCtrl.performSignIn(req),
@@ -665,9 +643,8 @@ const mapModals = createMapModals({
   setTopSection,
   hostRoomWithMap,
   syncAchievementsNow: (opts) => engineCtrl.syncAchievementsNow(opts),
-  applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
   enterRoom: (r, asSpec) => roomActions.enterRoom(r, asSpec),
-  leaveQuickMatchQueueIfActive,
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab, prefill, inlineMsg, initialDeleteMode) =>
     authModals.openOnlineAuthModal(tab, prefill, inlineMsg, initialDeleteMode),
@@ -702,7 +679,6 @@ const commandModals = createCommandAndSettingsModals({
   setUiLang: (lang) => setUiLang(lang),
   toggleUiLang: () => toggleUiLang(),
   togglePlanetView: () => togglePlanetView(),
-  applyManualInstallDetection,
   importDroppedOrPickedMaps: (paths) => dropAndStartupCtrl.importDroppedOrPickedMaps(paths),
   handleDeepLinkAction,
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
@@ -748,9 +724,13 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
   return {
     onAutoDetect: () => {
       const { veraBin, ra2Dir } = state.engine;
-      void detectInstall(veraBin, ra2Dir).then((det) => {
-        if (!det || veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
-        state.engine.veraBin = det.veraBin;
+      const selection = programSelection();
+      void detectInstall(veraBin, ra2Dir).then(async (det) => {
+        if (!det || selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
+        if (!await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
+          renderAll();
+          return;
+        }
         state.engine.ra2Dir = det.ra2Dir;
         applyManualInstallDetection(det);
         state.hdPreviewFailed.clear();
@@ -786,9 +766,14 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
     onPickBin: () => {
       void pickVeraBinaryDialog().then(async (picked) => {
         if (!picked) return;
-        state.engine.veraBin = picked;
+        if (!await selectGameProgram(picked)) {
+          renderAll();
+          return;
+        }
+        const { ra2Dir } = state.engine;
         await persistConfig();
-        const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+        const det = await detectInstall(picked, ra2Dir).catch(() => null);
+        if (state.engine.veraBin !== picked || state.engine.ra2Dir !== ra2Dir) return;
         applyManualInstallDetection(det);
         renderAll();
         void engineCtrl.refreshEngineProbe(true);
@@ -1048,6 +1033,7 @@ function renderAll(): void {
           publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
           sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
           syncGuestMapAndReady: (rev, opts, retry) => onlineCtrl.syncGuestMapAndReady(rev, opts, retry),
+          retryMapUpload: () => onlineCtrl.retryMapUpload(),
           toggleGuestReady: () => onlineCtrl.toggleGuestReady(),
           startOnlineRoomMatch: () => onlineCtrl.startOnlineRoomMatch(),
           triggerResumeOnlineMatch: () => onlineCtrl.triggerResumeOnlineMatch(),
@@ -1602,7 +1588,7 @@ async function boot(): Promise<void> {
   }
 
   if (cfg) {
-    state.engine.veraBin = cfg.veraBin;
+    state.engine.restoringVeraBin = cfg.veraBin;
     state.engine.ra2Dir = cfg.ra2Dir;
     state.engine.customMapsDir = cfg.customMapsDir ?? null;
     state.engine.hideOnLaunch = cfg.hideOnLaunch ?? false;
@@ -1706,8 +1692,10 @@ async function boot(): Promise<void> {
     audioCtrl.creditsRollController.syncMusicDisplay();
   }
 
-  const { veraBin, ra2Dir } = state.engine;
-  const detecting = detectInstall(veraBin, ra2Dir).catch(() => null);
+  const { ra2Dir } = state.engine;
+  const selection = programSelection();
+  const savedBin = cfg ? cfg.veraBin : state.engine.veraBin;
+  const detecting = detectInstall(savedBin, ra2Dir).catch(() => null);
   let installKnown = false;
   window.setTimeout(() => {
     if (installKnown) return;
@@ -1715,14 +1703,17 @@ async function boot(): Promise<void> {
     void dropAndStartupCtrl.revealWhenReady();
   }, APP_REVEAL_INSTALL_WAIT_MS);
   const det = await detecting;
-  installKnown = true;
-  // Detection can finish after the window opens. Never replace a newer manual choice,
-  // or label a stale saved path as ready based on a different detected folder.
-  if (det && veraBin === state.engine.veraBin && ra2Dir === state.engine.ra2Dir) {
-    state.engine.veraBin = det.veraBin;
-    state.engine.ra2Dir = det.ra2Dir;
-    applyManualInstallDetection(det);
+  // The player can change the retail folder while the program is being
+  // verified. Only a newer program selection supersedes the version check.
+  if (selection === programSelection()) {
+    const candidate = det ? det.veraBin : savedBin;
+    const result = await selectGameProgram(candidate);
+    if (det && result !== undefined && ra2Dir === state.engine.ra2Dir) {
+      state.engine.ra2Dir = det.ra2Dir;
+      applyManualInstallDetection(det);
+    }
   }
+  installKnown = true;
   engineCtrl.syncAchievementsNow({ notify: false });
   renderAll();
   void dropAndStartupCtrl.revealWhenReady();

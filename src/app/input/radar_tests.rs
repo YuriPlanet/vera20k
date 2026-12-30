@@ -432,3 +432,41 @@ fn special_place_names_the_first_type_of_the_release_action() {
         Some("Storm")
     );
 }
+
+#[test]
+fn contact_clicks_resolve_only_the_displayed_cell_in_each_view() {
+    use crate::app::types::{PaintedAnchors, PaintedContact};
+    let mut marks = PaintedAnchors::default();
+    for (id, dx) in [(1, 0.), (2, 2.)] {
+        marks.radar_contacts.insert(
+            id,
+            PaintedContact {
+                world: [93.5 + dx * 30., 74.],
+                map: [24.5 + dx, 35.75],
+            },
+        );
+    }
+    let world = marks.nearest_contact([94., 75.], 12., |c| c.world).unwrap();
+    let map = marks.nearest_contact([24., 36.], 2.5, |c| c.map).unwrap();
+    assert_eq!(world, map);
+    assert_eq!(world.cell, (24, 35));
+    assert!(HoverObject::Contact(world).techno().is_none());
+    assert_eq!(
+        marks
+            .nearest_contact([26., 36.], 2.5, |c| c.map)
+            .unwrap()
+            .cell,
+        (26, 35)
+    );
+    assert!(marks.nearest_contact([0., 0.], 2.5, |c| c.map).is_none());
+}
+
+#[test]
+fn explicit_orders_keep_their_modifiers_over_contacts() {
+    use OrderModifier::*;
+    assert_eq!(Normal.at_contact(OrderMode::Move), ForceFire);
+    assert_eq!(Normal.at_contact(OrderMode::AttackMove), Normal);
+    for verb in [ForceMove, ForceFire, AttackMove, GuardArea, Shift] {
+        assert_eq!(verb.at_contact(OrderMode::Move), verb);
+    }
+}

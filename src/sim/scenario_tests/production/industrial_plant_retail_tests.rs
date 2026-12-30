@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::headless_scenario::{HeadlessScenario, battle_session, load_session};
-use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
@@ -56,6 +55,7 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     load_session(root, "XMP03T4.MAP", 0x1234_5678, launch).expect("stock Battle loads")
 }
@@ -415,7 +415,7 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                     sale_finished = true;
                 }
                 for (id, entity) in sim.entities().iter_sorted().filter(|(_, entity)| {
-                    entity.owner() == owner && entity.category() == EntityCategory::Infantry
+                    entity.owner() == owner && entity.category().is_infantry()
                 }) {
                     if crew.insert(id) {
                         assert!(sell);

@@ -13,7 +13,7 @@
 //!   No writes to sim. No coupling to GPU types beyond SpriteInstance.
 
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
-use crate::map::terrain::iso_to_screen;
+use crate::map::terrain::{HEIGHT_STEP, iso_to_screen, screen_to_iso};
 use crate::render::batch::SpriteInstance;
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::OccupancyGrid;
@@ -264,13 +264,13 @@ pub struct SparkleInput<'a> {
 ///   - "surface lock succeeds" — wgpu doesn't lock surfaces; always succeeds.
 ///   - "viewport clip" — handled by depth/scissor, not a per-cell check.
 ///
-/// A qualifying cell supplies both the terrain height and the pulse parameters.
+/// A qualifying cell supplies its height and whether the pulse is for ore.
 fn gate_cell(
     rx: u16,
     ry: u16,
     input: &SparkleInput<'_>,
     cells: &NativeCellQuery<'_>,
-) -> Option<(u8, &'static SparkleParams)> {
+) -> Option<(u8, bool)> {
     let cell = input.resolved_terrain.draw_attributes(rx, ry)?;
     let has_ore = ore_value_nonzero(rx, ry, input);
     // L17: `CMP dword ptr [ESI + 0xEC], 0x2` @ 0x006D7A6C, the cell's
@@ -303,8 +303,7 @@ fn gate_cell(
         return None; // L20: bridge-deck cells skipped
     }
 
-    let params: &'static SparkleParams = if has_ore { &ORE } else { &WATER };
-    Some((cell.level, params))
+    Some((cell.level, has_ore))
 }
 
 /// Lookup the cell's tiberium-ore flag via the overlay grid + registry.
@@ -335,7 +334,8 @@ fn compute_sparkle_for_cell(
     cells: &NativeCellQuery<'_>,
     fx: &mut PixelFxCells,
 ) -> Option<SpriteInstance> {
-    let (level, params) = gate_cell(rx, ry, input, cells)?;
+    let (level, has_ore) = gate_cell(rx, ry, input, cells)?;
+    let params = if has_ore { &ORE } else { &WATER };
     let PixelFxCells {
         cells: fx_cells,
         rand,
@@ -363,9 +363,25 @@ fn compute_sparkle_for_cell(
     // returns the NW corner of the cell's bounding diamond; shift by half a
     // tile to land on the centre. Elevation is taken from the resolved terrain
     // cell.
+    let terrain = input.resolved_terrain;
+    let ice = (!has_ore && terrain.uses_bundled_ice())
+        .then(|| terrain.ice_tiles())
+        .flatten();
+    // Narrow channels have no fully open diamonds. Keep their pulses
+    // inside the clear centre, away from ice chips and the frozen bank.
+    let mixed = ice.is_some_and(|tiles| {
+        terrain.draw_attributes(rx, ry).is_some_and(|cell| {
+            tiles.is_edge_piece(cell.final_tile_index) && tiles.has_ice_cover(cell.final_tile_index)
+        })
+    });
+    let [dx, dy] = if mixed {
+        sparkle.offset.map(|v| v / 4)
+    } else {
+        sparkle.offset
+    };
     let (sx_nw, sy_nw) = iso_to_screen(rx, ry, level);
-    let x = sx_nw + TILE_WIDTH / 2.0 + sparkle.offset[0] as f32;
-    let y = sy_nw + TILE_HEIGHT / 2.0 + sparkle.offset[1] as f32;
+    let x = sx_nw + TILE_WIDTH / 2.0 + dx as f32;
+    let y = sy_nw + TILE_HEIGHT / 2.0 + dy as f32;
     // Only a pixel inside the tactical rectangle advances and draws.
     let [left, top] = input.camera;
     if !(left..left + input.viewport[0]).contains(&x)
@@ -374,6 +390,22 @@ fn compute_sparkle_for_cell(
         return None;
     }
     sparkle.update_color(delta_ms);
+
+    // A water pulse samples a rectangle, so it can land across the
+    // diamond on adjacent ice. Clip at the pixel centre after advancing
+    // the pulse to keep the timing of other water and ore unchanged.
+    if let Some(tiles) = ice
+        && !mixed
+    {
+        let (tx, ty) = screen_to_iso(x + 0.5, y + 0.5 + f32::from(level as i8) * HEIGHT_STEP);
+        if terrain
+            .draw_attributes(tx.round() as u16, ty.round() as u16)
+            .is_some_and(|cell| tiles.has_ice_cover(cell.final_tile_index))
+        {
+            return None;
+        }
+    }
+
     let channel = |value: i32| value.clamp(0, 255) as f32 / 255.0;
 
     // Emit (L12: 1×1 size; L28: alpha=1.0 opaque).
@@ -481,6 +513,55 @@ mod tests {
                 "({x}, {y})"
             );
         }
+    }
+
+    #[test]
+    fn a_water_pulse_stays_inside_a_break_and_stops_on_refreezing() {
+        use crate::map::resolved_terrain::{IceTiles, test_flat_cell, test_grid};
+        const SIDE: u16 = 32;
+        let tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 314,
+            shore: 4288,
+        };
+        let mut terrain = test_grid(SIDE, SIDE, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            cell.final_tile_index = tiles.ice[0];
+            cell
+        });
+        terrain.test_install_bundled_ice_catalog(tiles);
+        let mut fx = PixelFxCells::default();
+        let mut pulse = PixelFx::default();
+        pulse.init(&WATER, &mut fx.rand);
+        pulse.timer = 0;
+        // This offset lands on the frozen neighbour of an open diamond.
+        pulse.offset = [32, 16];
+        fx.cells.insert((20, 12), pulse);
+        let mut draw = |tile| {
+            terrain.set_ice_tile((20, 12), tile, true).unwrap();
+            terrain.recalc_ice_cell((20, 12)).unwrap();
+            fx.draw(&SparkleInput {
+                now_ms: fx.last_ms + 1,
+                local_owner_id: None,
+                sandbox_full_visibility: true,
+                resolved_terrain: &terrain,
+                overlays: &OverlayGrid::new(SIDE, SIDE),
+                overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry::empty(),
+                occupancy: &OccupancyGrid::default(),
+                fog: &FogState::new(SIDE, SIDE),
+                camera: [0.0, 300.0],
+                viewport: [800.0, 600.0],
+                map_size: (16, 16),
+            })
+        };
+        assert!(draw(tiles.ice[0]).is_empty());
+        assert!(draw(tiles.ice[0] + 63).is_empty(), "spill onto the bank");
+        let shown = draw(tiles.ice[0] + 18);
+        assert_eq!(shown.len(), 1);
+        let [x, y] = shown[0].position;
+        assert!((x - 240.0).abs() <= 8.0 && (y - 510.0).abs() <= 4.0);
+        assert!(draw(tiles.thin_ice_tile()).is_empty());
+        assert!(draw(tiles.ice[0]).is_empty());
     }
 
     /// `PixelFXClass::Tick_Timer @ 0x00631EE0` gates the pixel write: calm

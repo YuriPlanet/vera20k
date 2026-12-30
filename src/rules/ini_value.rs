@@ -169,6 +169,11 @@ const ACTION_NAMES: [&str; 73] = [
 pub(crate) const NPATCH_ACTION_NAMES: [&str; 3] =
     ["NewIronCurtain", "NewChronoSphere", "NewChronoWarp"];
 
+/// DeeZire mode-swap `Action=PsychicGas` (used by `PsychicGasSpecial`).
+/// `gamemd.exe`'s action table has no such name, so VERA accepts it as an
+/// explicit compatibility action without changing the stock 73-name table.
+pub(crate) const PSYCHICGAS_ACTION_NAMES: [&str; 1] = ["PsychicGas"];
+
 /// AbstractType_From_Name40DCE0's compiled table at816EE0, read from Steam
 /// gamemd. Values are explicit: Temporal precedes RadSite in
 /// the name table but their RTTI values are70 and69, respectively.
@@ -2156,6 +2161,17 @@ pub(crate) fn parse_leading_f32(s: &str) -> f32 {
     leading_float_token(s)
         .and_then(|token| token.parse::<f32>().ok())
         .unwrap_or(0.0)
+}
+
+/// Kratos `Parser<double>::TryParse`: CRT `sscanf("%f")` followed by a
+/// binary32 multiply by `0.01f` when the raw token contains `%`.
+pub(crate) fn parse_kratos_double(s: &str) -> Option<f64> {
+    let text = s.trim_start_matches(['\t', '\n', '\x0b', '\x0c', '\r', ' ']);
+    let mut value = leading_float_token(text)?.parse::<f32>().ok()?;
+    if s.as_bytes().contains(&b'%') {
+        value *= 0.01_f32;
+    }
+    Some(f64::from(value))
 }
 
 /// CRT `atof` (`0x007C9D66`), the Verses (`0x0075DE39`) and ReadPowerups

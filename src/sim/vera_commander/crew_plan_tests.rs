@@ -353,16 +353,48 @@ Warhead=SA
 /// armor; and a Battle Fortress whose passengers fire out of it.
 fn crew_rules() -> String {
     SNIPER_RULES
-        .replace("2=TANY\n", "2=TANY\n3=GGI\n4=SHK\n5=GHOST\n6=ENGINEER\n")
+        .replace(
+            "2=TANY\n",
+            "2=TANY\n3=GGI\n4=SHK\n5=GHOST\n6=ENGINEER\n7=CLEG\n8=OTHER\n",
+        )
         .replace("1=HTNK\n", "1=HTNK\n2=BFRT\n")
-        .replace("3=HollowPoint\n", "3=HollowPoint\n4=Mechanical\n")
-        .replace("WeaponCount=6\n", "WeaponCount=8\n")
+        .replace(
+            "3=HollowPoint\n",
+            "3=HollowPoint\n4=Mechanical\n5=ChronoBeam\n",
+        )
+        .replace("WeaponCount=6\n", "WeaponCount=11\n")
         .replace(
             "Weapon3=CRM60\n",
             "Weapon2=RepairBullet\nWeapon3=CRM60\nWeapon4=CRMissile\nWeapon5=CRMP5\n",
         )
-        .replace("Weapon6=AWPE\n", "Weapon6=AWPE\nWeapon7=CRElectricBolt\n")
-        + "[ENGINEER]
+        .replace(
+            "Weapon6=AWPE\n",
+            "Weapon6=AWPE\nWeapon7=CRElectricBolt\nWeapon11=CRNeutronRifle\n",
+        )
+        + "[CLEG]
+Strength=125
+Cost=1500
+Speed=5
+IFVMode=10
+Primary=NeutronRifle
+[NeutronRifle]
+Damage=8
+ROF=120
+Range=5
+Projectile=InvisibleLow
+Warhead=ChronoBeam
+[CRNeutronRifle]
+Damage=5
+ROF=120
+Range=6
+Projectile=InvisibleLow
+Warhead=ChronoBeam
+[ChronoBeam]
+Temporal=yes
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%
+[OTHER]
+Strength=100
+[ENGINEER]
 Strength=75
 Armor=none
 Cost=500
@@ -465,7 +497,8 @@ fn crew_profiles() -> (StringInterner, Profiles) {
     let rules = RuleSet::from_ini(&IniFile::from_str(&crew_rules())).unwrap();
     let mut interner = StringInterner::new();
     for name in [
-        "SNIPE", "E1", "TANY", "GGI", "SHK", "GHOST", "ENGINEER", "FV", "HTNK", "BFRT",
+        "SNIPE", "E1", "TANY", "GGI", "SHK", "GHOST", "ENGINEER", "FV", "HTNK", "BFRT", "CLEG",
+        "OTHER",
     ] {
         interner.intern(name);
     }
@@ -473,35 +506,44 @@ fn crew_profiles() -> (StringInterner, Profiles) {
     (interner, profiles)
 }
 
-/// Only a Sniper, a Navy SEAL, Tanya or a Shock Trooper mans an IFV: a GI
-/// and a Guardian GI stay out even where they add to the army from inside,
-/// a GI's machine gun against infantry and a Guardian GI's missiles against
-/// tanks, and the factories plan neither for one; a Shock Trooper takes the
-/// seat against tanks, a SEAL against infantry. A Guardian GI still fires
-/// out of a Battle Fortress.
 #[test]
 fn only_its_crew_mans_an_ifv() {
     let (interner, profiles) = crew_profiles();
     let id = |name: &str| interner.get(name).unwrap();
     let (gi, ggi, shk, seal, fv) = (id("E1"), id("GGI"), id("SHK"), id("GHOST"), id("FV"));
-    for name in ["SNIPE", "TANY", "SHK", "GHOST"] {
-        assert!(profiles.get(id(name)).unwrap().gunner_crew, "{name}");
+    for name in ["SNIPE", "TANY", "SHK", "GHOST", "E1", "GGI", "CLEG"] {
+        assert!(profiles.combat_gunner(fv, id(name)), "{name}");
     }
-    for name in ["E1", "GGI", "ENGINEER", "FV", "BFRT"] {
-        assert!(!profiles.get(id(name)).unwrap().gunner_crew, "{name}");
+    for name in ["OTHER", "ENGINEER", "FV", "BFRT"] {
+        assert!(!profiles.combat_gunner(fv, id(name)), "{name}");
     }
     // An engineer mends from an IFV as a repairer, not as its gunner.
     assert!(profiles.repairs_in(fv, id("ENGINEER")));
     let ifv = profiles.get(fv).unwrap();
     let infantry = force(&interner, &profiles, &[("E1", 6)]);
     let tanks = force(&interner, &profiles, &[("HTNK", 4)]);
+    // A Chrono Legionnaire reaches the comparison with its weapon on foot.
+    let chrono = id("CLEG");
+    let escort = force(&interner, &profiles, &[("CLEG", 1), ("FV", 1)]);
+    assert!(
+        aboard(
+            &escort,
+            &tanks,
+            &profiles,
+            chrono,
+            profiles.get(chrono).unwrap().hp,
+            fv,
+            ifv.hp
+        )
+        .is_some()
+    );
     for (unit, enemy) in [(gi, &infantry), (ggi, &tanks)] {
         let walking = profiles.get(unit).unwrap();
         let mut army = force(&interner, &profiles, &[("HTNK", 1), ("FV", 1)]);
         army.add(unit, walking, walking.hp);
         // Aboard it adds to the army's edge over the IFV's hull with it
         // walking beside at its speed's share, as `CrewPlan=` weighs a
-        // gunner...
+        // gunner.
         let mut with = army.clone();
         assert!(board(&mut with, &profiles, unit, walking.hp, fv, ifv.hp));
         let armed = profiles.part(Part::Gunner(fv, unit)).unwrap();
@@ -517,10 +559,9 @@ fn only_its_crew_mans_an_ifv() {
         beside.add_part(Part::Plain(unit), walking, walking.hp, 40);
         let current = edge(&beside, enemy, &profiles);
         assert!(gains(edge(&with, enemy, &profiles) - current, current));
-        // ...yet it stays out, and is planned for no IFV.
-        assert!(aboard(&army, enemy, &profiles, unit, walking.hp, fv, ifv.hp).is_none());
+        assert!(aboard(&army, enemy, &profiles, unit, walking.hp, fv, ifv.hp).is_some());
         let bare = force(&interner, &profiles, &[("HTNK", 1), ("FV", 1)]);
-        assert!(!would_board(&bare, enemy, &profiles, fv, unit));
+        assert!(would_board(&bare, enemy, &profiles, fv, unit));
     }
     let bare = force(&interner, &profiles, &[("HTNK", 1), ("FV", 1)]);
     assert!(would_board(&bare, &tanks, &profiles, fv, shk));
@@ -533,7 +574,7 @@ fn only_its_crew_mans_an_ifv() {
             fv,
             &[(gi, 200), (ggi, 400), (shk, 500)],
         ),
-        vec![(shk, 500)]
+        vec![(gi, 200), (ggi, 400), (shk, 500)]
     );
     // A Battle Fortress is no gunner's seat: a Guardian GI fires out of it.
     let fortress = force(&interner, &profiles, &[("BFRT", 1)]);
@@ -697,11 +738,8 @@ fn a_think_boards_a_sniper_into_its_empty_ifv_against_tanks() {
     );
 }
 
-/// An empty IFV at home with a GI and a Guardian GI beside it, the enemy
-/// known to field heavy tanks and a GI: in a think with `CrewPlan=` neither
-/// boards it, and a Shock Trooper that comes near takes the seat.
 #[test]
-fn a_think_mans_an_ifv_only_with_its_crew() {
+fn a_think_mans_an_ifv_with_a_guardian_gi_against_tanks() {
     let units = crew_rules();
     let own = [
         ("FV", 14, 14),
@@ -710,11 +748,6 @@ fn a_think_mans_an_ifv_only_with_its_crew() {
         ("HTNK", 13, 15),
         ("HTNK", 15, 13),
     ];
-    let (rules, sim, owner, state, _) = home_arena_vs(&units, &own, &FAR_TANKS);
-    let (_, on) = think_with(&rules, &sim, owner, &state, true);
-    assert!(on.army.boarding.is_empty(), "{:?}", on.army.boarding);
-    let mut own = own.to_vec();
-    own.push(("SHK", 16, 16));
     let (rules, sim, owner, state, ids) = home_arena_vs(&units, &own, &FAR_TANKS);
     let (_, on) = think_with(&rules, &sim, owner, &state, true);
     assert_eq!(
@@ -723,8 +756,8 @@ fn a_think_mans_an_ifv_only_with_its_crew() {
             .iter()
             .map(|(&unit, &(carrier, _))| (unit, carrier))
             .collect::<Vec<_>>(),
-        vec![(ids[5], ids[0])],
-        "the Shock Trooper boards the IFV"
+        vec![(ids[2], ids[0])],
+        "the Guardian GI boards the IFV"
     );
 }
 
@@ -912,7 +945,7 @@ fn past_ten_the_factories_pair_a_new_ifv_with_no_gunner() {
     let tanks = [("HTNK", 12, 12), ("HTNK", 13, 12)];
     let room = joined(plan_notes(&tanks, &[], 20_000, true, false));
     let full = joined(plan_notes(&tanks, &[], 20_000, true, true));
-    assert!(room.contains("FV+SNIPE"), "{room}");
+    assert!(room.contains("FV+E1"), "{room}");
     assert!(!full.contains("FV+"), "{full}");
 }
 
@@ -1017,26 +1050,154 @@ fn past_ten_no_repairer_boards_past_the_room() {
 }
 
 #[test]
-fn a_waiting_ifv_only_delays_deployment_for_eligible_crew() {
+fn an_eleventh_ifv_ends_old_waits_for_a_gunner_when_five_are_crewed() {
     use crate::sim::command::Command;
+    let mut own: Vec<_> = (0..10).map(|x| ("FV", 12 + x, 15)).collect();
+    own.extend((0..5).map(|x| ("SNIPE", 12 + x, 16)));
+    let (rules, sim, owner, state, ids) = home_arena_vs(&crew_rules(), &own, &FAR_TANKS);
+    let (_, mut first) = think_with(&rules, &sim, owner, &state, true);
+    assert_eq!(first.army.boarding.len(), 5);
+    for &id in &ids[..10] {
+        first.army.crew_wait.insert(id, 0);
+    }
+    own.extend([("FV", 22, 15), ("GGI", 15, 14)]);
+    let (rules, sim, owner, _, ids) = home_arena_vs(&crew_rules(), &own, &[("HTNK", 18, 14)]);
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true,
+        deploy_infantry: true,
+        crew_plan: true,
+        ..Default::default()
+    };
+    let (orders, _) = think_tuned(&rules, &sim, owner, &first, &tuning);
+    assert!(orders.iter().flatten().any(|order| {
+        matches!(order.payload, Command::ToggleInfantryDeploy { entity_id } if Some(&entity_id) == ids.last())
+    }));
+}
 
-    let own = [("FV", 14, 14), ("GGI", 15, 14)];
+#[test]
+fn a_repair_seat_does_not_keep_a_guardian_gi_standing_under_fire() {
+    use crate::sim::command::Command;
+    let mut own = vec![("FV", 14, 14), ("GGI", 15, 14)];
+    own.extend((0..6).map(|x| ("HTNK", 13 + x, 20)));
     let (rules, sim, owner, mut state, ids) =
         home_arena_vs(&crew_rules(), &own, &[("HTNK", 18, 14)]);
     state.army.crew_wait.insert(ids[0], 0);
-    for crew_plan in [false, true] {
-        let tuning = crate::rules::vera_ai::BrainTuning {
-            fill_carriers: true,
-            deploy_infantry: true,
-            crew_plan,
-            ..Default::default()
-        };
-        let (orders, _) = think_tuned(&rules, &sim, owner, &state, &tuning);
-        let deploys = orders.iter().flatten().any(|order| {
-            matches!(order.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id == ids[1])
-        });
-        assert_eq!(deploys, crew_plan);
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true,
+        deploy_infantry: true,
+        crew_plan: true,
+        ..Default::default()
+    };
+    let (orders, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert!(!next.army.boarding.contains_key(&ids[1]));
+    assert!(orders.iter().flatten().any(|order| {
+        matches!(order.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id == ids[1])
+    }));
+}
+
+#[test]
+fn a_waiting_ifv_only_delays_deployment_for_eligible_crew() {
+    use crate::sim::command::Command;
+
+    for (mode, eligible) in [(3, true), (1, false), (0, false), (99, false)] {
+        let units = crew_rules()
+            .replace("GGI", "RENAMED")
+            .replace("IFVMode=3", &format!("IFVMode={mode}"));
+        let (rules, sim, owner, mut state, ids) = home_arena_vs(
+            &units,
+            &[("FV", 14, 14), ("RENAMED", 15, 14)],
+            &[("HTNK", 18, 14)],
+        );
+        state.army.crew_wait.insert(ids[0], 0);
+        for crew_plan in [false, true] {
+            let tuning = crate::rules::vera_ai::BrainTuning {
+                fill_carriers: true,
+                deploy_infantry: true,
+                crew_plan,
+                ..Default::default()
+            };
+            let (orders, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+            let deploys = orders.iter().flatten().any(|order| {
+                matches!(order.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id == ids[1])
+            });
+            assert_eq!(deploys, !(eligible || (!crew_plan && mode == 1)), "mode {mode}, plan {crew_plan}");
+            if crew_plan && eligible {
+                assert_eq!(next.army.boarding.get(&ids[1]).map(|b| b.0), Some(ids[0]));
+            }
+        }
     }
+}
+
+#[test]
+fn renamed_gunners_obey_transport_limits_and_passenger_filters() {
+    for (extra, accepts) in [
+        ("SizeLimit=1", false),
+        ("SizeLimit=2", false),
+        ("SizeLimit=2\nPassengers.BySize=no", true),
+        ("SizeLimit=1\nPassengers.BySize=no", false),
+        ("SizeLimit=2\nPassengers.BySize=no\nPassengers.Disallowed=MARKSMAN", false),
+        ("SizeLimit=2\nPassengers.BySize=no\nPassengers.Allowed=E1", false),
+    ] {
+        let units = SNIPER_RULES
+            .replace("SNIPE", "MARKSMAN")
+            .replace("[MARKSMAN]\n", "[MARKSMAN]\nSize=1.25\n")
+            .replace("SizeLimit=1", extra);
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(&units), &IniFile::empty(),
+        ).unwrap();
+        assert!(rules.ares_form());
+        let mut names = StringInterner::new();
+        let [soldier, ifv, _, _] = ["MARKSMAN", "FV", "HTNK", "E1"].map(|id| names.intern(id));
+        let profiles = Profiles::new(&names, &rules);
+        assert_eq!(profiles.combat_gunner(ifv, soldier), accepts, "{extra}");
+        let army = force(&names, &profiles, &[("HTNK", 2), ("FV", 1)]);
+        let enemy = force(&names, &profiles, &[("HTNK", 4)]);
+        assert_eq!(would_board(&army, &enemy, &profiles, ifv, soldier), accepts, "{extra}");
+    }
+}
+
+#[test]
+fn a_gunner_needs_an_enter_order_and_a_working_elite_weapon() {
+    for (infantry, elite, expected) in [
+        ("", "AWPE", true),
+        ("BalloonHover=yes", "AWPE", false),
+        ("", "NoTargets", false),
+        ("", "NoDamage", false),
+    ] {
+        let units = SNIPER_RULES
+            .replace("[SNIPE]", &format!("[SNIPE]\n{infantry}"))
+            .replace("[FV]", &format!("[FV]\nEliteWeapon6={elite}"))
+            .replace("3=HollowPoint", "3=HollowPoint\n4=Zero")
+            + "[NoTargets]\nRange=8\nDamage=100\nProjectile=Neither\nWarhead=AP\n\
+               [Neither]\nAA=no\nAG=no\n[NoDamage]\nRange=8\nDamage=100\nWarhead=Zero\n\
+               [Zero]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n";
+        let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
+        let mut names = StringInterner::new();
+        let [rifleman, ifv] = ["SNIPE", "FV"].map(|id| names.intern(id));
+        let profiles = Profiles::new(&names, &rules);
+        assert_eq!(profiles.combat_gunner(ifv, rifleman), expected, "{infantry} {elite}");
+    }
+}
+
+#[test]
+fn a_renamed_rifleman_needs_a_combat_slot_on_the_actual_carrier() {
+    let units = SNIPER_RULES
+        .replace("SNIPE", "MARKSMAN")
+        .replace("1=HTNK\n", "1=HTNK\n2=OTHER\n")
+        + "[OTHER]\nPassengers=1\nGunner=yes\nTurretCount=4\nWeaponCount=6\nWeapon6=Bomb\n\
+           [Bomb]\nWarhead=AP\nRange=8\nROF=30\nDamage=200\nSuicide=yes\n";
+    let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
+    let mut names = StringInterner::new();
+    let [rifleman, good, bad, _] = ["MARKSMAN", "FV", "OTHER", "HTNK"].map(|id| names.intern(id));
+    let profiles = Profiles::new(&names, &rules);
+    let army = force(&names, &profiles, &[("HTNK", 2)]);
+    let enemy = force(&names, &profiles, &[("HTNK", 4)]);
+    let crew = [(rifleman, 600)];
+    assert!(profiles.part(Part::Gunner(bad, rifleman)).is_some());
+    assert!(!profiles.combat_gunner(bad, rifleman));
+    assert!(boarding_crew(&army, &enemy, &profiles, bad, &crew).is_empty());
+    assert_eq!(boarding_crew(&army, &enemy, &profiles, good, &crew), crew);
 }
 
 #[test]

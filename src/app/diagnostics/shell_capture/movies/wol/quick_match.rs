@@ -238,14 +238,15 @@ impl WolCapture {
         let [
             WolServiceRequest::LadderRecords(ladder),
             WolServiceRequest::HighScores(scores),
+            WolServiceRequest::RequestLocales { names: locales },
             WolServiceRequest::RequestMatch { matchbot, request },
         ] = requests.as_slice()
         else {
             bail!("the lobby join did not request a match: {requests:?}");
         };
         ensure!(
-            *ladder == listed && *scores == listed,
-            "the lobby join batched {ladder:?} and {scores:?}"
+            *ladder == listed && *scores == listed && *locales == [PEER, MATCHBOT],
+            "the lobby join batched {ladder:?}, {scores:?}, and {locales:?}"
         );
         let text = request.text(MatchTransport::default());
         let keys: Vec<&str> = text

@@ -12,6 +12,7 @@ use winit::event::MouseButton;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::assets::csf_file::CsfFile;
+use crate::i18n::{tr, tr_fill};
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
@@ -33,16 +34,16 @@ pub const AI_DIFFICULTY_ORDER: [HouseDifficulty; 3] = [
     HouseDifficulty::Hard,
 ];
 
-pub const fn ai_difficulty_label(difficulty: HouseDifficulty) -> &'static str {
-    match difficulty {
-        HouseDifficulty::Easy => "Easy",
-        HouseDifficulty::Normal => "Normal",
-        HouseDifficulty::Hard => "Hard",
-    }
+pub fn ai_difficulty_label(difficulty: HouseDifficulty) -> String {
+    tr(match difficulty {
+        HouseDifficulty::Easy => "VERA:DifficultyEasy",
+        HouseDifficulty::Normal => "VERA:DifficultyNormal",
+        HouseDifficulty::Hard => "VERA:DifficultyHard",
+    })
 }
 
 const PANEL_LOGICAL_W: f32 = 444.0;
-const PANEL_LOGICAL_H: f32 = 426.0;
+const PANEL_LOGICAL_H: f32 = if crate::app::cheat_rpc::SUPPORTED { 486.0 } else { 426.0 };
 const BANNER_EXTRA_H: f32 = 30.0;
 const CHIP_LOGICAL_W: f32 = 114.0;
 const CHIP_LOGICAL_H: f32 = 26.0;
@@ -57,12 +58,12 @@ pub enum CheatPanelTheme {
 }
 
 impl CheatPanelTheme {
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Allied => "ALLIED COMMAND CONSOLE",
-            Self::Soviet => "SOVIET COMMAND CONSOLE",
-            Self::Yuri => "YURI'S COMMAND CONSOLE",
-        }
+    pub fn title(self) -> String {
+        tr(match self {
+            Self::Allied => "VERA:CheatAllied",
+            Self::Soviet => "VERA:CheatSoviet",
+            Self::Yuri => "VERA:CheatYuri",
+        })
     }
 }
 
@@ -120,14 +121,14 @@ impl CheatTab {
         Self::Ai,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Combat => "Combat",
-            Self::Superweapons => "Superweapons",
-            Self::Spawn => "Unit Spawner",
-            Self::Ai => "AI",
-        }
+    pub fn label(self) -> String {
+        tr(match self {
+            Self::General => "VERA:General",
+            Self::Combat => "VERA:CheatCombat",
+            Self::Superweapons => "VERA:Superweapons",
+            Self::Spawn => "VERA:CheatSpawner",
+            Self::Ai => "VERA:CheatAi",
+        })
     }
 }
 
@@ -139,35 +140,39 @@ pub enum SpawnFilter {
     Vehicle,
     Ship,
     Aircraft,
+    Building,
 }
 
 impl SpawnFilter {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::All,
         Self::Infantry,
         Self::Vehicle,
         Self::Ship,
         Self::Aircraft,
+        Self::Building,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Infantry => "Infantry",
-            Self::Vehicle => "Vehicles",
-            Self::Ship => "Naval",
-            Self::Aircraft => "Aircraft",
-        }
+    pub fn label(self) -> String {
+        tr(match self {
+            Self::All => "VERA:CheatAll",
+            Self::Infantry => "VERA:CheatInfantry",
+            Self::Vehicle => "VERA:CheatVehicles",
+            Self::Ship => "VERA:CheatNaval",
+            Self::Aircraft => "VERA:CheatAircraft",
+            Self::Building => "VERA:CheatBuildings",
+        })
     }
 
-    pub const fn short_tag(self) -> &'static str {
-        match self {
-            Self::All => "ALL",
-            Self::Infantry => "INF",
-            Self::Vehicle => "VEH",
-            Self::Ship => "NAV",
-            Self::Aircraft => "AIR",
-        }
+    pub fn short_tag(self) -> String {
+        tr(match self {
+            Self::All => "VERA:CheatAllTag",
+            Self::Infantry => "VERA:CheatInfantryTag",
+            Self::Vehicle => "VERA:CheatVehiclesTag",
+            Self::Ship => "VERA:CheatNavalTag",
+            Self::Aircraft => "VERA:CheatAircraftTag",
+            Self::Building => "VERA:CheatBuildingsTag",
+        })
     }
 }
 
@@ -205,18 +210,18 @@ impl CheatToggle {
         Self::Invincible,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::InfiniteMoney => "Infinite Money",
-            Self::InfinitePower => "Infinite Power",
-            Self::InstantBuild => "Instant Build",
-            Self::BuildAnywhere => "Build Anywhere",
-            Self::TechAll => "Unlock All Tech",
-            Self::TechBoost => "Max Tech Level",
-            Self::RevealMap => "Reveal Map",
-            Self::Invincible => "Godmode",
-            Self::InstantSuperweapons => "Instant Recharge",
-        }
+    pub fn label(self) -> String {
+        tr(match self {
+            Self::InfiniteMoney => "VERA:CheatInfiniteMoney",
+            Self::InfinitePower => "VERA:CheatInfinitePower",
+            Self::InstantBuild => "VERA:CheatInstantBuild",
+            Self::BuildAnywhere => "VERA:CheatBuildAnywhere",
+            Self::TechAll => "VERA:CheatTechAll",
+            Self::TechBoost => "VERA:CheatTechBoost",
+            Self::RevealMap => "VERA:CheatReveal",
+            Self::Invincible => "VERA:CheatGodmode",
+            Self::InstantSuperweapons => "VERA:CheatRecharge",
+        })
     }
 
     pub const fn is_set(self, flags: &CheatFlags) -> bool {
@@ -291,6 +296,8 @@ pub enum PanelButton {
     SpawnCountPreset(u16),
     SpawnClickMap,
     SpawnAtBase,
+    ToggleRpc,
+    CopyRpcToken,
     CancelSpawn,
     AiDifficulty(usize, HouseDifficulty),
     ResetAll,
@@ -361,6 +368,8 @@ pub struct CheatPanelSnapshot {
     pub credits: i32,
     pub selected_units: usize,
     pub active_spawn_prompt: Option<String>,
+    /// Only the address can enter the display state.
+    pub rpc_endpoint: Option<std::net::SocketAddr>,
     pub houses: Vec<SpawnHouseEntry>,
     pub superweapons: Vec<SuperweaponStatusEntry>,
     /// Living, non-observer computer houses the AI tab can retune.
@@ -385,6 +394,7 @@ impl Default for CheatPanelSnapshot {
             credits: 0,
             selected_units: 0,
             active_spawn_prompt: None,
+            rpc_endpoint: None,
             houses: Vec::new(),
             superweapons: Vec::new(),
             ai_computers: Vec::new(),
@@ -431,6 +441,8 @@ pub enum CheatPanelAction {
         target_label: Option<String>,
     },
     CancelMapSpawn,
+    ToggleRpc,
+    CopyRpcToken,
     SetAiDifficulty {
         house_key: String,
         display_name: String,
@@ -462,6 +474,11 @@ pub struct PanelLayout {
     pub toggles_group: PanelRect,
     pub toggles_group_header: PanelRect,
     pub general_toggles: [(CheatToggle, PanelRect); 8],
+    pub rpc_group: PanelRect,
+    pub rpc_group_header: PanelRect,
+    pub rpc_toggle_btn: PanelRect,
+    pub rpc_copy_btn: PanelRect,
+    pub rpc_endpoint_text: PanelRect,
     // Combat tab
     pub damage_group: PanelRect,
     pub damage_group_header: PanelRect,
@@ -498,7 +515,7 @@ pub struct PanelLayout {
     // Spawn tab
     pub spawn_search_field: PanelRect,
     pub spawn_search_clear_btn: PanelRect,
-    pub spawn_filters: [(SpawnFilter, PanelRect); 5],
+    pub spawn_filters: [(SpawnFilter, PanelRect); 6],
     pub spawn_list_box: PanelRect,
     pub spawn_rows: [PanelRect; SPAWN_VISIBLE_ROWS],
     pub spawn_scroll_up_btn: PanelRect,
@@ -667,6 +684,10 @@ impl CheatPanelState {
         &self.data.snapshot
     }
 
+    pub fn status_message(&self) -> &str {
+        &self.data.status_message
+    }
+
     pub fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
         self.data.sync_snapshot(snapshot);
     }
@@ -807,7 +828,7 @@ impl CheatPanelData {
             catalog_rules_hash: None,
             filtered_indices: Vec::new(),
             snapshot: CheatPanelSnapshot::default(),
-            status_message: "Ctrl+Alt+C to toggle console".to_owned(),
+            status_message: String::new(),
             revision: 1,
             pending_actions: Vec::new(),
         }
@@ -897,7 +918,7 @@ impl CheatPanelData {
         self.selected_spawn_id = None;
         self.pending_actions.clear();
         self.snapshot = CheatPanelSnapshot::default();
-        self.status_message = "Ctrl+Alt+C to toggle console".to_owned();
+        self.status_message.clear();
         self.touch();
     }
 
@@ -965,6 +986,20 @@ impl CheatPanelData {
     fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
         let damage_changed = self.snapshot.flags.damage_scale != snapshot.flags.damage_scale;
         if self.snapshot != snapshot {
+            if self.snapshot.rpc_endpoint != snapshot.rpc_endpoint {
+                // A Stop click belongs to the old listener. Never turn it into
+                // Start, even if the listener exits between press and release.
+                self.pending_actions.retain(|action| {
+                    !matches!(action, CheatPanelAction::ToggleRpc | CheatPanelAction::CopyRpcToken)
+                });
+                if matches!(
+                    self.pressed,
+                    Some(HitTarget::Button(PanelButton::ToggleRpc | PanelButton::CopyRpcToken))
+                ) {
+                    // Keep the release captured so it cannot reach the map.
+                    self.pressed = None;
+                }
+            }
             self.snapshot = snapshot;
             if damage_changed && self.focused_field != Some(TextFieldId::DamageScale) {
                 self.damage_input = self.snapshot.flags.damage_scale.max(1).to_string();
@@ -1060,6 +1095,7 @@ impl CheatPanelData {
             + usize::from(f.build_anywhere)
             + usize::from(f.instant_superweapons)
             + usize::from(f.infinite_ore)
+            + usize::from(f.auto_repair)
             + usize::from(f.ai_income_pct.is_some())
     }
 
@@ -1532,6 +1568,15 @@ impl CheatPanelData {
             )
         });
 
+        let rpc_group = PanelRect::new(inner_x, toggles_group.bottom() + 8.0 * s, inner_w, 52.0 * s);
+        let rpc_group_header = PanelRect::new(g_inner_x, rpc_group.y + 5.0 * s, g_inner_w, 16.0 * s);
+        let rpc_y = rpc_group.y + 25.0 * s;
+        let rpc_toggle_btn = PanelRect::new(g_inner_x, rpc_y, 112.0 * s, 22.0 * s);
+        let rpc_copy_btn = PanelRect::new(rpc_toggle_btn.right() + gap, rpc_y, 132.0 * s, 22.0 * s);
+        let endpoint_x = rpc_copy_btn.right() + gap;
+        let rpc_endpoint_text =
+            PanelRect::new(endpoint_x, rpc_y, g_inner_x + g_inner_w - endpoint_x, 22.0 * s);
+
         // --- Combat Tab ---
         let damage_group = PanelRect::new(inner_x, body_y, inner_w, 98.0 * s);
         let damage_group_header = PanelRect::new(g_inner_x, damage_group.y + 5.0 * s, g_inner_w, 16.0 * s);
@@ -1657,7 +1702,7 @@ impl CheatPanelData {
         let filter_y = spawn_search_field.bottom() + 6.0 * s;
         let filter_h = 24.0 * s;
         let filter_gap = 5.0 * s;
-        let filter_w = (inner_w - 4.0 * filter_gap) / 5.0;
+        let filter_w = (inner_w - 5.0 * filter_gap) / 6.0;
         let spawn_filters = std::array::from_fn(|i| {
             (
                 SpawnFilter::ALL[i],
@@ -1793,6 +1838,11 @@ impl CheatPanelData {
             toggles_group,
             toggles_group_header,
             general_toggles,
+            rpc_group,
+            rpc_group_header,
+            rpc_toggle_btn,
+            rpc_copy_btn,
+            rpc_endpoint_text,
             damage_group,
             damage_group_header,
             damage_minus_btn,
@@ -1972,6 +2022,14 @@ impl CheatPanelData {
                 for &(toggle, rect) in &layout.general_toggles {
                     if rect.contains(px, py) {
                         return Some(HitTarget::Toggle(toggle));
+                    }
+                }
+                if crate::app::cheat_rpc::SUPPORTED {
+                    if layout.rpc_toggle_btn.contains(px, py) {
+                        return Some(HitTarget::Button(PanelButton::ToggleRpc));
+                    }
+                    if self.snapshot.rpc_endpoint.is_some() && layout.rpc_copy_btn.contains(px, py) {
+                        return Some(HitTarget::Button(PanelButton::CopyRpcToken));
                     }
                 }
             }
@@ -2728,6 +2786,8 @@ impl CheatPanelData {
                     self.damage_input = "1".to_owned();
                     Some(CheatPanelAction::ResetAll)
                 }
+                PanelButton::ToggleRpc => Some(CheatPanelAction::ToggleRpc),
+                PanelButton::CopyRpcToken => Some(CheatPanelAction::CopyRpcToken),
             },
         }
     }
@@ -2817,9 +2877,10 @@ pub fn build_superweapon_catalog(
     entries
 }
 
-/// Build the searchable unit catalog from the active scenario's rules and CSF
-/// strings. Lists every infantry, vehicle, ship and aircraft registered in the
-/// active rules (including modded units) that has positive strength.
+/// Build the searchable catalog from the active scenario's rules and CSF
+/// strings. Lists every infantry, vehicle, ship, aircraft and building
+/// registered in the active rules (including modded types and walls/upgrades)
+/// that has positive strength.
 pub fn build_spawn_catalog(
     rules: &RuleSet,
     csf: Option<&CsfFile>,
@@ -2830,6 +2891,7 @@ pub fn build_spawn_catalog(
         ObjectCategory::Vehicle,
         ObjectCategory::Infantry,
         ObjectCategory::Aircraft,
+        ObjectCategory::Building,
     ] {
         for id in rules.type_array_ids(category) {
             let Some(obj) = rules.object_in_category(category, id) else {
@@ -2859,7 +2921,7 @@ pub fn build_spawn_catalog(
                         SpawnFilter::Vehicle
                     }
                 }
-                ObjectCategory::Building => continue,
+                ObjectCategory::Building => SpawnFilter::Building,
             };
             let search_haystack = format!(
                 "{} {}",
@@ -2876,6 +2938,16 @@ pub fn build_spawn_catalog(
     }
     entries.sort_by(|a, b| a.id.cmp(&b.id));
     entries
+}
+
+pub fn spawn_label(count: u16, unit: &str, owner: Option<&str>) -> String {
+    match owner {
+        Some(name) => tr_fill(
+            "VERA:CheatPlaceFor",
+            &[("count", &count), ("unit", &unit), ("name", &name)],
+        ),
+        None => tr_fill("VERA:CheatPlace", &[("count", &count), ("unit", &unit)]),
+    }
 }
 
 #[cfg(all(test, tests_app_leaf))]
@@ -3070,6 +3142,61 @@ RechargeTime=1
                 money_target: 25_000,
             })
         );
+    }
+
+    #[test]
+    fn rpc_exit_discards_queued_and_held_clicks_without_restarting() {
+        if !crate::app::cheat_rpc::SUPPORTED {
+            return;
+        }
+        let mut state = open_state();
+        let mut snapshot = state.snapshot().clone();
+        snapshot.rpc_endpoint = Some((std::net::Ipv4Addr::LOCALHOST, 12345).into());
+        state.sync_snapshot(snapshot.clone());
+        let layout = state.layout();
+        let toggle = layout.rpc_toggle_btn;
+        state.queue_action(CheatPanelAction::AddCredits(100));
+        for rect in [toggle, layout.rpc_copy_btn] {
+            let (x, y) = (rect.x + 4.0, rect.y + 4.0);
+            state.pointer_button(x, y, MouseButton::Left, true);
+            let (_, action) = state.pointer_button(x, y, MouseButton::Left, false);
+            state.queue_action(action.unwrap());
+        }
+
+        let (x, y) = (toggle.x + 4.0, toggle.y + 4.0);
+        state.pointer_button(x, y, MouseButton::Left, true);
+        snapshot.rpc_endpoint = None;
+        state.sync_snapshot(snapshot);
+        assert_eq!(state.take_pending_actions(), [CheatPanelAction::AddCredits(100)]);
+        assert_eq!(state.pointer_button(x, y, MouseButton::Left, false), (true, None));
+
+        // A fresh click on Start still works.
+        state.pointer_button(x, y, MouseButton::Left, true);
+        assert_eq!(
+            state.pointer_button(x, y, MouseButton::Left, false),
+            (true, Some(CheatPanelAction::ToggleRpc))
+        );
+    }
+
+    #[test]
+    fn rpc_copy_requires_a_running_listener_and_an_explicit_click() {
+        if !crate::app::cheat_rpc::SUPPORTED {
+            return;
+        }
+        let mut state = open_state();
+        let layout = state.layout();
+        let copy = layout.rpc_copy_btn;
+        let x = copy.x + 4.0;
+        let y = copy.y + 4.0;
+        assert_ne!(state.data.hit_test(x, y), Some(HitTarget::Button(PanelButton::CopyRpcToken)));
+        let mut snapshot = state.snapshot().clone();
+        snapshot.rpc_endpoint = Some((std::net::Ipv4Addr::LOCALHOST, 12345).into());
+        state.sync_snapshot(snapshot);
+        assert_eq!(state.data.hit_test(x, y), Some(HitTarget::Button(PanelButton::CopyRpcToken)));
+        let (_, pressed) = state.pointer_button(x, y, MouseButton::Left, true);
+        assert_eq!(pressed, None);
+        let (_, released) = state.pointer_button(x, y, MouseButton::Left, false);
+        assert_eq!(released, Some(CheatPanelAction::CopyRpcToken));
     }
 
     #[test]
@@ -3342,6 +3469,13 @@ RechargeTime=1
                         l.general_toggles[7].1.bottom() <= l.toggles_group.bottom() + 0.01,
                         "general toggles overflow group"
                     );
+                    if crate::app::cheat_rpc::SUPPORTED {
+                        assert!(l.rpc_group.bottom() <= bottom_limit + 0.01);
+                        assert!(l.rpc_group.y >= l.toggles_group.bottom());
+                        assert!(l.rpc_toggle_btn.right() <= l.rpc_copy_btn.x);
+                        assert!(l.rpc_copy_btn.right() <= l.rpc_endpoint_text.x);
+                        assert!(l.rpc_endpoint_text.right() <= l.rpc_group.right());
+                    }
                     assert!(
                         l.actions_group.bottom() <= bottom_limit + 0.01,
                         "combat actions group overlaps bottom limit"
@@ -3994,5 +4128,51 @@ RechargeTime=1
         assert_eq!(catalog.len(), 2);
         assert_eq!(catalog[0].display_name, "Paradrop");
         assert_eq!(catalog[1].display_name, "Paradrop (AmerParaDrop)");
+    }
+
+    #[test]
+    fn building_filter_lists_walls_and_upgrades_from_the_active_rules() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "\
+[BuildingTypes]
+0=GAPOWR
+1=GAWALL
+2=GAPLUG
+[GAPOWR]
+Name=Power Plant
+Strength=750
+[GAWALL]
+Name=Wall
+Strength=300
+Wall=yes
+[GAPLUG]
+Name=Power Upgrade
+Strength=100
+PowersUpBuilding=GAPOWR
+",
+        ))
+        .unwrap();
+        let catalog = build_spawn_catalog(&rules, None);
+        assert_eq!(catalog.len(), 3);
+        assert!(catalog.iter().all(|entry| entry.category == SpawnFilter::Building));
+        assert_eq!(SpawnFilter::Building.short_tag(), "BLD");
+
+        let mut state = open_state();
+        state.install_catalog(catalog, Vec::new(), rules.simulation_config_hash());
+        let spawn_tab = state.layout().tabs[3].1;
+        state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, true);
+        state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, false);
+        assert_eq!(state.data.filtered_indices.len(), 3);
+        let bld_btn = state
+            .layout()
+            .spawn_filters
+            .iter()
+            .find(|(filter, _)| *filter == SpawnFilter::Building)
+            .map(|(_, rect)| *rect)
+            .expect("BLD filter button");
+        state.pointer_button(bld_btn.x + 4.0, bld_btn.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(bld_btn.x + 4.0, bld_btn.y + 4.0, MouseButton::Left, false);
+        assert_eq!(state.data.spawn_filter, SpawnFilter::Building);
+        assert_eq!(state.data.filtered_indices.len(), 3);
     }
 }

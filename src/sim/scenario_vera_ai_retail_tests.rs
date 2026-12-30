@@ -37,6 +37,7 @@ fn seat(rules: &RuleSet, name: &str, human: bool, original_ai: bool) -> Normaliz
         },
         previous_vera: false,
         bot_seat: false,
+        starting_credits: 10_000,
     }
 }
 
@@ -308,6 +309,7 @@ fn bot_seats_take_the_players_cash_refunds_harvest_and_combat_row() {
         raw_slot_index,
         file: "bot.wasm".to_owned(),
         sha256: "0".repeat(64),
+        policy: Default::default(),
     };
     session.set_bot_seats(vec![bot(4), bot(5)]).unwrap();
     // In the older recording, the multiplayer bonus promoted this
@@ -462,6 +464,7 @@ fn bot_seats_share_player_capture_build_limit_and_vera_seat_rules() {
             raw_slot_index: 1,
             file: "bot.wasm".to_owned(),
             sha256: "0".repeat(64),
+            policy: Default::default(),
         }])
         .unwrap();
     let mut slots = super::normalized_launch_slots(&session);

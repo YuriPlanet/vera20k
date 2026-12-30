@@ -255,18 +255,13 @@ pub(crate) fn tactical_mouse(
             if btn_state.is_pressed() {
                 // PlanMgr's right press 0x0063AAC0 runs first (0x006932D0).
                 crate::app::input::planning_mode::right_press(
-                    platform,
-                    renderer,
-                    frontend.chrome.screen(),
                     &mut match_state.input,
                     &match_state.sim_runtime,
-                    match_state.match_presentation.sidebar_layout_spec(),
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
                         match_state.sim_runtime.rules(),
                     ),
-                    settings,
                 );
                 // Otherwise the native right press has no game effect: it
                 // records the pan anchor and takes the capture, and only does
@@ -441,6 +436,7 @@ fn left_up_branches(
     }
     let LeftUp::Radar {
         target,
+        contact,
         super_weapon,
         beacon,
     } = click
@@ -513,7 +509,11 @@ fn left_up_branches(
             target_lines,
             strings,
             sounds,
-            ContextOrderTarget::Radar(target),
+            if contact {
+                ContextOrderTarget::ContactCell(target.cell)
+            } else {
+                ContextOrderTarget::Radar(target)
+            },
             true,
         );
     }
@@ -684,6 +684,8 @@ fn tactical_left_up(
         )
     };
     if planning_connected {
+        // A press on the ground can end on a node and be consumed before end_drag.
+        match_state.input.selection_state_mut().cancel_drag();
         return;
     }
     // Past PlanMgr's release (0x00693225), DetermineAction answers 0x3C in
@@ -830,7 +832,7 @@ fn tactical_left_up(
             sx,
             sy,
         );
-        if crate::app::input::beacon::beacon_at_cell(
+        if let Some(beacon) = crate::app::input::beacon::beacon_at_cell(
             match_state.match_presentation.beacons(),
             &match_state.sim_runtime,
             cell,
@@ -844,7 +846,7 @@ fn tactical_left_up(
                 shell_rules,
                 settings,
             );
-            crate::app::input::beacon::select_at_cell(&mut ctx, sounds, cell);
+            crate::app::input::beacon::select_beacon(&mut ctx, sounds, beacon);
             return;
         }
     }
@@ -1423,6 +1425,25 @@ fn handle_tactical_right_click(
     }
 }
 
+/// Route a minimap press after left-button targeting. Classic right-click
+/// navigates immediately. In right-click order mode keep the press until
+/// release so the ordinary cancellation path can consume it before a move.
+fn minimap_press_centers_view(
+    input: &mut crate::app::input::state::MatchInputState,
+    button: MouseButton,
+    right_click_orders: bool,
+    over_image: bool,
+) -> bool {
+    if button == MouseButton::Right {
+        if right_click_orders {
+            crate::app::input::radar::begin_order_press(input, over_image, button);
+            return false;
+        }
+        input.cancel_unit_target();
+    }
+    true
+}
+
 /// Route minimap mouse edges after gadget capture has selected this region.
 /// Retail input is `RadarClass::Action @ 0x006539D0`: left begins a context
 /// action (or centres the camera without one), right centres the camera.
@@ -1545,22 +1566,22 @@ pub(crate) fn minimap_mouse(
                 );
             }
         }
-        (MouseButton::Right, true) if right_click_orders => {
-            crate::app::input::radar::begin_order_press(
-                &mut match_state.input,
-                radar_snapshot.over_minimap_image,
-                MouseButton::Right,
-            );
-        }
         (MouseButton::Left | MouseButton::Right, true) => {
-            match_state.centre_view_from_minimap_cursor(
-                platform,
-                renderer,
-                frontend,
-                rules_source,
-                shell_rules,
-                settings,
-            );
+            if minimap_press_centers_view(
+                &mut match_state.input,
+                button,
+                right_click_orders,
+                radar_snapshot.over_minimap_image,
+            ) {
+                match_state.centre_view_from_minimap_cursor(
+                    platform,
+                    renderer,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            }
         }
         (MouseButton::Left, false) => {
             if let Some(click) = crate::app::input::radar::finish_order_press(
@@ -1841,6 +1862,7 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::ToggleRepairMode | SidebarAction::ToggleSellMode => {
             use crate::ui::sidebar::gadget_flash::SelectionMode;
+            match_state.input.cancel_unit_target();
             let mode = if matches!(action, SidebarAction::ToggleRepairMode) {
                 SelectionMode::Repair
             } else {
@@ -2372,5 +2394,36 @@ pub(crate) fn handle_options_hotkey(
             persistence,
             settings,
         );
+    }
+}
+
+#[cfg(all(test, tests_app))]
+mod unit_panel_tests {
+    use super::{MouseButton, minimap_press_centers_view};
+    use crate::app::input::state::{MatchInputState, UnitTarget};
+    use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
+
+    #[test]
+    fn minimap_right_click_cancels_panel_target_on_the_navigation_or_order_edge() {
+        let mut input = MatchInputState::new(Default::default());
+        let mut sidebar = SidebarGadgetState::default();
+        let right = MouseButton::Right;
+        input.replace_selection_order(vec![1, 3], false);
+        for target in [UnitTarget::ForceFire, UnitTarget::Advance] {
+            input.arm_unit_target(target);
+            assert!(minimap_press_centers_view(&mut input, right, false, true));
+            assert!(!input.minimap_press_active());
+            assert!(!input.cancel_unit_target());
+            assert_eq!(input.selection_order(), &[1, 3]);
+
+            input.arm_unit_target(target);
+            assert!(!minimap_press_centers_view(&mut input, right, true, true));
+            assert_eq!(input.minimap_press_button(), Some(right));
+            assert!(input.cancel_pointer_mode(&mut sidebar));
+            input.cancel_minimap_press();
+            assert!(!input.finish_minimap_press(right));
+            assert!(!input.cancel_unit_target());
+            assert_eq!(input.selection_order(), &[1, 3]);
+        }
     }
 }

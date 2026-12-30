@@ -14,7 +14,7 @@ struct Camera {
     zoom: f32,
     world_origin_y: f32,
     world_height: f32,
-    pad0: f32,
+    pad1: f32,
     native_z_origin_y: f32,
     native_z_pan: f32,
     subpixel_offset: vec2f,
@@ -237,7 +237,7 @@ fn fs_surface_store(input: VertexOutput) -> @location(0) vec4f {
 }
 
 fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let index: u32 = lit_index(input.uv);
     let light = opaque_palette(input.palette_light, input.alpha, input.fx_flags);
     let split_emissive =
         (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
@@ -252,7 +252,8 @@ fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
         discard;
     }
     let out_alpha = src.color.a * input.alpha;
-    let final_light = opaque_palette(input.palette_light, out_alpha, input.fx_flags);
+    let final_light = opaque_palette(input.palette_light,
+        select(out_alpha, input.alpha, soft_cover(input.source_palette)), input.fx_flags);
     var lit: vec3f;
     if neutral_a {
         if camera.zoom < LIGHT_ZOOM_EXACT_MIN {
@@ -294,7 +295,7 @@ fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
 }
 
 fn shade(input: VertexOutput, a: u32) -> vec4f {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let index: u32 = lit_index(input.uv);
     return shade_color(
         input,
         sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette),
@@ -335,7 +336,7 @@ fn shade_color(input: VertexOutput, color: vec4f, index: u32, a: u32) -> vec4f {
 
 // Source pixels a screen pixel spans, at and above which a quad is not enlarged.
 const SMOOTH_NATIVE_FOOTPRINT: f32 = 0.995;
-// How far xBR moves a pixel, as `render::sidebar_smoothing`'s STRENGTH.
+// Rounding strength for enlarged online menu art.
 const SMOOTH_STRENGTH: f32 = 0.4;
 // FFmpeg's `eq` threshold of 155, on these 0..1 channels.
 const SMOOTH_EQUAL: f32 = 0.6078;

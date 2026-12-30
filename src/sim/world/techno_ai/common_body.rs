@@ -281,7 +281,7 @@ fn phobos_house_self_heal_step(
     if amount >= deficit {
         amount = deficit;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
+    let is_building = entity.category().is_structure();
     let was_damaged = entity_health.compare_ratio(object.strength, rules.general.condition_yellow)
         != crate::util::native_x87::MaskedX87Ordering::Greater;
     if let Some(health) = substrate.entities.health_mut(id) {
@@ -395,9 +395,9 @@ fn house_heal_count(
     rules: &RuleSet,
     infantry: bool,
 ) -> Option<i32> {
-    let unit = entity.category() == EntityCategory::Unit;
+    let unit = entity.category().is_unit();
     let admitted = if infantry {
-        entity.category() == EntityCategory::Infantry || (unit && object.organic)
+        entity.category().is_infantry() || (unit && object.organic)
     } else {
         unit && !object.organic
     };
@@ -611,7 +611,7 @@ pub(super) fn self_heal_step(
     if amount == 0 {
         return false;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
+    let is_building = entity.category().is_structure();
     if let Some(health) = substrate.entities.health_mut(id) {
         health.heal(amount);
     }
@@ -915,9 +915,13 @@ pub(super) fn techno_common_steps(
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
+    // Kratos `AttachEffect::OnUpdate`: lifetime, delays, Next hand-off and the
+    // status cache used by the shared Phobos-compatible getters.
+    sim.update_kratos_attach_effects(id, rules, effects);
     if !ai_alive(&sim.substrate, id) {
         return false;
     }
+
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
@@ -1148,18 +1152,18 @@ pub(super) fn techno_common_steps(
             .body_facing(id)
             .unwrap_or_default()
             .current(sim.session.binary_frame());
-        let needs_self_damage = sim
-            .substrate
-            .entities
-            .get_mut_if(id, crate::sim::rocking::updates)
-            .is_some_and(|entity| {
-                crate::sim::rocking::update(
-                    entity,
-                    object,
-                    rules.general.fallback_coefficient,
-                    body_facing_current,
-                )
-            });
+        let stopped =
+            rules.phobos()
+                && sim.substrate.entities.get(id).is_some_and(|entity| {
+                    crate::sim::rocking::phobos_stops_crash_spin(entity, object)
+                });
+        let needs_self_damage = !stopped
+            && sim.substrate.entities.update_rocking(
+                id,
+                object,
+                rules.general.fallback_coefficient,
+                body_facing_current,
+            );
         if needs_self_damage {
             // RockingUpdate70BC23..70BCA3 calls the actual receiver with
             // type Strength, Rules C4Warhead, ignore-defenses and arg6=false.
@@ -1252,13 +1256,10 @@ pub(super) fn techno_common_steps(
     );
     sim.apply_call_follow_ups(rules, effects);
     // Asked again: the steps since may have written the unit.
-    if !sim.quiet(id)
-        && let Some(entity) = sim
-            .substrate
-            .entities
-            .get_mut_if(id, GameEntity::voxel_recoil_moves)
-    {
-        entity.update_voxel_recoil(); // Techno6FA4D1, before ChargeTurret.
+    // Techno6FA4D1, before ChargeTurret. The store update wakes only a
+    // moving recoil; absent, `None` and at-rest rows are left untouched.
+    if !sim.quiet(id) {
+        let _ = sim.substrate.entities.update_voxel_recoil_if_moving(id);
     }
     let frame = sim.session.binary_frame();
     charge_turret_step(&sim.interner, frame, &mut sim.substrate.entities, id, rules);
@@ -1304,15 +1305,12 @@ pub(super) fn berserk_step(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get_mut_if(id, |entity| entity.berserk().is_active()) else {
-        return;
-    };
-    if !entity
-        .berserk_if_stored_mut()
-        .is_some_and(|berserk| berserk.count_down())
-    {
+    if !entities.count_down_berserk(id) {
         return;
     }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
     let owner = entity.owner();
     let _ = crate::sim::mission::authority::leave_target_represented(
         &*entities,
@@ -1369,7 +1367,7 @@ pub(super) fn iron_tint_step(
     // stage never leaves 0 (`AirstrikeTintState::update_tint`), so the step
     // passes it by the category column without reading its record
     // (VERA-only; the same results).
-    let building = substrate.entities.category_of(id) == Some(EntityCategory::Structure);
+    let building = substrate.entities.category_of(id).is_some_and(|c| c.is_structure());
     let airstrike_active = building && substrate.airstrike_tint_active(id);
     // A quiet unit's curtain is gone or spent (`world::quiet_units`).
     if !substrate.entities.is_quiet(id)
@@ -1546,7 +1544,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
     if rules.ares()
         && entities
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
+            .is_some_and(|entity| entity.category().is_aircraft())
     {
         return false;
     }
@@ -1941,6 +1939,19 @@ pub(in crate::sim::world) fn retained_target(
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return Some(watch);
     };
+    // A repair IFV uses an Attack mission to weld an ally. Only a
+    // non-gattling turret reports the selected weapon's damage here.
+    // Other vehicles average the first two weapons, which can hide a gun.
+    if allied
+        && !rules.ares()
+        && obj.gunner
+        && obj.turret_count > 0
+        && !obj.is_gattling
+        && houses.get(&house).is_some_and(|h| h.plays_commander())
+        && combat_weapon::weapon_damage_value(entity, obj, entities, rules, interner) < 0
+    {
+        return Some(watch);
+    }
     // Ares 3.0 TechnoClass_Update_LoseTarget (1004E4C0, hook 0x6FA361): a
     // healer (`0x006F3970(-1) < 0`) keeps an allied target and takes a
     // non-allied one, a cell included, to the drop below (0x006FA39D);
@@ -1958,10 +1969,10 @@ pub(in crate::sim::world) fn retained_target(
     if target.is_some() && target_obj.is_none() {
         return Some(watch);
     }
-    let infantry = entity.category() == EntityCategory::Infantry;
+    let infantry = entity.category().is_infantry();
     let target_building = target
         .and_then(|(slot, target)| target_obj.map(|target_obj| (slot, target, target_obj)))
-        .filter(|(_, target, _)| target.category() == EntityCategory::Structure);
+        .filter(|(_, target, _)| target.category().is_structure());
     let occupiable = infantry
         && target_building.is_some_and(|(slot, target, target_obj)| {
             let target_core = entities.core_at(slot);
@@ -1988,7 +1999,11 @@ pub(in crate::sim::world) fn retained_target(
         && target_scan::weapon_at_index(entities, interner, rules, entity.stable_id(), 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
-    (engineer || overpowers || occupiable || entity.berserk().is_active()).then_some(watch)
+    (engineer
+        || overpowers
+        || occupiable
+        || entities.berserk_is_active(entity.stable_id()))
+    .then_some(watch)
 }
 
 /// Whether `house`'s objects keep an own or allied target as a human house's
@@ -2254,7 +2269,7 @@ pub(in crate::sim::world) fn behind_indicator_coord(
     // With no hidden-occupation entry no Cell hides anything; skip the
     // per-object coordinate and Cell lookups (VERA-only, result unchanged).
     if !object.can_be_hidden
-        || entity.category() == EntityCategory::Aircraft
+        || entity.category().is_aircraft()
         || hidden_occupation.entry_count() == 0
     {
         return None;
@@ -2561,7 +2576,7 @@ fn screen_visual_character_for(
     let object = interner.object_type(entity.type_ref(), rules);
     let invisible = object.is_some_and(|object| {
         object.invisible
-            || entity.category() == EntityCategory::Structure && object.invisible_in_game
+            || entity.category().is_structure() && object.invisible_in_game
     });
     entity.visual_character(
         object.map_or(rules.general.cloaking_stages, |object| {
@@ -2593,39 +2608,54 @@ pub fn object_seen_by(
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
-    fog: &FogState,
+    sight: crate::sim::vision::ObjectSight<'_>,
     alliances: &HouseAlliances,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
-    viewer: crate::sim::intern::InternedId,
 ) -> bool {
     if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
+    let viewer = sight.viewer();
     let owner = entity.owner();
     if owner != viewer && !alliances.is_allied(interner, viewer, owner) {
         let fog_of_war = session.game_options().fog_of_war;
         // The player can see a building's frozen picture without seeing
         // changes to the live building behind it.
         if fog_of_war
-            && entity.category() == EntityCategory::Structure
-            && fog.is_object_fogged(viewer, entity.stable_id())
+            && entity.category().is_structure()
+            && sight.is_object_fogged(entity.stable_id())
         {
             return false;
         }
-        if !fog.shows_objects_to(
-            viewer,
-            entity.position.rx(),
-            entity.position.ry(),
-            houses.requires_local_sight(viewer, fog_of_war),
-            terrain,
-        ) {
+        let current = sight.match_requires_sight(owner);
+        let shown = if let Some(current) = current
+            && entity.category().is_structure()
+        {
+            sight.shows_building(entity, current, terrain)
+        } else {
+            sight.shows_objects_at(
+                entity.position.rx(),
+                entity.position.ry(),
+                current.unwrap_or_else(|| houses.requires_local_sight(viewer, fog_of_war)),
+                terrain,
+            )
+        };
+        if !shown {
             return false;
         }
     }
-    object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
+    object_visible_on_known_cell(
+        interner,
+        session,
+        sight.fog(),
+        alliances,
+        entity,
+        rules,
+        viewer,
+    )
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer
@@ -2781,13 +2811,13 @@ pub(super) fn healer_target_drop_step(
     };
     let Some((aircraft, aircraft_status)) = entities
         .get_with_status(target_id)
-        .filter(|(object, _)| object.category() == EntityCategory::Aircraft)
+        .filter(|(object, _)| object.category().is_aircraft())
     else {
         return;
     };
     let unit = entities
         .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Unit);
+        .is_some_and(|entity| entity.category().is_unit());
     if !unit || !healer(entities, interner) {
         return;
     }
@@ -2910,7 +2940,7 @@ fn flash_step(substrate: &mut ObjectSubstrate, id: u64, frame: u32) {
     };
     let was_flashed = flashing.flashed();
     let flipped = flashing.tick() && flashing.flashed() != was_flashed;
-    if flipped && category == EntityCategory::Structure {
+    if flipped && category.is_structure() {
         substrate.relight_building_anims(id, frame);
     }
 }

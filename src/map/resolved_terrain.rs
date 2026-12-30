@@ -595,6 +595,48 @@ pub struct DynamicTerrainCellState {
     pub has_damaged_data: bool,
 }
 
+/// The cell state of a running match that a world rebuilt from its saved
+/// state and the map does not have again. Loading a save resets the land and
+/// zone of every cell ([`ResolvedTerrainGrid::restore_user_loaded_land`]), so
+/// a loaded match runs on other values than one that began on the map.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ReplayCells {
+    cells: Vec<ReplayCell>,
+    zone_types_cleared_by_user_load: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReplayCell {
+    tileset_index: Option<u16>,
+    filled_clear: bool,
+    land_type: u8,
+    zone_type: u8,
+    ground_walk_blocked: bool,
+    speed_costs: SpeedCostProfile,
+}
+
+impl ReplayCell {
+    fn capture(cell: &ResolvedTerrainCell) -> Self {
+        Self {
+            tileset_index: cell.tileset_index,
+            filled_clear: cell.filled_clear,
+            land_type: cell.land_type,
+            zone_type: cell.zone_type,
+            ground_walk_blocked: cell.ground_walk_blocked,
+            speed_costs: cell.speed_costs,
+        }
+    }
+
+    fn apply(&self, cell: &mut ResolvedTerrainCell) {
+        cell.tileset_index = self.tileset_index;
+        cell.filled_clear = self.filled_clear;
+        cell.land_type = self.land_type;
+        cell.zone_type = self.zone_type;
+        cell.ground_walk_blocked = self.ground_walk_blocked;
+        cell.speed_costs = self.speed_costs;
+    }
+}
+
 impl DynamicTerrainCellState {
     pub fn capture(cell: &ResolvedTerrainCell) -> Self {
         Self {
@@ -916,6 +958,9 @@ pub struct ResolvedTerrainGrid {
     /// real cell, the shared Dummy's own). Bound beside `land_speed_costs`
     /// from the same scenario's registry; empty when no registry was bound.
     overlay_passability: crate::util::synced::Synced<Vec<OverlayPassability>>,
+    /// Phobos' rule for deck cells without `0x200`, in CheckCellPassability
+    /// 4834A0 ([`Self::bind_deck_edge_rule`]).
+    refuses_deck_edges: bool,
     /// Pristine TMP dimensions used by Techno draw depth (0x547150/0x704350).
     /// Derived asset data, keyed by tile identity rather than mutable cell:
     /// never serialized or included in simulation hashes. Every drawn object
@@ -1308,7 +1353,10 @@ impl ResolvedTerrainGrid {
         self.track_recalc_clean = Default::default();
         self.destroyable_cliff_catalog = None;
         self.deformation_catalog = None;
-        self.ice_catalog = None;
+        self.ice_catalog = self
+            .ice_catalog
+            .take()
+            .and_then(ice::IceCatalog::into_picture);
     }
 
     /// The placement pass needs the pre-placement terrain while it writes
@@ -1454,6 +1502,7 @@ impl ResolvedTerrainGrid {
             cells: terrain_cells::TerrainCells::new(cells),
             land_speed_costs: land_speed_cost_profiles(None),
             overlay_passability: Default::default(),
+            refuses_deck_edges: false,
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy: SharedCellDummy::fresh(),
             mutation_epoch: 0,
@@ -1530,6 +1579,16 @@ impl ResolvedTerrainGrid {
             .ok()
             .and_then(|index| self.overlay_passability.get(index))
             .copied()
+    }
+
+    /// Whether CheckCellPassability4834A0 refuses the deck of a bridge cell
+    /// without `0x200`. The simulation binds it from its rules every frame.
+    pub fn bind_deck_edge_rule(&mut self, refuses: bool) {
+        self.refuses_deck_edges = refuses;
+    }
+
+    pub fn refuses_deck_edges(&self) -> bool {
+        self.refuses_deck_edges
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1849,10 +1908,32 @@ impl ResolvedTerrainGrid {
         }
     }
 
+    /// What a replay keeps of the cells beside the saved world.
+    pub fn replay_cells(&self) -> ReplayCells {
+        ReplayCells {
+            cells: self.cells().iter().map(ReplayCell::capture).collect(),
+            zone_types_cleared_by_user_load: self.zone_types_cleared_by_user_load,
+        }
+    }
+
+    /// Give a world rebuilt on the same map the cells of the recorded one.
+    /// False when they are another map's.
+    pub fn resume_replay_cells(&mut self, saved: &ReplayCells) -> bool {
+        if self.cells.len() != saved.cells.len() {
+            return false;
+        }
+        for (cell, saved) in self.cells.iter_mut().zip(&saved.cells) {
+            saved.apply(cell);
+        }
+        self.cells.refresh_hot();
+        self.zone_types_cleared_by_user_load = saved.zone_types_cleared_by_user_load;
+        true
+    }
+
     /// Immutable cells in the grid's established storage order.
     /// Synced in chunks into the presentation copy (see `terrain_cells`).
     #[inline]
-    pub fn cells(&self) -> &crate::util::synced::ChunkedVec<ResolvedTerrainCell> {
+    pub fn cells(&self) -> &crate::util::synced::SharedChunks<ResolvedTerrainCell> {
         self.cells.all()
     }
 
@@ -1887,7 +1968,7 @@ impl ResolvedTerrainGrid {
     #[cfg(any(test, feature = "test-support"))]
     pub fn cells_mut_for_test(
         &mut self,
-    ) -> &mut crate::util::synced::ChunkedVec<ResolvedTerrainCell> {
+    ) -> &mut crate::util::synced::SharedChunks<ResolvedTerrainCell> {
         self.level_span = LevelSpan::FULL;
         self.cells.all_mut()
     }
@@ -2032,6 +2113,18 @@ impl ResolvedTerrainGrid {
         self.native_allocated
             .as_ref()
             .is_none_or(|mask| mask.get(index).copied().unwrap_or(false))
+    }
+
+    /// A destroyed span can leave just its ramps. Check these at load
+    /// so repairing one never triggers the first bridge color upload.
+    pub fn has_high_bridge_tiles(&self) -> bool {
+        self.has_bridge_height_flags()
+            || self.tile_attributes().any(|(_, cell)| {
+                self.high_bridge_tile_offset(cell).is_some()
+                    || self.high_bridge_rim_tiles.is_some_and(|tiles| {
+                        tiles.is_ramp(cell.final_tile_index, cell.final_sub_tile)
+                    })
+            })
     }
 
     /// Return the cell's zero-based slot in the first sixteen tiles of either

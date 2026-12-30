@@ -72,6 +72,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: a read-ahead thread touches a mapped file's pages",
     ),
     (
+        "headless_scenario/ai_batch.rs",
+        2,
+        "batch workers launch independent benchmark processes and collect exit results. They never access a simulation or its cells.",
+    ),
+    (
         "map/rmg/build.rs",
         1,
         "never looks a cell up: Fair Starts' candidate maps generate on random-map \
@@ -145,6 +150,23 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          `ground_fields_at`. Both return None off the map without stamping the Dummy.",
     ),
     (
+        "sim/ext_modules/offline_async.rs",
+        11,
+        "never looks a cell up: an off-thread guest reads an owned snapshot of what its seat \
+         sees and hands back proposals the game thread checks",
+    ),
+    (
+        "sim/ext_modules/offline_async/external_bridge.rs",
+        6,
+        "never looks a cell up: the bridge threads move the same snapshots and proposals \
+         through a program's pipes",
+    ),
+    (
+        "sim/ext_modules/offline_async/player_worker.rs",
+        1,
+        "never looks a cell up: wakes the Copilot's worker",
+    ),
+    (
         "sim/house_threat.rs",
         1,
         "detached: each threat contribution runs inside `detached_stamps`, and the \
@@ -198,14 +220,15 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          redirect reads cells with `cell()`, which answers `None` off the map",
     ),
     (
-        "sim/pathfinding/zone_map.rs",
-        1,
-        "never looks a cell up: rows project the base topology's arrays",
-    ),
-    (
         "sim/secret_lab.rs",
         1,
         "never looks a cell up: the filter reads each building's type in the rules",
+    ),
+    (
+        "sim/replay/archive.rs",
+        2,
+        "never looks a cell up: the thread compresses a match's packed minutes, \
+         which hold no reference to the world",
     ),
     (
         "sim/snapshot.rs",
@@ -227,8 +250,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/pathfinding/zone_map_history.rs",
-        2,
-        "Reads stored zone, block and component data by index with no fallback cell query.",
+        3,
+        "Workers project missing movement rows from stored arrays and hash zone, block \
+         and component data by index. Neither task queries the fallback cell.",
     ),
     (
         "sim/team_script_vm/parallel_team.rs",
@@ -301,16 +325,44 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          cell without querying or stamping the live one.",
     ),
     (
+        "util/crash/windows.rs",
+        2,
+        "never looks a cell up: the Windows crash helper only moves process/thread \
+         handles, minidump buffers and crash reports",
+    ),
+    (
+        "util/diagnostics/events.rs",
+        4,
+        "never looks a cell up: the system-event background thread and its \
+         subprocess pipe readers only read external command output",
+    ),
+    (
         "util/logging.rs",
-        1,
-        "never looks a cell up: the log-writer thread writes formatted lines and \
-         rolls the log file over",
+        17,
+        "never looks a cell up: the log-writer thread formats lines and rolls the \
+         log file over; other threads only enqueue records",
+    ),
+    (
+        "util/observability.rs",
+        9,
+        "never looks a cell up: the watchdog thread reads heartbeat atomics and \
+         writes stall diagnostics",
     ),
     (
         "util/content_crypt.rs",
         2,
         "never looks a cell up: threads read the content decoder's handoff from \
          standard input and write it to a child process's standard input",
+    ),
+    (
+        "util/mod_library.rs",
+        1,
+        "never looks a cell up: a mod's download pauses between its tries",
+    ),
+    (
+        "util/mod_package.rs",
+        1,
+        "never looks a cell up: an install waits while a program has one of its files open",
     ),
 ];
 
@@ -465,8 +517,7 @@ fn top_level_offset(block: &str, needle: &str) -> Option<usize> {
 fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     const INPUT_DETACH: &str = "let _input = state.process_assets.shared_cell_dummy.detach();";
     const LASER_DETACH: &str = "let _laser = state.process_assets.shared_cell_dummy.detach();";
-    const UI_MOD_DETACH: &str =
-        "let _ui_modules = process_assets.shared_cell_dummy.detach();";
+    const UI_MOD_DETACH: &str = "let _ui_modules = process_assets.shared_cell_dummy.detach();";
 
     let input_files = production_files_in(&["app/input_driver.rs"]);
     let (_, raw_input) = input_files.first().expect("app/input_driver.rs");
@@ -527,8 +578,8 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     let key_body = extract_braced_block(&input_clean, key_open);
     let chat_pos = top_level_offset(key_body, "if chat_key_edge(state, &edge)")
         .expect("top-level chat_key_edge gate");
-    let key_detach = top_level_offset(key_body, INPUT_DETACH)
-        .expect("top-level detach in in_game_key_edge");
+    let key_detach =
+        top_level_offset(key_body, INPUT_DETACH).expect("top-level detach in in_game_key_edge");
     let hotkey_pos = key_body
         .find("handle_hotkey_pressed(")
         .expect("handle_hotkey_pressed dispatch");
@@ -546,7 +597,11 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     let laser_arm = tick_clean
         .find("LifecycleOutput::LaserUpdate")
         .expect("LaserUpdate lifecycle arm");
-    let laser_open = laser_arm + tick_clean[laser_arm..].find("=> {").expect("laser arm body") + 3;
+    let laser_open = laser_arm
+        + tick_clean[laser_arm..]
+            .find("=> {")
+            .expect("laser arm body")
+        + 3;
     let laser_body = extract_braced_block(&tick_clean, laser_open);
     assert_eq!(
         first_block_stmt(laser_body),
@@ -848,6 +903,30 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "the browser build's decode cache of one declared model: admission's \
          skeleton until binding ends, then the full decode its first draw makes; \
          the digest and sizes the simulation reads are fixed at binding",
+    ),
+    (
+        "sim/base/ai_observation.rs",
+        4,
+        "opt-in headless AI observer's per-thread capture and last-outcome map; drained \
+         between ticks and never read by simulation state, saves, RNG or hashes",
+    ),
+    (
+        "sim/ext_modules/ingress.rs",
+        3,
+        "the bounded mailbox of an off-thread guest's proposals and receipts; the \
+         game thread takes what is ready at its safe point and never waits for it",
+    ),
+    (
+        "sim/ext_modules/offline_async.rs",
+        17,
+        "the latest snapshot, stop flags, checkpoint and counters shared with an \
+         off-thread guest; its orders reach the match only through the mailbox, and a \
+         save is refused while the guest is mid-exchange",
+    ),
+    (
+        "sim/ext_modules/offline_async/external_bridge.rs",
+        2,
+        "a process-unique session number for the bridge program, never hashed or saved",
     ),
     (
         "sim/frame_profile.rs",

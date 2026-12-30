@@ -920,6 +920,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 &resources.rules,
                 &sim.test_parts().interner,
             );
+            let terrain_object_on = |cell| sim.test_parts().terrain_objects.id_at(cell).is_some();
             let context = DeferredBridgeMarker {
                 mover_id: mover,
                 mover: peer.as_ref(),
@@ -929,7 +930,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 terrain: sim.test_parts().map.resolved_terrain.as_ref(),
                 playfield_bounds: sim.playfield_bounds(),
             }
-            .reading(&sim.test_parts().substrate.entities, &sim.test_parts().substrate.raw_cell_occupation);
+            .reading(&sim.test_parts().substrate.entities, &sim.test_parts().substrate.raw_cell_occupation, &terrain_object_on);
             let search = context.build(
                 &sim.test_parts().substrate.occupancy,
                 mover,

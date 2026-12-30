@@ -83,6 +83,9 @@ pub enum WolSlide {
 pub struct WolEffects {
     pub sounds: UiSounds,
     pub in_match_rows: Vec<String>,
+    /// Pages received in a match, `(pager, text)`: VERA's chat box takes
+    /// them as PMs; without it each is a Grey row `(pager) text`.
+    pub in_match_pages: Vec<(String, String)>,
     pub in_match_connection_lost: bool,
     pub return_from_wol: bool,
     slide: Option<WolSlide>,
@@ -379,6 +382,9 @@ pub struct WolVisit {
     /// [`ShellLayout::wide`], for the layouts that see the visit alone.
     wide_menus: bool,
     live_service: Option<live_service::LiveService>,
+    /// VERA: the report of a match that failed while the poll starting it had
+    /// the service out ([`keep_network_report`]).
+    start_report: Option<serde_json::Value>,
     requests: Vec<WolServiceRequest>,
     /// Latest account form submission, including one still queued for the next poll.
     account_attempt: u64,
@@ -413,6 +419,9 @@ pub struct WolVisit {
     /// VERA: the lobby takes the host's Auto-ready in a room's options, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Auto-ready").
     lobby_auto_ready_option: bool,
+    /// VERA: the lobby turns the in-match chat box on in its matches, as
+    /// its sign-in answered (docs/en/lobby-protocol.md "Chat box").
+    lobby_chat_box: bool,
     /// VERA: the lobby carries the host's call for Accept, as its sign-in
     /// answered (docs/en/lobby-protocol.md "Start prompt").
     lobby_start_prompt: bool,
@@ -433,6 +442,11 @@ pub struct WolVisit {
     /// tooltip `0x00780A90` looks up with (`0x007B5B30`); `0x00780110`
     /// clears it.
     locales: std::collections::HashMap<String, i32>,
+    /// The lobby's locale queue `0xB765F8` (filled at `0x007A73C8` and
+    /// `0x007A6495`) and FIFO in-flight batches (ASCII-lowered names) so a
+    /// partial server reply still releases every name in its batch.
+    locale_queue: std::collections::VecDeque<String>,
+    locale_in_flight_batches: std::collections::VecDeque<(Option<u64>, Vec<String>)>,
     /// The custom lobby runner; kept hidden while C2/C9 run over it.
     lobby: Option<Box<lobby::WolLobby>>,
     /// A chat lobby was joined earlier in this visit: the picker passes
@@ -461,6 +475,18 @@ pub fn wide_pages(wol: Option<&WolVisit>) -> bool {
 }
 
 impl WolVisit {
+    /// In a match with a WOLAPI object: VERA's chat box can add a player to
+    /// the service's buddy list.
+    pub fn buddies_in_match(&self) -> bool {
+        self.api && self.in_game
+    }
+
+    /// In a match of a lobby that offers `chat_box`: the in-match chat box
+    /// is on whatever the player's own setting.
+    pub fn chat_box_in_match(&self) -> bool {
+        self.lobby_chat_box && self.in_game
+    }
+
     fn open(saved_shuffle: bool) -> Self {
         Self {
             saved_shuffle,
@@ -477,6 +503,7 @@ impl WolVisit {
             legacy_ui: false,
             wide_menus: false,
             live_service: None,
+            start_report: None,
             requests: Vec::new(),
             account_attempt: 0,
             credentials: Vec::new(),
@@ -491,12 +518,15 @@ impl WolVisit {
             lobby_campaign_rooms: false,
             lobby_official_rulesets: false,
             lobby_auto_ready_option: false,
+            lobby_chat_box: false,
             lobby_start_prompt: false,
             connected: false,
             disconnected: false,
             relogin: None,
             locate_name: None,
             locales: Default::default(),
+            locale_queue: Default::default(),
+            locale_in_flight_batches: Default::default(),
             lobby: None,
             lobby_joined_before: false,
             squad_id: 0,
@@ -512,6 +542,75 @@ impl WolVisit {
     /// Whether the visit's pages go wide: the normal online visit's.
     pub fn wide_pages(&self) -> bool {
         self.wide_menus && self.modern_ui()
+    }
+
+    /// Enqueues `name` in the lobby's locale queue (`0xB765F8`) when the
+    /// WOLAPI object is live and its locale is neither known nor already
+    /// pending.
+    pub(super) fn queue_locale(&mut self, name: &str) {
+        if !self.api || name.is_empty() {
+            return;
+        }
+        let key = name.to_ascii_lowercase();
+        if self.locales.contains_key(&key)
+            || self
+                .locale_in_flight_batches
+                .iter()
+                .any(|(_, batch)| batch.iter().any(|pending| pending == &key))
+            || self
+                .locale_queue
+                .iter()
+                .any(|queued| queued.eq_ignore_ascii_case(name))
+        {
+            return;
+        }
+        self.locale_queue.push_back(name.to_owned());
+    }
+
+    /// Drains the lobby's locale queue (`0xB765F8`) into bounded
+    /// `RequestLocales` batches.
+    pub(super) fn flush_locale_queue(&mut self) {
+        const LOCALE_BATCH_LIMIT: usize = 20;
+        while !self.locale_queue.is_empty() {
+            let count = self.locale_queue.len().min(LOCALE_BATCH_LIMIT);
+            let names: Vec<String> = self.locale_queue.drain(..count).collect();
+            self.request_locales(names);
+        }
+    }
+
+    /// Login, profile refresh and lobby requests share one response stream.
+    /// Track every request, including forced refreshes of already known names.
+    fn request_locales(&mut self, names: Vec<String>) {
+        self.locale_in_flight_batches
+            .push_back((None, names.iter().map(|name| name.to_ascii_lowercase()).collect()));
+        self.requests.push(WolServiceRequest::RequestLocales { names });
+    }
+
+    /// Successful replies arrive as ordered events. An HTTP failure can
+    /// overtake events, so associate it with the exact outgoing batch.
+    pub fn bind_locale_request(&mut self, names: &[String], id: u64) {
+        if let Some((pending, _)) = self.locale_in_flight_batches.iter_mut().find(|(id, batch)| {
+            id.is_none() && batch.len() == names.len()
+                && batch.iter().zip(names).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        }) {
+            *pending = Some(id);
+        }
+    }
+
+    pub fn refuse_locale_request(&mut self, id: u64) {
+        self.locale_in_flight_batches.retain(|(pending, _)| *pending != Some(id));
+    }
+
+    /// Clears queued and in-flight locale requests on reset, disconnect, or logout.
+    pub(super) fn clear_locale_queue(&mut self) {
+        self.locale_queue.clear();
+        self.locale_in_flight_batches.clear();
+    }
+
+    /// Releases the oldest in-flight locale batch when a `UserLocales` reply
+    /// arrives (even if the server omitted offline users from the reply).
+    pub(super) fn finish_locale_batch(&mut self) {
+        let _ = self.locale_in_flight_batches.pop_front();
     }
 
     pub fn set_wide_menus(&mut self, wide: bool) {
@@ -629,7 +728,13 @@ impl WolVisit {
     }
 
     pub fn take_live_service(&mut self) -> Option<live_service::LiveService> {
+        self.start_report = None;
         self.live_service.take()
+    }
+
+    /// The report of a start that failed since the service was taken.
+    pub fn take_start_report(&mut self) -> Option<serde_json::Value> {
+        self.start_report.take()
     }
 
     pub fn set_live_service(&mut self, service: live_service::LiveService) {
@@ -733,15 +838,20 @@ pub fn relay_pass_lapsed(wol: Option<&WolVisit>, now_ms: u32) -> bool {
 }
 
 /// The report of the online match whose transport just returned, for that
-/// match's `finish` (docs/en/lobby-protocol.md).
+/// match's `finish` (docs/en/lobby-protocol.md). The poll that starts a match
+/// has the service out and holds the match only afterwards: a start that
+/// fails there leaves its report to [`WolVisit::take_start_report`].
 pub fn keep_network_report(
     wol: Option<&mut WolVisit>,
     report: &crate::app::match_runtime::network_quality::NetworkQualityReport,
 ) {
-    if let Some(service) = wol.and_then(|visit| visit.live_service.as_mut())
+    if let Some(visit) = wol
         && let Ok(report) = serde_json::to_value(report)
     {
-        service.keep_network_report(report);
+        match visit.live_service.as_mut() {
+            Some(service) => service.keep_network_report(report),
+            None => visit.start_report = Some(report),
+        }
     }
 }
 
@@ -897,6 +1007,7 @@ pub fn start_aborted(
 /// only after 7 s.
 fn logout(visit: &mut WolVisit) {
     visit.connected = false;
+    visit.clear_locale_queue();
     visit.requests.push(service::WolServiceRequest::Logout);
     visit.page_received = None;
 }

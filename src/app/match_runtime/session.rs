@@ -24,10 +24,11 @@
 //! holds it. A network visit's mode follows from the service it visits
 //! (`NetworkReturnContext`), so the visit stores no copy either.
 
+use crate::app::match_protocol::campaign_room::CampaignRoom;
 use crate::skirmish_launch::{
     LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession, SkirmishLocalSlot,
 };
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 pub use crate::app::session_types::{
@@ -41,6 +42,7 @@ mod room;
 mod setup_rows;
 mod stage_result;
 mod start;
+pub use connections::CampaignQuorum;
 pub use cooperative_round::{
     CooperativeRoundEvent, CooperativeRoundOptions, CooperativeRoundState, CooperativeRoundStep,
 };
@@ -60,16 +62,61 @@ pub enum NetworkReturnContext {
 pub enum NetworkRoomReturn {
     #[default]
     Lobby,
-    LanHost,
+    LanHost {
+        /// The host ticked Dropships for the match, so its room comes back
+        /// with it ([`MatchSession::keep_network_dropships`]).
+        dropships: bool,
+        /// As [`Self::Wol`]'s, but never a voted one: a LAN vote starts the
+        /// next mission without a room.
+        campaign: Option<Box<CampaignResume>>,
+    },
     LanGuest {
         host: String,
         game_id: u64,
         until: Option<crate::util::time::Instant>,
     },
     Wol {
+        /// As [`Self::LanHost`]'s; never set for a guest, who opens the room
+        /// from their own settings if they become its host.
+        dropships: bool,
         cooperative: Option<CooperativeResume>,
-        campaign: Option<Box<crate::app::match_protocol::campaign_room::CampaignRoom>>,
+        campaign: Option<Box<CampaignResume>>,
     },
+}
+
+impl NetworkRoomReturn {
+    /// Whether this player's room comes back with Dropships on.
+    pub fn dropships(&self) -> bool {
+        matches!(
+            self,
+            Self::LanHost {
+                dropships: true,
+                ..
+            } | Self::Wol {
+                dropships: true,
+                ..
+            }
+        )
+    }
+
+    /// The start of `room`'s mission was called off, so the room this player
+    /// may host opens on it again. A LAN guest goes back to the host's.
+    fn retry_campaign(&mut self, room: CampaignRoom) {
+        if let Self::LanHost { campaign, .. } | Self::Wol { campaign, .. } = self {
+            *campaign = Some(Box::new(CampaignResume { room, voted: false }));
+        }
+    }
+}
+
+/// The campaign mission a room opens on after a match, with its difficulty
+/// and what the missions before it carried over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CampaignResume {
+    pub room: CampaignRoom,
+    /// The players voted for this mission, so their room starts it by itself.
+    /// One whose start was called off waits for the host: otherwise a game
+    /// that cannot load it would have the room start it again and again.
+    pub voted: bool,
 }
 
 /// The Cooperative stage selected by BC6's Continue for a kept WOL room.
@@ -203,7 +250,7 @@ struct ParticipantAdmission {
 /// sender, setup seat, or House index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConnectionWatcher {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     local: bool,
 }
 
@@ -254,12 +301,18 @@ enum NetworkPhase {
         join_queue: bool,
         /// A kept WOL co-op room is seating the same partner again.
         cooperative_rematch_seat: bool,
+        /// VERA's online host: what its last start drew for the Random picks
+        /// ([`MatchSession::undo_wol_start`]).
+        start_draw: Option<Box<start::StartDraw>>,
     },
     Frozen {
         startup: Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
         connections: ConnectionRoster,
         room_return: NetworkRoomReturn,
         campaign_abort_pending: bool,
+        /// The match has run ([`MatchSession::note_match_begun`]). Until then
+        /// a return to the lobby means that its start was called off.
+        begun: bool,
     },
     CampaignResult {
         startup: Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
@@ -306,6 +359,8 @@ pub enum NetworkSendRequest {
     Chat {
         recipients: Vec<usize>,
         text: String,
+        /// VERA's scope tag (`ChatScope`), which the chat box sorts by.
+        scope: crate::net::lan_messages::ingame::ChatScope,
     },
     /// The taunt packet `0x1D` (`0x00536350`) to these participants; `byte`
     /// is `(country << 4) | n` at packet `+0x30`.
@@ -337,7 +392,7 @@ struct NetworkSession {
     official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
     room_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     verified_inis: Option<std::sync::Arc<crate::rules::room_inis::RoomIniPack>>,
-    campaign_room: Option<crate::app::match_protocol::campaign_room::CampaignRoom>,
+    campaign_room: Option<CampaignRoom>,
     /// The WOL game channel's kind (`0x0077D940`/`0x0077D970`), fixed for
     /// the setup it hosts.
     room: NetworkRoom,
@@ -351,7 +406,7 @@ struct NetworkSession {
     /// Node addresses belong to the accepted participants, not discovery UI
     /// rows. Native node+28 is carried into697B70's House/connection binding.
     /// The IPv4 LAN adaptation uses the actual global-envelope source endpoint.
-    endpoints: std::collections::BTreeMap<String, std::net::SocketAddrV4>,
+    endpoints: std::collections::BTreeMap<String, std::net::SocketAddr>,
     map_metadata: Option<NetworkMapMetadata>,
     /// Verified local content for the current advertised map. The lobby keeps
     /// the host's filename; only the frozen local load consumes this source.
@@ -712,6 +767,7 @@ impl MatchSession {
             people_limit: NETWORK_PLAYER_SLOT_COUNT as u8,
             join_queue: several_observers,
             cooperative_rematch_seat: false,
+            start_draw: None,
             launch,
             admission,
             vacancies: [NetworkVacancy::Open; NETWORK_PLAYER_SLOT_COUNT],
@@ -738,7 +794,7 @@ impl MatchSession {
     pub fn bind_network_endpoint(
         &mut self,
         name: &str,
-        endpoint: std::net::SocketAddrV4,
+        endpoint: std::net::SocketAddr,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.network_setup()
@@ -748,9 +804,9 @@ impl MatchSession {
         anyhow::ensure!(
             endpoint.port() != 0
                 && !endpoint.ip().is_unspecified()
-                && !endpoint.ip().is_broadcast()
+                && !matches!(endpoint.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
                 && !endpoint.ip().is_multicast(),
-            "participant endpoint is not a direct IPv4 address"
+            "participant endpoint is not a direct unicast address"
         );
         let network = self.network.as_mut().expect("admitted network participant");
         anyhow::ensure!(
@@ -768,14 +824,14 @@ impl MatchSession {
         Ok(())
     }
 
-    pub fn network_endpoint(&self, source_index: usize) -> Option<std::net::SocketAddrV4> {
+    pub fn network_endpoint(&self, source_index: usize) -> Option<std::net::SocketAddr> {
         let name = &self.network_setup()?.humans.get(source_index)?.name;
         self.network.as_ref()?.endpoints.get(name).copied()
     }
 
     pub fn network_endpoint_source(
         &self,
-        endpoint: std::net::SocketAddrV4,
+        endpoint: std::net::SocketAddr,
     ) -> Option<usize> {
         self.network_setup()?
             .humans

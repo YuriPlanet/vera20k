@@ -44,3 +44,25 @@ Sechs-Byte-Hook und gibt den vorgegebenen Wert vor den ursprünglichen
 `UndeploysInto`- (`+0x408`) und Foundation-Prüfungen zurück. In VERA besitzt
 `is_1x1_with_undeploy` diese Antwort; `ConsideredVehicle` wird nur für
 `ObjectCategory::Building` und bei aktivem Phobos-Schalter gelesen.
+
+## Ein Gebäude wechselt den Besitzer
+
+Derselbe Wrapper behebt drei Fehler an eroberten Gebäuden. Dafür gibt es keinen
+Schlüssel: Alles gilt, sobald Phobos an ist.
+
+- Bei einem Gebäude mit `Powered=yes` laufen die Animationen weiter. Das Original
+  hält sie bei der Übergabe an und setzt sie erst fort, wenn der Strom aus- und
+  wieder angeht; eine eroberte Radarschüssel oder ein Psi-Sensor steht also
+  still. Phobos beendet den Besitzerwechsel mit `0x004549B0`: Hat der neue
+  Besitzer Strom für das Gebäude, laufen sie an, sonst halten sie an. Auch ein
+  Gebäude mit `PoweredSpecial=yes` durchläuft das.
+- Derselbe Aufruf zählt ein erobertes Roboterkontrollzentrum (`PowersUnit=`)
+  sofort für den neuen Besitzer, wenn er Strom dafür hat. Seine abgeschalteten
+  Roboterpanzer laufen wieder an, und EVA meldet es. Das Original zählt das
+  Zentrum erst, wenn der Strom aus- und wieder angeht.
+- Ein Gebäude, das im Aufbau erobert wird, spielt seinen Aufbau zu Ende. Das
+  Original eröffnet es sofort. Phobos lässt den Eröffnungsaufruf bei
+  `0x00448CEF` aus und verwirft die vom Besitzerwechsel eingereihte Mission und
+  den eingereihten Gebäudezustand (`0x0044939F`).
+
+VERA20K hält alles in `sim/world/sim_house_ownership.rs`.

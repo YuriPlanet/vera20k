@@ -15,7 +15,6 @@
 //! - Part of sim/ — depends on rules/ and sim/ only. NEVER on render/, ui/,
 //!   audio/ or net/.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -186,7 +185,7 @@ fn stock_produce_cash_on_owner_change(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
@@ -267,7 +266,7 @@ fn ares_produce_cash_on_owner_change(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !houses
             .get(&old_owner)
             .is_some_and(|house| house.multiplay_passive())
@@ -330,6 +329,23 @@ pub(crate) fn produce_cash_on_grand_opening(
     }
 }
 
+/// Every armed cash timer counts `frames` later (the dropship loadout phase):
+/// a building its House owns from the start arms it as the scenario loads, and
+/// a stock timer whose last frame passes unseen never pays again
+/// ([`produce_cash_fires`]).
+pub(crate) fn delay_cash_timers(substrate: &mut ObjectSubstrate, frames: i32) {
+    for id in substrate.entities.keys_sorted() {
+        if let Some((entity, cash)) = substrate.entities.get_mut_with_produce_cash(id) {
+            for slot in 0..=entity.seldom.ares.cash_upgrade_timers.len() {
+                let timer = ares_cash_timer_mut(entity, cash, slot);
+                if timer.duration() != 0 {
+                    timer.delay(frames);
+                }
+            }
+        }
+    }
+}
+
 /// Ares `BuildingClass_Put_ProduceCash @ 10014490` (hook `0x004409F4`):
 /// an upgrade put with a nonzero `ProduceCashDelay` starts its own timer,
 /// CashUpgradeTimers[UpgradeLevel - 1], with a stock Start (no extra frame).
@@ -369,6 +385,7 @@ pub(crate) fn produce_cash_step(
     binary_frame: u32,
     stable_id: u64,
     rules: &RuleSet,
+    match_cheat_active: bool,
 ) {
     if rules.ares_form() {
         ares_produce_cash_step(
@@ -389,6 +406,7 @@ pub(crate) fn produce_cash_step(
             binary_frame,
             stable_id,
             rules,
+            match_cheat_active,
         );
     }
 }
@@ -413,11 +431,12 @@ fn stock_produce_cash_step(
     binary_frame: u32,
     stable_id: u64,
     rules: &RuleSet,
+    match_cheat_active: bool,
 ) {
     let Some(entity) = entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let frame = binary_frame;
@@ -457,6 +476,15 @@ fn stock_produce_cash_step(
         return;
     }
     if amount > 0 {
+        let multiplier = if match_cheat_active {
+            rules.match_cheat_for_owner(interner.resolve(owner)).map_or(1, |p| p.income())
+        } else { 1 };
+        let amount = if multiplier == 1 { amount } else {
+            let balance = houses.get(&owner).map_or(0, |h| h.economy().credits());
+            (i64::from(amount) * i64::from(multiplier))
+                .min(i64::from(i32::MAX))
+                .min(i64::from(i32::MAX) - i64::from(balance)) as i32
+        };
         add_credits(&mut *houses, owner, amount);
     } else {
         spend_money(&mut *houses, owner, amount.wrapping_neg());
@@ -485,7 +513,7 @@ fn ares_produce_cash_step(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let owner = entity.owner();
@@ -1448,6 +1476,7 @@ mod tests {
                 sim.session.binary_frame(),
                 id,
                 &rules,
+                false,
             );
             assert_eq!(
                 credits(&sim.houses, owner) - before,

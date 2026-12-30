@@ -753,7 +753,7 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
     let has_yard = |scenario: &crate::headless_scenario::HeadlessScenario| {
         scenario.sim().test_parts().substrate.entities.values().any(|entity| {
             entity.owner() == enemy
-                && entity.category() == crate::map::entities::EntityCategory::Structure
+                && entity.category().is_structure()
         })
     };
     for _ in 0..300 {

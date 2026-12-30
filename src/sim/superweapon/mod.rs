@@ -56,6 +56,7 @@ mod emp_pulse;
 #[cfg(all(test, tests_sim_superweapon))]
 mod emp_pulse_tests;
 mod fire;
+pub(crate) use fire::launch_from_trigger;
 mod firewall;
 #[cfg(all(test, tests_sim_superweapon))]
 mod firewall_tests;
@@ -432,9 +433,42 @@ pub(crate) type HouseSuperWeapons = std::collections::BTreeMap<InternedId, Super
 #[serde(transparent)]
 pub struct SuperWeapons {
     by_house: std::collections::BTreeMap<InternedId, HouseSuperWeapons>,
+    /// The House and type a map trigger is launching, for the length of that
+    /// launch (`fire::launch_from_trigger`).
+    #[serde(skip)]
+    trigger_launch: Option<(InternedId, InternedId)>,
 }
 
 impl SuperWeapons {
+    /// Whether the Launch of `owner`'s Super of `sw_type` runs for a map
+    /// trigger: Launch's second argument (`[ESP+8]`) is then 0 even for the
+    /// player's House, and its player tail does not run.
+    pub(super) fn trigger_launches(&self, owner: InternedId, sw_type: InternedId) -> bool {
+        self.trigger_launch == Some((owner, sw_type))
+    }
+
+    /// What Launch reports to the clients once it fired.
+    pub(super) fn launched_event(
+        &self,
+        owner: InternedId,
+        sw_type: InternedId,
+        world: crate::sim::anim_class::AnimWorldCoord,
+    ) -> SimSoundEvent {
+        if self.trigger_launches(owner, sw_type) {
+            SimSoundEvent::SuperWeaponLaunchedByTrigger {
+                owner,
+                sw_type,
+                world,
+            }
+        } else {
+            SimSoundEvent::SuperWeaponLaunched {
+                owner,
+                sw_type,
+                world,
+            }
+        }
+    }
+
     pub fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
         self.by_house.get(house)
     }
@@ -469,6 +503,20 @@ impl SuperWeapons {
             .get_mut(house)
             .into_iter()
             .flat_map(|supers| supers.iter_mut())
+    }
+
+    /// Every running charge counts `frames` later (the dropship loadout
+    /// phase). A stopped one keeps its remainder.
+    pub(crate) fn delay_charges(&mut self, frames: i32) {
+        for instance in self
+            .by_house
+            .values_mut()
+            .flat_map(|supers| supers.values_mut())
+        {
+            let mut timer = instance.charge_timer();
+            timer.delay(frames);
+            instance.store_charge_timer(timer);
+        }
     }
 
     pub(crate) fn iter(
@@ -690,6 +738,17 @@ impl SuperWeaponInstance {
     /// Charged (`SuperClass+0x6F`).
     pub fn is_ready(&self) -> bool {
         self.is_ready
+    }
+
+    /// Kratos `FireSuperManager::RealLaunch`: non-real launches force the
+    /// retained Super charged before the stock Launch consumes it.
+    pub(crate) fn force_charged_for_kratos(
+        &mut self,
+        sw: &crate::rules::superweapon_type::SuperWeaponType,
+        current_frame: u32,
+    ) {
+        self.is_active = true;
+        self.set_charged(sw, current_frame);
     }
 
     /// Held for low power or by the user ([`Self::suspend`]).
@@ -1551,6 +1610,13 @@ impl SuperWeaponInstance {
             timer.pause(frame);
         }
         self.store_charge_timer(timer);
+    }
+
+    /// Put back the recharge `before` had, each building's own included.
+    fn restore_recharge(&mut self, before: Self) {
+        self.store_charge_timer(before.charge_timer());
+        self.charge_owner = before.charge_owner;
+        self.building_charges = before.building_charges;
     }
 
     /// ClickFire6CB954/6CB9D9: human stop/start. The timer/state writes
@@ -2604,7 +2670,7 @@ fn owned_live_buildings<'w>(
         .flat_map(|house| house.base_projection().buildings())
         .filter_map(|&id| entities.get_with_status(id))
         .filter(move |&(building, status)| {
-            building.category() == crate::map::entities::EntityCategory::Structure
+            building.category().is_structure()
                 && !status.is_dying()
                 && !status.in_limbo()
                 && building.owner() == owner
@@ -2617,16 +2683,8 @@ fn owned_live_buildings<'w>(
 /// none, or the house has a building of that type on the map
 /// (`HouseClass+0x5550`). The provider test (`0x00457630`) and the
 /// detection EVA (`0x004468FA..0x00446935`) read it. Retail names none.
-fn aux_building_present(
-    interner: &StringInterner,
-    houses: &Houses,
-    rules: &RuleSet,
-    owner: InternedId,
-    sw: &SuperWeaponType,
-) -> bool {
-    sw.aux_building
-        .as_deref()
-        .is_none_or(|aux| owned_building_present(interner, houses, rules, owner, aux))
+fn aux_building_present(sw: &SuperWeaponType, present: impl Fn(&str) -> bool) -> bool {
+    sw.aux_building.as_deref().is_none_or(present)
 }
 
 fn owned_building_present(
@@ -2667,6 +2725,58 @@ pub fn super_weapon_available(
     owner: InternedId,
     name: &str,
 ) -> bool {
+    available_with_capture(
+        entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        owner,
+        name,
+        None,
+    )
+}
+
+/// Predict a tech site's benefit using the same eligibility rules as a grant.
+/// Include the site itself when evaluating required and forbidden buildings.
+pub fn capture_grants_power(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    site: &crate::rules::object_type::ObjectType,
+    accepts: impl Fn(&str) -> bool,
+) -> bool {
+    type_super_weapons(site).any(|name| {
+        accepts(name)
+            && rules.super_weapon(name).is_some_and(|power| {
+                sim.session.game_options().super_weapons || !power.disableable_from_shell
+            })
+            && available_with_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &sim.super_weapons,
+                rules,
+                owner,
+                name,
+                Some(&site.id),
+            )
+    })
+}
+
+fn available_with_capture(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &crate::sim::superweapon::SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    name: &str,
+    incoming: Option<&str>,
+) -> bool {
     #[cfg(not(feature = "phobos"))]
     let _ = entities;
     #[cfg(feature = "phobos")]
@@ -2674,6 +2784,10 @@ pub fn super_weapon_available(
         return false;
     }
 
+    let present = |id: &str| {
+        incoming.is_some_and(|site| site.eq_ignore_ascii_case(id))
+            || owned_building_present(interner, houses, rules, owner, id)
+    };
     let allowed = if rules.ares_form() {
         let Some(metadata) = rules.super_weapon_metadata(name) else {
             return false;
@@ -2692,10 +2806,7 @@ pub fn super_weapon_available(
         if !policy.allows_controller(house.is_controlled_by_human(session.rule_policy())) {
             return false;
         }
-        if metadata
-            .native_auxiliary()
-            .is_some_and(|aux| !owned_building_present(interner, houses, rules, owner, aux))
-        {
+        if metadata.native_auxiliary().is_some_and(|aux| !present(aux)) {
             return false;
         }
         let country = house
@@ -2704,13 +2815,13 @@ pub fn super_weapon_available(
             .and_then(|id| rules.country_index(id))
             .map_or(0, |index| i32::from(index.0));
         policy.allows_country(country)
-            && metadata.building_requirements().is_none_or(|requirements| {
-                requirements.allows(|id| owned_building_present(interner, houses, rules, owner, id))
-            })
+            && metadata
+                .building_requirements()
+                .is_none_or(|requirements| requirements.allows(present))
     } else {
         rules
             .super_weapon(name)
-            .is_some_and(|sw| aux_building_present(interner, houses, rules, owner, sw))
+            .is_some_and(|sw| aux_building_present(sw, present))
     };
 
     #[cfg(feature = "phobos")]
@@ -3117,11 +3228,11 @@ fn finish_ares_launch(
     // Common Launch10032F15 records success before its activation EVA.
     // Emit once here, after Activate has finished all immediate payloads.
     let [x, y, z] = deck_coords(terrain, cell);
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(super_weapons.launched_event(
         owner,
-        sw_type: typ,
-        world: crate::sim::components::DriveCoord { x, y, z }.into(),
-    });
+        typ,
+        crate::sim::components::DriveCoord { x, y, z }.into(),
+    ));
     // 10032FC3: the data type's EVA_Activated unless the Flags hold NoEVA.
     if !flags.has(F::NO_EVA) {
         sounds.emit(SimSoundEvent::AresSuperWeaponActivatedEva { sw_type: data });

@@ -53,15 +53,32 @@ impl crate::sim::world::Simulation {
     /// waiting on it, as a stock variable's change resets Tag timers
     /// (appendix 4.4).
     pub fn set_module_var(&mut self, var: i32, holder: Holder, value: i64) {
-        let changed = self.ext_modules.vars().get(var, holder) != value;
-        self.ext_modules.vars.set(var, holder, value);
-        let polled = vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
-        if changed && self.trigger_runtime.module_listens(polled) {
-            let frame = self.session.binary_frame();
-            self.trigger_runtime
-                .module_triggers_mut()
-                .reset_variable_polls(var, frame);
-        }
+        set_module_var(
+            &mut self.ext_modules,
+            &mut self.trigger_runtime,
+            &self.session,
+            var,
+            holder,
+            value,
+        );
+    }
+}
+
+pub(crate) fn set_module_var(
+    modules: &mut super::ExtModules,
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    var: i32,
+    holder: Holder,
+    value: i64,
+) {
+    let changed = modules.vars().get(var, holder) != value;
+    modules.vars.set(var, holder, value);
+    let polled = vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
+    if changed && triggers.module_listens(polled) {
+        triggers
+            .module_triggers_mut()
+            .reset_variable_polls(var, session.binary_frame());
     }
 }
 
@@ -93,6 +110,12 @@ impl VarStore {
         self.decls.get(index).map(|(_, decl)| decl)
     }
 
+    /// The module that declared `var`.
+    pub fn declared_by(&self, var: i32) -> Option<ModuleSource> {
+        let index = usize::try_from(var.checked_sub(FIRST_DECLARED_VAR)?).ok()?;
+        self.decls.get(index).map(|(source, _)| *source)
+    }
+
     /// `lookup(Variable, name)` for a module of origin `own`: the `mod.` and
     /// `map.` prefixes address that origin's variables.
     pub fn lookup(&self, own: ModuleSource, name: &str) -> Option<i32> {
@@ -113,10 +136,27 @@ impl VarStore {
             (_, Some(rest)) => (ModuleSource::Map, rest),
             _ => (own?, name),
         };
-        let index = self
-            .decls
-            .iter()
-            .position(|(source, decl)| *source == origin && decl.name.eq_ignore_ascii_case(name))?;
+        let index = if origin == ModuleSource::Mod {
+            // A mod module (layer 0 or stacked ModLayer(k)) always resolves its
+            // own declaration first; otherwise search all mod layers in reverse
+            // load order so later mods win and engine callers
+            // (`lookup(ModuleSource::Mod, ...)`) find variables at any layer.
+            own.filter(|s| s.is_mod())
+                .and_then(|exact| {
+                    self.decls.iter().position(|(source, decl)| {
+                        *source == exact && decl.name.eq_ignore_ascii_case(name)
+                    })
+                })
+                .or_else(|| {
+                    self.decls.iter().rposition(|(source, decl)| {
+                        source.is_mod() && decl.name.eq_ignore_ascii_case(name)
+                    })
+                })?
+        } else {
+            self.decls.iter().position(|(source, decl)| {
+                *source == origin && decl.name.eq_ignore_ascii_case(name)
+            })?
+        };
         i32::try_from(index).ok()?.checked_add(FIRST_DECLARED_VAR)
     }
 

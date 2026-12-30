@@ -379,7 +379,7 @@ impl crate::sim::world::Simulation {
         let Some((actor, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(false);
         };
-        if actor.category() != crate::map::entities::EntityCategory::Infantry {
+        if !actor.category().is_infantry() {
             return Ok(false);
         }
         let ares = rules.ares_form();
@@ -667,7 +667,7 @@ impl crate::sim::world::Simulation {
         // Guard/Hunt/AreaGuard dispatch the class virtual. Non-Infantry
         // receivers inherit the false stub; they never resolve an Infantry
         // type or touch its idle timer (Unit vtable+0x478 is 0x0041C040).
-        if actor.category() != crate::map::entities::EntityCategory::Infantry {
+        if !actor.category().is_infantry() {
             return Ok(false);
         }
         let object = self

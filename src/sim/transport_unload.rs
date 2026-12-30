@@ -15,7 +15,7 @@
 //! Depends on `sim/`, `rules/`, `map/` only — never render/ui/audio/net.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -459,7 +459,7 @@ fn eject_head_passenger(
                 // native failure shape (re-insert) so the count stays coherent.
                 return Err(DepartureFailure::MissingPassenger);
             };
-            let passenger_is_infantry = passenger_snapshot.category() == EntityCategory::Infantry;
+            let passenger_is_infantry = passenger_snapshot.category().is_infantry();
 
             let start = usize::from(dir_from_facing16(facing16.wrapping_add(0x7FFF)));
             let mut strict_pass = true;
@@ -1025,7 +1025,7 @@ pub(crate) fn building_mission_unload_absorber(
                 return Err(DepartureFailure::Placement);
             };
 
-            let (cell, destination) = if passenger_category == EntityCategory::Infantry {
+            let (cell, destination) = if passenger_category.is_infantry() {
                 // `0x0044DA78..0x0044DA89`: 0x004ACA10 at the cell centre with
                 // Z 0, which never stands on a deck, consuming the shared
                 // centre-row Scenario draw in 481180.
@@ -1333,7 +1333,7 @@ pub(crate) fn ares_tunnel_unload_one(
                 near,
             )
         {
-            let cell = if category == EntityCategory::Infantry {
+            let cell = if category.is_infantry() {
                 let Some((sub_cell, _)) = bump_crush::pick_infantry_sublocation(
                     sim.map.resolved_terrain.as_ref(),
                     &sim.substrate.raw_cell_occupation,
@@ -1559,9 +1559,18 @@ pub(crate) fn unit_mission_unload(
                     //73D86C dispatches the active ILocomotion+4C owner.
                     // Jumpjet's (`0x0054B6E0`) snaps the body. VERA
                     // `[JumpjetControls] SmoothFacing=` (off by default)
-                    // turns it at its ROT instead.
+                    // turns it at its ROT instead. So does Phobos
+                    // `JumpjetLocomotionClass_DoTurn` (vtable slot
+                    // `0x7ECDB4`), with the locomotor's own heading beside it.
                     let desired = (face_octant as u16) << 13;
                     if smooth_jumpjet_turn {
+                        hot.body_facing_mut().set(desired, now);
+                    } else if rules.phobos()
+                        && entity
+                            .locomotor
+                            .as_mut()
+                            .is_some_and(|locomotor| locomotor.aim_jumpjet_facing(desired, now))
+                    {
                         hot.body_facing_mut().set(desired, now);
                     } else {
                         crate::sim::movement::locomotor_do_turn(
@@ -2070,23 +2079,37 @@ fn eject_from_aircraft(
             }
             // `0x00415C27..0x00415C3F`: HELLO to the passenger, and on ROGER
             // UNLOAD (9) to the first contact, whose Techno arm (`0x006F4C6F`)
-            // tethers both ends until the passenger's first cell step.
-            if crate::sim::radio::transmit_object_message(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &sim.houses,
-                &sim.ares_tunnels,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                &mut sim.lifecycle_test_events,
-                aircraft_id,
-                pax_id,
-                crate::sim::radio::RadioMessage::Hello,
-                crate::sim::radio::RadioPayload::default(),
-                rules,
-            ) == crate::sim::radio::RadioResponse::Roger
+            // tethers both ends until the passenger's first cell step. A
+            // Jumpjet sends that step's radio 8 as it lands, which one that
+            // stays in the air (`BalloonHover=`, the Rocketeer) never does:
+            // VERA leaves it out of contact, or it would hold the aircraft
+            // and the rest of its cargo for good.
+            let stays_up = sim.substrate.entities.get(pax_id).is_some_and(|passenger| {
+                passenger
+                    .locomotor
+                    .as_ref()
+                    .is_some_and(|loco| loco.active_kind() == LocomotorKind::Jumpjet)
+                    && sim
+                        .object_type(passenger.type_ref(), rules)
+                        .is_some_and(|object| object.balloon_hover)
+            });
+            if !stays_up
+                && crate::sim::radio::transmit_object_message(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.ares_tunnels,
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    &mut sim.lifecycle_test_events,
+                    aircraft_id,
+                    pax_id,
+                    crate::sim::radio::RadioMessage::Hello,
+                    crate::sim::radio::RadioPayload::default(),
+                    rules,
+                ) == crate::sim::radio::RadioResponse::Roger
             {
                 sim.transmit_object_message_to_contact(
                     aircraft_id,

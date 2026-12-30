@@ -2,6 +2,7 @@
 //! the per-step loop and issuing scheduled commands and gestures.
 
 use super::*;
+use crate::app::diagnostics::tactical_capture::host::DropshipPointerStep;
 
 impl TacticalCaptureSession {
     fn set_map_audio_context(
@@ -103,7 +104,7 @@ impl TacticalCaptureSession {
     ) -> Result<()> {
         if self.map_state()?.initial.is_none() {
             self.failure_stage = "rust-l0".to_owned();
-            let mut state = host.owners_mut();
+            let state = host.owners_mut();
             let profile = &self
                 .request
                 .map_profile()
@@ -253,6 +254,8 @@ impl TacticalCaptureSession {
             let camera_cell = profile.camera_cell;
             let cursor_position = profile.cursor_position;
             let presentation = profile.presentation;
+            let dropship_loadout = profile.dropship_loadout.clone();
+            let capture_size = (profile.width, profile.height);
             let audio_config = profile.observe_audio.as_ref().map(MapAudioProfile::config);
             let allow_load_segments = profile.allow_load_segments == Some(true);
             let keyboard_bindings: Vec<_> = if profile.observes_local_input() {
@@ -298,6 +301,34 @@ impl TacticalCaptureSession {
             self.map_state_mut()?.sample_count += keyboard_bindings.len();
             self.map_state_mut()?.keyboard_bindings = keyboard_bindings;
             self.map_state_mut()?.allow_load_segments = allow_load_segments;
+            let dropship_capture = if let Some(loadout) = &dropship_loadout {
+                let pointer: Vec<DropshipPointerStep> = loadout
+                    .pointer
+                    .iter()
+                    .map(|step| DropshipPointerStep {
+                        at: step.at,
+                        button: step.button.clone(),
+                    })
+                    .collect();
+                Some(host.capture_dropship_loadout(
+                    &loadout.picks,
+                    &pointer,
+                    capture_size.0,
+                    capture_size.1,
+                )?)
+            } else {
+                None
+            };
+            if let Some(capture) = dropship_capture {
+                self.map_state_mut()?.dropship_loadout = Some(MapDropshipCapture {
+                    open: capture.open,
+                    picked: capture.picked,
+                    receipt: capture.receipt,
+                });
+            }
+            let mut state = host.owners_mut();
+            self.map_state_mut()?.initial =
+                Some(self.map_fingerprint(&state.match_state.sim_runtime)?);
             if let Some(config) = audio_config {
                 state
                     .audio
@@ -558,6 +589,7 @@ impl TacticalCaptureSession {
             let neutral = profile
                 .cursor_position
                 .context("gesture neutral cursor missing")?;
+            let mut panel_drag = false;
             let local_input = profile.observes_local_input();
             let (issued_simulation_tick, issued_binary_frame, clock_before, pending_before, before) = {
                 let state = host.owners();
@@ -859,6 +891,12 @@ impl TacticalCaptureSession {
                         ],
                     });
                 }
+                let factory_click = matches!(scheduled.gesture, MapGesture::Click { .. })
+                    && host
+                        .owners()
+                        .match_state
+                        .match_presentation
+                        .over_factory_bar(from[0] as f32, from[1] as f32);
                 button(host, ElementState::Pressed)?;
                 let press_captured = {
                     let state = host.owners();
@@ -912,6 +950,30 @@ impl TacticalCaptureSession {
                             expected.is_some() && routed == expected && !mouse.is_captured()
                         } else if scheduled.gesture.is_minimap() {
                             state.match_state.input.minimap_press_active() && !mouse.is_captured()
+                        } else if factory_click {
+                            // A drawer obscuring the factory must fail even
+                            // if it also handles and releases this button.
+                            let view = state.match_state.match_presentation;
+                            view.factory_button_captured(right)
+                                && !view.unit_panel().button_captured(right)
+                                && !mouse.is_captured()
+                        } else if matches!(
+                            scheduled.gesture,
+                            MapGesture::Click { .. } | MapGesture::Drag { .. }
+                        ) && state
+                            .match_state
+                            .match_presentation
+                            .unit_panel()
+                            .over_controls(from[0] as f32, from[1] as f32)
+                        {
+                            // A panel press must belong exclusively to the unit
+                            // controls. A simultaneous terrain order is a failure.
+                            state
+                                .match_state
+                                .match_presentation
+                                .unit_panel()
+                                .button_captured(right)
+                                && !mouse.is_captured()
                         } else {
                             // A plain click lands on the battlefield, or on a
                             // button the side's layout added.
@@ -945,12 +1007,28 @@ impl TacticalCaptureSession {
                         )
                         .map(|id| format!("{id:?}"))
                     };
+                    panel_drag = host
+                        .owners()
+                        .match_state
+                        .match_presentation
+                        .unit_panel()
+                        .control_grabbed();
                     let press = shown(host);
                     move_cursor(host, to)?;
                     held_cursor = Some(MapHeldCursorReceipt {
                         press,
                         before_release: shown(host),
                     });
+                }
+                if panel_drag {
+                    ensure!(
+                        host.owners()
+                            .match_state
+                            .match_presentation
+                            .unit_panel()
+                            .control_dragging(),
+                        "the held unit panel grip did not move"
+                    );
                 }
                 let band_box_before_release = host
                     .owners()
@@ -1044,19 +1122,39 @@ impl TacticalCaptureSession {
             }
             let (neutral_input_restored, after, clock_after, restored_audio_state, queued_commands) = {
                 let state = host.owners();
-                let neutral_input_restored = crate::app::input::camera::camera_input_idle(
-                    state.renderer,
-                    state.frontend.chrome.screen(),
-                    state.match_state.input,
-                ) && state.match_state.input.hotkey_modifiers().is_empty()
-                    && !state.match_state.input.selection_state().is_band_box_active()
-                    && [
-                        state.match_state.input.cursor_x(),
-                        state.match_state.input.cursor_y(),
-                    ] == neutral.map(|value| value as f32);
+                let neutral_input_restored =
+                    crate::app::input::camera::camera_input_idle(
+                        state.renderer,
+                        state.frontend.chrome.screen(),
+                        state.match_state.input,
+                    ) && state.match_state.input.hotkey_modifiers().is_empty()
+                        && !state
+                            .match_state
+                            .input
+                            .selection_state()
+                            .is_band_box_active()
+                        && !state
+                            .match_state
+                            .match_presentation
+                            .factory_button_captured(right)
+                        && !state
+                            .match_state
+                            .match_presentation
+                            .unit_panel()
+                            .button_captured(right)
+                        && !state
+                            .match_state
+                            .match_presentation
+                            .unit_panel()
+                            .control_grabbed()
+                        && [
+                            state.match_state.input.cursor_x(),
+                            state.match_state.input.cursor_y(),
+                        ] == neutral.map(|value| value as f32);
                 ensure!(
-                    band_box_before_release == matches!(scheduled.gesture, MapGesture::Drag { .. }),
-                    "gesture did not produce its requested click/band-drag input state"
+                    band_box_before_release
+                        == (matches!(scheduled.gesture, MapGesture::Drag { .. }) && !panel_drag),
+                    "gesture did not produce its requested click, map band or panel drag"
                 );
                 ensure!(
                     neutral_input_restored,

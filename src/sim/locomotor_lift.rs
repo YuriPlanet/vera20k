@@ -63,7 +63,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
 use crate::sim::combat::parasite::ParasiteRelease;
 use crate::sim::combat::{
-    EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TerrainDamageEvent,
+    EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TargetKind, TerrainDamageEvent,
 };
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
@@ -90,6 +90,10 @@ use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 pub use vera20k_sim_world::sim::locomotor_lift_state::DropCredit;
 pub use vera20k_sim_world::sim::locomotor_lift_state::LocomotorLift;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_unmark_tests.rs"]
+mod unmark_tests;
 
 /// Magnetron shot admission compares signed Bullet strength to the current
 /// Type's binary64 Size with FILD/FCOMP (`0x004696BD`): only greater passes.
@@ -514,6 +518,20 @@ impl Simulation {
             false,
         );
         self.apply_call_follow_ups(rules, effects);
+        if rules.phobos() {
+            // Phobos (hook at `0x00710352`): the target stops unloading and
+            // leaves its cell and a bridge it is on before the lift starts.
+            // The first frame of its flight marks it again.
+            crate::sim::miner::clear_unload_latch(&mut self.substrate, target);
+            // A Kratos wreck skips flight processing. It would never
+            // put itself back on the ground or on the bridge deck.
+            if !(rules.kratos() && object.kratos_freeze().frozen()) {
+                self.foot_mark_remove(target, rules, Some(rules.overlay_registry()));
+                if let Some(status) = self.substrate.entities.status_mut(target) {
+                    status.on_bridge_mut().store(false);
+                }
+            }
+        }
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };
@@ -522,7 +540,7 @@ impl Simulation {
             self.substrate
                 .entities
                 .get(contact)
-                .is_some_and(|contact| contact.category() == EntityCategory::Structure)
+                .is_some_and(|contact| contact.category().is_structure())
         });
         if building_contact {
             crate::sim::radio::broadcast_object_message(
@@ -668,6 +686,30 @@ impl Simulation {
         }
         if clear_target {
             let _ = self.assign_target_represented(firer, None, rules, effects);
+        }
+    }
+
+    /// Phobos `0x6FCF3E`: a changed target drops what `firer` holds aloft
+    /// unless the new one is that object. Called before the store, only when
+    /// the target changes. The release stores a null target of its own, with
+    /// nothing held any more.
+    pub(crate) fn release_lift_for_target(
+        &mut self,
+        firer: u64,
+        target: Option<TargetKind>,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let held = self
+            .substrate
+            .entities
+            .get(firer)
+            .and_then(|entity| entity.lift().target());
+        if rules.releases_lift_with_target()
+            && let Some(held) = held
+            && target != Some(TargetKind::Entity(held))
+        {
+            self.release_locomotor(firer, true, rules, None, effects);
         }
     }
 
@@ -956,6 +998,7 @@ impl Simulation {
                     context,
                 );
             }
+            self.free_slaves_before_fall_removal(victim, id, rules, effects);
             self.uninit_with_context(victim, UninitContext::new(rules).with_effects(effects));
         }
     }
@@ -1085,3 +1128,7 @@ impl crate::sim::world::ObjectSubstrate {
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "locomotor_lift_native_tests.rs"]
 mod native_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_release_tests.rs"]
+mod release_tests;

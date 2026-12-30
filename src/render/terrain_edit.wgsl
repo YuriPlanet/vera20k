@@ -30,8 +30,15 @@ fn edit_z(world_y: f32, top_height: vec2f, z_adjust: f32, z_gradient: u32, view_
         height, i32(round(z_adjust)), row);
 }
 
-fn own_pixel(input: VertexOutput) -> AdmittedPixel {
-    let index = textureLoad(source_indices, source_texel(input.uv), 0).r;
+fn own_pixel(input: VertexOutput, shadow: bool) -> AdmittedPixel {
+    // An HD page's sprite is cut where it covers half a pixel, with no soft
+    // edge: the Z of a faint pixel would keep out what is drawn there next, the
+    // object's own shadow or the tree behind it, and leave a line of bare
+    // ground. A shadow's soft edge draws by itself (terrain_depth.wgsl
+    // `fs_depth_shadow_edge`). Too little cover clears the index instead of
+    // discarding: a second discard here makes optimizing FXC stop with an
+    // internal error.
+    let index = stencil_index(input.uv, input.source_palette, shadow);
     // Native compressed zero runs advance both destinations without touching
     // either one. The source index owns this stencil, including black colors.
     if index == 0u { discard; }
@@ -52,8 +59,8 @@ fn admit(own: AdmittedPixel, previous: i32) -> AdmittedPixel {
     return own;
 }
 
-fn admitted_pixel(input: VertexOutput) -> AdmittedPixel {
-    return admit(own_pixel(input), snapshot_z(input));
+fn admitted_pixel(input: VertexOutput, shadow: bool) -> AdmittedPixel {
+    return admit(own_pixel(input, shadow), snapshot_z(input));
 }
 
 fn body_color(input: VertexOutput, index: u32) -> vec3f {
@@ -105,7 +112,7 @@ struct EditRecord {
 };
 @group(3) @binding(1) var<uniform> edits: array<EditRecord, 64>;
 
-struct ReplayedPixel { index: u32, texel: vec2i, candidate: i32 };
+struct ReplayedPixel { index: u32, uv: vec2f, candidate: i32 };
 
 // What `edit` draws at the pixel centre `position`; index 0 where it draws
 // nothing. Only quads on whole pixels at zoom 1 with a texel per pixel are
@@ -120,9 +127,9 @@ fn replayed_pixel(edit: EditRecord, position: vec2f) -> ReplayedPixel {
     let local = position - (edit.quad.xy - camera.camera_pos);
     if any(local < vec2f(0.0)) || any(local >= edit.quad.zw) { return none; }
     let t = local / edit.quad.zw;
-    let texel = source_texel(edit.uv.xy + t * edit.uv.zw);
+    let uv = edit.uv.xy + t * edit.uv.zw;
     let world_y = edit.quad.y + t.y * edit.quad.w;
-    return ReplayedPixel(textureLoad(source_indices, texel, 0).r, texel,
+    return ReplayedPixel(stencil_index(uv, edit.params.z, edit.params.w != 0u), uv,
         edit_z(world_y, edit.quad.yw, bitcast<f32>(edit.params.x), edit.params.y, edit.view_height));
 }
 
@@ -152,7 +159,7 @@ fn replay_earlier(input: VertexOutput) -> Replayed {
 }
 
 fn terrain_pixel(input: VertexOutput, shadow: bool) -> TerrainOutput {
-    let own = own_pixel(input);
+    let own = own_pixel(input, shadow);
     let state = replay_earlier(input);
     let admitted = admit(own, state.z);
     var output: TerrainOutput;
@@ -165,7 +172,7 @@ fn terrain_pixel(input: VertexOutput, shadow: bool) -> TerrainOutput {
             // back unchanged, as each halved word does.
             let edit = edits[state.body - 1u];
             let pixel = replayed_pixel(edit, input.position.xy);
-            let color = source_color(pixel.texel, pixel.index, edit.params.z);
+            let color = source_color_rect(pixel.uv, edit.uv, pixel.index, edit.params.z);
             word = smooth_packed_word(color.rgb, edit.light, pixel.index,
                 tactical_a_at(input.position.xy), input.position.xy, true);
         }

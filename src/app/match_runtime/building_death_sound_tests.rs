@@ -410,6 +410,7 @@ fn history(
         origin_x: sx - 320.0,
         origin_y: sy - 240.0,
         zoom: 1.0,
+        distance_sound: false,
     };
     let lost_before = sim.houses().get(&neutral).unwrap().stats().buildings_lost();
     let kills_before = building_kills(sim, owner);

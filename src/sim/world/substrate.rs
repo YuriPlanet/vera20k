@@ -162,6 +162,21 @@ pub struct ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
+    /// Remove_Tracking's GameState-low-byte gate for the concrete Techno
+    /// destructors (`0x0041410B`, `0x0043BF34`, `0x00517E2E`, `0x00735816`).
+    /// The admitted entity store contains constructor-complete concrete types;
+    /// the native null-Type branch is outside that representation.
+    pub(crate) fn destructor_unregister_house_tracking(
+        &mut self,
+        houses: &mut crate::sim::houses::Houses,
+        stable_id: u64,
+        game_state: i32,
+    ) {
+        if (game_state as u8) != 0 {
+            crate::sim::house_tracking::HouseTracking::unregister_object(self, houses, stable_id);
+        }
+    }
+
     /// The buildings waiting for the Ares factory queue refresh, in order.
     pub(crate) fn ares_temporal_factory_refresh(&self) -> &[u64] {
         &self.ares_temporal_factory_refresh

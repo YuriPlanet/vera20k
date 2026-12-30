@@ -19,7 +19,9 @@ mod hunt_mission;
 mod idle_entry;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use idle_entry::record_idle_calls_for_test;
-pub(crate) use idle_entry::{IdleEntry, enter_idle_mode_for, enter_idle_mode_with};
+pub(crate) use idle_entry::{
+    IdleEntry, enter_idle_mode_for, enter_idle_mode_with, return_to_airfield,
+};
 
 pub use vera20k_sim_world::sim::aircraft::aircraft_state::MissionOnly;
 
@@ -45,7 +47,6 @@ mod release_tests;
 #[cfg(all(test, tests_sim_a_b))]
 mod trailer_tests;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
@@ -68,23 +69,6 @@ pub(crate) use leave_map::remove_aircraft_off_map;
 use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
 
-/// Batch driver for fixtures that dispatch every aircraft without the live
-/// object pass, returning the aircraft whose visit was a strike. Production
-/// dispatches each aircraft in its own LogicVector slot through
-/// [`dispatch_mission`].
-#[cfg(any(test, feature = "test-support"))]
-pub fn tick_aircraft_missions(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-) -> std::collections::BTreeSet<u64> {
-    let order = sim.substrate.logic.snapshot();
-    order
-        .into_iter()
-        // This batch fixture has no resident overlay table.
-        .filter(|&id| dispatch_mission(sim, id, rules, &mut ObjectAiCtx::default()).is_some())
-        .collect()
-}
-
 /// Mission+0xBC as Mission_Move's and Mission_Attack's switches read it; a
 /// value past a byte reads as a state past each of their cases.
 pub fn handler_state(mission: crate::sim::mission::MissionCom) -> u8 {
@@ -98,7 +82,7 @@ pub(crate) fn attack_state(
     entity: &GameEntity,
     mission: crate::sim::mission::MissionCom,
 ) -> Option<u8> {
-    (entity.category() == EntityCategory::Aircraft
+    (entity.category().is_aircraft()
         && mission.current() == MissionId::from_known(MissionType::Attack))
     .then(|| handler_state(mission))
 }
@@ -158,7 +142,7 @@ pub(crate) fn restart_patrol_after_restore(
     entity: &mut GameEntity,
     mission: &mut crate::sim::mission::MissionCom,
 ) {
-    if entity.category() == EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && mission.current() == MissionId::from_known(MissionType::Patrol)
     {
         restart_patrol(entity, mission);
@@ -230,7 +214,7 @@ pub(crate) fn dispatch_mission(
     let now = sim.session.binary_frame();
     let (entity, hot) = sim.substrate.entities.get_with_hot(id)?;
     let mission = hot.mission();
-    if entity.category() != EntityCategory::Aircraft
+    if !entity.category().is_aircraft()
         || !(hot.status().is_active()
             && hot.is_alive()
             && mission.dispatch_timer().due(now))
@@ -468,7 +452,19 @@ fn attack_visit(
             )
         }
         3 => {
+            let bomb_ready = sim.flight_bomb_run(id, rules).and_then(|run| {
+                run.ready_to_drop(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                )
+            });
             let state = match aircraft_approach(
+                bomb_ready,
                 &sim.substrate.entities,
                 &mut sim.substrate.call_follow_ups,
                 &sim.interner,
@@ -481,6 +477,12 @@ fn attack_visit(
                 rules,
             ) {
                 ControlFlow::Break(state) => state,
+                // The flight controller steers the dive. Passing the edge
+                // of a building cannot authorize an off-course release.
+                ControlFlow::Continue(_) if bomb_ready == Some(false) => {
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    3
+                }
                 ControlFlow::Continue(target) => {
                     sim.apply_call_follow_ups(rules, frame_effects);
                     let state = aircraft_approach_face(

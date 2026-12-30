@@ -145,6 +145,21 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
 }
 
 #[test]
+fn saving_during_cheat_placement_does_not_block_construction_on_load() {
+    let (sim, rules, mut input) = fixture();
+    let owner = sim.session().current_house().unwrap();
+    input.arm_cheat_building_placement("UNIT".into(), owner);
+    *input.skirmish_spawn_slot_mut() = Some(crate::app::input::chat::SpawnOrder::new("UNIT".into(), 1));
+    let saved = serialized_capture(&input, &sim, &rules);
+    assert_eq!(input.cheat_building_owner(), Some(owner));
+    assert_eq!(input.building_placement_issuer(), None);
+    commit(PreparedSavedLocalView::new(saved, &sim, &rules).unwrap(), &mut input);
+    assert!(input.skirmish_spawn().is_none());
+    assert!(input.targeting_mode().is_none());
+    assert!(input.begin_building_placement("UNIT", 1, owner));
+}
+
+#[test]
 fn saved_local_view_commit_discards_outgoing_transient_orders_and_locks() {
     let (sim, rules, source) = fixture();
     let saved = serialized_capture(&source, &sim, &rules);

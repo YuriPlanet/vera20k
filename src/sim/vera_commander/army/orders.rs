@@ -50,6 +50,9 @@ pub(crate) struct Orders<'a> {
     /// Projected damage from this decision only. Siege, individual fire and
     /// the final group order all need to know which targets are covered.
     assigned_damage: BTreeMap<u64, i64>,
+    /// Live requests from staged spies. Rebuilt every think, never an order
+    /// to walk past a detector on the assumption a missile will hit.
+    pub(super) spy_cover: BTreeMap<u64, u64>,
 }
 
 impl<'a> Orders<'a> {
@@ -63,6 +66,7 @@ impl<'a> Orders<'a> {
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
+            spy_cover: BTreeMap::new(),
         }
     }
 
@@ -116,7 +120,7 @@ impl<'a> Orders<'a> {
                 .is_some_and(|avoid| avoid.unit_attacking_passive_structure(unit.id))
     }
 
-    fn issue(
+    pub(super) fn issue(
         &mut self,
         state: &mut ArmyState,
         units: &[&Own],
@@ -199,6 +203,26 @@ impl<'a> Orders<'a> {
 
     pub(crate) fn move_to(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
         self.move_with_kind(state, units, MOVE, cell);
+    }
+
+    /// Deployment requires the chosen cell, even if an obstruction stopped
+    /// the vehicle within the usual three-cell arrival tolerance.
+    pub(super) fn move_to_exact(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
+        if unit.cell != cell {
+            self.issue(state, &[unit], MOVE, cell_key(cell), None, |entity_id| Command::Move {
+                entity_id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            });
+        }
+    }
+
+    // Separate from fleet movement so a naval attack does not take a
+    // patient back as soon as it crosses the withdrawal threshold.
+    pub(super) fn shore_move(&mut self, state: &mut ArmyState, ship: &Own, cell: Cell) {
+        self.issue(state, &[ship], super::shore::APPROACH, cell_key(cell), None, |entity_id| {
+            Command::Move { entity_id, target_rx: cell.0, target_ry: cell.1 }
+        });
     }
 
     pub(super) fn watch_move(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {

@@ -860,18 +860,12 @@ impl SelectionOverlay {
         self.digital_shapes.get(index)?.as_ref()
     }
 
-    /// Load every TechnoType/`[InsigniaTypes]` insignia SHP once per match.
-    /// Ares and Phobos load each `Promotable<SHPStruct*>` through the SHP
-    /// reader, draw it with `PALETTE.PAL` (Ares 1004E1FD's 0x87F6C4) and
-    /// retain the pointer for the match.
-    pub fn load_insignia_shapes(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        batch: &BatchRenderer,
-        assets: &AssetManager,
+    /// Custom insignia SHP names to load for this Rules set: Phobos's
+    /// `DrawInsignia` replaces the rank leaf when Phobos plays, otherwise
+    /// Ares's rank leaf uses its own insignia whenever Ares plays.
+    fn insignia_shape_names(
         rules: &crate::rules::ruleset::RuleSet,
-    ) {
+    ) -> std::collections::BTreeSet<String> {
         let mut names = std::collections::BTreeSet::new();
         if rules.phobos() {
             for object in rules.all_objects() {
@@ -886,13 +880,28 @@ impl SelectionOverlay {
             for entry in rules.insignia_types().entries() {
                 names.extend(entry.images.iter().flatten().cloned());
             }
-        } else if rules.ares_form() {
+        } else if rules.ares() {
             // Ares's own draw runs only without Phobos's DrawInsignia.
             for object in rules.all_objects() {
                 names.extend(object.ares_insignia.images.iter().flatten().cloned());
             }
         }
-        for name in names {
+        names
+    }
+
+    /// Load every TechnoType/`[InsigniaTypes]` insignia SHP once per match.
+    /// Ares and Phobos load each `Promotable<SHPStruct*>` through the SHP
+    /// reader, draw it with `PALETTE.PAL` (Ares 1004E1FD's 0x87F6C4) and
+    /// retain the pointer for the match.
+    pub fn load_insignia_shapes(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        assets: &AssetManager,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        for name in Self::insignia_shape_names(rules) {
             let strip = CenteredShapeStrip::from_assets_on_device(
                 device,
                 queue,
@@ -1265,6 +1274,35 @@ fn digital_display_palette<'a>(assets: &AssetManager, name: &'a str) -> &'a str 
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ares_insignia_shapes_load_for_a_stock_way_key_only_ares_game() {
+        let rules = |text: &str| {
+            let ini = crate::rules::ini_parser::IniFile::from_str(text);
+            crate::rules::ruleset::RuleSet::from_ini(&ini).expect("insignia rules")
+        };
+        let text = "[VehicleTypes]\n0=HERO\n[HERO]\n\
+                    Insignia.Rookie=herostcr\nInsignia.Veteran=herostbr\nInsignia.Elite=herostar\n";
+        let shared = rules(text);
+        assert!(!shared.reads_ares_way());
+        assert!(!shared.ares());
+        assert!(
+            SelectionOverlay::insignia_shape_names(&shared).is_empty(),
+            "shared keys alone load no Ares insignia"
+        );
+
+        let key_only = rules(&format!("[General]\nEnemyInsignia=no\n{text}"));
+        assert!(!key_only.reads_ares_way());
+        assert!(key_only.ares());
+        let names = SelectionOverlay::insignia_shape_names(&key_only);
+        assert!(names.contains("herostcr.shp"));
+        assert!(names.contains("herostbr.shp"));
+        assert!(names.contains("herostar.shp"));
+
+        let off = rules(&format!("[General]\nEnemyInsignia=no\nAres=no\n{text}"));
+        assert!(!off.ares());
+        assert!(SelectionOverlay::insignia_shape_names(&off).is_empty());
+    }
 
     #[test]
     fn a_digital_display_palette_that_does_not_load_draws_in_palette_pal() {

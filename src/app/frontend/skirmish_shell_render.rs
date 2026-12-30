@@ -1538,9 +1538,10 @@ mod sound;
 pub use sound::render_sound_shell;
 
 pub use chrome::type3_button_frames;
-#[cfg(target_os = "android")]
 pub use controls::push_new_edit;
 
+#[cfg(target_os = "horizon")]
+mod controller;
 mod keyboard;
 pub mod shell_box;
 pub use shell_box::{BoxLook, controller_tree, paint_shell_box};

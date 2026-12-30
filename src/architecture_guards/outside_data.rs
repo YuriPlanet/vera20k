@@ -111,6 +111,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "util/config/profile.rs",
     "util/lcw.rs",
     "util/lzo.rs",
+    "util/mod_library.rs",
     "util/mod_package.rs",
     "util/play_profiles.rs",
     "util/read_helpers.rs",
@@ -132,6 +133,7 @@ const RELAY_WIRE_FILES: &[&str] = &[
     "sequenced.rs",
     "sequenced/downlink.rs",
     "sequenced/federation.rs",
+    "sequenced/federation/controls.rs",
     "sequenced/pack.rs",
     "sequenced/watch.rs",
     "varint.rs",
@@ -582,7 +584,7 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "relay-protocol/sequenced.rs",
         "index",
-        27,
+        28,
         "source indexes into the MAX_PEERS-sized tables are below MAX_PEERS (`Ticket::parse`, the ordering decoder and federated checksum receiver refuse larger sources, and fresh pace reports enumerate that same table), a certificate is MAC-checked over the length `parse` and `is_ordering_certificate_len` admitted, rate steps index the paced-rate table below its length, and `CONTINUOUS_FLOOR` reads the constant table's slowest rate in a const",
     ),
     (

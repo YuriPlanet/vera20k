@@ -137,10 +137,6 @@ them. Close the game, set the ones you want to `yes`, then start it again:
 | `CustomEndGameScore=` | the score page's background and theme |
 | `CustomEndGameMovie=` | whether the card and score page wait for the losing commander's clip |
 
-A mod that ships end-game screens can turn them on for its players: set the same
-keys to `true` under `"settings"` in its
-[`veraprofile.json`](play-profiles.md#mod-shipped-play-profiles).
-
 None of them changes the simulation: the result is published on the same frame
 whatever they say.
 

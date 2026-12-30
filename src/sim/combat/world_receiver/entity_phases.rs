@@ -21,7 +21,7 @@ pub(super) fn remember_selected_unit(
     if !selected_units.is_empty() {
         selected_units.retain(|&id| id != target_id);
     }
-    if entities.category_of(target_id) == Some(EntityCategory::Unit)
+    if entities.category_of(target_id).is_some_and(|c| c.is_unit())
         && entities.is_selected(target_id)
         && entities
             .owner_of(target_id)
@@ -29,6 +29,16 @@ pub(super) fn remember_selected_unit(
     {
         selected_units.push(target_id);
     }
+}
+
+/// Phobos `FootClass_ReceiveDamage_DyingFix` (`0x004D7431`): the hit found the
+/// unit sinking, or crashing outside a Magnetron's hold. Techno's own part of
+/// the receiver has run, but the unit was lost before, so nothing after it
+/// runs a second time.
+pub(super) fn foot_already_lost(entity: &GameEntity) -> bool {
+    !entity.category().is_structure()
+        && (entity.sinking().is_active()
+            || (entity.crash.is_crashing() && !entity.lift().swap_active()))
 }
 
 /// Record the attacker's house on the house whose building was hit, -1 for an
@@ -68,7 +78,7 @@ pub(super) fn sheltered_in_war_factory(
     rules: &RuleSet,
 ) -> bool {
     !event.receiver_flags.ignore_defenses
-        && entities.category_of(event.target_id) == Some(EntityCategory::Unit)
+        && entities.category_of(event.target_id).is_some_and(|c| c.is_unit())
         && entities
             .get(event.target_id)
             .is_some_and(|unit| unit.seldom.radio_contacts.slot(0).is_some())
@@ -149,14 +159,15 @@ pub(super) fn psychedelic_onset(
         return (None, false);
     };
     let target = entities.get(event.target_id);
+    let berserk = entities.berserk(event.target_id);
     let transition = receiver_health::psychedelic_transition(
         rules,
         rules.warhead(interner.resolve(event.warhead_ref)),
-        target.map_or(0, |target| target.berserk().timer()),
+        berserk.timer(),
         raw_value,
     );
     let starts_berserk =
-        transition.activates && target.is_some_and(|target| !target.berserk().is_active());
+        transition.activates && target.is_some_and(|_| !berserk.is_active());
     (Some(transition), starts_berserk)
 }
 
@@ -196,13 +207,15 @@ pub(super) fn protected_techno_responds(
     rules: &RuleSet,
     target_id: u64,
 ) -> bool {
-    entities.get(target_id).is_some_and(|target| {
-        interner
-            .object_type(target.type_ref(), rules)
-            .is_some_and(|object| object.to_protect)
-            && houses.contains_key(&target.owner())
-            && !owner_is_human(session, houses, target.owner())
-    })
+    entities
+        .get_if_object_alive(target_id)
+        .is_some_and(|target| {
+            interner
+                .object_type(target.type_ref(), rules)
+                .is_some_and(|object| object.to_protect)
+                && houses.contains_key(&target.owner())
+                && !owner_is_human(session, houses, target.owner())
+        })
 }
 
 /// The type's own `DamageSound=` at the target's Location.
@@ -307,7 +320,7 @@ pub(super) fn latch_enemy_hit(entities: &mut EntityStore, target_id: u64) {
     if entities
         .get(target_id)
         .is_some_and(|target| !target.seldom.ai_sell_repair.was_attacked_by_enemy())
-        && let Some(target) = entities.get_mut(target_id)
+        && let Some(target) = entities.get_mut_if_object_alive(target_id)
     {
         target.seldom.ai_sell_repair.hit_by_enemy();
     }
@@ -370,7 +383,7 @@ pub(super) fn dying_unit_bunker(entities: &EntityStore, unit_id: u64) -> Option<
     let bunker = entities.get(unit_id)?.bunker.link().installed_in()?;
     entities
         .get(bunker)
-        .is_some_and(|building| building.category() == EntityCategory::Structure)
+        .is_some_and(|building| building.category().is_structure())
         .then_some(bunker)
 }
 
@@ -396,7 +409,7 @@ pub(super) fn is_live_building(entities: &EntityStore, target_id: u64) -> bool {
     entities
         .get_with_status(target_id)
         .is_some_and(|(target, status)| {
-            target.category() == EntityCategory::Structure && status.is_object_alive()
+            target.category().is_structure() && status.is_object_alive()
         })
 }
 
@@ -492,8 +505,8 @@ pub(super) fn ore_miner_warning(
     target_id: u64,
 ) -> Option<UnderAttackEvent> {
     let target = entities
-        .get(target_id)
-        .filter(|target| target.category() == EntityCategory::Unit)?;
+        .get_if_object_alive(target_id)
+        .filter(|target| target.category().is_unit())?;
     interner
         .object_type(target.type_ref(), rules)?
         .harvester
@@ -517,7 +530,7 @@ pub(super) fn shield_divisors(
     target_id: u64,
 ) -> Option<damage::DefenceDivisors> {
     let target = entities
-        .get(target_id)
+        .get_if_object_alive(target_id)
         .filter(|target| target.seldom.shield.is_some())?;
     Some(super::super::receiver_divisors(
         target,
@@ -546,7 +559,7 @@ pub(super) fn source_location(entities: &EntityStore, source_id: u64) -> Option<
     if source_id == RAD_NO_ATTACKER {
         return None;
     }
-    let source = entities.get(source_id)?;
+    let source = entities.get_if_object_alive(source_id)?;
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&source.position);
     Some((x, y))
 }

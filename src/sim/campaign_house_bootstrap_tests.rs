@@ -836,6 +836,8 @@ fn assert_campaign_country_registration(retail: bool) {
     assert_eq!(original, "ABCDEFGHIJKLMNOPQRSTUVWX");
     assert!(!houses[5].multiplay_passive());
     assert!(houses[6].multiplay_passive());
+    assert!(!sim.interner.house_is_passive(houses[5].name()));
+    assert!(sim.interner.house_is_passive(houses[6].name()));
     for projection in [&rules, &restored] {
         let slot = projection.country_index(twin).unwrap();
         assert_eq!(slot.0, 4);

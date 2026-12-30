@@ -676,9 +676,9 @@ impl HealthBarMode {
     }
 }
 
-/// The HD art list (`render::hd_switch`, `[VERA] HdArt=`): Off, the original
-/// picture, or On, the HD art over the world and the HD sidebar. The HD art
-/// key (Page Up) flips the same setting in a match. Presentation only.
+/// The HD art list (`render::hd_switch`, `[VERA] HdArtWithPack=`): Off, the
+/// original picture, or On, the HD art over the world and the HD sidebar. The
+/// HD art key (Page Up) flips the same setting in a match. Presentation only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdLook {
     #[default]
@@ -689,7 +689,7 @@ pub enum HdLook {
 impl HdLook {
     const ALL: [Self; 2] = [Self::Off, Self::On];
 
-    /// The list's rows, top to bottom; the first is the default.
+    /// The list's rows, top to bottom.
     pub fn choices() -> Vec<Self> {
         Self::ALL.to_vec()
     }
@@ -709,11 +709,6 @@ impl HdLook {
             Self::Off => "VERA:HdLookOff",
             Self::On => "VERA:HdLookOn",
         })
-    }
-
-    /// The rows while no HD art pack runs: Off alone.
-    pub fn choices_without_pack() -> Vec<Self> {
-        vec![Self::Off]
     }
 }
 
@@ -966,6 +961,50 @@ impl LeftSupportPowerScale {
     }
 }
 
+/// `[VERA] ChatBoxTopLeft=`: what the original top-left message area shows
+/// while the experimental chat box is on. Client presentation only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ChatBoxTopLeft {
+    /// Only system messages; chat goes to the chat box (default).
+    #[default]
+    SystemOnly,
+    /// Every message, as without the chat box.
+    Classic,
+    /// Nothing; the chat box carries every message.
+    Hidden,
+}
+
+impl ChatBoxTopLeft {
+    pub const CHOICES: [Self; 3] = [Self::SystemOnly, Self::Classic, Self::Hidden];
+
+    pub fn from_ini_value(value: &str) -> Self {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("classic") {
+            Self::Classic
+        } else if value.eq_ignore_ascii_case("hidden") {
+            Self::Hidden
+        } else {
+            Self::SystemOnly
+        }
+    }
+
+    pub const fn ini_value(self) -> &'static str {
+        match self {
+            Self::SystemOnly => "system",
+            Self::Classic => "classic",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    pub fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::SystemOnly => "VERA:ChatBoxTopLeftSystem",
+            Self::Classic => "VERA:ChatBoxTopLeftClassic",
+            Self::Hidden => "VERA:ChatBoxTopLeftHidden",
+        })
+    }
+}
+
 /// The page's lists. Each list's rows, face and picks come from
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -980,7 +1019,7 @@ pub enum LauncherComboId {
     HealthBars,
     /// The whole-viewport colour filter.
     ColorVision,
-    /// HD art, Off or On (`[VERA] HdArt=`).
+    /// HD art, Off or On (`[VERA] HdArtWithPack=`).
     HdLook,
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
@@ -1007,6 +1046,9 @@ pub enum LauncherComboId {
     LeftSupportPowerLayout,
     /// Experimental: cameo icon scale for the Left Support Powers sidebar (`75%` / `100%`).
     LeftSupportPowerScale,
+    /// Experimental: what the top-left message area shows while the chat box
+    /// is on (`[VERA] ChatBoxTopLeft=`).
+    ChatBoxTopLeft,
     /// Player-installed co-pilot client module (`[VERA] Copilot=`, `Copilots/`).
     Copilot,
 }
@@ -1222,6 +1264,10 @@ pub enum LauncherCheckboxId {
     /// The music plays both editions' songs, Red Alert 2's and Yuri's
     /// Revenge's; off, each edition plays only its own. Takes effect at once.
     MixEditionPlaylists,
+    /// Blasts in sight carry further and the battle gets quieter as the
+    /// camera zooms out; off, the original's sound
+    /// (`audio::sfx::distance`). Takes effect at once.
+    DistanceSound,
     /// Shift + left click on a mobile build cameo queues several copies.
     ShiftQueue,
     /// The player's damaged buildings are sent the Repair order by themselves.
@@ -1254,8 +1300,6 @@ pub enum LauncherCheckboxId {
     VeraIcon,
     /// A sidebar drawn at a whole multiple draws its radar at that multiple.
     HdRadar,
-    /// A sidebar drawn at a whole multiple draws from smoothed xBR copies.
-    SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
     /// The main menu, Single Player, Movies & Credits, Skirmish and Options
@@ -1327,6 +1371,9 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw the local player's build area perimeter while
     /// placing a building (`[VERA] BuildPerimeter=`), default on.
     BuildPerimeter,
+    /// Experimental: a tabbed chat box at the bottom left during matches
+    /// (`[VERA] ChatBox=`), under `ExperimentalMaster`, default off.
+    ChatBox,
     /// Experimental: draw a translucent preview of the selected building while
     /// placing (`[VERA] PlacementPreview=`), default off.
     PlacementPreview,
@@ -1356,6 +1403,7 @@ impl LauncherCheckboxId {
                 | Self::LeftSupportPowerBar
                 | Self::LeftSupportPowerNumbers
                 | Self::BuildPerimeter
+                | Self::ChatBox
                 | Self::PlacementPreview
         )
     }
@@ -1403,10 +1451,9 @@ impl Setting {
     }
 
     /// Whether this build exposes it in Options and desktop settings: the browser
-    /// build has no VSync, High Refresh Rate or HD Map Previews, only Windows has
-    /// a Graphics API to pick, and co-pilot/automation controls stay hidden from
-    /// the UI while Wasm and VERA.INI support remain active in the backend. The
-    /// [`LauncherCheckboxId::ini_only`] boxes are hidden the same way.
+    /// build has no VSync, High Refresh Rate or HD Map Previews, and only Windows
+    /// has a Graphics API to pick. The [`LauncherCheckboxId::ini_only`] boxes
+    /// stay hidden while VERA.INI still reads them.
     pub const fn available(self) -> bool {
         match self {
             Self::Checkbox(
@@ -1415,8 +1462,6 @@ impl Setting {
             Self::List(LauncherComboId::GraphicsApi) => HAS_GRAPHICS_API,
             Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
-            Self::List(LauncherComboId::Copilot)
-            | Self::Checkbox(LauncherCheckboxId::AutomationAllowed) => false,
             Self::Checkbox(id) => !id.ini_only(),
             _ => true,
         }
@@ -1504,7 +1549,7 @@ pub const ROWS: &[Row] = {
         row!(Extensions, List(Phobos), "PhobosSetting"),
         row!(Extensions, List(Copilot), "Copilot"),
         row!(
-            Gameplay,
+            Extensions,
             Checkbox(AutomationAllowed),
             "VERA:AllowAutomation",
             "VERA:AllowAutomationHelp"
@@ -1526,7 +1571,6 @@ pub const ROWS: &[Row] = {
         row!(Interface, List(Sidebar), "Sidebar"),
         row!(Interface, List(SidebarColumns), "SidebarColumns"),
         row!(Interface, Checkbox(HdRadar), "HdRadar"),
-        row!(Interface, Checkbox(SmoothSidebar), "SmoothSidebar"),
         row!(Interface, List(HealthBars), "HealthBars"),
         row!(
             Interface,
@@ -1583,6 +1627,7 @@ pub const ROWS: &[Row] = {
             "STT:MainOptSliderVoice"
         ),
         row!(Audio, Checkbox(MixEditionPlaylists), "MixEditionPlaylists"),
+        row!(Audio, Checkbox(DistanceSound), "DistanceSound"),
         row!(
             Controls,
             Slider(Scroll),
@@ -1663,6 +1708,8 @@ pub const ROWS: &[Row] = {
             Checkbox(LeftSupportPowerNumbers),
             "LeftSupportPowerNumbers"
         ),
+        row!(Experimental, Checkbox(ChatBox), "ChatBox"),
+        row!(Experimental, List(ChatBoxTopLeft), "ChatBoxTopLeft"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1779,6 +1826,7 @@ pub enum LauncherOptionsEvent {
     FontSelected(ClientFont),
     LeftSupportPowerLayoutSelected(LeftSupportPowerLayout),
     LeftSupportPowerScaleSelected(LeftSupportPowerScale),
+    ChatBoxTopLeftSelected(ChatBoxTopLeft),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1823,8 +1871,7 @@ pub enum LauncherParentResult {
     Back,
     Keyboard,
     /// VERA's own: the Mods page, a child of the dialog as Keyboard is. The
-    /// profile is written before it opens, since Use This Mod leaves the game
-    /// from there.
+    /// profile is written before it opens, since Play leaves the game from there.
     Mods,
     /// VERA's own: the Play Profiles page, a child of the dialog as Mods is.
     Profiles,
@@ -1866,6 +1913,7 @@ pub struct LauncherOptionsValues {
     pub font: ClientFont,
     pub left_support_power_layout: LeftSupportPowerLayout,
     pub left_support_power_scale: LeftSupportPowerScale,
+    pub chat_box_top_left: ChatBoxTopLeft,
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub hd_look_available: bool,
@@ -1883,6 +1931,7 @@ impl Default for LauncherOptionsValues {
             C::HdMapPreviews,
             C::CommanderFeedback,
             C::BuildPerimeter,
+            C::DistanceSound,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]
@@ -1930,6 +1979,7 @@ impl Default for LauncherOptionsValues {
             font: ClientFont::default(),
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
+            chat_box_top_left: ChatBoxTopLeft::default(),
             hd_look_available: false,
         }
     }
@@ -2136,7 +2186,7 @@ impl OptionsDialogState {
             pending_events: Vec::new(),
             pending_result: None,
             category: Category::ALL[0],
-            menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            menu_plan: crate::util::play_profiles::MenuPlan::standard(),
             profile_choices: Vec::new(),
             has_installed_mods: true,
             pending_update_check: false,
@@ -2181,6 +2231,11 @@ impl OptionsDialogState {
     pub fn set_copilots(&mut self, copilots: Vec<String>, selected: String) {
         self.copilots = copilots;
         self.copilot = selected;
+    }
+
+    /// Whether a co-pilot is installed or still picked.
+    pub fn has_copilot(&self) -> bool {
+        !self.copilots.is_empty() || !self.copilot.is_empty()
     }
 
     /// The Co-pilot list's rows: Off (empty), discovered `.wasm` files, and
@@ -2479,6 +2534,10 @@ impl OptionsDialogState {
                 self.values[LauncherCheckboxId::ExperimentalMaster]
                     && self.values[LauncherCheckboxId::LeftSupportPowerBar]
             }
+            LauncherComboId::ChatBoxTopLeft => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+                    && self.values[LauncherCheckboxId::ChatBox]
+            }
             _ => true,
         }
     }
@@ -2528,6 +2587,7 @@ impl OptionsDialogState {
             E::FontSelected(font) => v.font = *font,
             E::LeftSupportPowerLayoutSelected(layout) => v.left_support_power_layout = *layout,
             E::LeftSupportPowerScaleSelected(scale) => v.left_support_power_scale = *scale,
+            E::ChatBoxTopLeftSelected(choice) => v.chat_box_top_left = *choice,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2860,10 +2920,7 @@ mod tests {
             state.shell_checkbox_checked(C::SidebarSixTabs),
             "the tick stays"
         );
-        assert!(
-            state.checkbox_enabled(C::SmoothSidebar),
-            "other boxes stay live"
-        );
+        assert!(state.checkbox_enabled(C::HdRadar), "other boxes stay live");
         // Left Support Powers bar follows the master switch, and its sub-controls
         // require both the master switch and the left bar box.
         assert!(!state.checkbox_enabled(C::LeftSupportPowerBar));
@@ -2884,6 +2941,20 @@ mod tests {
         assert!(state.shell_checkbox_checked(C::LeftSupportPowerNumbers));
         assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
         assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
+        // The chat box follows the master switch; its top-left list needs both
+        // the master switch and the chat box, and keeps its pick.
+        assert!(!state.shell_checkbox_checked(C::ChatBox), "default off");
+        assert!(!state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ExperimentalMaster, true);
+        assert!(state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ChatBox, true);
+        assert!(state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ExperimentalMaster, false);
+        assert!(state.shell_checkbox_checked(C::ChatBox), "the tick stays");
+        assert!(!state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
     }
 
     /// Every control is on exactly one page of the column or the in-game
@@ -2900,26 +2971,25 @@ mod tests {
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
         let boxes = LauncherCheckboxId::COUNT
-            // AutomationAllowed stays in LauncherCheckboxId for VERA.INI persistence
-            // while remaining hidden from the Options UI, as do the three end-game
-            // switches and Commander Clips.
-            - 1
+            // The three end-game switches and Commander Clips stay in
+            // LauncherCheckboxId for VERA.INI while hidden from the Options UI.
             - 4
+            // Allow Automation is on Extensions, which only the main menu has.
+            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
-        assert!(!placed.contains(&Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)));
         assert!(
             !placed
                 .iter()
                 .any(|s| matches!(s, Setting::Checkbox(id) if id.ini_only()))
         );
-        assert!(!placed.contains(&Setting::List(LauncherComboId::Copilot)));
-        assert!(
-            !Category::Extensions
-                .settings()
-                .contains(&Setting::List(LauncherComboId::Copilot))
-        );
+        for setting in [
+            Setting::List(LauncherComboId::Copilot),
+            Setting::Checkbox(LauncherCheckboxId::AutomationAllowed),
+        ] {
+            assert!(Category::Extensions.settings().contains(&setting));
+        }
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
         // these pages keep its list.
@@ -2929,10 +2999,10 @@ mod tests {
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // Thirteen common lists, including Font, HD Art, and Left Support Power
-            // bar layout & scale, plus the platform-dependent Graphics API and
-            // Output Device lists.
-            13 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // Fourteen common lists, including Font, HD Art, Left Support Power
+            // bar layout & scale and the chat box's top-left messages, plus the
+            // platform-dependent Graphics API and Output Device lists.
+            14 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

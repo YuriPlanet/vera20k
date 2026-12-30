@@ -27,6 +27,31 @@ fn simulation_hash_and_save_preserve_pending_projectile() {
     assert_eq!(restored.projectiles.len(), 1);
 }
 
+#[test]
+fn only_an_explicit_ice_target_keeps_its_planting_intent_across_a_save() {
+    let launch = |explicit| {
+        let mut sim = crate::sim::world::Simulation::with_seed(0);
+        let id = sim.substrate.allocate_stable_id();
+        let mut shot = spawn(ProjectileTarget::Cell { rx: 1, ry: 0 });
+        if explicit {
+            shot.payload = shot.payload.with_ice_charge_cell((1, 0));
+        }
+        sim.admit_projectile(id, shot);
+        sim
+    };
+    let ordinary = launch(false);
+    let ice = launch(true);
+    assert_ne!(ordinary.state_hash(), ice.state_hash());
+    for (explicit, sim) in [(false, ordinary), (true, ice)] {
+        let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "flight", 0);
+        let loaded = crate::sim::snapshot::GameSnapshot::load(&bytes)
+            .unwrap()
+            .sim;
+        let (_, shot) = loaded.projectiles.iter().next().unwrap();
+        assert_eq!(shot.payload().ice_charge_cell(), explicit.then_some((1, 0)));
+    }
+}
+
 /// A Cell, Entity or Terrain shot from object 7 (the projectile tests' `spawn`).
 fn spawn(target: ProjectileTarget) -> ProjectileSpawn {
     ProjectileSpawn {

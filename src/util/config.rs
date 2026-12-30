@@ -18,7 +18,10 @@ use anyhow::{Context, Result, bail, ensure};
 
 mod legacy;
 mod profile;
-pub use profile::{FILENAME, ini_value, needs_import, profile_for_game, profile_path};
+pub use profile::{
+    FILENAME, change_mod_mixes, ini_value, needs_import, profile_for_game, profile_path,
+    read_mod_mixes, read_mod_order, replace_folder, settle_mod_order, write_mod_order,
+};
 use profile::{StartupIni, read_optional};
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub use profile::{publish_profile, select_game_folder};
@@ -38,6 +41,14 @@ pub fn set_settings_dir(path: PathBuf) -> Result<()> {
 
 pub fn requested_settings_dir() -> Option<&'static Path> {
     SETTINGS_DIR.get().map(PathBuf::as_path)
+}
+
+/// Only an explicit -SPAWN launch can opt into a launcher-owned profile.
+/// An environment override alone must never select the ordinary game profile.
+#[cfg(windows)]
+pub fn isolated_spawn_dir() -> Option<&'static Path> {
+    requested_settings_dir()
+        .filter(|_| std::env::var("VERA20K_ISOLATED_SPAWN").is_ok_and(|value| value == "1"))
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -67,6 +78,55 @@ pub struct GameConfig {
     pub gameplay: GameplayConfig,
     /// Local player profile (name pre-filled into skirmish/multiplayer setup).
     pub profile: ProfileConfig,
+    /// How finished diagnostic replay segments are retained on disk.
+    pub replay: ReplayConfig,
+}
+
+/// How the files of finished matches under `replays/` are retained.
+///
+/// A match leaves one `.vrep` file or, where it cannot be played back, a
+/// diagnostic segment of plain JSON. This setting only controls what happens
+/// to *older* files afterwards: delete the oldest of each kind, and gzip the
+/// segments before that. It is app-owned bookkeeping, never simulation input.
+///
+/// `[VERA] CompressReplays=` is explicit so a player can keep every finished
+/// match. When it is off nothing the game wrote to `replays/` is archived or
+/// deleted, so the newest file is always identifiable by its name and
+/// modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayConfig {
+    /// Gzip older segments and prune beyond `keep_segments`, or keep every
+    /// segment as plain JSON. Defaults to `true` for compatibility.
+    pub compress: bool,
+    /// `.vrep` files, and apart from them segments (gzip included), kept when
+    /// `compress` is on.
+    pub keep_segments: usize,
+    /// Newest segments left as plain JSON when `compress` is on.
+    pub keep_plain_segments: usize,
+}
+
+impl Default for ReplayConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            keep_segments: 20,
+            keep_plain_segments: 5,
+        }
+    }
+}
+
+impl ReplayConfig {
+    /// Clamp counts to a safe range: at least one segment is kept, and the
+    /// plain count never exceeds the total. Applied at load time so a bad
+    /// hand-edited value cannot delete the segment just written.
+    pub fn normalized(mut self) -> Self {
+        self.keep_segments = self.keep_segments.max(1);
+        // Keep at least the newest segment plain: the replay-history archive
+        // reads that exact .json path right after the flush, so gzipping it
+        // here would make the archive step fail.
+        self.keep_plain_segments = self.keep_plain_segments.clamp(1, self.keep_segments);
+        self
+    }
 }
 
 /// Local player profile settings.
@@ -108,8 +168,42 @@ pub struct PathsConfig {
     /// from `[Paths] Mod`. The text as written: `app::mods` decides whether
     /// it names a usable folder, so a wrong name never stops the config load.
     mod_name: Option<String>,
+    /// The mods to play with in load order, at most 32: [`Self::mod_name`]'s,
+    /// or the `[MultiMod]` list that starts with it.
+    mod_order: Vec<String>,
+    /// The mixes the Mods page lists, from `[ModMix1]` and so on.
+    mod_mixes: Vec<ModMix>,
     saved_game_dir: bool,
     migration: Option<legacy::Migration>,
+}
+
+/// Two or more mods played together, which the player keeps under one name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModMix {
+    /// The player's name for it. Empty: it is called after its mods.
+    pub name: String,
+    /// The mods' folders in load order.
+    pub folders: Vec<String>,
+}
+
+impl ModMix {
+    /// Whether it is the mix that plays `folders` in this order.
+    pub fn plays(&self, folders: &[String]) -> bool {
+        self.folders.len() == folders.len()
+            && self.folders.iter().zip(folders).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+}
+
+/// A change to the player's mixes ([`change_mod_mixes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MixChange {
+    /// Keep this mix, or give the one with its mods its name.
+    Keep(ModMix),
+    /// Forget the mix of these mods.
+    Drop(Vec<String>),
+    /// A mod's folder has the name `to` now, or is gone. A mix that has one mod
+    /// left, or is the same as another then, goes with it.
+    Replace { folder: String, to: Option<String> },
 }
 
 impl PathsConfig {
@@ -158,6 +252,28 @@ impl PathsConfig {
     /// The mod folder's name this launch asks for; `None` is the original game.
     pub fn mod_name(&self) -> Option<&str> {
         self.mod_name.as_deref().filter(|name| !name.is_empty())
+    }
+
+    /// The mod folders this launch asks for, in load order; none is the
+    /// original game.
+    pub fn mod_order(&self) -> &[String] {
+        &self.mod_order
+    }
+
+    /// The player's mixes of mods, whichever this launch asks for.
+    pub fn mod_mixes(&self) -> &[ModMix] {
+        &self.mod_mixes
+    }
+
+    /// Play with `folder` alone, or the original game, whatever the settings
+    /// say: a browser page names its mod itself.
+    #[cfg(any(
+        test,
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    fn select(&mut self, folder: Option<String>) {
+        self.mod_order = folder.iter().cloned().collect();
+        self.mod_name = folder;
     }
 
     /// Client extension modules' local key-value stores, one folder per mod
@@ -372,13 +488,30 @@ pub struct GraphicsConfig {
     /// Retained for sealed capture checks. Interactive sparkles follow the
     /// Options page's DetailLevel.
     pub extra_animations: bool,
-    /// VERA presentation option: show terrain through translucent fog while
-    /// concealing unseen enemy objects. Off by default for the retail look.
+    /// Opt in to translucent rendering outside matches that already use
+    /// mist. Fog of War enables mist in skirmish, LAN and online play.
     pub translucent_fog: bool,
+    /// Keep original shroud shading while concealing objects under Fog of War.
+    pub fog_hides_objects: bool,
+    /// Local skirmish radar. An unset preference follows the active mod.
+    pub radar_coverage: Option<bool>,
+    /// Selection drawer. An unset preference follows the active mod.
+    pub unit_command_panel: Option<bool>,
     /// VERA presentation option: draw buildings on terrain level 15 and up at
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off
     /// by default: the original game draws them 1-2 px lower.
     pub high_terrain_building_lift: bool,
+}
+
+impl GraphicsConfig {
+    /// An explicit translucent preference wins when both settings are on.
+    pub fn translucent_shroud(&self, match_fog: bool) -> bool {
+        self.translucent_fog || (match_fog && !self.fog_hides_objects)
+    }
+
+    pub fn conceals_objects(&self, match_fog: bool, fog_of_war: bool) -> bool {
+        match_fog || self.translucent_fog || (self.fog_hides_objects && fog_of_war)
+    }
 }
 
 impl Default for GraphicsConfig {
@@ -386,6 +519,9 @@ impl Default for GraphicsConfig {
         Self {
             extra_animations: true,
             translucent_fog: false,
+            fog_hides_objects: false,
+            radar_coverage: None,
+            unit_command_panel: None,
             high_terrain_building_lift: false,
         }
     }
@@ -442,7 +578,7 @@ impl GameConfig {
         let mut config = ini
             .config(&directory, game.unwrap_or(Path::new("/retail")))
             .context(ConfigFileError { path, parse: true })?;
-        config.paths.mod_name = web_mod();
+        config.paths.select(web_mod());
         Ok(config)
     }
 
@@ -477,6 +613,10 @@ impl GameConfig {
             (
                 "VERA20K_TRANSLUCENT_FOG",
                 &mut config.graphics.translucent_fog,
+            ),
+            (
+                "VERA20K_FOG_HIDES_OBJECTS",
+                &mut config.graphics.fog_hides_objects,
             ),
             (
                 "VERA20K_HIGH_TERRAIN_BUILDING_LIFT",
@@ -626,6 +766,7 @@ impl GameConfig {
             "VERA20K_INPUT_DELAY_TICKS",
             "VERA20K_EXTRA_ANIMATIONS",
             "VERA20K_TRANSLUCENT_FOG",
+            "VERA20K_FOG_HIDES_OBJECTS",
             "VERA20K_HIGH_TERRAIN_BUILDING_LIFT",
             "VERA20K_PAUSE_ON_FOCUS_LOSS",
         ] {
@@ -889,6 +1030,44 @@ mod tests {
             GameConfig::load_in(&fixture.0.join("launch"), &fixture.0.join("app")).unwrap();
         assert_eq!(config.paths.ra2_dir, fixture.0.join("app"));
         assert_eq!(config.paths.settings_dir(), fixture.0.join("launch"));
+    }
+
+    #[test]
+    fn fog_object_concealment_keeps_match_visibility_and_can_use_classic_shading() {
+        let f = ConfigFixture::new();
+        std::fs::write(f.0.join("launch/VERA.INI"), "").unwrap();
+        let mut graphics = f.load().unwrap().graphics;
+        assert!(!graphics.fog_hides_objects);
+        assert!(graphics.translucent_shroud(true));
+        assert!(graphics.conceals_objects(true, true));
+        assert!(!graphics.conceals_objects(false, true));
+        std::fs::write(f.0.join("launch/VERA.INI"), "[VERA]\nFogHidesObjects=yes\n").unwrap();
+        graphics = f.load().unwrap().graphics;
+        assert!(graphics.fog_hides_objects);
+        assert!(!graphics.translucent_shroud(true));
+        assert!(!graphics.translucent_shroud(false));
+        assert!(graphics.conceals_objects(true, true));
+        assert!(graphics.conceals_objects(false, true));
+        assert!(!graphics.conceals_objects(false, false));
+        graphics.translucent_fog = true;
+        assert!(graphics.translucent_shroud(true));
+        assert!(graphics.conceals_objects(false, false));
+    }
+
+    #[test]
+    fn hud_preferences_distinguish_a_missing_value_from_a_player_opt_out() {
+        let f = ConfigFixture::new();
+        let defaults = f.load().unwrap().graphics;
+        assert_eq!(defaults.unit_command_panel, None);
+        assert_eq!(defaults.radar_coverage, None);
+        let profile = f.0.join("launch/VERA.INI");
+        std::fs::write(&profile, "[VERA]\nUnitCommandPanel=no\nRadarCoverage=yes\n").unwrap();
+        let config = f.load().unwrap();
+        assert_eq!(config.graphics.unit_command_panel, Some(false));
+        assert_eq!(config.graphics.radar_coverage, Some(true));
+        assert!(!config.graphics.translucent_fog);
+        std::fs::write(&profile, "[VERA]\nUnitCommandPanel=\n").unwrap();
+        assert_eq!(f.load().unwrap().graphics.unit_command_panel, None);
     }
 
     #[test]
@@ -1751,5 +1930,295 @@ mod tests {
             join_folder(Path::new("sdmc:/switch/vera20k"), Path::new("sdmc:/game")),
             Path::new("sdmc:/game")
         );
+    }
+
+    #[test]
+    fn replay_retention_defaults_and_explicit_values() {
+        // No key: compatibility defaults.
+        let cfg = StartupIni::new(b"")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: true,
+                keep_segments: 20,
+                keep_plain_segments: 5,
+            }
+        );
+
+        // Explicit off plus custom counts.
+        let cfg = StartupIni::new(
+            b"[VERA]\nCompressReplays=no\nReplayKeepSegments=50\nReplayKeepPlain=40\n",
+        )
+        .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+        .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: false,
+                keep_segments: 50,
+                keep_plain_segments: 40,
+            }
+        );
+
+        // Counts are clamped so a bad value cannot delete the just-written
+        // segment or leave more "plain" than "total".
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepSegments=0\nReplayKeepPlain=9\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_segments, 1);
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+        // keep_plain has a floor of 1 so the just-written segment stays plain
+        // for the replay-history archive step.
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepPlain=0\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+
+        // A bad boolean is rejected, not silently defaulted.
+        assert!(
+            StartupIni::new(b"[VERA]\nCompressReplays=maybe\n")
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_mod_list_counts_while_it_starts_with_the_mod_in_paths() {
+        let order = |ini: &str| {
+            StartupIni::new(ini.as_bytes())
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .unwrap()
+                .paths
+                .mod_order()
+                .to_vec()
+        };
+        assert!(order("").is_empty());
+        assert_eq!(order("[Paths]\nMod=Solo\n"), ["Solo"]);
+        assert_eq!(
+            order(
+                "[Paths]\nMod=firstmod\n[MultiMod]\n2=\"Mod; With Semicolon\"\n0=FirstMod\n\
+                 bad=Ignored\n1=  Spaced  \n0=DuplicateIgnored\n"
+            ),
+            ["FirstMod", "Spaced", "Mod; With Semicolon"]
+        );
+        // Another mod, or none, written since the list was saved.
+        assert_eq!(order("[Paths]\nMod=Solo\n[MultiMod]\n0=A\n1=B\n"), ["Solo"]);
+        assert!(order("[Paths]\nMod=\n[MultiMod]\n0=A\n1=B\n").is_empty());
+
+        // Capped at 32 entries in numeric order.
+        let mut many = String::from("[Paths]\nMod=Mod00\n[MultiMod]\n");
+        for i in (0..40).rev() {
+            many.push_str(&format!("{i}=Mod{i:02}\n"));
+        }
+        let capped = order(&many);
+        assert_eq!((capped.len(), capped[31].as_str()), (32, "Mod31"));
+    }
+
+    /// The game asks for the order, so a browser page's mod must be in it.
+    #[test]
+    fn a_mod_the_page_names_is_the_one_played() {
+        let mut paths = StartupIni::new(b"[Paths]\nMod=A\n[MultiMod]\n0=A\n1=B\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap()
+            .paths;
+        paths.select(Some("Web".into()));
+        assert_eq!((paths.mod_name(), paths.mod_order()), (Some("Web"), &["Web".to_owned()][..]));
+        paths.select(None);
+        assert_eq!((paths.mod_name(), paths.mod_order()), (None, &[][..]));
+    }
+
+    /// Settings from when mixing mods was an experimental option, which kept
+    /// its list apart from `[Paths] Mod`. The next save of the settings may
+    /// change `ExperimentalMaster`, and must not change what is played.
+    #[test]
+    fn a_mix_from_the_experimental_option_is_kept_while_it_was_on() {
+        let played = |ini: &[u8]| {
+            StartupIni::new(ini)
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .unwrap()
+                .paths
+                .mod_order()
+                .to_vec()
+        };
+        let order = |switches: &str, list: &str| {
+            let old = format!("[Paths]\nMod=Solo\n[VERA]\n{switches}\n{list}");
+            let order = played(old.as_bytes());
+            let settled = settle_mod_order(old.as_bytes());
+            assert_eq!(settle_mod_order(&settled), settled);
+            for master in ["yes", "no"] {
+                let saved = crate::util::ini_writer::set_ini_values(
+                    &settled,
+                    "VERA",
+                    &[("ExperimentalMaster", master)],
+                );
+                assert_eq!(played(&saved), order, "{old} then {master}");
+            }
+            order
+        };
+        let on = "ExperimentalMaster=yes\nMultiModMode=yes";
+        assert_eq!(order(on, "[MultiMod]\n0=A\n1=\"B; C\"\n"), ["A", "B; C"]);
+        assert_eq!(order(on, ""), ["Solo"]);
+        assert!(order(on, "[MultiMod]\n0=\n").is_empty());
+        for off in [
+            "ExperimentalMaster=no\nMultiModMode=yes",
+            "ExperimentalMaster=yes\nMultiModMode=no",
+            "ExperimentalMaster=maybe\nMultiModMode=yes",
+        ] {
+            assert_eq!(order(off, "[MultiMod]\n0=A\n1=B\n"), ["Solo"], "{off}");
+            // Also where the list began with the mod played alone.
+            assert_eq!(order(off, "[MultiMod]\n0=Solo\n1=B\n"), ["Solo"], "{off}");
+        }
+        // Settings without a mix gain nothing but lose the old switch.
+        assert_eq!(settle_mod_order(b"[VERA]\nMultiModMode=no\nTooltips=yes\n"), b"[VERA]\nTooltips=yes\n");
+    }
+
+    /// An older version writes its switch with every save, and its own list
+    /// only when the player orders mods there.
+    #[test]
+    fn a_mix_outlasts_an_older_version_saving_its_settings() {
+        use crate::util::ini_writer::{replace_ini_section, set_ini_values};
+        let played = |ini: &[u8]| {
+            StartupIni::new(ini)
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .unwrap()
+                .paths
+                .mod_order()
+                .to_vec()
+        };
+        let mix = write_mod_order(b"", &["A".into(), "B".into()]);
+        assert_eq!(played(&mix), ["A", "B"]);
+        let switch = |ini: &[u8], on| {
+            let values = [("ExperimentalMaster", "yes"), ("MultiModMode", on)];
+            set_ini_values(ini, "VERA", &values)
+        };
+        for (on, after_another) in [("no", &["C"][..]), ("yes", &["A", "B"])] {
+            let older = switch(&mix, on);
+            assert_eq!(played(&older), ["A", "B"]);
+            assert_eq!(played(&settle_mod_order(&older)), ["A", "B"]);
+            // Another mod played there since; its own mixing ignores that.
+            let other = set_ini_values(&older, "Paths", &[("Mod", "C")]);
+            assert_eq!(played(&other), after_another);
+            assert_eq!(played(&settle_mod_order(&other)), after_another);
+        }
+        let own = replace_ini_section(&switch(&mix, "yes"), "MultiMod", &[("0", "D"), ("1", "E")]);
+        assert_eq!(played(&own), ["D", "E"]);
+        assert_eq!(played(&settle_mod_order(&own)), ["D", "E"]);
+    }
+
+    fn mix(name: &str, folders: &[&str]) -> ModMix {
+        ModMix {
+            name: name.into(),
+            folders: folders.iter().map(|folder| (*folder).to_owned()).collect(),
+        }
+    }
+
+    fn changed(ini: &[u8], change: MixChange) -> Vec<u8> {
+        change_mod_mixes(ini, Some(&change)).unwrap()
+    }
+
+    #[test]
+    fn the_players_mixes_are_read_back_as_they_were_saved() {
+        let start = b"[Paths]\nMod=A\n[VERA]\nTooltips=yes\n";
+        // More than nine: they stay in the order they were made.
+        let mut made: Vec<ModMix> = (0..11).map(|n| mix("", &["A", &format!("B{n}")])).collect();
+        made[1].name = "Snow; and \"ice\" = 雪".into();
+        made[2].folders.push("Mod; With Semicolon".into());
+        let mut saved = start.to_vec();
+        for mix in &made {
+            saved = changed(&saved, MixChange::Keep(mix.clone()));
+        }
+        let read = |ini: &[u8]| {
+            let config = StartupIni::new(ini).config(Path::new("/tmp"), Path::new("/tmp/ra2"));
+            config.unwrap().paths.mod_mixes().to_vec()
+        };
+        assert_eq!(read(&saved), made);
+        assert_eq!(read_mod_mixes(&saved), made);
+        assert_eq!(change_mod_mixes(&saved, None).unwrap(), saved);
+        // The same mods in the same order are the same mix, by its new name.
+        made[4].name = "Ice".into();
+        saved = changed(&saved, MixChange::Keep(mix("Ice", &["a", "b4"])));
+        assert_eq!(read_mod_mixes(&saved), made);
+        // Dropping them leaves the file as it was before them.
+        for gone in &made {
+            saved = changed(&saved, MixChange::Drop(gone.folders.clone()));
+        }
+        assert_eq!(saved, start);
+        assert!(change_mod_mixes(start, Some(&MixChange::Keep(mix("a\nb", &["A", "B"])))).is_err());
+    }
+
+    #[test]
+    fn a_mix_that_only_the_load_order_names_is_kept_as_one() {
+        let ini = |text: &str| read_mod_mixes(text.as_bytes());
+        let asked = "[Paths]\nMod=X\n[MultiMod]\nFollowsMod=yes\n0=X\n1=Y\n";
+        let both = format!("{asked}[ModMix1]\nName=Both\n0=x\n1=y\n");
+        assert_eq!(ini(asked), [mix("", &["X", "Y"])]);
+        assert_eq!(ini(&both), [mix("Both", &["x", "y"])]);
+        // Another program has named another mod since.
+        let aside = asked.replace("Mod=X\n", "Mod=Solo\n");
+        assert_eq!(ini(&aside), [mix("", &["X", "Y"])]);
+        // It is a mix of its own before what is played changes.
+        for text in [asked, &aside] {
+            let kept = change_mod_mixes(text.as_bytes(), None).unwrap();
+            let kept = write_mod_order(&kept, &["Z".into()]);
+            assert_eq!(read_mod_mixes(&kept), [mix("", &["X", "Y"])]);
+        }
+        // Saving the settings keeps it too, which a version from the
+        // experimental days had put its switch back into.
+        let old = format!("{aside}[VERA]\nMultiModMode=no\n");
+        let settled = settle_mod_order(old.as_bytes());
+        assert_eq!(read_mod_mixes(&settled), [mix("", &["X", "Y"])]);
+        assert_eq!(read_mod_order(&settled), ["Solo"]);
+        assert_eq!(settle_mod_order(&settled), settled);
+        // A list from when mixing was an option that was off was never played.
+        assert!(ini("[Paths]\nMod=Solo\n[MultiMod]\n0=A\n1=B\n").is_empty());
+    }
+
+    #[test]
+    fn a_change_to_one_mix_leaves_what_else_is_written_alone() {
+        // By hand: one mod is no mix, and other sections are none either.
+        let by_hand = "[ModMix7]\n1=B\n0=A\n[modmix2]\nName=First\n0=C\n1=D\n[ModMix3]\n0=A\n\
+                       [ModMix]\n0=A\n1=B\n[ModMix07]\n0=E\n1=F\n[ModMix9]\nName=Twice\n0=c\n1=d\n";
+        let ini = by_hand.as_bytes();
+        assert_eq!(read_mod_mixes(ini), [mix("First", &["C", "D"]), mix("", &["A", "B"])]);
+        let text = |ini: Vec<u8>| String::from_utf8(ini).unwrap().replace("\r\n", "\n");
+        let more = changed(ini, MixChange::Keep(mix("New", &["E", "F"])));
+        assert_eq!(text(more), format!("{by_hand}[ModMix10]\nName=New\n0=E\n1=F\n"));
+        let named = changed(ini, MixChange::Keep(mix("Second", &["C", "D"])));
+        assert_eq!(text(named), by_hand.replace("Name=First", "Name=Second"));
+        // Both sections that hold it go.
+        let fewer = text(changed(ini, MixChange::Drop(vec!["C".into(), "D".into()])));
+        assert!(!fewer.contains("First") && !fewer.contains("Twice"), "{fewer}");
+        assert_eq!(read_mod_mixes(fewer.as_bytes()), [mix("", &["A", "B"])]);
+        for kept in ["[ModMix3]\n0=A\n", "[ModMix]\n0=A\n1=B\n", "[ModMix07]\n0=E\n1=F\n"] {
+            assert!(fewer.contains(kept), "{fewer}");
+        }
+    }
+
+    #[test]
+    fn a_mix_goes_on_without_a_deleted_mod_and_ends_with_one_left() {
+        let mixes = [
+            mix("Three", &["Alpha", "Beta", "Gamma"]),
+            mix("Two", &["Alpha", "Gamma"]),
+            mix("Pair", &["Beta", "Solo"]),
+            mix("Four", &["Alpha", "Beta", "Gamma", "Delta"]),
+        ];
+        let saved = mixes.iter().fold(Vec::new(), |ini, mix| changed(&ini, MixChange::Keep(mix.clone())));
+        let replaced = |ini: &[u8], folder: &str, to: Option<&str>| {
+            changed(ini, MixChange::Replace { folder: folder.into(), to: to.map(str::to_owned) })
+        };
+        // A new name changes no more than that.
+        let renamed = replaced(&saved, "solo", Some("One"));
+        let mut expected = mixes.clone();
+        expected[2] = mix("Pair", &["Beta", "One"]);
+        assert_eq!(read_mod_mixes(&renamed), expected);
+        // Three is what Two is then, and Two was not touched.
+        let without = replaced(&renamed, "Beta", None);
+        let left = [mixes[1].clone(), mix("Four", &["Alpha", "Gamma", "Delta"])];
+        assert_eq!(read_mod_mixes(&without), left);
+        assert_eq!(replaced(&without, "Other", None), without);
+        let without = replaced(&without, "Gamma", None);
+        assert_eq!(read_mod_mixes(&without), [mix("Four", &["Alpha", "Delta"])]);
     }
 }

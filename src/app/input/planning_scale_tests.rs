@@ -178,6 +178,8 @@ fn drive_formation_route(release_z_first: bool) {
             },
             detailed_eva_text: false,
             campaign_faction_colors: false,
+            chat_box: None,
+            chat_box_top_left: Default::default(),
         },
     };
     let keys = HotkeyBindings::from_ini_bytes(Some(b"[Hotkey]\nPlanningMode=90\nFollow=70\n"));

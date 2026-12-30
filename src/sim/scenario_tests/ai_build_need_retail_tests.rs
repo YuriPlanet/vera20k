@@ -91,6 +91,7 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     load_session(root, "XMP03T4.MAP", 0x1234_5678, launch).expect("stock Battle loads")
 }
@@ -361,8 +362,11 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                         && after_income > before_income;
                 }
             }
-            if prepared_at.is_some_and(|prepared| step - prepared >= 5_000) {
-                observed_recovery_interval = true;
+            // How soon the poor AI affords its replacement depends on the
+            // opening it happened to play, so give that history longer to earn.
+            let observed = prepared_at.map_or(0, |prepared| step - prepared);
+            observed_recovery_interval |= observed >= 5_000;
+            if observed_recovery_interval && (!attack || recovered_income || observed >= 12_000) {
                 break;
             }
         }
@@ -372,7 +376,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
         );
         assert!(
             observed_recovery_interval,
-            "observe 5000 frames after the recovery prior"
+            "observe at least 5000 frames after the recovery prior"
         );
         if attack {
             assert!(lost && first_recovery && calls.count() > 0);

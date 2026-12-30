@@ -4,6 +4,7 @@
 //! player, that player's shroud/sensor plane, and fresh mutable MapClass bounds.
 
 use crate::map::cell_index::NativeCellIdentity;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::Ability;
 use crate::rules::ruleset::RuleSet;
@@ -28,13 +29,16 @@ fn radar_fog_cell_from_leptons(x: i32, y: i32) -> Option<(u16, u16)> {
     (x >= 0 && y >= 0).then_some((x as u16, y as u16))
 }
 
-fn enemy_sensed_prefilter(entity: &crate::sim::game_entity_state::GameEntity) -> bool {
-    if entity.category() == EntityCategory::Structure {
+fn enemy_sensed_prefilter(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+) -> bool {
+    if entity.category().is_structure() {
         true
-    } else if entity.category() == EntityCategory::Aircraft {
+    } else if entity.category().is_aircraft() {
         entity.ammo().is_none_or(|ammo| (ammo.current() as i8) < 0)
     } else {
-        entity.active_tube().is_none()
+        active_tube.is_none()
     }
 }
 
@@ -355,36 +359,41 @@ fn radar_building_footprint_all_real(
 fn radar_building_all_cells_fogged(
     fog: &FogState,
     viewer: InternedId,
+    local_sight: Option<bool>,
     position: &crate::sim::components::Position,
     foundation: (u32, u32),
     object: Option<&crate::rules::object_type::ObjectType>,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
+    let terrain = cells.map(|query| query.terrain());
+    let fogged = |cell: (u16, u16)| {
+        if let Some(current) = local_sight {
+            return !fog.shows_objects_to(viewer, cell.0, cell.1, current, terrain);
+        }
+        fog.is_cell_object_fogged(viewer, cell, cells)
+            && !fog.unit_sees_cell(viewer, cell, terrain)
+    };
     if let Some(object) = object {
-        fog.all_cells_object_fogged(
-            viewer,
-            object.foundation.cell_offsets().filter_map(|(dx, dy)| {
+        object
+            .foundation
+            .cell_offsets()
+            .filter_map(|(dx, dy)| {
                 Some((
                     position.rx().checked_add_signed(dx)?,
                     position.ry().checked_add_signed(dy)?,
                 ))
-            }),
-            cells,
-        )
+            })
+            .all(fogged)
     } else {
         let (width, height) = (foundation.0.min(32) as u16, foundation.1.min(32) as u16);
-        fog.all_cells_object_fogged(
-            viewer,
-            (0..height).flat_map(|dy| {
-                (0..width).map(move |dx| {
-                    (
-                        position.rx().wrapping_add(dx),
-                        position.ry().wrapping_add(dy),
-                    )
-                })
-            }),
-            cells,
-        )
+        (0..height).all(|dy| {
+            (0..width).all(|dx| {
+                fogged((
+                    position.rx().wrapping_add(dx),
+                    position.ry().wrapping_add(dy),
+                ))
+            })
+        })
     }
 }
 
@@ -543,12 +552,13 @@ pub fn build_radar_object_update(
                     alliances.is_allied(interner, local_owner, entity.owner())
                 })
         });
-    // VERA's translucent fog under FogOfWar (`conceal_unseen`) hides what
-    // the tactical view hides: an enemy mobile outside current sight counts
-    // as shrouded, and an enemy building whose whole foundation the fog has
-    // stamped as fogged. Retail shows both: the radar's Fog of War arm asks
-    // the `0x005865E0` stub, which never answers fogged.
+    // Match fog uses the same current or explored sight as the battlefield.
+    // Other modes retain their existing building and mobile checks.
     let conceal = !full_visibility && conceal_unseen && !allied_with_current_player;
+    let local_sight = local_owner.and_then(|viewer| {
+        fog.client_sight(viewer)
+            .match_requires_sight(entity.owner())
+    });
     let effective_type_invisible =
         object.is_some_and(|object| object.invisible || object.invisible_in_game);
     let fresh_in_playfield = radar_fresh_mode_one_membership(entity, playfield_bounds, cells);
@@ -566,6 +576,7 @@ pub fn build_radar_object_update(
                 radar_building_all_cells_fogged(
                     fog,
                     local_owner,
+                    local_sight,
                     entity.position(),
                     foundation,
                     object,
@@ -581,11 +592,13 @@ pub fn build_radar_object_update(
             cloak_state,
             building_cloak_stage: entity.building_cloak_stage(),
             fogged: fogged_over
-                || !full_visibility
+                || local_sight.is_none()
+                    && !full_visibility
                     && !control.viewer_is_defeated(local_owner)
                     && local_owner
                         .is_some_and(|local| fog.is_object_fogged(local, entity.stable_id())),
-            has_sensor,
+            // Detection can lift a cloak inside sight, never the fog itself.
+            has_sensor: has_sensor && !(local_sight.is_some() && fogged_over),
             allied_with_current_player,
         })
     } else {
@@ -596,7 +609,7 @@ pub fn build_radar_object_update(
                     local_owner,
                     position.rx(),
                     position.ry(),
-                    control.requires_local_sight(local_owner),
+                    local_sight.unwrap_or_else(|| control.requires_local_sight(local_owner)),
                     resolved_terrain,
                 )
             });
@@ -609,7 +622,7 @@ pub fn build_radar_object_update(
             fresh_in_playfield,
             shrouded: shrouded || unseen,
             cloak_state,
-            has_sensor,
+            has_sensor: has_sensor && !(local_sight.is_some() && unseen),
             allied_with_current_player,
             height_leptons: radar_get_height_leptons(entity, resolved_terrain),
             veteran_radar_invisible,
@@ -727,30 +740,32 @@ mod tests {
 
     #[test]
     fn enemy_sensed_prefilter_maps_native_foot_signed_684() {
-        let mut entity =
+        let entity =
             crate::sim::game_entity_state::GameEntity::test_default(1, "MTNK", "Soviet", 4, 5);
-        assert!(enemy_sensed_prefilter(&entity));
-        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-            TubeId(2),
-            0,
-            DriveCoord { x: 0, y: 0, z: 0 },
-        )));
-        assert!(!enemy_sensed_prefilter(&entity));
+        assert!(enemy_sensed_prefilter(&entity, None));
+        assert!(!enemy_sensed_prefilter(
+            &entity,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(2),
+                0,
+                DriveCoord { x: 0, y: 0, z: 0 },
+            ))
+        ));
 
+        let mut entity = entity;
         entity.set_category_for_test(EntityCategory::Aircraft);
-        entity.set_low_bridge_tube_state(None);
         entity.install_ammo_for_test(Some(TechnoAmmo::new(3)));
-        assert!(!enemy_sensed_prefilter(&entity));
+        assert!(!enemy_sensed_prefilter(&entity, None));
         entity.install_ammo_for_test(None);
         assert!(
-            enemy_sensed_prefilter(&entity),
+            enemy_sensed_prefilter(&entity, None),
             "Ammo=-1 keeps the signed byte negative"
         );
 
         entity.set_category_for_test(EntityCategory::Structure);
         entity.install_ammo_for_test(Some(TechnoAmmo::new(3)));
         assert!(
-            enemy_sensed_prefilter(&entity),
+            enemy_sensed_prefilter(&entity, None),
             "Building lacks AbstractFlags IsFoot"
         );
     }
@@ -974,12 +989,13 @@ impl RadarFacts {
     /// it has one.
     pub fn capture(
         entity: &crate::sim::game_entity_state::GameEntity,
+        active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
         navigation_cell_words: Option<(i16, i16)>,
         cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
         binary_frame: u32,
     ) -> Self {
         Self {
-            enemy_sensed_prefilter: enemy_sensed_prefilter(entity),
+            enemy_sensed_prefilter: enemy_sensed_prefilter(entity, active_tube),
             mapped: cells.is_some(),
             navigation_cell_words,
             combat_flash_remaining: entity

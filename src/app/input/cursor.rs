@@ -138,7 +138,7 @@ pub struct CursorPresentationFacts<'a> {
     pub over_left_sw_bar: bool,
     pub over_super_timer_toggle: bool,
     pub pointer_over_chrome: bool,
-    pub pointer_over_cheat_panel: bool,
+    pub pointer_over_panel: bool,
     pub gadgets: &'a SidebarGadgetState,
     pub beacons: &'a BeaconManager,
     pub painted_anchors: &'a PaintedAnchors,
@@ -202,7 +202,7 @@ fn find_cursor_feedback_kind(
     if facts.in_game_menu_open {
         return None;
     }
-    if facts.pointer_over_cheat_panel {
+    if facts.pointer_over_panel {
         return Some(CursorFeedbackKind::Default);
     }
     let (x, y) = (input.cursor_x(), input.cursor_y());
@@ -486,7 +486,7 @@ fn find_cursor_feedback_kind(
             input.cursor_x(),
             input.cursor_y(),
         );
-        if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell) {
+        if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell).is_some() {
             return Some(CursorFeedbackKind::Select);
         }
     }
@@ -515,7 +515,9 @@ fn find_cursor_feedback_kind(
     };
     // Over a shrouded or fogged Cell no object is offered, and the Cell's
     // What_Action answers, drawn through the shrouded switch over shroud.
-    if !query.cell_visible(cell) {
+    // VERA's radar contacts are offered there too.
+    let contact = matches!(targets.hover, Some(HoverObject::Contact(_)));
+    if !contact && !query.cell_visible(cell) {
         let shrouded = query.cell_shrouded(cell);
         let (kind, overrides) = query.selection_action(cell, None);
         return kind.map(|kind| {
@@ -530,6 +532,9 @@ fn find_cursor_feedback_kind(
     let owner = preferred_local_owner_name(sim_runtime)?;
     let hover_object = targets.hover;
     if selected.is_empty() {
+        if contact {
+            return None;
+        }
         let fog = (!sandbox_full_visibility).then(|| sim.fog());
         let player = sim.interner().get(&owner);
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
@@ -687,6 +692,13 @@ impl<'a> ActionQuery<'a> {
         Option<CursorFeedbackKind>,
         super::ares_cursor::CursorOverrides,
     ) {
+        if let Some(HoverObject::Contact(contact)) = hover_object {
+            let ground = Self {
+                modifier: self.modifier.at_contact(self.order_mode),
+                ..*self
+            };
+            return ground.selection_action(contact.cell, None);
+        }
         // Ares writes its cursor overrides while the best object answers
         // ([`super::ares_cursor`]): the Techno entry's (hooks 0x6FFEC0,
         // 0x700600, 0x7000CD, 0x7400F0) before, the Attack ones (0x70055D,
@@ -846,21 +858,18 @@ impl<'a> ActionQuery<'a> {
                 force_fire_feedback(sim, id, &target, selected.len(), self.rules, self.overlays)
                     .map(|feedback| (id, feedback))
             }) {
-                return feedback
-                    .map(|kind| self.foot_cell_shroud_feedback(id, cell).unwrap_or(kind));
+                return feedback.map(|kind| {
+                    let ivan = self
+                        .rules
+                        .is_some_and(|rules| sim.ivan_ice_target(id, cell, rules));
+                    self.foot_cell_shroud_feedback(id, cell).unwrap_or_else(|| {
+                        ivan_attack_feedback(kind, ivan, || sim.sees_ice_charge(cell))
+                    })
+                });
             }
         }
         if let Some((id, feedback)) = best_id.and_then(|id| {
-            unforced_cell_attack_feedback(
-                sim,
-                id,
-                cell,
-                modifier,
-                selected.len(),
-                self.rules,
-                self.overlays,
-            )
-            .map(|feedback| (id, feedback))
+            unforced_cell_attack_feedback(self, id, cell).map(|feedback| (id, feedback))
         }) {
             return Some(self.foot_cell_shroud_feedback(id, cell).unwrap_or(feedback));
         }
@@ -973,25 +982,33 @@ pub fn terrain_object_feedback(
 ///
 /// [`Simulation::cell_attack_rung_admits`]: crate::sim::world::Simulation::cell_attack_rung_admits
 fn unforced_cell_attack_feedback(
-    sim: &crate::sim::world::Simulation,
+    query: &ActionQuery<'_>,
     id: u64,
     cell: (u16, u16),
-    modifier: crate::app::input::context_order::OrderModifier,
-    selected_count: usize,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<CursorFeedbackKind> {
     use crate::app::input::context_order::OrderModifier;
+    let fog_viewer = query
+        .viewer
+        .filter(|_| query.mouse_over && !query.full_visibility);
     if matches!(
-        modifier,
+        query.modifier,
         OrderModifier::ForceFire | OrderModifier::GuardArea
-    ) || !sim.cell_attack_rung_admits(id, cell, rules?, overlay_registry)
+    ) || !query
+        .sim
+        .cell_attack_rung_admits(fog_viewer, id, cell, query.rules?, query.overlays)
     {
         return None;
     }
     let target = combat::TargetKind::Cell(cell.0, cell.1);
     // The arrow here is a healing Unit's AttackSupport, which stops the rungs.
-    match force_fire_feedback(sim, id, &target, selected_count, rules, overlay_registry)? {
+    match force_fire_feedback(
+        query.sim,
+        id,
+        &target,
+        query.selected.len(),
+        query.rules,
+        query.overlays,
+    )? {
         Some(
             feedback @ (CursorFeedbackKind::EnemyUnit
             | CursorFeedbackKind::EnemyOutOfRange
@@ -1037,7 +1054,7 @@ fn empty_cell_cursor(
     let refinery_harvest = !shrouded
         && best_id.is_some_and(|id| {
             sim.entities().get(id).is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
                     && rules
                         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
                         .is_some_and(|object| {
@@ -1158,7 +1175,6 @@ pub(super) fn capability_cursor_for_hover(
     overrides: &mut super::ares_cursor::CursorOverrides,
 ) -> CursorFeedbackKind {
     use super::context_order::OrderModifier;
-    use crate::map::entities::EntityCategory;
     // Ares hooks at the head of each class What_Action over an object: an
     // EMP'd deployer answers NoDeploy over himself, and a Deactivated cursor
     // owner answers GetDeactivatedAction alone.
@@ -1240,7 +1256,7 @@ pub(super) fn capability_cursor_for_hover(
 
     // Infantry51E462's disarm prefix precedes self post-processing too.
     if let Some(actor) = best_id.and_then(|id| sim.entities().get(id))
-        && actor.category() == EntityCategory::Infantry
+        && actor.category().is_infantry()
         && control.can_order(actor.owner())
         && rules
             .and_then(|rules| sim.interner().object_type(actor.type_ref(), rules))
@@ -1280,7 +1296,7 @@ pub(super) fn capability_cursor_for_hover(
     if selected == [hover.stable_id]
         && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
         && super::transport_orders::can_order_self(&control, entity, viewer)
-        && !entity.berserk().is_active()
+        && !sim.entities().berserk_is_active(hover.stable_id)
         && !sim.entities().is_warped_out(hover.stable_id)
     {
         if super::context_order::self_click_command(
@@ -1310,12 +1326,12 @@ pub(super) fn capability_cursor_for_hover(
 
         // Aircraft417DCD..417DF4: the Self (4) of an Aircraft carrying no
         // passengers (+0x114) is 0, the arrow.
-        let empty_aircraft = entity.category() == EntityCategory::Aircraft
+        let empty_aircraft = entity.category().is_aircraft()
             && entity
                 .passenger_role()
                 .cargo()
                 .is_none_or(|cargo| cargo.count() == 0);
-        return if entity.category() == EntityCategory::Structure || empty_aircraft {
+        return if entity.category().is_structure() || empty_aircraft {
             CursorFeedbackKind::Default
         } else {
             CursorFeedbackKind::Invalid
@@ -1391,7 +1407,7 @@ pub(super) fn capability_cursor_for_hover(
             };
         }
 
-        let is_infantry = sel_entity.category() == EntityCategory::Infantry;
+        let is_infantry = sel_entity.category().is_infantry();
 
         // 4b. Infantry garrison precedes vehicle theft, hospital, armory,
         //     transport, and grinder entry actions.
@@ -1468,7 +1484,8 @@ pub(super) fn capability_cursor_for_hover(
             return match action {
                 crate::sim::world::EntryClickAction::NoEnter => CursorFeedbackKind::NoEnter,
                 crate::sim::world::EntryClickAction::Grind => CursorFeedbackKind::Grind,
-                crate::sim::world::EntryClickAction::Enter => CursorFeedbackKind::Enter,
+                crate::sim::world::EntryClickAction::Enter
+                | crate::sim::world::EntryClickAction::FuelDock { .. } => CursorFeedbackKind::Enter,
                 crate::sim::world::EntryClickAction::Tote => CursorFeedbackKind::Tote,
                 crate::sim::world::EntryClickAction::Nothing => CursorFeedbackKind::Default,
             };
@@ -1720,7 +1737,7 @@ fn key_move_feedback(
 ) -> CursorFeedbackKind {
     let factory_refuses =
         sim.entities().get(actor_id).is_some_and(|actor| {
-            actor.category() == crate::map::entities::EntityCategory::Structure
+            actor.category().is_structure()
         }) && sim
             .building_object_move_action(actor_id, target, rules)
             .is_ok_and(|action| action == crate::sim::world::MoveAction::NoMove);
@@ -1833,7 +1850,7 @@ fn unit_repair_feedback(
         && sim
             .entities()
             .get(hover.stable_id)
-            .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Unit);
+            .is_some_and(|entity| entity.category().is_unit());
     if (selected == [hover.stable_id] && !self_unit_detonate)
         || hover.kind == HoverTargetKind::HiddenEnemy
     {
@@ -1867,7 +1884,7 @@ fn unit_repair_feedback(
             HealerAction::Unit(UnitRepairAction::Repair) => {
                 if rules.ares() {
                     let organic = sim.entities().get(hover.stable_id).is_some_and(|target| {
-                        target.category() == crate::map::entities::EntityCategory::Infantry
+                        target.category().is_infantry()
                             || sim
                                 .interner()
                                 .object_type(target.type_ref(), rules)
@@ -2048,7 +2065,6 @@ pub fn select_best_for_action(
     target: ActionDistanceTarget,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<u64> {
-    use crate::map::entities::EntityCategory;
     use crate::sim::combat::combat_weapon::{is_armed, weapon_damage_value};
     use crate::sim::movement::ground_pose::object_get_coords;
 
@@ -2080,7 +2096,7 @@ pub fn select_best_for_action(
             continue;
         };
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
-        let priority = if entity.berserk().is_active() {
+        let priority = if sim.entities().berserk_is_active(sid) {
             0
         } else if sim
             .entities()
@@ -2093,7 +2109,7 @@ pub fn select_best_for_action(
             is_armed(entity, obj, sim.entities(), rules, sim.interner())
         }) {
             2
-        } else if entity.category() == EntityCategory::Structure {
+        } else if entity.category().is_structure() {
             3
         } else if obj.zip(rules).is_some_and(|(obj, rules)| {
             weapon_damage_value(entity, obj, sim.entities(), rules, sim.interner()) > 0
@@ -3083,6 +3099,56 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
     }
 
     #[test]
+    fn fogged_building_attack_cursor_is_for_tactical_hover_only() {
+        let (mut sim, rules, tank) = stationary_attack_fixture();
+        let viewer = sim.entities().get(tank).unwrap().owner();
+        let enemy = sim.interner_mut_for_test().intern("Enemy");
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let cell = (4, 2);
+        sim.fog_mut_for_test().insert_frozen_building(
+            viewer,
+            42,
+            vec![cell],
+            crate::sim::vision::FrozenBuilding {
+                owner: enemy,
+                location: crate::sim::components::DriveCoord {
+                    x: 1152,
+                    y: 640,
+                    z: 0,
+                },
+                level: 0,
+                visible: true,
+                records: Vec::new(),
+            },
+        );
+        let mut query = super::ActionQuery {
+            sim: &sim,
+            rules: Some(&rules),
+            overlays: None,
+            viewer: Some(viewer),
+            selected: &[tank],
+            modifier: crate::app::input::context_order::OrderModifier::Normal,
+            force_move_key: false,
+            force_fire_key: false,
+            order_mode: crate::app::types::OrderMode::Move,
+            planning: false,
+            mouse_over: true,
+            full_visibility: false,
+        };
+        assert!(matches!(
+            super::unforced_cell_attack_feedback(&query, tank, cell),
+            Some(CursorFeedbackKind::EnemyUnit | CursorFeedbackKind::EnemyOutOfRange)
+        ));
+        query.mouse_over = false;
+        assert!(super::unforced_cell_attack_feedback(&query, tank, cell).is_none());
+        query.mouse_over = true;
+        query.full_visibility = true;
+        assert!(super::unforced_cell_attack_feedback(&query, tank, cell).is_none());
+    }
+
+    #[test]
     fn bunker_attack_actions_follow_native_entry_and_display_corpus() {
         use crate::app::input::context_order::{AttackAction, armed_action, attack_action};
         use crate::sim::combat::TargetKind;
@@ -3411,10 +3477,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             )
         };
         assert_eq!(best(&sim), Some(tank));
-        sim.entity_mut_for_test(tank)
-            .unwrap()
-            .berserk_mut()
-            .set_active_for_test(true);
+        sim.entities_mut_for_test()
+            .set_berserk_for_test(tank, crate::sim::combat::BerserkState::for_test(true, 0));
         assert_eq!(best(&sim), Some(truck));
     }
 

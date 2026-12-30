@@ -39,6 +39,9 @@ pub trait SnapshotObject: Sync {
     /// Structures and disguises share the HUD and art records.
     fn radar_foundation(&self) -> Option<(u32, u32)>;
     fn radar_disguise_house(&self, allied: bool) -> Option<InternedId>;
+    /// A fogged civilian exterior can be painted without giving the player
+    /// a live target. Keep its navigation coordinate for lighting and layout.
+    fn radar_input_cell(&self) -> Option<(i16, i16)>;
     /// What the radar reads of it beyond its record.
     fn radar(&self) -> &crate::render::radar::RadarFacts;
 }

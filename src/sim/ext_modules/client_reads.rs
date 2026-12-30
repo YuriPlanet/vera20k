@@ -100,7 +100,7 @@ use crate::sim::world::object_seen_by;
 use vera20k_wasm_ext::{NAME_HOTKEY, NAME_NOTIFY};
 /// `find` scopes that are the simulation's only (appendix 8.2): `Teams`,
 /// `Triggers`, `Tags`, `Modifiers` and `Projectiles`.
-const SIM_SCOPES: [i32; 5] = [4, 5, 6, SCOPE_MODIFIERS, SCOPE_PROJECTILES];
+pub(super) const SIM_SCOPES: [i32; 5] = [4, 5, 6, SCOPE_MODIFIERS, SCOPE_PROJECTILES];
 /// `has_kind` tables the client adds (appendix 8.3 `Table`).
 const TABLE_NODE_KIND: i32 = 5;
 const TABLE_CLIENT_EVENT: i32 = 6;
@@ -109,7 +109,7 @@ const TABLE_CLIENT_ACTION: i32 = 7;
 /// Object properties another house's seen object answers (appendix 7.1, 7.2
 /// "seen"); every other object property is the owner's (`own`) unless
 /// listed in [`SIM_OBJECT`].
-const SEEN_OBJECT: &[&str] = &[
+pub(super) const SEEN_OBJECT: &[&str] = &[
     "Type",
     "Owner",
     "Category",
@@ -130,12 +130,12 @@ const SEEN_OBJECT: &[&str] = &[
     "LaserTrailType",
     "ImageOverride",
 ];
-const SIM_OBJECT: &[&str] = &["Team", "Tag"];
+pub(super) const SIM_OBJECT: &[&str] = &["Team", "Tag"];
 /// Projectile properties (appendix 7.4): `seen` and `sim`; the rest `own`.
-const SEEN_PROJECTILE: &[&str] = &["Type", "Category", "X", "Y", "Z", "Cell"];
-const SIM_PROJECTILE: &[&str] = &["Data0", "Data1"];
+pub(super) const SEEN_PROJECTILE: &[&str] = &["Type", "Category", "X", "Y", "Z", "Cell"];
+pub(super) const SIM_PROJECTILE: &[&str] = &["Data0", "Data1"];
 /// House properties (appendix 7.5): public and `sim`; the rest `own`.
-const PUBLIC_HOUSE: &[&str] = &[
+pub(super) const PUBLIC_HOUSE: &[&str] = &[
     "Name",
     "Country",
     "Side",
@@ -146,7 +146,7 @@ const PUBLIC_HOUSE: &[&str] = &[
     "Relation",
     "Difficulty",
 ];
-const SIM_HOUSE: &[&str] = &[
+pub(super) const SIM_HOUSE: &[&str] = &[
     "AiTriggersActive",
     "ControlDomains",
     "BotStatus",
@@ -157,9 +157,9 @@ const SIM_HOUSE: &[&str] = &[
 ];
 /// Cell properties (appendix 7.6): public (with every `Zone.*`), the own
 /// house's viewpoint ones and `sim`; the rest need the cell in sight.
-const PUBLIC_CELL: &[&str] = &["LandType", "Height", "Waypoint", "Cell"];
-const OWN_CELL: &[&str] = &["Revealed", "Placeable"];
-const SIM_CELL: &[&str] = &["CellTag"];
+pub(super) const PUBLIC_CELL: &[&str] = &["LandType", "Height", "Waypoint", "Cell"];
+pub(super) const OWN_CELL: &[&str] = &["Revealed", "Placeable"];
+pub(super) const SIM_CELL: &[&str] = &["CellTag"];
 /// Properties only the client has: object ones answered here from
 /// [`LocalFacts`], node and client-global ones (appendix 7.10, v1) by the
 /// tree and local state.
@@ -173,6 +173,7 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "ArtFrames",
     "ArtSpeed",
     "ArtLoop",
+    "ArtFit",
     "X",
     "Y",
     "Width",
@@ -184,10 +185,12 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "Dismissable",
     "Clickable",
     "Hoverable",
+    "Draggable",
     "Items",
     "ItemTooltips",
     "Fill",
     "Backdrop",
+    "Tint",
     "Cell",
     "Viewer",
     "IsSpectator",
@@ -359,7 +362,7 @@ fn is_hidden_house_key(key: &str) -> bool {
 }
 
 /// What a hidden property reads: an empty value and `Refused`.
-const HIDDEN: (i64, Status) = (0, Status::Refused);
+pub(super) const HIDDEN: (i64, Status) = (0, Status::Refused);
 
 /// Local facts a read needs beside the world.
 #[derive(Default, Clone, Copy)]
@@ -544,13 +547,12 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
         sim.interner(),
         sim.session(),
         sim.houses(),
-        sim.fog(),
+        sim.fog().client_sight(viewer),
         sim.house_alliances(),
         sim.resolved_terrain(),
         rules,
         entity,
         status,
-        viewer,
     ) {
         return Sight::Unseen;
     }
@@ -1037,7 +1039,7 @@ pub fn has_kind(view: &ClientView<'_>, table: i32, id: i32) -> bool {
                 || crate::sim::ext_modules::has_kind(rules, table, id)
         }
         TABLE_NODE_KIND => (node_kind::TEXT..=node_kind::BAR).contains(&id),
-        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::ART_ENDED).contains(&id),
+        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::DRAG_ENDED).contains(&id),
         TABLE_CLIENT_ACTION => {
             (client_action::PLAY_SOUND..=client_action::BEGIN_PLACEMENT).contains(&id)
                 && id != client_action::HOME_CAMERA
@@ -1060,6 +1062,17 @@ pub fn rules_get(
     else {
         return Ok((None, Status::Unsupported));
     };
+    rules_get_from_ini(ini, view.rules_gate, section, key)
+}
+
+/// The same rules boundary for a host-selected standard bot: a simulation
+/// seat never has the client's cached dynamic gate, so it is derived here.
+pub(super) fn rules_get_from_ini(
+    ini: &IniFile,
+    rules_gate: Option<&ClientRulesGate>,
+    section: &str,
+    key: &str,
+) -> Result<(Option<String>, Status), Invalid> {
     if is_static_hidden_section(section) {
         return Ok((None, Status::Refused));
     }
@@ -1071,7 +1084,7 @@ pub fn rules_get(
     if is_static_hidden_section(&ini_section.name) {
         return Ok((None, Status::Refused));
     }
-    let dynamic_hidden = match view.rules_gate {
+    let dynamic_hidden = match rules_gate {
         Some(gate) => check_dynamic_gate(gate, section, &ini_section.name, key),
         None => {
             let gate = ClientRulesGate::from_ini(ini);

@@ -1,10 +1,37 @@
 ---
 layout: default
-title: "Play Profiles"
+title: "Play Profiles in older versions"
 lang: en
 ---
 
-# Play Profiles
+# Play Profiles in older versions
+
+You can now open all available settings directly in **Options** and
+**Skirmish → Game Options**. See the [menu reference](menu-reference.md)
+for the current controls.
+
+VERA20k keeps the settings already saved in `VERA.INI` and your saved
+Skirmish setups. It leaves files in `PlayProfiles/` alone and ignores
+`ActiveProfile` and mod presets during play.
+
+## Longer production queues
+
+In offline **Skirmish**, select **Game Options → Longer Queues**.
+Choose 50, 100, 250, 500 or 1,000 orders per queue, including the active build.
+For example, 50 lets you train one unit and line up 49 more. Turn on
+**Building Production Queue** separately to queue structures. With
+[per-factory queues](multi-factory-production.md), each factory contributes
+its own capacity.
+
+**Off** (the default) keeps the game’s limit. A mod that disables queuing or
+already allows more keeps its setting. Map and mode overrides still apply.
+VERA20k saves the selected total as `ProductionQueueLimit` under `[VERA]`
+in `VERA.INI`, with 0 for Off. This choice leaves campaign and multiplayer
+rules and the Shift-click batch size unchanged.
+
+## Using an older version with Play Profiles
+
+The instructions below apply to versions that have a **Profile** dropdown.
 
 Choose a **Profile** from the dropdown in **Options** or **Skirmish**.
 The name on the dropdown shows which profile is active. Point at a choice to
@@ -117,21 +144,6 @@ using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
   account, display/audio devices, language, hotkeys, or `veraui.ini` through it. It is
   also client-only and excluded from multiplayer mod file digests.
 
-## Longer production queues
-
-In offline **Skirmish**, select **Advanced → Game Options → Longer Queues**.
-Choose 50, 100, 250, 500 or 1,000 orders per queue, including the active build.
-For example, 50 lets you train one unit and line up 49 more. Turn on
-**Building Production Queue** separately to queue structures. With
-[per-factory queues](multi-factory-production.md), each factory contributes
-its own capacity.
-
-**Off** (the default) keeps the game’s limit. A mod that disables queuing or
-already allows more keeps its setting. Map and mode overrides still apply.
-The profile saves the selected total as `ProductionQueueLimit` under `[VERA]`
-in `VERA.INI`, with 0 for Off. This choice leaves campaign and multiplayer
-rules and the Shift-click batch size unchanged.
-
 ## Online and multiplayer matches
 
 Local HUD, widget, visual, and control preferences from your active Play Profile apply
@@ -139,7 +151,8 @@ everywhere, including online matches. Skirmish rule settings apply to offline Sk
 the shared `[VERA]` rule keys (`SuperweaponLimit`, `TerrainDeformation`,
 `BuildingProductionQueue`, `FixOriginalBugs`, and `UnitRebalance`) also seed the initial defaults when
 you host a LAN or custom online room (where the host can adjust them in Room Game
-Options). Quick Match always uses standardized rules.
+Options). `DropshipLoadout` does not: Dropships start off in every new room. Quick Match
+always uses standardized rules.
 
 ## Files and share codes
 

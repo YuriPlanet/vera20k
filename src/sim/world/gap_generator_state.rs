@@ -26,7 +26,7 @@ pub struct GapGeneratorRuntime {
     /// simulation state, so one flag serves every client.
     #[serde(default)]
     supercharged: bool,
-    /// A `CloakGenerator=` building's field (`BuildingClass+0x6EB/+0x6EC`).
+    /// Shared field of a building with `CloakGenerator=yes`.
     #[serde(default)]
     cloak_field: CloakField,
 }
@@ -38,7 +38,7 @@ impl std::hash::Hash for GapGeneratorRuntime {
         if self.supercharged {
             b"gap-supercharged-v1".hash(state);
         }
-        // A building that never raised a cloak field keeps it too.
+        // Keep the stock hash stream for an empty, resting field.
         if self.cloak_field != CloakField::default() {
             b"cloak-field-v1".hash(state);
             self.cloak_field.hash(state);
@@ -83,14 +83,63 @@ impl GapGeneratorRuntime {
         self.supercharged
     }
 
-    /// The cloak field (`BuildingClass+0x6EB/+0x6EC`).
     pub fn cloak_field(&self) -> CloakField {
         self.cloak_field
     }
 
-    /// The cloak field, for `world::cloak_generator` to step.
-    pub fn cloak_field_mut(&mut self) -> &mut CloakField {
-        &mut self.cloak_field
+    /// A power change reverses an unfinished field in place.
+    pub fn cloak_power_changed(&mut self, online: bool, limit: i8) {
+        let field = &mut self.cloak_field;
+        if online && field.radius < limit {
+            field.direction = 1;
+        } else if !online && field.radius > 0 {
+            field.direction = -1;
+        }
+    }
+
+    /// Disabling a building clears its full footprint even if its radius was zero.
+    pub fn disable_cloak_field(&mut self, limit: i8) {
+        self.cloak_field.direction = -1;
+        if self.cloak_field.radius == 0 {
+            self.cloak_field.radius = limit;
+        }
+    }
+
+    /// A new owner or a neighbour losing coverage starts a new sweep.
+    /// A neighbour retraces the last ring if its field was only partial.
+    pub fn raise_cloak_field(&mut self, limit: i8, refill: bool) {
+        let field = &mut self.cloak_field;
+        field.direction = 1;
+        if field.radius == limit {
+            field.radius = 0;
+        } else if refill && field.radius > 0 {
+            field.radius -= 1;
+        }
+    }
+
+    /// Advance one ring, or clear the entire field on removal or capture.
+    /// At either limit the next visit stops the animation.
+    pub fn advance_cloak_field(&mut self, limit: i8, collapse: bool) -> Option<CloakField> {
+        let field = &mut self.cloak_field;
+        if collapse {
+            field.direction = -1;
+            field.radius = 0;
+        } else if field.direction >= 0 && field.radius < limit {
+            field.direction = 1;
+            field.radius += 1;
+        } else if field.direction < 0 && field.radius > 0 {
+            field.radius -= 1;
+        } else {
+            field.direction = 0;
+            return None;
+        }
+        Some(*field)
+    }
+
+    /// Keep the cells already visited and finish this ring on the next visit.
+    pub fn pause_cloak_ring(&mut self) {
+        let field = &mut self.cloak_field;
+        field.radius -= field.direction.signum();
     }
 
     /// Drop `viewer`'s deposit, as in a world without its map.
@@ -100,22 +149,15 @@ impl GapGeneratorRuntime {
     }
 }
 
-/// A `CloakGenerator=` building's field, which `BuildingClass::UpdateCloak
-/// @ 0x00454DB0` grows or shrinks by one cell of radius per AI visit
-/// (`world::cloak_generator`). The constructor zeroes both bytes
-/// (`0x0043B99D`, `0x0043B9A3`).
+/// The generator's shared field, independent of each viewer's gap.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CloakField {
-    /// `BuildingClass+0x6EB`: 1 while the field grows, -1 while it shrinks,
-    /// 0 at rest.
+    /// 1 while growing, -1 while shrinking, 0 at rest.
     pub direction: i8,
-    /// `BuildingClass+0x6EC`: the radius in cells the field has reached.
     pub radius: i8,
 }
 
 impl CloakField {
-    /// The field still grows or shrinks, so UpdateCloak steps it
-    /// (`0x00455059`).
     pub const fn animating(self) -> bool {
         self.direction != 0
     }

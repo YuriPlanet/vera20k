@@ -30,7 +30,7 @@ pub(super) fn attached_system_retained(
     weapon: &WeaponType,
     firer_id: u64,
 ) -> bool {
-    entities.get(firer_id).is_some_and(|firer| {
+    entities.get_if_object_alive(firer_id).is_some_and(|firer| {
         (weapon.use_fire_particles && firer.seldom.fire_particle_system.system().is_some())
             || (weapon.is_railgun && firer.seldom.railgun_particle_system.system().is_some())
             || (weapon.use_spark_particles && firer.seldom.spark_particle_system.system().is_some())
@@ -195,14 +195,14 @@ pub(super) fn shot_head(
         weapon,
     );
     let prism_support_count = entities
-        .get(snap.stable_id)
+        .get_if_object_alive(snap.stable_id)
         .map_or(0, |entity| entity.building.prism_support_count.count());
-    let bunker = (snap.category != EntityCategory::Structure)
+    let bunker = (!snap.category.is_structure())
         .then(|| {
             entities
-                .get(snap.stable_id)
+                .get_if_object_alive(snap.stable_id)
                 .and_then(|firer| firer.bunker.link().installed_in())
-                .and_then(|id| entities.get(id))
+                .and_then(|id| entities.get_if_object_alive(id))
                 .and_then(|building| interner.object_type(building.type_ref(), rules))
         })
         .flatten();
@@ -220,10 +220,10 @@ pub(super) fn shot_head(
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);
     let phobos_firepower = phobos_firepower_multiplier(&damage_stages);
     let alternate_single_burst = rules.alternates_single_burst_unit_sides()
-        && snap.category == EntityCategory::Unit
+        && snap.category.is_unit()
         && weapon.burst == 1
         && entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .and_then(|firer| {
                 combat_weapon::get_weapon_record(
                     firer,
@@ -255,7 +255,7 @@ pub(super) fn rof_weapon<'r>(
     obj: &'r ObjectType,
     weapon_index: i32,
 ) -> (Option<&'r WeaponType>, Option<i32>) {
-    let record = entities.get(firer_id).and_then(|firer| {
+    let record = entities.get_if_object_alive(firer_id).and_then(|firer| {
         combat_weapon::get_weapon_record(firer, obj, weapon_index, entities, rules, interner)
     });
     (
@@ -310,10 +310,9 @@ pub(super) fn rearm_firer(
 pub(super) fn berserk_rearm(
     rules: &RuleSet,
     obj: &ObjectType,
-    firer: &crate::sim::game_entity::GameEntity,
+    berserk: bool,
     rof: i32,
 ) -> i32 {
-    let berserk = firer.berserk().is_active();
     if !rules.ares() {
         return fireat_rearm_frames(rof, berserk);
     }
@@ -439,20 +438,19 @@ pub(super) fn shot_launch(
     let delta = ProjectileCoord::new(aim.x - origin.x, aim.y - origin.y, aim.z - origin.z);
     let delta = match launch_scatter_is_flak {
         Some(flak) => {
-            let range =
-                substrate
-                    .entities
-                    .get(snap.stable_id)
-                    .map_or(weapon.range_leptons, |firer| {
-                        combat_weapon::weapon_range(
-                            firer,
-                            obj,
-                            selected.index,
-                            &substrate.entities,
-                            rules,
-                            interner,
-                        )
-                    });
+            let range = substrate
+                .entities
+                .get_if_object_alive(snap.stable_id)
+                .map_or(weapon.range_leptons, |firer| {
+                    combat_weapon::weapon_range(
+                        firer,
+                        obj,
+                        selected.index,
+                        &substrate.entities,
+                        rules,
+                        interner,
+                    )
+                });
             let bounds = crate::sim::projectile::launch::fireat_scatter_bounds(
                 flak,
                 rules.combat_damage.ballistic_scatter,
@@ -528,7 +526,7 @@ pub(super) fn shot_launch(
     let directed_heading = projectile_type
         .filter(|projectile| projectile.dropping || projectile.rot != 0)
         .map(|_| {
-            let source = substrate.entities.get(snap.stable_id);
+            let source = substrate.entities.get_if_object_alive(snap.stable_id);
             match snap.category {
                 EntityCategory::Unit if obj.has_turret => source
                     .and_then(|source| source.barrel_facing.as_ref())
@@ -543,7 +541,7 @@ pub(super) fn shot_launch(
     let current_target_coord = (ballistic && !weapon.lobber)
         .then(|| current_target.and_then(target_location))
         .flatten();
-    let pivot_z = if snap.category == EntityCategory::Infantry {
+    let pivot_z = if snap.category.is_infantry() {
         flh_origin_z
     } else {
         raw_source.z
@@ -553,10 +551,10 @@ pub(super) fn shot_launch(
         .then_some(current_target)
         .flatten()
         .and_then(|target| match target {
-            TargetKind::Entity(id) => substrate.entities.get(id),
+            TargetKind::Entity(id) => substrate.entities.get_if_object_alive(id),
             TargetKind::Cell(_, _) => None,
         })
-        .filter(|target| target.category() == EntityCategory::Structure)
+        .filter(|target| target.category().is_structure())
         .and_then(|target| interner.object_type(target.type_ref(), rules))
         .map(|target_type| {
             rules
@@ -572,7 +570,7 @@ pub(super) fn shot_launch(
     });
     let radial_index = substrate
         .entities
-        .get_mut(snap.stable_id)
+        .get_mut_if_object_alive(snap.stable_id)
         .map_or(0, |source| {
             source
                 .seldom
@@ -699,7 +697,7 @@ pub(super) fn shot_cues(
         let report_sound_id = if prep.has_report_sound {
             prep.report_sound_interned.or_else(|| {
                 let sequence = entities
-                    .get(snap.stable_id)
+                    .get_if_object_alive(snap.stable_id)
                     .map_or(0, |firer| firer.techno_ctor_random_word());
                 per_shot_report(weapon, obj.is_gattling, sequence)
                     .map(|report| interner.intern(report))
@@ -725,12 +723,12 @@ pub(super) fn shot_cues(
         (report_sound_id, muzzle_anim)
     } else {
         let sequence = entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .map_or(0, |firer| firer.techno_ctor_random_word());
         let report_sound_id = per_shot_report(weapon, obj.is_gattling, sequence)
             .map(|report| interner.intern(report));
         let in_open_transport = entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .is_some_and(|firer| firer.passenger_role().in_open_transport());
         let muzzle_anim = super::super::fire_coord::muzzle_anim_name(
             weapon,
@@ -756,31 +754,40 @@ pub(super) fn arm_recoil(
     obj: &ObjectType,
     weapon: &WeaponType,
 ) {
-    if let Some(entity) = entities.get_mut(firer_id) {
-        let has_turret = if entity.category() == EntityCategory::Structure {
-            entity.building_upgrades().has_turret(obj, rules, interner)
+    // Read-only admission: `has_turret` and the category gates are answered
+    // before the store arms anything, so a firer that is no longer alive is
+    // not woken. An admitted firer always wakes, even when its weapon
+    // suppresses recoil; the store then gates on `has_turret` and presence.
+    let Some(entity) = entities.get_if_object_alive(firer_id) else {
+        return;
+    };
+    let has_turret = if entity.category().is_structure() {
+        entity.building_upgrades().has_turret(obj, rules, interner)
+    } else {
+        obj.has_turret
+    };
+    let is_unit = entity.category().is_unit();
+    // Phobos `TechnoClass_FireAt_TurretRecoil` (`0x6FF0DD`,
+    // `Ext/Techno/Hooks.Firing.cpp:820-833`): a weapon whose
+    // `TurretRecoil.Suppress=yes` skips the whole recoil arm, leaving the
+    // turret and barrel at rest. The shot, rearm and other FireAt tails
+    // are unchanged.
+    //
+    // The same hook replaces the arm for a Phobos game. Its
+    // `UnitExt::RecordRecoilData` (`Ext/Unit/Body.cpp:423-460`) is the arm
+    // for a ground Unit and zeroes both parts' travel first; the extension
+    // documents VehicleType only, and Phobos's non-Unit skip would delete
+    // stock building recoil, so non-Units keep the native arm here.
+    let phobos = rules.phobos();
+    if !weapon.turret_recoil_suppressed(phobos) {
+        if phobos && is_unit {
+            entities.record_phobos_voxel_recoil(firer_id, has_turret);
         } else {
-            obj.has_turret
-        };
-        // Phobos `TechnoClass_FireAt_TurretRecoil` (`0x6FF0DD`,
-        // `Ext/Techno/Hooks.Firing.cpp:820-833`): a weapon whose
-        // `TurretRecoil.Suppress=yes` skips the whole recoil arm, leaving the
-        // turret and barrel at rest. The shot, rearm and other FireAt tails
-        // are unchanged.
-        //
-        // The same hook replaces the arm for a Phobos game. Its
-        // `UnitExt::RecordRecoilData` (`Ext/Unit/Body.cpp:423-460`) is the arm
-        // for a ground Unit and zeroes both parts' travel first; the extension
-        // documents VehicleType only, and Phobos's non-Unit skip would delete
-        // stock building recoil, so non-Units keep the native arm here.
-        let phobos = rules.phobos();
-        if !weapon.turret_recoil_suppressed(phobos) {
-            if phobos && entity.category() == EntityCategory::Unit {
-                entity.record_phobos_voxel_recoil(has_turret);
-            } else {
-                entity.fire_voxel_recoil(has_turret);
-            }
+            entities.fire_voxel_recoil(firer_id, has_turret);
         }
+    } else {
+        // Firing wakes the actor whether or not its weapon recoils.
+        entities.wake_voxel_recoil(firer_id);
     }
 }
 
@@ -815,7 +822,7 @@ pub(super) fn start_shot_particles(
     let due = used
         && substrate
             .entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .is_some_and(|firer| match arm {
                 ShotParticles::Fire => firer.seldom.fire_particle_system.system().is_none(),
                 ShotParticles::Spark => firer.seldom.spark_particle_system.system().is_none(),
@@ -842,7 +849,7 @@ pub(super) fn start_shot_particles(
     {
         substrate.particle_systems.link_to_owner_fire_slot(system);
     }
-    if let Some(firer) = substrate.entities.get_mut(snap.stable_id) {
+    if let Some(firer) = substrate.entities.get_mut_if_object_alive(snap.stable_id) {
         let note = firer.note_names();
         match arm {
             ShotParticles::Fire => firer.bind_fire_particle_system(system, note),
@@ -864,7 +871,7 @@ pub(super) fn settle_class_fire(
     binary_frame: u32,
 ) {
     if rules.ares()
-        && snap.category == EntityCategory::Infantry
+        && snap.category.is_infantry()
         && weapon.ammo_cost() > 0
         && let Some((entity, status)) = entities.get_mut_with_status(snap.stable_id)
         && !status.in_limbo()
@@ -880,7 +887,7 @@ pub(super) fn settle_class_fire(
         entity.start_reloading_ammo(live_type, binary_frame as i32);
     }
     // Installed Ares 51DF8C returns 0, so this panic follows its reload.
-    if snap.category == EntityCategory::Infantry
+    if snap.category.is_infantry()
         && let Some((entity, mut hot)) = entities.hot_slot_mut(snap.stable_id)
         && let Some(live_type) = interner.object_type(entity.type_ref(), rules)
         && crate::sim::infantry::apply_empty_magazine_panic(live_type, entity, hot.status())
@@ -898,11 +905,11 @@ pub(super) fn settle_class_fire(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
         );
     }
-    if snap.category == EntityCategory::Unit {
+    if snap.category.is_unit() {
         // UnitFireAt7413D3..741401: only a nonnull base Bullet return
         // restarts a finite, non-full automatic magazine. Re-read the live
         // type after the common tail, before the firing counter/scalable.
-        if let Some(entity) = entities.get_mut(snap.stable_id)
+        if let Some(entity) = entities.get_mut_if_object_alive(snap.stable_id)
             && let Some(live_type) = interner.object_type(entity.type_ref(), rules)
             && if rules.ares() {
                 // Ares UnitClass_Fire_Ammo10047B30 replaces7413D3:
@@ -1013,11 +1020,11 @@ pub(super) fn remember_distributed_target(
             interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|kind| kind.distributed_fire)
-                && (entity.category() == EntityCategory::Structure
+                && (entity.category().is_structure()
                     || hot.mission().current().known()
                         != Some(crate::sim::mission::MissionType::Attack))
         });
-    if distributed && let Some(firer) = entities.get_mut(snap.stable_id) {
+    if distributed && let Some(firer) = entities.get_mut_if_object_alive(snap.stable_id) {
         firer.remember_distributed_fire_target(snap.target);
     }
     distributed
@@ -1083,7 +1090,9 @@ pub(super) fn visit_snapshot(
     let (id, building_shot) = match *visit {
         FireVisit::Building { id, shot } => (id, Some(shot)),
         FireVisit::UnitTarget(id) | FireVisit::InfantryTarget(id) => (id, None),
-        FireVisit::Direct { .. } | FireVisit::AircraftStrike(_) => return None,
+        FireVisit::Direct { .. }
+        | FireVisit::CustomWeapon { .. }
+        | FireVisit::AircraftStrike(_) => return None,
     };
     let (slot, actor) = entities.get_in_hot_slot(id)?;
     let target = match building_shot {
@@ -1142,6 +1151,7 @@ pub(super) fn direct_shot<'r>(
             target,
             None,
         ),
+        attacker_override: None,
         obj,
         selected,
         target_coords,

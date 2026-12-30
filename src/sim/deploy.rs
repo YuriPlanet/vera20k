@@ -57,6 +57,10 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 /// (`+0x418`) and not under EMP (`+0x504`, which nothing writes yet). Then it
 /// sends OVER_OUT to its radio contact 0 (vt+0x274(3), `0x004C77E4`).
 ///
+/// The Deploy command itself leaves team membership and the slave manager
+/// intact. When a `DeploysInto` unit converts, it leaves its team and passes
+/// its slave manager to the building.
+///
 /// RESIDUAL: native refuses only an aircraft (`0x004C777E`) and the
 /// Construction/Selling missions below; VERA admits Buildings, Infantry and
 /// the Unit kinds whose Unload arms it ports: an MCV, a simple deployer, a
@@ -85,7 +89,7 @@ pub(crate) fn issue_order(
                 || crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)
                 || crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, e, rules)
                 || unit_fires_on_deploy(&sim.interner, e, rules)
-                || (e.category() == EntityCategory::Unit
+                || (e.category().is_unit()
                     && (e.bunker.link().installed_in().is_some()
                         || crate::sim::transport_unload::is_vehicle_transport_type(&sim.interner, e, rules))))
     }) {
@@ -159,7 +163,7 @@ pub fn unit_fires_on_deploy(
     entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity.bunker.link().installed_in().is_none()
         && interner
             .object_type(entity.type_ref(), rules)
@@ -379,6 +383,7 @@ pub fn can_deploy_slash_unload(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let in_tube = entities.active_tube(id).is_some();
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
@@ -415,7 +420,7 @@ pub fn can_deploy_slash_unload(
             {
                 return false;
             }
-            if entity.active_tube().is_some() {
+            if in_tube {
                 return false;
             }
             let bunkered = entity.bunker.link().installed_in().is_some();

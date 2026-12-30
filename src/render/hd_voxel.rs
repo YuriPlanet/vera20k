@@ -64,10 +64,12 @@ const PAGE_LEVELS: u32 = 2;
 /// The HD pages' byte budget, about two models a page. Half on a phone or
 /// tablet, whose memory the whole app shares
 /// (`picture_stream::DEFAULT_BUDGET_MB`).
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 const PAGE_BUDGET: u64 = 512 << 20;
 #[cfg(target_os = "android")]
 const PAGE_BUDGET: u64 = 256 << 20;
+#[cfg(target_os = "horizon")]
+const PAGE_BUDGET: u64 = 192 << 20;
 
 /// The picture frame of voxel facing `step`: frame 0 points up the screen
 /// and each next one is a step clockwise. Facing step 0 (north) points to
@@ -186,12 +188,12 @@ pub enum Tilt {
 }
 
 impl Tilt {
-    /// Slope type `slope` by the first type with the same tilt, 0 for level
+    /// Slope row `slope` by the first row with the same tilt, 0 for level
     /// ground (`voxel_slope::SLOPE_MATRICES`).
     pub fn same_slope(slope: u8) -> u8 {
         match slope {
             9..=12 => slope - 4,
-            0..=16 => slope,
+            0..=16 | 21..=24 => slope,
             _ => 0,
         }
     }

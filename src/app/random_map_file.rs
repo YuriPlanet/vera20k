@@ -6,15 +6,16 @@
 //! `generate_map()` both end in [`generate`].
 //!
 //! What keeps it the same: the options are the code's alone, read without
-//! Ares, so Ares' Urban Areas (whose foot picks draw the process Main stream)
-//! never runs; the generator draws only streams seeded by the map's seed;
+//! Ares, so Ares' Urban Areas box (whose foot picks draw the process Main
+//! stream) never runs; VERA's own Urban Presence (`VeraUrban`) and Extras use
+//! streams seeded by the map's seed; the generator draws only those streams;
 //! and the preview's terrain variants, which the setup dialog draws from the
 //! process frontend Main stream, draw from a Main stream seeded by that seed.
 //! The game's own settings (VERA.INI's Ares setting and Options switches)
 //! are not read: the files of the game folder, and of a mod when one is
 //! chosen, decide.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
 use crate::map::rmg::RmgOptions;
@@ -48,9 +49,10 @@ pub(crate) struct RandomMapFile {
 }
 
 /// Read a share code (`VR1-…`, any case) or `.SED` text with a
-/// `[RandomMap]` section that names its `Seed`. The options a random-map
-/// room cannot carry yet are refused: a theater other than temperate (0) or
-/// snow (1), VERA's Urban Presence (`VeraUrban`) and the Extras.
+/// `[RandomMap]` section that names its `Seed`. Every option the Generate
+/// Map dialog offers is accepted: theaters 0 to 3 (temperate, snow, urban,
+/// desert), VERA's Urban Presence (`VeraUrban`, `UrbanPresence`), the
+/// Neutral sliders and the Extras.
 pub(crate) fn read_options(input: &str) -> Result<RmgOptions> {
     let text = input.trim();
     let options = if text
@@ -78,16 +80,10 @@ pub(crate) fn read_options(input: &str) -> Result<RmgOptions> {
         options
     };
     ensure!(
-        matches!(options.theater, 0 | 1),
-        "theater {} is not a random-map theater (0 temperate, 1 snow)",
+        matches!(options.theater, 0..=3),
+        "theater {} is not a random-map theater (0 temperate, 1 snow, 2 urban, 3 desert)",
         options.theater
     );
-    if options.urban_enabled {
-        bail!("random-map rooms do not take Urban Presence (VeraUrban) yet");
-    }
-    if options.extras != Default::default() {
-        bail!("random-map rooms do not take the Extras yet");
-    }
     Ok(options)
 }
 
@@ -264,6 +260,18 @@ mod tests {
     use super::*;
 
     const SMALL_SED: &str = "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=2\nSeed=4242\nMapType=1\nTheater=0\nVeraFair=yes";
+    /// Every dialog option except Base Room and Sea Access, with VERA's
+    /// Urban Presence and all town and neutral Extras on the urban theater.
+    const FULL_URBAN_SED: &str = "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=2\nSeed=2025\nMapType=1\n\
+        Theater=2\nTime=2\nRegionSize=45\nRuggedness=30\nAccessibility=60\nWaterAmount=25\n\
+        Tiberium=60\nTiberiumLayout=3\nVegetation=20\nUrbanPresence=40\nVeraUrban=yes\n\
+        Resources=2\nVeraFair=no\nVeraTechBuildings=20\nVeraDerelicts=15\nVeraDamage=25\n\
+        VeraCivilians=20\nVeraAnimals=10\nVeraWild=5\nVeraOreVariant=2\nVeraTownVariant=3\n\
+        VeraMood=4\nVeraRuins=1\nVeraCountryside=1\nVeraLandmark=1\nVeraFences=1\n\
+        VeraCentreGems=1\nVeraFairTech=1\nVeraRoads=1\nVeraTownStyle=1";
+    /// Desert and the two Extras that search the seeds, with Fair Starts.
+    const DESERT_SEARCH_SED: &str = "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=2\nSeed=909\nMapType=1\n\
+        Theater=3\nVeraFair=yes\nVeraBaseRoom=1\nVeraSeaAccess=1";
 
     #[test]
     fn a_sed_reads_as_its_share_code_and_its_last_line_counts() {
@@ -275,19 +283,82 @@ mod tests {
     }
 
     #[test]
-    fn options_a_room_cannot_carry_are_refused() {
+    fn every_random_map_option_is_read_and_survives_its_share_code() {
+        for theater in 0..=3 {
+            let sed = SMALL_SED.replace("Theater=0", &format!("Theater={theater}"));
+            let parsed = read_options(&sed).unwrap();
+            assert_eq!(parsed.theater, theater);
+            assert_eq!(read_options(&parsed.share_code(false)).unwrap(), parsed);
+        }
+
+        use crate::map::rmg::extras::Extra;
+        let sed = "[RandomMap]\n\
+            Width=1\nHeight=1\nNumPlayers=4\nSeed=1234\nMapType=2\nTheater=3\n\
+            Time=2\nRegionSize=42\nRuggedness=58\nAccessibility=67\nWaterAmount=24\n\
+            Tiberium=73\nTiberiumLayout=11\nVegetation=29\nResources=2\n\
+            UrbanPresence=64\nVeraUrban=yes\nVeraFair=yes\n\
+            VeraTechBuildings=17\nVeraDerelicts=22\nVeraDamage=33\n\
+            VeraCivilians=44\nVeraAnimals=55\nVeraWild=66\n\
+            VeraOreVariant=4\nVeraTownVariant=5\nVeraMood=3\nVeraRuins=2\n\
+            VeraCountryside=1\nVeraLandmark=1\nVeraFences=1\nVeraCentreGems=2\n\
+            VeraFairTech=1\nVeraRoads=1\nVeraBaseRoom=1\nVeraSeaAccess=1\nVeraTownStyle=1\n";
+        let options = read_options(sed).unwrap();
+        assert_eq!(options.width, 1);
+        assert_eq!(options.height, 1);
+        assert_eq!(options.num_players, 4);
+        assert_eq!(options.seed, 1234);
+        assert_eq!(options.map_type, 2);
+        assert_eq!(options.theater, 3);
+        assert_eq!(options.time, 2);
+        assert_eq!(options.region_size, 42);
+        assert_eq!(options.ruggedness, 58);
+        assert_eq!(options.accessibility, 67);
+        assert_eq!(options.water_amount, 24);
+        assert_eq!(options.tiberium, 73);
+        assert_eq!(options.tiberium_layout, 11);
+        assert_eq!(options.vegetation, 29);
+        assert_eq!(options.resources, 2);
+        assert_eq!(options.urban_presence, 64);
+        assert!(options.urban_enabled);
+        assert!(options.fair_starts);
+        assert_eq!(options.tech_building_amount, 17);
+        assert_eq!(options.derelict_amount, 22);
+        assert_eq!(options.damage_amount, 33);
+        assert_eq!(options.civilian_amount, 44);
+        assert_eq!(options.animal_amount, 55);
+        assert_eq!(options.wild_amount, 66);
+        for (extra, value) in [
+            (Extra::OreVariant, 4),
+            (Extra::TownVariant, 5),
+            (Extra::Mood, 3),
+            (Extra::Ruins, 2),
+            (Extra::Countryside, 1),
+            (Extra::Landmark, 1),
+            (Extra::Fences, 1),
+            (Extra::CentreGems, 2),
+            (Extra::FairTech, 1),
+            (Extra::Roads, 1),
+            (Extra::BaseRoom, 1),
+            (Extra::SeaAccess, 1),
+            (Extra::TownStyle, 1),
+        ] {
+            assert_eq!(options.extras.get(extra), value, "{}", extra.key());
+        }
+        let code = options.share_code(false);
+        assert_eq!(read_options(&code.to_lowercase()).unwrap(), options);
+    }
+
+    #[test]
+    fn unreadable_inputs_and_unsupported_theaters_are_refused() {
         let refused = |sed: &str| read_options(sed).unwrap_err().to_string();
-        assert!(refused(&SMALL_SED.replace("Theater=0", "Theater=2")).contains("theater 2"));
-        assert!(refused(&format!("{SMALL_SED}\nVeraUrban=yes")).contains("VeraUrban"));
-        assert!(refused(&format!("{SMALL_SED}\nVeraLandmark=1")).contains("Extras"));
         let unseeded = SMALL_SED.replace("Seed=4242\n", "");
-        assert!(
-            read_options(&unseeded)
-                .unwrap_err()
-                .to_string()
-                .contains("Seed")
-        );
+        assert!(refused(&unseeded).contains("Seed"));
         assert!(read_options("VR1-ABCDE").is_err());
+        assert!(refused("not a random map").contains("neither a share code"));
+        let unknown = SMALL_SED.replace("Theater=0", "Theater=4");
+        let error = refused(&unknown);
+        assert!(error.contains("theater 4"));
+        assert!(error.contains("0 temperate, 1 snow, 2 urban, 3 desert"));
     }
 
     /// The process sources of the retail install `RA2_DIR` names, loaded as
@@ -356,6 +427,14 @@ mod tests {
             (
                 "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=4\nSeed=7\nMapType=2\nTheater=0\nWaterAmount=50\n",
                 "a10ea7a50b230cdcc37a8e4e5715970a8d502ada912342621eb674c47a34e47e",
+            ),
+            (
+                FULL_URBAN_SED,
+                "12c4af6f05d6f5753ca6d7b4cd006d869627206fff14c21e8bfa93bbcfd42fa1",
+            ),
+            (
+                DESERT_SEARCH_SED,
+                "14b6b612f31cf810bd1eabc54a329d707e0d2117ff085235f8835e8c33ca6ebc",
             ),
         ] {
             let first = generate_in(&mut process, sed);
@@ -439,5 +518,222 @@ mod tests {
             .expect("selected mode refuses random maps");
         assert!(error.to_string().contains("GameMode=12"));
         assert!(error.to_string().contains("does not allow random maps"));
+    }
+
+    /// Draws towns of generated maps as small isometric pictures for a person
+    /// to look at: ground by kind, buildings by footprint, trees and foots.
+    /// `VERA_TOWN_DUMP` names the folder (the temp folder's `vera-towns`
+    /// otherwise), `VERA_TOWN_SEEDS` the seeds (comma-separated),
+    /// `VERA_TOWN_SED` more `[RandomMap]` keys (`VeraTownStyle=1` for planned
+    /// towns), `VERA_TOWN_SCALE` the pixels a cell and `VERA_TOWN_BLOCKS`
+    /// lists the road pieces and the town catalogue.
+    #[test]
+    #[ignore = "picture tool; requires the retail install (RA2_DIR)"]
+    fn town_layout_pictures() {
+        let Some(mut process) = retail_process() else {
+            return;
+        };
+        let dir = std::env::var_os("VERA_TOWN_DUMP")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("vera-towns"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let seeds = std::env::var("VERA_TOWN_SEEDS").unwrap_or_else(|_| "101,202".into());
+        let extra = std::env::var("VERA_TOWN_SED").unwrap_or_default();
+        // Keys the extra text leaves out; the INI reader keeps a key's first
+        // value.
+        let base = "Width=2\nHeight=2\nNumPlayers=4\nMapType=3\nTheater=0\nWaterAmount=10\n\
+                    UrbanPresence=60";
+        for seed in seeds.split(',').filter_map(|value| value.trim().parse::<u16>().ok()) {
+            let sed = format!("[RandomMap]\nSeed={seed}\nVeraUrban=yes\n{extra}\n{base}\n");
+            let ini = crate::rules::ini_parser::IniFile::from_str(&sed);
+            let mut options = RmgOptions::default();
+            options.apply_sed(&ini, false);
+            options.normalize();
+            let (assets, rules, _) = process.manager_and_rules_with_tile_cache();
+            let prepared = prepare_generation(assets.unwrap(), rules.unwrap(), &options).unwrap();
+            let run = crate::map::rmg::build::generate_map(
+                &options,
+                &prepared.settings,
+                &prepared.resolved_inputs,
+                &prepared.blocks,
+                &crate::map::rmg::build::GenerationObjects::tech(
+                    &prepared.tech_types,
+                    prepared.ares,
+                ),
+            );
+            let path = dir.join(format!("town-{seed}.png"));
+            draw_town_picture(&prepared, &run.map().map_file, &path);
+            eprintln!("wrote {}", path.display());
+        }
+    }
+
+    fn draw_town_picture(
+        prepared: &super::super::shell_random_map::PreparedRandomMapGeneration,
+        map: &crate::map::map_file::MapFile,
+        path: &std::path::Path,
+    ) {
+        use crate::map::entities::EntityCategory;
+        use crate::map::rmg::phases::shore::TileBlocks;
+        let scale = std::env::var("VERA_TOWN_SCALE")
+            .ok()
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(4)
+            .clamp(1, 16);
+        let ids = &prepared.resolved_inputs.ids;
+        if std::env::var_os("VERA_TOWN_BLOCKS").is_some() {
+            for entry in &prepared.settings.vera_urban.structures {
+                eprintln!(
+                    "catalog {} {:?}",
+                    entry.name,
+                    entry.footprint.as_ref().map(|f| f.len())
+                );
+            }
+            for entry in &prepared.settings.vera_urban.props {
+                eprintln!("prop {}", entry.name);
+            }
+            for (label, base, count) in [
+                ("roads", ids.paved_roads, 21),
+                ("ends", ids.paved_road_ends, 4),
+                ("medians", ids.medians, 14),
+                ("misc", ids.misc_pave, 14),
+                ("pave", ids.pave, 1),
+            ] {
+                for k in 0..count {
+                    if let Some(block) = prepared.blocks.block(base + k) {
+                        let holes: String = block
+                            .subtiles
+                            .iter()
+                            .map(|sub| if sub.is_some() { '#' } else { '.' })
+                            .collect();
+                        eprintln!("{label}+{k}: {}x{} {holes}", block.width, block.height);
+                    }
+                }
+            }
+        }
+        let (mut min_sx, mut max_sx, mut max_sy) = (i64::MAX, i64::MIN, 0i64);
+        for cell in &map.cells {
+            let sx = i64::from(cell.rx) - i64::from(cell.ry);
+            min_sx = min_sx.min(sx);
+            max_sx = max_sx.max(sx);
+            max_sy = max_sy.max(i64::from(cell.rx) + i64::from(cell.ry));
+        }
+        let min_sy = map
+            .cells
+            .iter()
+            .map(|c| i64::from(c.rx) + i64::from(c.ry))
+            .min()
+            .unwrap_or(0);
+        let width = ((max_sx - min_sx + 3) * scale) as u32;
+        let height = ((max_sy - min_sy + 3) * scale / 2) as u32;
+        let mut image = image::RgbImage::from_pixel(width, height, image::Rgb([0, 0, 0]));
+        let mut plot = |rx: i64, ry: i64, color: [u8; 3], inset: i64| {
+            let sx = (rx - ry - min_sx) * scale;
+            let sy = (rx + ry - min_sy) * scale / 2;
+            for dy in inset..scale - inset {
+                for dx in 2 * inset..2 * scale - 2 * inset {
+                    let (x, y) = (sx + dx, sy + dy);
+                    if x >= 0 && y >= 0 && (x as u32) < width && (y as u32) < height {
+                        image.put_pixel(x as u32, y as u32, image::Rgb(color));
+                    }
+                }
+            }
+        };
+        let in_span =
+            |tile: i32, base: i32, span: i32| base >= 0 && tile >= base && tile < base + span;
+        for cell in &map.cells {
+            let tile = cell.tile_index;
+            let mut color = if ids.is_paved_road(tile) || ids.is_paved_road_end(tile) {
+                [55, 55, 60]
+            } else if in_span(tile, ids.medians, 14) {
+                [150, 140, 70]
+            } else if ids.is_misc_pave(tile) {
+                [175, 170, 160]
+            } else if ids.is_pave(tile) {
+                [140, 138, 132]
+            } else if in_span(tile, ids.water_base, 14) {
+                [40, 70, 150]
+            } else if ids.is_open_ground(tile) {
+                [70, 110, 55]
+            } else {
+                [120, 95, 70]
+            };
+            let lift = i32::from(cell.z) * 6;
+            for c in &mut color {
+                *c = (i32::from(*c) + lift).min(255) as u8;
+            }
+            plot(i64::from(cell.rx), i64::from(cell.ry), color, 0);
+        }
+        let catalog = &prepared.settings.vera_urban;
+        let footprint = |name: &str| -> Vec<(i16, i16)> {
+            catalog
+                .structures
+                .iter()
+                .chain(&catalog.props)
+                .chain(&catalog.farms)
+                .chain(&catalog.landmarks)
+                .chain(&catalog.derelicts)
+                .find(|s| s.name.eq_ignore_ascii_case(name))
+                .and_then(|s| s.footprint.clone())
+                .or_else(|| {
+                    prepared
+                        .tech_types
+                        .iter()
+                        .find(|t| t.name.eq_ignore_ascii_case(name))
+                        .map(|t| t.footprint.clone())
+                })
+                .unwrap_or_else(|| vec![(0, 0)])
+        };
+        for overlay in &map.overlays {
+            plot(
+                i64::from(overlay.rx),
+                i64::from(overlay.ry),
+                [200, 170, 40],
+                1,
+            );
+        }
+        for object in &map.terrain_objects {
+            plot(i64::from(object.rx), i64::from(object.ry), [20, 160, 40], 1);
+        }
+        for entity in &map.entities {
+            let (x, y) = (i64::from(entity.cell_x), i64::from(entity.cell_y));
+            match entity.category {
+                EntityCategory::Structure => {
+                    let hash = entity
+                        .type_id
+                        .bytes()
+                        .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+                    let color = [
+                        150 + (hash % 100) as u8,
+                        60 + (hash / 100 % 120) as u8,
+                        40 + (hash / 12000 % 80) as u8,
+                    ];
+                    let cells = footprint(&entity.type_id);
+                    let single = cells.len() == 1;
+                    for (dx, dy) in cells {
+                        let c = if single { [230, 220, 90] } else { color };
+                        plot(x + i64::from(dx), y + i64::from(dy), c, 0);
+                    }
+                }
+                EntityCategory::Infantry => plot(x, y, [255, 255, 255], 1),
+                _ => plot(x, y, [230, 60, 60], 1),
+            }
+        }
+        for waypoint in map.waypoints.values() {
+            for d in -1..=1 {
+                plot(
+                    i64::from(waypoint.rx) + d,
+                    i64::from(waypoint.ry),
+                    [255, 0, 255],
+                    0,
+                );
+                plot(
+                    i64::from(waypoint.rx),
+                    i64::from(waypoint.ry) + d,
+                    [255, 0, 255],
+                    0,
+                );
+            }
+        }
+        image.save(path).unwrap();
     }
 }

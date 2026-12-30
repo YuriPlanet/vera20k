@@ -80,6 +80,27 @@ fn example() -> MapCaptureProfile {
 }
 
 #[test]
+fn dropship_profile_round_trips_only_when_present() {
+    let mut ordinary = serde_json::to_value(example()).unwrap();
+    assert!(ordinary.get("dropship_loadout").is_none());
+    ordinary["schema_version"] = json!(PROFILE_V2);
+    ordinary["dropship_loadout"] = json!({"picks": ["E1", "E1", "GGI"]});
+    let profile: MapCaptureProfile = serde_json::from_value(ordinary).unwrap();
+    profile.validate().unwrap();
+    assert_eq!(
+        profile.dropship_loadout.as_ref().unwrap().picks,
+        ["E1", "E1", "GGI"]
+    );
+    assert_eq!(
+        serde_json::to_value(&profile).unwrap()["dropship_loadout"],
+        json!({"picks": ["E1", "E1", "GGI"]})
+    );
+    let mut invalid = serde_json::to_value(profile).unwrap();
+    invalid["dropship_loadout"] = json!({"picks": [], "extra": true});
+    assert!(serde_json::from_value::<MapCaptureProfile>(invalid).is_err());
+}
+
+#[test]
 fn ordinary_capture_admission_uses_canonical_color_and_source_roster() {
     let mut profile = example();
     profile.launch.use_live_house_rows();
@@ -273,21 +294,22 @@ fn record_map_frame_records_repeated_house_rows_actors_sound_and_house_index() {
     directory.write("profile.json", profile.to_string().as_bytes());
     directory.write(
         "contract.json",
-        crate::test_fixture::text(
-            "src/app/diagnostics/tactical_capture/contract.v2.json",
-        )
-        .as_bytes(),
+        crate::test_fixture::text("src/app/diagnostics/tactical_capture/contract.v2.json")
+            .as_bytes(),
     );
-    let output = directory.path().join("out");
+    // The capture validator rejects symlink ancestors, including macOS's /var.
+    let root = directory.path();
+    #[cfg(unix)]
+    let root = root.canonicalize().expect("resolve test directory");
     let request = TacticalCaptureRequest::parse_args(vec![
         OsString::from("--tactical-capture"),
         OsString::from("map-observe-v1"),
         OsString::from("--profile"),
-        directory.path().join("profile.json").into_os_string(),
+        root.join("profile.json").into_os_string(),
         OsString::from("--contract"),
-        directory.path().join("contract.json").into_os_string(),
+        root.join("contract.json").into_os_string(),
         OsString::from("--output"),
-        output.into_os_string(),
+        root.join("out").into_os_string(),
     ])
     .unwrap();
     let mut capture = TacticalCaptureSession::new(request);

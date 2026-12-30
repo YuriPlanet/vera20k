@@ -5,6 +5,7 @@
 //! trailing carriage returns. The internal-version formatter keeps that text
 //! in a separate cached field and returns its numeric build string.
 
+use std::cmp::Ordering;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::sync::OnceLock;
@@ -18,7 +19,7 @@ pub const GAME_VERSION: &str = env!("VERA20K_GAME_VERSION");
 
 /// `1`, `1.2` or `1.2.3` as three numbers, absent ones 0; anything else,
 /// such as a later scheme this build does not know, is `None`.
-fn version_parts(text: &str) -> Option<[u32; 3]> {
+pub(crate) fn version_parts(text: &str) -> Option<[u32; 3]> {
     let mut parts = [0; 3];
     let mut given = text.trim().split('.');
     for part in &mut parts {
@@ -45,6 +46,15 @@ pub fn version_serves(current: &str, needs: &str) -> bool {
         (None, _) => true,
         (Some(_), None) => false,
     }
+}
+
+/// Whether `version` is earlier or later than `other`. Two different ones that
+/// do not both read as three numbers cannot be compared.
+pub fn compare_versions(version: &str, other: &str) -> Option<Ordering> {
+    if version == other {
+        return Some(Ordering::Equal);
+    }
+    Some(version_parts(version)?.cmp(&version_parts(other)?))
 }
 
 const VERSION_TXT_READ_LEN: usize = 16;

@@ -66,7 +66,6 @@
 
 mod debris;
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{Ability, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
@@ -1322,14 +1321,26 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, effects);
         }
-        // 3. `0x004416A2..0x004416E3`: a cloak generator's field drops at once.
-        if self.collapse_cloak_field(building_id, rules, Some(rules.overlay_registry())) {
+        // 3. A cloak generator's field drops at once.
+        if crate::sim::world::cloak_generator::step_cloak_field(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            &self.power_states,
+            building_id,
+            rules,
+            Some(rules.overlay_registry()),
+            crate::sim::world::cloak_generator::FieldVisit::Collapse,
+        ) {
             self.apply_call_follow_ups(rules, effects);
         }
         let Some((entity, hot)) = self.substrate.entities.get_with_hot(building_id) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         let Some(object) = self.object_type(entity.type_ref(), rules) else {

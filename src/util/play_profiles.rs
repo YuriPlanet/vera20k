@@ -181,11 +181,12 @@ pub enum SkirmishControlKey {
     Pathfinding,
     BuildingProductionQueue,
     AutoRepair,
+    DropshipLoadout,
 }
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -203,6 +204,7 @@ impl SkirmishControlKey {
         Self::UnitRebalance,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::DropshipLoadout,
     ];
 
     /// Baseline four everyday Skirmish checkboxes used by standalone
@@ -242,6 +244,7 @@ impl SkirmishControlKey {
             Self::Pathfinding => "Pathfinding",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
             Self::AutoRepair => "AutoRepair",
+            Self::DropshipLoadout => "DropshipLoadout",
         }
     }
 
@@ -281,6 +284,7 @@ impl SkirmishControlKey {
             Self::Pathfinding => "VERA:Pathfinding",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
             Self::AutoRepair => "VERA:AutoRepair",
+            Self::DropshipLoadout => "VERA:DropshipLoadoutOption",
         }
     }
 
@@ -303,6 +307,7 @@ impl SkirmishControlKey {
             Self::Pathfinding => "VERA:PathfindingHelp",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
             Self::AutoRepair => "VERA:AutoRepairHelp",
+            Self::DropshipLoadout => "VERA:DropshipLoadoutOptionHelp",
         }
     }
 }
@@ -673,6 +678,7 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::UnitRebalance),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
+        Self::Rule(SkirmishControlKey::DropshipLoadout),
         Self::Options(OptionsControlKey::EnhancementsPage),
         Self::Options(OptionsControlKey::ExperimentalPage),
         Self::Options(OptionsControlKey::ExtensionsPage),
@@ -805,6 +811,7 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::Pathfinding),
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
     UiElement::Rule(SkirmishControlKey::AutoRepair),
+    UiElement::Rule(SkirmishControlKey::DropshipLoadout),
     UiElement::Rule(SkirmishControlKey::SkirmishCheats),
 ];
 
@@ -957,22 +964,45 @@ impl FeatureGroup {
 
 /// Resolved menu visibility across Main Menu Options, Skirmish Setup,
 /// Skirmish Game Options, In-Game Pause Menu, and Front-End Esc Menu.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuPlan {
     shown: u64,
+    profile_controls: bool,
+}
+
+impl Default for MenuPlan {
+    fn default() -> Self {
+        Self::standard()
+    }
 }
 
 impl MenuPlan {
     pub const ALL_BITS: u64 = (1u64 << UiElement::TOTAL_COUNT) - 1;
     const RULE_BITS: u64 = (1u64 << SkirmishControlKey::ALL.len()) - 1;
 
+    /// Ordinary play exposes all supported options directly, without a picker or editor.
+    pub const fn standard() -> Self {
+        Self {
+            shown: Self::ALL_BITS,
+            profile_controls: false,
+        }
+    }
+
+    pub const fn shows_profiles(self) -> bool {
+        self.profile_controls
+    }
+
     pub const fn simple() -> Self {
-        Self { shown: 0 }
+        Self {
+            shown: 0,
+            profile_controls: true,
+        }
     }
 
     pub const fn full() -> Self {
         Self {
             shown: Self::ALL_BITS,
+            profile_controls: true,
         }
     }
 
@@ -1065,18 +1095,21 @@ impl MenuPlan {
     pub const fn with_element(self, element: UiElement) -> Self {
         Self {
             shown: (self.shown | element.bit()) & Self::ALL_BITS,
+            ..self
         }
     }
 
     pub const fn without_element(self, element: UiElement) -> Self {
         Self {
             shown: self.shown & !element.bit(),
+            ..self
         }
     }
 
     pub const fn with_group(self, group: FeatureGroup) -> Self {
         Self {
             shown: (self.shown | group.bits()) & Self::ALL_BITS,
+            ..self
         }
     }
 
@@ -1280,6 +1313,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: Some(SkirmishControlKey::UnitRebalance),
     },
     SettingSpec {
+        key: "DropshipLoadout",
+        label_key: "VERA:DropshipLoadoutOption",
+        help_key: "VERA:DropshipLoadoutOptionHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: Some(SkirmishControlKey::DropshipLoadout),
+    },
+    SettingSpec {
         key: "VeraPathfinding",
         label_key: "VERA:Pathfinding",
         help_key: "VERA:PathfindingHelp",
@@ -1418,16 +1461,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         key: "HdRadar",
         label_key: "VERA:HdRadar",
         help_key: "VERA:HdRadarHelp",
-        category: SettingCategory::HudAndWidgets,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "SmoothSidebar",
-        label_key: "VERA:SmoothSidebar",
-        help_key: "VERA:SmoothSidebarHelp",
         category: SettingCategory::HudAndWidgets,
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
@@ -2332,6 +2365,7 @@ impl PlayProfile {
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
         settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
+        settings.insert("DropshipLoadout".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(
@@ -2604,23 +2638,24 @@ impl PlayProfile {
         Ok(profile)
     }
 
-    /// Recognize the last two portable setting lists without putting
+    /// Recognize earlier portable setting lists without putting
     /// retired values into the active profile, the editor or share codes.
     fn previous_mod_fingerprints(&self, raw: &BTreeMap<String, serde_json::Value>) -> Vec<String> {
         use OptionsControlKey::*;
         let mut fingerprints = Vec::new();
         let mut previous = self.clone();
-        // The most recent list still included OriginalAI. Match the
-        // regular parser's case folding and last valid value.
-        for (key, value) in raw {
-            if key.eq_ignore_ascii_case("OriginalAI")
-                && let Some(value) = normalize_bool(value)
+        // Reconstruct each prior list, newest first. As in the regular
+        // parser, the last valid spelling of each key wins.
+        for retired in ["SmoothSidebar", "OriginalAI"] {
+            if let Some(value) = raw
+                .iter()
+                .rev()
+                .filter(|(key, _)| key.eq_ignore_ascii_case(retired))
+                .find_map(|(_, value)| normalize_bool(value))
             {
-                previous.settings.insert("OriginalAI".to_owned(), value);
+                previous.settings.insert(retired.to_owned(), value);
+                fingerprints.push(previous.overlay_fingerprint());
             }
-        }
-        if previous.settings.len() != self.settings.len() {
-            fingerprints.push(previous.overlay_fingerprint());
         }
 
         // Earlier builds also included these five global controls.

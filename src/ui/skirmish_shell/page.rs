@@ -1081,8 +1081,41 @@ mod tests {
     }
 
     #[test]
+    fn standard_skirmish_shows_setup_tools_in_the_first_slots_without_profiles() {
+        use crate::ui::skirmish_shell::layout;
+
+        let state = SkirmishShellState::default();
+        assert!(combo_items(&state, &[], SkirmishComboId::ProfileMenu).is_empty());
+        assert!(!combo_open(&state, SkirmishComboId::ProfileMenu));
+        for page in [
+            layout::compute_layout(640, 480),
+            layout::compute_layout_for_rows(800, 600, 13),
+            layout::compute_wide_layout(1920, 1080).unwrap(),
+            layout::compute_wide_panel_map_layout(1920, 1080, 13).unwrap(),
+        ] {
+            let control = |id| rect(&state, &page, &[], id);
+            assert_eq!(control(PROFILE_MENU), None);
+            assert!(control(0x7101).is_some());
+            assert!(control(0x7102).is_some());
+            assert_eq!(control(layout::LAYOUT_SWITCH).is_some(), page.is_wide());
+            let team = control(TEAM_MENU).unwrap();
+            let seat = control(SEAT_MENU).unwrap();
+            assert_eq!(Some(team), page.statics.get(PROFILE_MENU));
+            if page.keeps_monitor() {
+                assert_eq!(team.x, seat.x);
+                assert!(seat.y >= team.y + team.h);
+            } else {
+                assert_eq!(team.y, seat.y);
+                assert!(seat.x >= team.x + team.w);
+            }
+            assert!(seat.y + seat.h <= page.status_help.y);
+        }
+    }
+
+    #[test]
     fn profile_menu_scrolls_and_emits_menu_pick_for_many_profiles() {
         let mut state = SkirmishShellState::default();
+        state.set_menu_plan(crate::util::play_profiles::MenuPlan::full());
         let choices = (0..12)
             .map(|i| crate::ui::skirmish_shell::SkirmishProfileChoice {
                 id: format!("custom-{i}"),
@@ -1351,26 +1384,45 @@ mod tests {
     }
 
     #[test]
-    fn copilot_menu_stays_hidden_in_simple_and_full_even_when_installed() {
+    fn copilot_menu_shows_only_while_a_copilot_can_give_orders() {
         use crate::util::play_profiles::MenuPlan;
 
         let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
         let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
         let mut state = SkirmishShellState::default();
 
-        // Hidden when no co-pilots exist.
-        assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
-        assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
-
-        // Stays hidden in both Advanced and Basic even when co-pilots are installed or saved.
-        state.set_copilots(
-            vec!["autoplay_copilot.wasm".into()],
-            "autoplay_copilot.wasm".into(),
-        );
-        for plan in [MenuPlan::full(), MenuPlan::simple()] {
-            state.set_menu_plan(plan);
+        // Hidden unless one is installed, picked and allowed to give orders.
+        let file = "autoplay_copilot.wasm";
+        let installed = || vec![file.to_owned()];
+        for (files, selected, allowed) in [
+            (vec![], "", false),
+            (vec![], "", true),
+            (vec![], file, true),
+            (installed(), "", true),
+            (installed(), file, false),
+        ] {
+            state.set_copilots(files, selected.into(), allowed);
             assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
             assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
+        }
+
+        state.set_copilots(installed(), "AutoPlay_Copilot.wasm".into(), true);
+        for plan in [MenuPlan::full(), MenuPlan::simple()] {
+            state.set_menu_plan(plan);
+            for page in [&layout, &wide] {
+                let pilot = rect(&state, page, &[], COPILOT_MENU).unwrap();
+                assert!(pilot.y + pilot.h <= page.status_help.y);
+                for id in [TEAM_MENU, SEAT_MENU, PROFILE_MENU] {
+                    if let Some(tool) = rect(&state, page, &[], id) {
+                        assert!(
+                            tool.x + tool.w <= pilot.x
+                                || pilot.x + pilot.w <= tool.x
+                                || tool.y + tool.h <= pilot.y
+                                || pilot.y + pilot.h <= tool.y
+                        );
+                    }
+                }
+            }
             assert_eq!(
                 rect(&state, &layout, &[], PROFILE_MENU),
                 layout.statics.get(PROFILE_MENU)

@@ -48,6 +48,7 @@ pub(super) fn try_file_merge(
     rules: &RuleSet,
 ) -> Result<bool, String> {
     let family = TrackFamily::Drive;
+    let actor_in_tube = substrate.entities.active_tube(id).is_some();
     let (Some(batch), Some((actor, core)), Some(from), Some(grid), Some(terrain)) = (
         batch,
         substrate.entities.get_with_core(id),
@@ -72,7 +73,7 @@ pub(super) fn try_file_merge(
             .remaining_directions()
             .first()
             != Some(&d)
-        || actor.active_tube().is_some()
+        || actor_in_tube
         || core.status().is_dying()
         || core.attack_target().target().is_some()
         || actor.seldom.tether.partner().is_some()

@@ -700,7 +700,8 @@ share the 8 lines a frame shown with every module; the log file keeps them all.
 
 **Same bytes everywhere.** A launch names each bot by file name and SHA-256, every game
 reads it from its own `Bots` folder, and a missing or different file refuses the match.
-Saves carry the bots; replays name them.
+Saves carry the bots. An offline replay names them and records what they did, so it
+plays without them; other replays run them again.
 
 # Client modules
 

@@ -12,7 +12,8 @@
 //! button a framed box with its label or its picture, a text in the side's
 //! colour on black, a bar a frame filled from the left, a list its rows one
 //! under another, a picture at its own size; what a module disabled in
-//! grey. A button under the pointer and one held down look as the tree
+//! grey. A node with a `Tint` draws in it instead of the side's colour. A
+//! button under the pointer and one held down look as the tree
 //! says ([`UiTree::button_look`](super::tree::UiTree::button_look)): a
 //! shade of the side's colour inside, the colours swapped, a picture's
 //! frame 1 while held. A `Label` or an item shows its string-table entry
@@ -395,6 +396,10 @@ fn node_part(
         disabled: !gui.enabled(node),
         node: true,
         backdrop: true,
+        fit: tree.art_fit(node),
+        color: tree
+            .tint(node)
+            .map(|rgb| [16, 8, 0].map(|shift| ((rgb >> shift) & 0xFF) as f32 / 255.0)),
     };
     match kind {
         // A map text's `Value=` is the value itself.
@@ -761,7 +766,7 @@ mod tests {
         assert_eq!(looks(&tree, &gui), (true, false, Some(0.0)));
         tree.pointer_down(&mut gui, 5, 5, 0, None);
         assert_eq!(looks(&tree, &gui), (false, true, Some(0.5)));
-        tree.pointer_up(0);
+        tree.pointer_up(&gui, 5, 5, 0);
         assert_eq!(looks(&tree, &gui), (true, false, Some(0.0)));
         // Disabled while the pointer stays: no look, before a layout too.
         tree.set(

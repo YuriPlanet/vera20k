@@ -204,6 +204,15 @@ pub struct BrainTuning {
     /// builds its cheapest anti-aircraft defense next. Off in the stable
     /// profile; on for the selectable VERA AI.
     pub air_defense: bool,
+    /// Its base plan holds each kind of base defense to a small count the
+    /// threat it has seen sets: those that hit aircraft by the enemy
+    /// aircraft that threaten its buildings (1 to 4), the power-hungry ones
+    /// (prism towers, tesla coils, psychic towers, grand cannons; 1 to 3)
+    /// and the rest (2 to 4) by its biggest raid lately; none without power
+    /// for it. Walls, gates and tank bunkers are not capped. `AirDefense=`
+    /// keeps within the same cap (`sim::ai_tower_caps`). Off in the stable
+    /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub tower_caps: bool,
     /// While an enemy that may build a spy could have one, the most units
     /// that see through disguises (`DetectDisguise=`: attack dogs, Yuri
     /// Clones) it keeps home, apart from its army, covering its key
@@ -518,6 +527,13 @@ pub struct BrainTuning {
     /// Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub power_margin: bool,
+    /// While it wants spare power (`power_margin`), idle infantry at home
+    /// goes into the free seats of its Bio Reactors (`InfantryAbsorb=`,
+    /// `ExtraPower=`), the cheapest first, before a power plant: only
+    /// infantry costing no more than the power it adds would cost as a new
+    /// reactor (`vera_commander::army::bio_reactors`). It may train Initiates for free seats. Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub fill_bio_reactors: bool,
     /// Coordinates 2+ mutually allied VERA AI commanders with shared strategic
     /// posture (passive buildup, staged combined assault with dynamic flank/split
     /// roles for 3+ allies, and mutual defense/relief) using intent/status only,
@@ -580,6 +596,7 @@ impl Default for BrainTuning {
             air_guard_percent: 0,
             air_guard_ships: false,
             air_defense: false,
+            tower_caps: false,
             spy_watch: 0,
             spy_watch_percent: 25,
             spy_watch_frames: 5400,
@@ -641,6 +658,7 @@ impl Default for BrainTuning {
             virtual_purifiers: 0,
             para_drops: false,
             power_margin: false,
+            fill_bio_reactors: false,
             team_command: false,
             expand_early: false,
             favor_units: Vec::new(),
@@ -704,6 +722,7 @@ impl BrainTuning {
             air_guard_percent: int("AirGuardPercent", default.air_guard_percent).max(0),
             air_guard_ships: section.read_bool("AirGuardShips", default.air_guard_ships),
             air_defense: section.read_bool("AirDefense", default.air_defense),
+            tower_caps: section.read_bool("TowerCaps", default.tower_caps),
             spy_watch: int("SpyWatch", default.spy_watch).max(0),
             spy_watch_percent: int("SpyWatchPercent", default.spy_watch_percent).max(0),
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
@@ -771,6 +790,7 @@ impl BrainTuning {
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
             power_margin: section.read_bool("PowerMargin", default.power_margin),
+            fill_bio_reactors: section.read_bool("FillBioReactors", default.fill_bio_reactors),
             team_command: section.read_bool("TeamCommand", default.team_command),
             expand_early: section.read_bool("ExpandEarly", default.expand_early),
             favor_units: section
@@ -1497,6 +1517,19 @@ mod tests {
         assert!(on.raid_land_first && on.rebuild_barracks && on.keep_manned_bunkers);
     }
 
+    /// Filling Bio Reactors is VERA AI's: the historical commanders keep
+    /// playing without it, so their replays and saves stay as they were.
+    #[test]
+    fn bio_reactors_are_filled_by_vera_ai_only() {
+        assert!(!BrainTuning::default().fill_bio_reactors);
+        assert!(!VeraAiRules::built_in().brain_tuning().fill_bio_reactors);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .fill_bio_reactors
+        );
+    }
+
     /// The production changes for maps where money runs out are VERA AI's:
     /// the historical commanders keep them off, so their replays and saves
     /// stay as they were.
@@ -1541,6 +1574,15 @@ mod tests {
             "[VeraAIBrain]\nAirGuardShips=yes\nAirDefense=yes\nAirLessons=yes\n",
         );
         assert_eq!(keys(on.brain_tuning()), (true, true, true));
+    }
+
+    /// Capping towers is VERA AI's: the historical commanders keep building
+    /// them as before, so their replays and saves stay as they were.
+    #[test]
+    fn tower_caps_are_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().tower_caps);
+        assert!(!VeraAiRules::built_in().brain_tuning().tower_caps);
+        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().tower_caps);
     }
 
     #[test]

@@ -990,12 +990,11 @@ impl RuleSet {
 
     /// Signed SideExt+88. Zero and negative values are intentional native
     /// selector inputs, not missing values or an instruction to clamp to one.
-    /// A stock three-side game has no SideExt configuration; sides 3 and later
-    /// get the initialized extra-side defaults without Ares.
+    /// Sides 0-2 have one only when the Rules were read the Ares way; sides 3
+    /// and later get the initialized extra-side defaults without it.
     pub fn side_sidebar_mix_file_index(&self, index: SideIdx) -> Option<i32> {
         if self.ares || index.0 >= 3 {
-            self.side_extensions
-                .get(usize::from(index.0))
+            self.side_extension(i32::from(index.0))
                 .map(|extension| extension.sidebar_mix_file_index)
         } else {
             None
@@ -1006,8 +1005,7 @@ impl RuleSet {
     /// the Side array index and Sidebar.MixFileIndex.
     pub fn side_sidebar_yuri_file_names(&self, index: SideIdx) -> Option<bool> {
         if self.ares || index.0 >= 3 {
-            self.side_extensions
-                .get(usize::from(index.0))
+            self.side_extension(i32::from(index.0))
                 .map(|extension| extension.sidebar_yuri_file_names)
         } else {
             None
@@ -1022,10 +1020,17 @@ impl RuleSet {
             .map(|extension| extension.eva_voice_index)
     }
 
+    /// `side`'s Ares data, for the side getters here. Sides 0-2 have some only
+    /// when the Rules were read the Ares way. In any other game they answer
+    /// `None` and keep their stock paths, even when an Ares key turns Ares on:
+    /// what a game with a fourth side holds for them is an unset placeholder.
     fn side_extension(
         &self,
         side: i32,
     ) -> Option<&crate::rules::ares_side_extension::AresSideExtension> {
+        if side < 3 && !self.reads_ares_way {
+            return None;
+        }
         self.side_extensions.get(usize::try_from(side).ok()?)
     }
 

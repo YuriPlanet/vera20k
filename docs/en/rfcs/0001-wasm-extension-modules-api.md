@@ -730,13 +730,16 @@ Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). A
 | 0 | `Click` | `ref` node, `value` zero-based `List` row or `CameoGrid` item index, −1 for other nodes | Click on node. The click does not reach the map. | Node `Clickable` is 1 |
 | 1 | `Hover` | `ref` node, `value` 1 enter / 0 leave | Cursor enters or leaves node | Node `Hoverable` is 1 |
 | 2 | `Hotkey` | `id` hotkey ID | Registered hotkey pressed | Registered with local action `RegisterHotkey` (5.4). A game hotkey bound to the same key takes precedence and executes alone. |
-| 3 | `Dismiss` | `ref` node | Mouse pressed outside node or Esc pressed | Node visible and `Dismissable` is 1 |
+| 3 | `Dismiss` | `ref` node | Esc pressed or mouse pressed outside the node | Visible node with `Dismissable` 1, or 2 for Esc alone |
 | 4 | `MapClick` | `ref` cell, `value` 0 left / 1 right | Map click, excluding clicks that generated `Click` or `Dismiss` | Always. When cursor `CaptureMapClick` is 1 the click does not reach the game. |
 | 5 | `SelectionChanged` | — | Local selection changes. Read with `client_find` and a `Selected=1` clause. | Always |
 | 6 | `Notify` | `source`, `id` notification ID, `data`, `data_len` | Notification addressed to this machine arrives ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 7 | `SimEvent` | `data`, `data_len`: one `EventRecord` in the delivery area | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` and `AttackedBy` whose subject is the player's own object, and house events addressed to the player's house, plus locally queued `OrderRefused` when a `client_send_order` command fails to enter the command stream (0.6.4). `Commanded.id` carries `CommandIssuer` (1 `ClientModule` when matched locally to this client's `client_send_order`). `other` the local player cannot see is 0. Not delivered while catching up frames ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 8 | `PlacementEnded` | `id` the building's TechnoType ID, `value` 1 when a cell was clicked for it (the command went to the simulation), 0 when cancelled | The local building placement ended, however it was armed (0.3.0); a retry arms it again and ends it again | Always |
 | 9 | `ArtEnded` | `ref` node | An `Image` or `Button` playing its picture file's animation once (`ArtLoop` 0) showed its last frame for its time (0.4.0). Once per play: writing `ArtFrame` or `Art`, or `ArtLoop` after it ended, plays it again from that frame or the first | Always |
+| 10 | `DragStarted` | `ref` node, `id` press X, `value` press Y | The pointer moved at least four screen pixels on either axis after a left press | The node holds the pointer |
+| 11 | `DragMoved` | `ref` node, `id` X, `value` Y | New screen position. Consecutive moves can be coalesced | After `DragStarted` |
+| 12 | `DragEnded` | `ref` node, `value` 1 for release or 0 for cancellation | The pointer is released or lost | After `DragStarted` |
 
 ### 4.7 Scenario-start delivery records
 
@@ -1121,6 +1124,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 241..242 | 0.6.0: 7.1 objects, 7.6 cells | 241 `OnBridge`, 242 `BridgeDeck` |
 | 243..247 | 0.6.10: 7.5 houses (RFC 6j) | 243 `BotStatus`, 244 `BotSeat`, 245 `BotFile`, 246 `BotDigest`, 247 `BotFrameOps` |
 | 248..249 | 0.6.14: 7.2 modifiable properties | 248 `TurretIdleFacing`, 249 `TurretTurnLimit` |
+| 250..251 | 7.10 client nodes | 250 `Draggable`, 251 `ArtFit` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1465,8 +1469,11 @@ Client-only references, writable with `client_set` and `client_set_bytes`. They 
 | `Gap` | int | `Row`, `Column` | Gap between parts in pixels |
 | `Visible` | bool | All | |
 | `Enabled` | bool | `Button`, `List` | When 0, drawn disabled and produces no `Click` |
-| `Dismissable` | bool | All | If 1 and visible, a mouse press outside the node or Esc emits `Dismiss` and consumes the press before it reaches the map |
+| `Dismissable` | int | All | 0 disables dismissal. While visible, 1 consumes outside presses and Esc and emits `Dismiss`. With 2 only Esc dismisses the node |
 | `Clickable` | bool | All | 1 emits `Click`. INI `Button` defaults to 1, other kinds to 0 |
+| `Draggable` | bool | Module-placed nodes | Hold the pointer from left press to release. If the drag threshold is not reached, a clickable node emits `Click` on release. The module positions the node itself |
+| `ArtFit` | int | Module-placed `Image`, `Button` | 0 draws at native size, 1 stretches to the node, 2 crops at the right and bottom edges |
+| `Tint` | int | Module-placed `Text`, `Button`, `Bar`, `List` | RGB colour packed as `0xRRGGBB` or −1 for the side's colour |
 | `Hoverable` | bool | All | 1 emits `Hover` |
 | `Items` | string | `List`, `CameoGrid` | One entry per line separated by `\n`. `List` takes CSF entry names or literals. `CameoGrid` takes type names for module-created grids only. Native grid items are read-only |
 | `ItemProgress` | bytes | `CameoGrid` | `later`. One `i32` per entry in `Items` order: 0..100, −1 for none |

@@ -262,6 +262,7 @@ impl NativeRulesRegistryOwner {
 #[derive(Debug)]
 pub struct NativeRulesProcessOwner {
     pub sources: NativeRulesSourceSnapshot,
+    legacy_weather_control: bool,
     /// `None` exists only while an in-place transition is executing. Every
     /// ordinary return, including a failed Process/RuleSet parse, restores it.
     pub registry: Option<NativeRulesRegistryOwner>,
@@ -365,6 +366,19 @@ pub enum NativeScenarioRulesPrefix<'a> {
     },
 }
 
+impl<'a> NativeScenarioRulesPrefix<'a> {
+    /// The mode's or campaign's own INI, below the map.
+    pub fn named_rules(&self) -> Option<&'a IniFile> {
+        match self {
+            Self::NonCampaign(named) | Self::Campaign(named) | Self::RandomMap(named) => *named,
+            Self::PreparedNonCampaign {
+                mode_rules_override,
+                ..
+            } => *mode_rules_override,
+        }
+    }
+}
+
 impl NativeScenarioRulesLoad {
     /// Immutable Process result for dependencies reached before map generation.
     /// The constructor receipt stays in this move-only load until admission.
@@ -383,6 +397,12 @@ impl NativeScenarioRulesLoad {
 }
 
 impl NativeRulesProcessOwner {
+    /// Reproduce the animation registry of recordings made before the
+    /// damaged Weather Control effects were loaded.
+    pub fn use_legacy_weather_control(&mut self, legacy: bool) {
+        self.legacy_weather_control = legacy;
+    }
+
     /// Enter native cold startup from the already-selected INI snapshots, for
     /// the game this thread reads (`ares_switch::ares_way`: it ships
     /// `ares.mix` exactly when the thread reads the Ares way) with the Ares
@@ -460,6 +480,7 @@ impl NativeRulesProcessOwner {
         let cold_trace = sources.cold_registry()?;
         Ok(Self {
             sources,
+            legacy_weather_control: false,
             registry: Some(NativeRulesRegistryOwner::BeforeReset(cold_trace)),
         })
     }
@@ -874,6 +895,11 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_unit_rebalance(on);
     }
 
+    /// The skirmish Game Options' Dropships box, read by the next scenario.
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.sources.personal_rules.set_dropship_loadout(on);
+    }
+
     pub fn set_production_queue_limit(&mut self, total: i32) {
         self.sources
             .personal_rules
@@ -898,7 +924,7 @@ impl NativeRulesProcessOwner {
     /// The root every scenario's Rules start from: the selected root with the
     /// Options switches applied, and for a root the selected mod supplies
     /// VERA AI's default (`rules::vera_ai::mod_scenario_root`).
-    pub(crate) fn scenario_root(&self) -> Cow<'_, IniFile> {
+    pub fn scenario_root(&self) -> Cow<'_, IniFile> {
         let root = self
             .sources
             .personal_rules
@@ -1012,6 +1038,13 @@ impl NativeRulesProcessOwner {
         }
         processed.validate_saved_state()?;
         let mut rules = RuleSet::from_processed_rules(processed)?;
+        rules.match_cheat=processed.saved_match_cheat()?;
+        if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) && (rules.ares_form() || rules.npatch()) {
+            return Err(RulesError::InvalidSavedState("stock mobile clones do not support Ares or NPatch"));
+        }
+        if rules.match_cheat().is_some_and(|p|p.income()!=1) && rules.ares_form() {
+            return Err(RulesError::InvalidSavedState("match income profile does not support Ares storage"));
+        }
         self.bind_type_audio_references(&mut rules, processed);
         Ok(rules)
     }
@@ -1382,6 +1415,9 @@ impl NativeRulesProcessOwner {
         F: FnOnce(RuleSet) -> T,
     {
         let campaign = matches!(&prefix, NativeScenarioRulesPrefix::Campaign(_));
+        if campaign && self.sources.personal_rules.match_cheat().is_some() {
+            return Err(RulesError::ExtModule("match cheat profile requires offline Skirmish".into()));
+        }
         let clear_classes = !matches!(&prefix, NativeScenarioRulesPrefix::RandomMap(_));
         let (pre_reset_trace, mode_rules_override) = match prefix {
             NativeScenarioRulesPrefix::NonCampaign(mode)
@@ -1482,7 +1518,21 @@ impl NativeRulesProcessOwner {
         } else {
             BTreeMap::new()
         };
-        let mut rules = match RuleSet::from_processed_rules(&processed) {
+        // The marker is written only AFTER map/mod/extension processing.
+        // A fresh source attempting to supply it is refused even while OFF.
+        let approved=self.sources.personal_rules.match_cheat().cloned();
+        let projected=processed.install_match_cheat(approved.as_ref()).and_then(|()|{
+            let mut rules=RuleSet::from_processed_rules(&processed)?;
+            if approved.as_ref().is_some_and(|p|p.income()!=1) && rules.ares_form(){
+                return Err(RulesError::ExtModule("match income profile does not support Ares storage".into()));
+            }
+            if approved.as_ref().is_some_and(|p|p.any_mobile_clones()) && (rules.ares_form() || rules.npatch()) {
+                return Err(RulesError::ExtModule("stock mobile clones do not support Ares or NPatch".into()));
+            }
+            rules.match_cheat=approved;
+            Ok(rules)
+        });
+        let mut rules = match projected {
             Ok(rules) => rules,
             Err(error) => {
                 let (_, post_reset_trace) = processed.into_ini_and_native_type_construction_trace();
@@ -1550,6 +1600,7 @@ impl NativeRulesProcessOwner {
         skip_mode: bool,
     ) -> RulesLayerStack {
         let mut layers = self.startup_layers(langrule);
+        layers.complete_weather_control = !self.sources.mod_rules && !self.legacy_weather_control;
         if !skip_mode && let Some(mode) = mode_rules_override {
             layers.push(RulesLayerKind::GameMode, mode.clone());
         }

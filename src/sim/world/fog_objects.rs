@@ -626,13 +626,12 @@ mod tests {
                     sim.interner(),
                     sim.session(),
                     sim.houses(),
-                    sim.fog(),
+                    sim.fog().simulation_sight(viewer),
                     sim.house_alliances(),
                     sim.resolved_terrain(),
                     &rules,
                     sim.entities().get(id).unwrap(),
                     sim.entities().status(id).unwrap(),
-                    viewer,
                 )
             };
             assert!(!visible(&sim, scout));

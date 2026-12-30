@@ -82,13 +82,14 @@ pub(crate) use self::production_placement::cycle_active_producer_for_owner_categ
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
     BuildAreaProviders, build_area_foundation_cells, build_area_origin_cells_from_providers,
-    build_area_reach_cells, is_within_build_area, placement_preview_for_owner_with_overlays,
+    build_area_reach_cells, is_within_build_area, placement_preview_for_cheat_with_overlays,
+    placement_preview_for_owner_with_overlays,
 };
 pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
 pub use self::production_queue::{
-    build_options_for_owner, credits_for_owner, power_balance_for_owner,
+    build_options_for_owner, credits_for_owner, expected_infantry_clone, power_balance_for_owner,
     publish_production_changes, queue_view_for_owner, ready_buildings_for_owner,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -147,6 +148,8 @@ pub(crate) use self::factory_ai::{
     detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
 };
 #[cfg(any(test, feature = "test-support"))]
+pub use self::factory_ai::{start_one_stock_ai_vehicle_for_test,start_one_stock_ai_mobile_for_test};
+#[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::complete_held_building_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture;
@@ -157,10 +160,11 @@ pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
 pub use self::factory_lifecycle::abandon_uncommanded_house_queues;
 pub use self::factory_lifecycle::step_factories;
 pub(in crate::sim) use self::factory_lifecycle::{
-    abandon_house_factories, cancel_production_notes, delete_building_factory,
-    detach_building_category_cancel, plan_building_production_detach, queue_factory_update,
-    recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house,
-    step_factories_for_frame, update_single_factory_queue,
+    abandon_house_factories, cancel_production_notes,
+    delete_building_factory_at_destruction, detach_building_category_cancel,
+    plan_building_production_detach, queue_factory_update, recalculate_strips,
+    recheck_commander_orders, refresh_factory_rates_for_house, step_factories_for_frame,
+    update_single_factory_queue,
 };
 pub use self::production_queue::exit_produced_object;
 pub use crate::sim::ai_base_building::BuildingExit;

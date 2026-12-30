@@ -163,7 +163,7 @@ fn tracker_object_signed_cell(
     // (captured as `RadarFacts::navigation_cell_words`). A moving Foot's navigation
     // head can precede its physical Object+48 cell. Do not perform a Map
     // lookup here: the handler clamps these words first.
-    let cell = frame.object(stable_id)?.radar().navigation_cell_words?;
+    let cell = frame.object(stable_id)?.radar_input_cell()?;
     Some((stable_id, cell))
 }
 
@@ -381,6 +381,14 @@ impl MinimapRenderer {
             .collect()
     }
 
+    /// Where the map shows on a minimap picture drawn over `rect`
+    /// ([`NativeRadarSurfaceGeometry::projection_over`]).
+    pub fn map_projection_over(&self, rect: [f32; 4]) -> Option<([f32; 2], [f32; 2])> {
+        let surface = self.native_radar_surface?;
+        let (w, h) = surface.generated_size();
+        (w > 0 && h > 0 && rect[2] > 0.0 && rect[3] > 0.0).then(|| surface.projection_over(rect))
+    }
+
     pub fn build_viewport_rect_in_rect(
         &mut self,
         camera_x: f32,
@@ -551,6 +559,21 @@ mod tests {
                 .subdivided(3)
                 .surface_pixel_to_visibility_cell(pick.cell_pixel)
         );
+    }
+
+    #[test]
+    fn large_sidebar_picks_the_centre_of_the_hd_radar_pixel_pair() {
+        let surface = NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 300, 180).unwrap();
+        let rect = [100.0, 50.0, 140.0, 108.0];
+        let content = NativeRadarScreenGeometry::new(surface, rect).content_rect();
+        // At 150%, each window pixel covers two texels along each axis
+        // of the 3x radar. Pick at the centre of display pixel (16, 31).
+        let corner = (content[0] + 16.0 / 1.5, content[1] + 31.0 / 1.5);
+        let centre = (content[0] + 16.5 / 1.5, content[1] + 31.5 / 1.5);
+        let pick = RadarPick::at(surface, rect, Some(3), corner, centre).unwrap();
+        assert_eq!(pick.cell_pixel, (33, 63));
+        assert_eq!(pick.object_pixel, (11, 21));
+        assert_eq!(pick.inverse, surface.subdivided(3));
     }
 
     #[test]

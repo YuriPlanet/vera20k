@@ -9,6 +9,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::world::Simulation;
 
 pub(super) use vera20k_sim_movement_core::sim::movement::foot_coordinate_core::{
@@ -17,11 +18,12 @@ pub(super) use vera20k_sim_movement_core::sim::movement::foot_coordinate_core::{
 
 pub(super) fn navigation_coordinate(
     entity: &GameEntity,
+    active_tube: Option<LowBridgeTubeMovementState>,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Result<DriveCoord, String> {
     // Foot+684 is tested before dereferencing the locomotor, even on a row
     // awaiting Uninit. Tube+28 is the exit, not the retained transit target.
-    if let Some(state) = entity.active_tube() {
+    if let Some(state) = active_tube {
         let tube = terrain
             .and_then(|grid| grid.tube(state.tube_id()))
             .ok_or("Foot coordinate references a missing active TubeClass")?;
@@ -71,13 +73,13 @@ pub(crate) fn foot_should_be_on_bridge(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Result<bool, String> {
+    let in_tube = entities.active_tube(id).is_some();
     let (entity, status) = entities
         .get_with_status(id)
         .ok_or("Foot bridge owner disappeared")?;
     let terrain = resolved_terrain.ok_or("ShouldBeOnBridge requires map cells")?;
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let current = super::ground_pose::position_world_coord(&entity.position);
-    let in_tube = entity.active_tube().is_some();
     let navigation = if in_tube {
         current
     } else {
@@ -107,10 +109,11 @@ pub fn foot_navigation_coordinate(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Result<DriveCoord, String> {
+    let active_tube = entities.active_tube(id);
     let entity = entities
         .get(id)
         .ok_or("Foot coordinate owner disappeared")?;
-    navigation_coordinate(entity, terrain)
+    navigation_coordinate(entity, active_tube, terrain)
 }
 
 /// The object's own coordinate ([`current_coordinate`]), altitude

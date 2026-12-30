@@ -39,6 +39,10 @@ struct Camera {
 // error short of 1.0 stay on the pixel-exact path (matches hd_art::ZOOM_SLACK).
 const ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
 
+// The deepest level an HD twin can have (`hd_terrain::MAX_LEVELS`); the
+// sampler stops at the last one it has.
+const TWIN_LAST_LEVEL: f32 = 4.0;
+
 struct Instance {
     @location(0) position: vec2f,
     @location(1) size: vec2f,
@@ -49,7 +53,13 @@ struct Instance {
     @location(5) tint_alpha: vec4f,
     // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
     @location(6) affine: vec4f,
+    @location(7) ice_mask: u32,
+    @location(8) water_uv: u32,
+    @location(9) snow: vec4f,
+    @location(10) coast: f32,
     @location(11) z_adjust: f32,
+    @location(12) icy_uv: u32,
+    @location(13) snow_uv: vec2f,
     @location(14) palette_light: vec4u,
 };
 
@@ -62,7 +72,13 @@ struct VertexOutput {
     @location(4) @interpolate(flat) uv_origin: vec2f,
     @location(5) @interpolate(flat) uv_size: vec2f,
     @location(6) @interpolate(flat) world_rect: vec4f,
+    @location(7) @interpolate(flat) ice_mask: u32,
+    @location(8) @interpolate(flat) ice_origin: vec2f,
+    @location(9) @interpolate(flat) snow: vec4f,
+    @location(10) @interpolate(flat) ice_uvs: vec4f,
     @location(11) @interpolate(flat) palette_light: vec4u,
+    @location(12) @interpolate(flat) coast: u32,
+    @location(13) @interpolate(flat) icy_uv: vec2f,
 };
 
 @vertex
@@ -102,6 +118,15 @@ fn vs_main(
     output.uv_origin = instance.uv_origin;
     output.uv_size = instance.uv_size;
     output.world_rect = vec4f(origin_rel, corner_rel - origin_rel);
+    output.ice_mask = instance.ice_mask;
+    output.ice_origin = instance.position;
+    output.snow = instance.snow;
+    output.coast = u32(instance.coast);
+    let water_uv = select(vec2f(-1.0), unpack2x16unorm(instance.water_uv - 1u),
+        instance.water_uv != 0u);
+    output.ice_uvs = vec4f(instance.snow_uv, water_uv);
+    output.icy_uv = select(instance.snow_uv, unpack2x16unorm(instance.icy_uv - 1u),
+        instance.icy_uv != 0u);
     output.palette_light = instance.palette_light;
     return output;
 }
@@ -182,11 +207,14 @@ fn fs_main(input: VertexOutput) -> FragOutput {
             discard;
         }
         // The colour, at the level whose texels match the target's pixels
-        // (log2 of the twin texels a target pixel spans, clamped to its last
-        // level, one texel per tile pixel), kept off the neighbouring slots.
+        // (log2 of the twin texels a target pixel spans), kept off the
+        // neighbouring slots. An unscaled tile spans two texels but for a
+        // rounding error, which must not count as the next level: that one
+        // keeps further off the tile's own corners.
         let dims = vec2f(page_size);
         let span = max(length(uv_dx * dims), length(uv_dy * dims));
-        let lod = clamp(log2(max(span, 1e-6)), 0.0, log2(twin_scale.x));
+        let level = clamp(log2(max(span, 1e-6)), 0.0, TWIN_LAST_LEVEL);
+        let lod = select(level, floor(level), level > 1.0 && fract(level) < 1e-3);
         let uv = clamp_tile_uv(
             input.uv,
             tile_origin_px * twin_scale,
@@ -249,6 +277,12 @@ fn fs_main(input: VertexOutput) -> FragOutput {
     }
     if (color.a < 0.01) {
         discard;
+    }
+    // GROUND_OVER
+    if (input.ice_mask != 0u) {
+        let pixel = floor(local_world) + vec2f(0.5);
+        color = vec4f(frozen_lake(color.rgb, input.ice_mask, input.coast, input.snow,
+            input.ice_origin, pixel, input.ice_uvs, input.icy_uv), color.a);
     }
 
     // R8 depth atlas: byte 0..255 stored as 0..1, at the same level-0 texel.

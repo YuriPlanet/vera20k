@@ -770,6 +770,7 @@
           "host_rules": {
             "automation_allowed": true,
             "building_production_queue": true,
+            "dropship_loadout": true,
             "fix_original_bugs": true,
             "retail_pathfinding": true,
             "superweapon_limit": 20,
@@ -783,6 +784,17 @@
           "queue": [
             "Player28",
             "Player29"
+          ],
+          "seat_credits": [
+            {
+              "credits": 0,
+              "player": "Player0",
+              "row": 0
+            },
+            {
+              "credits": 1000000,
+              "row": 27
+            }
           ],
           "short_game": true,
           "shroud": true,

@@ -1,8 +1,8 @@
 //! A `CloakGenerator=` building's field through the whole frame: it grows
 //! one ring per visit, cloaks its owner's units inside it and leaves the
 //! others alone, and shrinks again when the generator goes offline.
-use super::*;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
 
 const GENERATOR: (u16, u16) = (10, 10);
@@ -217,4 +217,21 @@ fn a_shrinking_field_wakes_an_overlapping_generator_to_fill_the_shared_cells() {
         !in_field(&sim, "Americans", (8, 10)),
         "the west field's own cells stay clear"
     );
+}
+
+#[test]
+fn a_generator_already_online_when_an_older_save_loads_starts_its_missing_field() {
+    let (mut sim, rules) = scene();
+    let generator = spawn(&mut sim, &rules, "CLOAKGEN", "Americans", GENERATOR);
+    sim.substrate
+        .entities
+        .get_mut(generator)
+        .unwrap()
+        .building
+        .building_last_operational
+        .set_for_test(true);
+    assert_eq!(field(&sim, generator), (0, 0));
+    run(&mut sim, &rules, 30);
+    assert_eq!(field(&sim, generator), (0, 3));
+    assert_eq!(covered(&sim, "Americans"), 37);
 }
