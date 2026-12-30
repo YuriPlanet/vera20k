@@ -144,6 +144,26 @@ fn an_interceptor_keeps_a_live_pursuit_after_the_command_record_expires() {
     assert_eq!(pursuit(Some(&order), 400, attack, None), None);
 }
 
+// Compare sailing distance for this interceptor, not the health of
+// every launcher on the map. A warning has a twelve-cell lead on a
+// bombardment. Keep half that lead as the cost of turning around.
+// A threat to a construction yard always takes precedence.
+fn intercept_rank(level: u8, distance: i32, keeping: bool) -> (std::cmp::Reverse<u8>, i32, bool) {
+    let priority = if keeping && level == 1 { 2 } else { level };
+    let warning = if level == 1 { 12 } else { 0 };
+    (std::cmp::Reverse(priority), distance + warning - if keeping { 6 } else { 0 }, !keeping)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_pursuit_has_a_cost_but_an_urgent_intercept_can_still_win() {
+    assert!(intercept_rank(1, 41, true) < intercept_rank(2, 54, false));
+    assert!(intercept_rank(2, 24, true) < intercept_rank(2, 20, false));
+    assert!(intercept_rank(2, 18, false) < intercept_rank(2, 29, true));
+    assert!(intercept_rank(3, 54, false) < intercept_rank(2, 18, true));
+    assert!(intercept_rank(2, 30, false) < intercept_rank(1, 15, false));
+}
+
 pub(super) fn respond(
     sim: &Simulation,
     rules: &RuleSet,
@@ -263,45 +283,53 @@ pub(super) fn respond(
                     |at| same_sea(sim, s.cell, at)).is_some())
             })
     };
-    // Preserve individual assignments when several launchers have the
-    // same urgency. A higher threat or an unreachable target breaks the lock.
+    // Assign each interceptor to its best reachable threat. Resolve
+    // nearby shots first (above) and give a full group overflow to the
+    // next objective instead of sending everyone after the lowest HP.
     let mut assigned = BTreeMap::new();
-    for &ship in fleet.iter() {
+    for &ship in fleet.iter().filter(|s| !orders.held(s.id) && !s.docked) {
         let live = sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id());
-        if let Some(id) = pursuit(state.orders.get(&ship.id), view.frame, ship.mission, live)
-            && let Some((key, enemy, gun)) = targets.iter().find(|(_, e, _)| e.id == id)
-            && can_reach(ship, enemy, gun, key.0.0)
-            && (contacts::in_range(sim, rules, ship, enemy)
-                || profiles.get(ship.type_id).is_some_and(|p|
-                    flotilla::approach(sim, rules, view, profiles, ship, p, enemy).is_some()))
+        let current = pursuit(state.orders.get(&ship.id), view.frame, ship.mission, live);
+        let Some(gun) = profiles.get(ship.type_id) else {continue};
+        let mut choices = Vec::new();
+        for (key, enemy, target) in &targets {
+            if !can_reach(ship, enemy, target, key.0.0) {continue;}
+            let rank = intercept_rank(key.0.0, isqrt(distance_sq(ship.cell, enemy.cell)),
+                current == Some(enemy.id));
+            choices.push(((rank, enemy.hp, enemy.id), *enemy));
+        }
+        choices.sort_unstable_by_key(|c| c.0);
+        if let Some((_, enemy)) = choices.into_iter().find(|(_, e)|
+            contacts::in_range(sim, rules, ship, e)
+                || flotilla::approach(sim, rules, view, profiles, ship, gun, e).is_some())
         {
-            assigned.insert(ship.id, (id, key.0.0));
+            assigned.insert(ship.id, (enemy.id, current == Some(enemy.id)));
         }
     }
+    let mut overflow = BTreeSet::new();
     for ((std::cmp::Reverse(danger), _, _, _), e, p) in targets {
         let mut ships: Vec<_> = fleet.iter().copied().filter(|s| {
-            !orders.held(s.id) && !s.docked && assigned.get(&s.id)
-                .is_none_or(|&(id, level)| id == e.id || level < danger)
-                && can_reach(s, e, p, danger)
+            assigned.get(&s.id).is_some_and(|&(id,_)| id == e.id)
+                || (overflow.contains(&s.id) && can_reach(s, e, p, danger)
+                    && (contacts::in_range(sim, rules, s, e)
+                        || profiles.get(s.type_id).is_some_and(|gun|
+                            flotilla::approach(sim, rules, view, profiles, s, gun, e).is_some())))
         }).collect();
         ships.sort_by_key(|s| (
             distance_sq(s.cell, e.cell) > 24 * 24,
-            !assigned.get(&s.id).is_some_and(|&(id, _)| id == e.id),
+            !assigned.get(&s.id).is_some_and(|&(_, keeping)| keeping),
             !profiles.get(s.type_id).is_some_and(specialist),
             distance_sq(s.cell, e.cell), s.id));
         // Send nearby hunters before distant ones. Reinforce a base
         // already under fire without stripping the fleet on a prediction.
         // Keep an assembled group together against a common threat.
         // Leave a second wave for other targets in this sea.
-        ships.truncate(12);
-        if ships.is_empty() {
-            continue;
+        for extra in ships.iter().skip(12) {
+            assigned.remove(&extra.id);
+            overflow.insert(extra.id);
         }
-        // The target itself may be under shore guns. Require a safe
-        // firing position before sending an interceptor back toward it.
-        ships.retain(|s| contacts::in_range(sim, rules, s, e)
-            || profiles.get(s.type_id).is_some_and(|gun|
-                flotilla::approach(sim, rules, view, profiles, s, gun, e).is_some()));
+        ships.truncate(12);
+        if ships.is_empty() { continue; }
         orders.attack(state, &ships, e);
         fleet.retain(|s| !ships.iter().any(|u| u.id == s.id));
     }
