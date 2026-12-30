@@ -36,6 +36,16 @@ fn can_step(sim: &Simulation, profiles: &Profiles, ty: InternedId, cell: Cell) -
         .is_some_and(|cost| !cost.is_zero())
 }
 
+// Do not recruit a collector for an overlay on an impassable cliff.
+// Air movement alone cannot collect a ground crate.
+fn admits_collector(sim: &Simulation, cell: Cell) -> bool {
+    use crate::rules::locomotor_type::SpeedType;
+    sim.resolved_terrain().and_then(|map| map.cell(cell.0, cell.1)).is_some_and(|c| {
+        SpeedType::ALL_WITH_LAND_ROWS.iter().any(|&kind| c.speed_costs.cost_for_speed_type(kind)
+                .is_some_and(|cost| !cost.is_zero()))
+    })
+}
+
 fn needs_water_access(sim: &Simulation, cell: Cell) -> bool {
     use crate::rules::locomotor_type::SpeedType;
     reach_at(sim, MovementZone::Water, cell).is_some()
@@ -78,7 +88,8 @@ pub(crate) fn wants_boat(
             })
     };
     cells.into_iter().any(|cell| {
-        (needs_water_access(sim, cell)
+        admits_collector(sim, cell)
+            && (needs_water_access(sim, cell)
                 || !on_home_land(sim, view.base_center, cell))
             && !view.own.iter().any(|u| {
                 available(u) && can_step(sim, profiles, u.type_id, cell)
@@ -343,7 +354,7 @@ pub(super) fn dispatch_collectors<'a>(
 pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles) -> usize {
     live(sim, rules).into_iter().filter(|&cell| {
         distance_sq(cell, view.base_center) > 16 * 16
-            && !needs_water_access(sim, cell)
+            && admits_collector(sim, cell) && !needs_water_access(sim, cell)
             && on_home_land(sim, view.base_center, cell)
             && !view.own.iter().any(|u| distance_sq(cell, u.cell) <= 16)
             && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|

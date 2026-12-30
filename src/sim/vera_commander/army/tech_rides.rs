@@ -518,6 +518,9 @@ fn plan(
             let rank = priority(sim, rules, view.owner, id);
             if (walk && dist < 35 * 35)
                 || (!walk && rank.is_none())
+                // Starting a long trip requires a quiet destination.
+                // Once loaded, only actual firing arcs can force a recall.
+                || !safe(view, c)
                 || !approach_open(view, profiles, c, c, false)
                 || hut_given_up(state, id, view.frame)
                 || state.hut_trips.values().any(|t| t.hut == id)
