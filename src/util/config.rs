@@ -18,7 +18,10 @@ use anyhow::{Context, Result, bail, ensure};
 
 mod legacy;
 mod profile;
-pub use profile::{FILENAME, ini_value, needs_import, profile_for_game, profile_path};
+pub use profile::{
+    FILENAME, ini_value, needs_import, profile_for_game, profile_path, settle_mod_order,
+    write_mod_order,
+};
 use profile::{StartupIni, read_optional};
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub use profile::{publish_profile, select_game_folder};
@@ -1991,21 +1994,35 @@ mod tests {
     }
 
     /// Settings from when mixing mods was an experimental option, which kept
-    /// its list apart from `[Paths] Mod`.
+    /// its list apart from `[Paths] Mod`. The next save of the settings may
+    /// change `ExperimentalMaster`, and must not change what is played.
     #[test]
     fn a_mix_from_the_experimental_option_is_kept_while_it_was_on() {
+        let played = |ini: &[u8]| {
+            StartupIni::new(ini)
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .unwrap()
+                .paths
+                .mod_order()
+                .to_vec()
+        };
         let order = |switches: &str, list: &str| {
-            StartupIni::new(
-                format!("[Paths]\nMod=Solo\n[VERA]\n{switches}\n{list}").as_bytes(),
-            )
-            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
-            .unwrap()
-            .paths
-            .mod_order()
-            .to_vec()
+            let old = format!("[Paths]\nMod=Solo\n[VERA]\n{switches}\n{list}");
+            let order = played(old.as_bytes());
+            let settled = settle_mod_order(old.as_bytes());
+            assert_eq!(settle_mod_order(&settled), settled);
+            for master in ["yes", "no"] {
+                let saved = crate::util::ini_writer::set_ini_values(
+                    &settled,
+                    "VERA",
+                    &[("ExperimentalMaster", master)],
+                );
+                assert_eq!(played(&saved), order, "{old} then {master}");
+            }
+            order
         };
         let on = "ExperimentalMaster=yes\nMultiModMode=yes";
-        assert_eq!(order(on, "[MultiMod]\n0=A\n1=B\n"), ["A", "B"]);
+        assert_eq!(order(on, "[MultiMod]\n0=A\n1=\"B; C\"\n"), ["A", "B; C"]);
         assert_eq!(order(on, ""), ["Solo"]);
         assert!(order(on, "[MultiMod]\n0=\n").is_empty());
         for off in [
@@ -2017,5 +2034,40 @@ mod tests {
             // Also where the list began with the mod played alone.
             assert_eq!(order(off, "[MultiMod]\n0=Solo\n1=B\n"), ["Solo"], "{off}");
         }
+        // Settings without a mix gain nothing but lose the old switch.
+        assert_eq!(settle_mod_order(b"[VERA]\nMultiModMode=no\nTooltips=yes\n"), b"[VERA]\nTooltips=yes\n");
+    }
+
+    /// An older version writes its switch with every save, and its own list
+    /// only when the player orders mods there.
+    #[test]
+    fn a_mix_outlasts_an_older_version_saving_its_settings() {
+        use crate::util::ini_writer::{replace_ini_section, set_ini_values};
+        let played = |ini: &[u8]| {
+            StartupIni::new(ini)
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .unwrap()
+                .paths
+                .mod_order()
+                .to_vec()
+        };
+        let mix = write_mod_order(b"", &["A".into(), "B".into()]);
+        assert_eq!(played(&mix), ["A", "B"]);
+        let switch = |ini: &[u8], on| {
+            let values = [("ExperimentalMaster", "yes"), ("MultiModMode", on)];
+            set_ini_values(ini, "VERA", &values)
+        };
+        for on in ["no", "yes"] {
+            let older = switch(&mix, on);
+            assert_eq!(played(&older), ["A", "B"]);
+            assert_eq!(played(&settle_mod_order(&older)), ["A", "B"]);
+            // It played another mod since.
+            let other = set_ini_values(&older, "Paths", &[("Mod", "C")]);
+            assert_eq!(played(&other), ["C"]);
+            assert_eq!(played(&settle_mod_order(&other)), ["C"]);
+        }
+        let own = replace_ini_section(&switch(&mix, "yes"), "MultiMod", &[("0", "D"), ("1", "E")]);
+        assert_eq!(played(&own), ["D", "E"]);
+        assert_eq!(played(&settle_mod_order(&own)), ["D", "E"]);
     }
 }

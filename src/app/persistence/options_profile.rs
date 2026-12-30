@@ -1599,7 +1599,8 @@ impl RetailOptionsProfile {
     /// Transform one raw profile snapshot without performing filesystem I/O.
     pub fn transform_settings(&self, input: &[u8]) -> Vec<u8> {
         let formatted = self.formatted_sections();
-        let output = apply_formatted_section(input, OPTIONS_SECTION, &formatted.options);
+        let output = crate::util::config::settle_mod_order(input);
+        let output = apply_formatted_section(&output, OPTIONS_SECTION, &formatted.options);
         let output = apply_formatted_section(&output, VIDEO_SECTION, &formatted.video);
         let output = apply_formatted_section(&output, AUDIO_SECTION, &formatted.audio);
         // DestNet is the native byte string returned by NewEdit/ReadString.
@@ -3245,6 +3246,25 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(profile.group_credits_digits());
         let saved = profile.transform_settings(b"");
         assert!(load_snapshot(&startup, &saved).retained_profile.group_credits_digits());
+    }
+
+    /// The save that turns the experimental features off is the one that
+    /// must keep a mix from when they decided whether it was played.
+    #[test]
+    fn a_save_keeps_a_mix_of_the_old_experimental_option() {
+        let old = b"[Paths]\nMod=Solo\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n\
+                    [MultiMod]\n0=A\n1=B\n";
+        let mut profile = load_snapshot(&RetailStartupOptions::default(), old).retained_profile;
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, false);
+        let ini = IniFile::from_bytes(&profile.transform_settings(old)).unwrap();
+        let value = |section: &str, key: &str| {
+            let section = ini.section(section).unwrap();
+            section.get_for_test(key).map(str::to_owned)
+        };
+        assert_eq!(value("Paths", "Mod").as_deref(), Some("A"));
+        assert_eq!(value("MultiMod", "1").as_deref(), Some("B"));
+        assert_eq!(value("VERA", "ExperimentalMaster").as_deref(), Some("no"));
+        assert_eq!(value("VERA", "MultiModMode"), None);
     }
 
     /// Window centring and sidebar filtering are automatic. Drop both

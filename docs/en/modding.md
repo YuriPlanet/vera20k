@@ -607,7 +607,7 @@ Needs=0.4.8
   name if omitted).
 - `Author`, `About`, and `Terms` appear in the Mods menu when the mod is highlighted.
 - `Needs` sets the minimum VERA20k version required to play the mod. An older build shows the
-  required version in the Mods menu (and cannot play or enable it), and if already configured in
+  required version in the Mods menu (and cannot play or mix it), and if already configured in
   `VERA.INI`, explains why and starts unmodded. Leave it out unless your mod depends on a
   newer engine feature.
 
@@ -748,7 +748,7 @@ and co-pilots. For a mod, follow these steps.
    **Download**. The button stays dark for a mod that needs a newer VERA20k.
 2. VERA20k checks the file, installs it in its own folder in `Mods/` and asks whether to play
    it now. **Restart** starts it; **Later** keeps it for when you want it.
-   While you play two or more mods together, it only says the mod is installed.
+   While you have a mix of mods, it only installs the mod: open **Mix Mods** to put it in the mix.
 
 - After a short break in the connection the download continues by itself. When it stops, or
   you press **Cancel**, press **Download** again and it continues where it was. `Mods/` keeps
@@ -797,8 +797,8 @@ folders without copying files by hand. (Its **Make Your Own** starts a new mod i
 3. Parts start sorted by filename (ignoring letter case and `.zip`). Use **Move Up** and
    **Move Down** to match the mod's install order — later parts replace files at the same path.
 4. Click **Install & Play** (creates the mod and restarts into it) or **Install Only** (adds
-   it for later). While you play a mix of mods, both only add it, so your mix stays: use
-   **Mix Mods** to put it in the mix. When extending an existing mod, confirm **Append** — existing filenames
+   it for later). While you have a mix of mods, there is only **Install Only**, so your mix stays:
+   use **Mix Mods** to put it in the mix. When extending an existing mod, confirm **Append** — existing filenames
    match case-insensitively, an existing `mod.ini` and Android shortcut are kept, and you
    should restart if you are currently playing that mod. Your original downloads stay untouched.
 

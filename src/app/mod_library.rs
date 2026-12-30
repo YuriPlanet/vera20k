@@ -39,6 +39,19 @@ pub struct Removal {
     pub place: Place,
 }
 
+impl Removal {
+    /// The title for the question, with the folder where the title does not
+    /// tell it: two mods can have the same name.
+    pub fn named(&self) -> String {
+        match &self.place {
+            Place::Folder(folder) if !folder.eq_ignore_ascii_case(&self.title) => {
+                format!("{} (Mods/{folder})", self.title)
+            }
+            _ => self.title.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
     /// A mod's folder in `Mods`.

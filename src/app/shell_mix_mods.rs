@@ -75,10 +75,12 @@ fn in_mix(mods: &Mods, row: &Listed) -> bool {
 }
 
 /// The buttons that have something to do for `picked`: Add to Mix for a mod
-/// this version can play, or to take it out, and Play Mix for two or more
-/// mods that this run does not play already.
+/// this version can play while the mix has room, or to take it out, and Play
+/// Mix for two or more mods that this run does not play already.
 pub fn enabled(mods: &Mods, picked: Option<&Listed>) -> [(u16, bool); 2] {
-    let add = picked.is_some_and(|row| in_mix(mods, row) || row.needs.is_none());
+    let add = picked.is_some_and(|row| {
+        in_mix(mods, row) || (row.needs.is_none() && !mods.mix_is_full())
+    });
     [(ADD, add), (PLAY, mods.mix_waits())]
 }
 

@@ -304,6 +304,11 @@ impl Mods {
         true
     }
 
+    /// Whether the mix has as many mods as can be played together.
+    pub fn mix_is_full(&self) -> bool {
+        self.draft().unwrap_or_default().len() >= crate::util::multi_mod_manifest::MAX_MOD_LAYERS
+    }
+
     /// Whether there are two mods or more to put together.
     pub fn can_mix(&self) -> bool {
         let rows = self.page.iter().flatten();
@@ -1143,35 +1148,15 @@ fn is_standalone_full_ai(bytes: &[u8]) -> bool {
 
 impl Mods {
     /// Keep `folders` as the load order for the next start, in the VERA.INI
-    /// this process reads; none is the original game. `[Paths] Mod` names the
-    /// first, so an older version or a launcher finds a mod it can play, and
-    /// `[MultiMod]` lists two or more.
+    /// this process reads; none is the original game.
     pub fn keep_order(&mut self, paths: &PathsConfig, folders: &[String]) -> std::io::Result<()> {
         let folders = &folders[..folders.len().min(crate::util::multi_mod_manifest::MAX_MOD_LAYERS)];
-        let encoded: Vec<(String, String)> = folders
+        let values: Vec<String> = folders
             .iter()
-            .enumerate()
-            .map(|(index, folder)| {
-                Ok((index.to_string(), crate::util::config::ini_value(folder)?))
-            })
+            .map(|folder| crate::util::config::ini_value(folder))
             .collect::<std::io::Result<_>>()?;
-        let first = encoded.first().map_or("", |(_, folder)| folder.as_str());
         crate::app::persistence::profile_file::update(paths.settings_dir(), |bytes| {
-            use crate::util::ini_writer;
-            let bytes = ini_writer::set_ini_values(bytes, "Paths", &[("Mod", first)]);
-            // The option of when mixing mods was experimental: left in, its
-            // list would outrank a `Mod=` written later.
-            let bytes = ini_writer::remove_ini_keys(&bytes, "VERA", &["MultiModMode"]);
-            if encoded.len() < 2 {
-                return ini_writer::remove_ini_sections(&bytes, |section| {
-                    section.eq_ignore_ascii_case("MultiMod")
-                });
-            }
-            let list: Vec<(&str, &str)> = encoded
-                .iter()
-                .map(|(index, folder)| (index.as_str(), folder.as_str()))
-                .collect();
-            ini_writer::replace_ini_section(&bytes, "MultiMod", &list)
+            crate::util::config::write_mod_order(bytes, &values)
         })?;
         self.kept = folders.to_vec();
         Ok(())

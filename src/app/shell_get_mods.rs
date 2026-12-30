@@ -181,14 +181,7 @@ pub fn handle_get_mods_mouse(
                 mods.library().installed_as(&offered, installed, settings)
             });
             if let Some((removal, newer)) = removal {
-                // The folder too where the name does not tell it: the player
-                // may have made a mod of the same name.
-                let named = match &removal.place {
-                    crate::app::mod_library::Place::Folder(folder) if !folder.eq_ignore_ascii_case(&removal.title) => {
-                        format!("{} (Mods/{folder})", removal.title)
-                    }
-                    _ => removal.title.clone(),
-                };
+                let named = removal.named();
                 let question = if newer {
                     tr_fill(
                         "VERA:ModUninstallNewer",

@@ -1713,6 +1713,7 @@ impl App {
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.main_menu,
+                    &state.frontend.mods,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.settings,

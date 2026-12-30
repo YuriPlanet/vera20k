@@ -9,6 +9,7 @@ chooses, without changing any mod's folder. For the player's side of it, see
 Mod=VERA20kExtended
 
 [MultiMod]
+FollowsMod=yes
 0=VERA20kExtended
 1=MyUnitPack
 2=StrongerAI
@@ -61,8 +62,12 @@ assembles the selected mods into the exact existing `ActiveMod` contract
 - Mixing used to be an experimental option with `[VERA] MultiModMode=yes` and
   `ExperimentalMaster=yes`, which kept `[Paths] Mod` apart from the list. With
   both still set, the list counts whatever `[Paths] Mod` says, and an emptied
-  one (`0=`) is the original game. The next order the player saves removes
-  `MultiModMode`.
+  one (`0=`) is the original game. The next save of the settings or of an order
+  turns what those settings play into the form above and removes
+  `MultiModMode`, so changing `ExperimentalMaster` later changes no mod.
+- `FollowsMod=yes` marks a list in this form. A version from the experimental
+  days writes `MultiModMode` back whenever it saves its settings, and the mark
+  keeps the mix then. A list that version saves itself has no mark.
 - The order is not a Play Profile setting.
 - An ordinary mod that ships a `vera-multimod` folder of its own is refused.
 - `PathsConfig` reads both at startup so the desktop game, `--probe`,
@@ -248,7 +253,8 @@ Highlighting a row shows the mod's metadata (`Author`, `About`, `Terms`,
   - **Get Mods** (desktop) selects a mod it has added when the player comes
     back. With two or more mods in use it leaves the order alone.
   - **Add Mod** adds a new mod, or parts to the selected one, on disk. While
-    a mix is saved, **Install & Play** only adds it too, so the mix stays.
+    a mix is saved it offers **Install Only** without **Install & Play**, so the
+    mix stays, and then names Mix Mods as the place to add the mod to it.
 - **The Mix Mods page** lists the mods without the original game: first those in
   the mix, in load order, marked `[1] <Title>`, `[2] <Title>`, ..., then the
   others by title. It starts from the saved order. A mix the player has not

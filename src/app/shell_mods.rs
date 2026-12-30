@@ -360,6 +360,7 @@ pub fn handle_mods_mouse(
                     renderer,
                     shell_art,
                     main_menu,
+                    mods,
                     dialogs,
                     process_assets,
                     settings,
@@ -522,9 +523,11 @@ fn ask_delete_picked_mod(
     let Some(folder) = picked_folder(mods, dialogs) else {
         return;
     };
-    let title = mods.title_of(&folder);
-    let question = format!("{title}\n\n{}", tr("VERA:ModDeleteConfirm"));
-    let place = Place::Folder(folder);
+    let removal = Removal {
+        title: mods.title_of(&folder),
+        place: Place::Folder(folder),
+    };
+    let question = format!("{}\n\n{}", removal.named(), tr("VERA:ModDeleteConfirm"));
     ask_removal(
         platform,
         renderer,
@@ -537,7 +540,7 @@ fn ask_delete_picked_mod(
         options_profile,
         question,
         tr("VERA:ModDelete"),
-        Removal { title, place },
+        removal,
     );
 }
 
