@@ -1285,7 +1285,7 @@ fn recapture_and_denial_use_the_benefits_of_renamed_sites() {
         mode: Mode::Advance,
         ..Default::default()
     };
-    marching.wave.insert(1);
+    marching.wave.push(1);
     let mut orders = Orders::new(view.owner, 300, 300);
     deny_enemy_tech(&sim, &rules, &view, &profiles, &mut marching, &mut orders);
     assert!(!orders.held(1), "the wave keeps its tank");

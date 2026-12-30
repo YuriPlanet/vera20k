@@ -84,12 +84,18 @@ pub(crate) fn prepare<'a>(
 ) -> Response<'a> {
     let mut blasts = incoming_impacts(sim, rules);
     blasts.retain(|b| b.threatens(sim, view.owner));
+    // A unit that has begun to leave a blast finishes it, however little
+    // time or damage is left. Turning back halfway is the worst choice.
+    let leaving = |id| state.orders.get(&id)
+        .is_some_and(|o| o.kind == EVACUATE && view.frame.saturating_sub(o.frame) <= 90);
     // Forget what even the fastest mover could not leave from the edge of
     // the blast: most shells land before anyone gets going.
-    let fastest = view.own.iter().filter(|u| !u.kind.building())
-        .filter_map(|u| profiles.get(u.type_id))
-        .filter(|p| !p.flies).map(|p| p.speed).max().unwrap_or(0);
-    blasts.retain(|b| time_to_dodge(b.profile, fastest, b.radius, b.radius));
+    if !view.own.iter().any(|u| leaving(u.id)) {
+        let fastest = view.own.iter().filter(|u| !u.kind.building())
+            .filter_map(|u| profiles.get(u.type_id))
+            .filter(|p| !p.flies).map(|p| p.speed).max().unwrap_or(0);
+        blasts.retain(|b| time_to_dodge(b.profile, fastest, b.radius, b.radius));
+    }
     let mut field = Field::new(sim, rules);
     if blasts.is_empty() && field.is_none() {
         return Response::default();
@@ -187,9 +193,21 @@ pub(crate) fn prepare<'a>(
                     {
                         return false;
                     }
-                    return profiles.get(u.type_id).is_some_and(|p|
+                    let going = leaving(u.id);
+                    if !going && !profiles.get(u.type_id).is_some_and(|p|
                         time_to_dodge(b.profile, p.speed, b.radius, distance_sq(u.cell, b.cell).isqrt()))
-                        && b.forecast(sim, rules, u.id).is_some_and(|d| worth_dodging(d, u.hp));
+                    {
+                        return false;
+                    }
+                    let damage = b.forecast(sim, rules, u.id).unwrap_or(0).max(0);
+                    // Small hits can be lethal together.
+                    incoming_damage = incoming_damage.saturating_add(damage);
+                    let fighting = u.mission == Some(MissionType::Attack) || out_with_attack(state, u.id);
+                    return if going || !fighting {
+                        damage > 0
+                    } else {
+                        worth_dodging(incoming_damage, u.hp)
+                    };
                 }
                 // Underwater armor can hide the threat in the damage
                 // forecast. Leave the impact area even at full health.
@@ -504,6 +522,61 @@ fn only_hostile_airborne_rockets_clear_the_target_before_the_dive() {
     sim.set_logic_order_for_test(vec![tank]);
     assert!(!check(&sim));
     assert!(!prepare(&sim, rules, &profiles, &moving, &pending, true).assigned.contains(&tank));
+}
+
+#[test]
+fn an_attacker_ignores_scratches_but_a_dodge_once_begun_is_finished() {
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::rocket_movement::move_to;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let tank = sim.spawn_object("HTNK", "Russians", 46, 46, 0, rules).unwrap();
+    let missiles = [44, 48].map(|y| sim.spawn_object("CMISL", "Americans", 32, y, 0, rules).unwrap());
+    let speed = |sim: &mut Simulation, id, speed: f64| sim.entities_mut_for_test().get_mut(id).unwrap()
+        .locomotor.as_mut().unwrap().rocket_runtime_mut().unwrap().set_current_speed_for_test(speed);
+    for id in missiles {
+        let r = sim.entities_mut_for_test().get_mut(id).unwrap()
+            .locomotor.as_mut().unwrap().rocket_runtime_mut().unwrap();
+        move_to(r, rules.rocket_block("CMISL").0, DriveCoord {
+            x: 46 * 256 + 128, y: 46 * 256 + 128, z: 0,
+        }, 0);
+        r.set_mission_state_for_test(4); // cruising
+        speed(&mut sim, id, 20.0);
+    }
+    let owner = sim.interner().get("Russians").unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let mut view = View::read(&sim, rules, &profiles, owner, false, false).unwrap();
+    let begun = |view: &View| {
+        let mut state = ArmyState::default();
+        state.orders.insert(tank, LastOrder {
+            kind: EVACUATE, target: cell_key((39, 46)), frame: view.frame,
+        });
+        state
+    };
+    let dodges = |sim: &Simulation, view: &View, state: &ArmyState|
+        prepare(sim, rules, &profiles, view, state, true).assigned.contains(&tank);
+    let fresh = ArmyState::default();
+
+    sim.set_logic_order_for_test(vec![tank, missiles[0]]);
+    let hit = incoming_impacts(&sim, rules)[0].forecast(&sim, rules, tank).unwrap();
+    assert!(hit > 0);
+    let own = view.own.iter_mut().find(|u| u.id == tank).unwrap();
+    (own.hp, own.mission) = (hit * 8 + 1, Some(MissionType::Attack));
+    assert!(!dodges(&sim, &view, &fresh), "one scratch does not stop an attack");
+    assert!(dodges(&sim, &view, &begun(&view)), "a dodge is not broken off");
+    sim.set_logic_order_for_test(vec![tank, missiles[0], missiles[1]]);
+    assert!(dodges(&sim, &view, &fresh), "two scratches count together");
+    sim.set_logic_order_for_test(vec![tank, missiles[0]]);
+    view.own.iter_mut().find(|u| u.id == tank).unwrap().mission = Some(MissionType::Guard);
+    assert!(dodges(&sim, &view, &fresh), "an idle tank has nothing to lose");
+
+    // Fourteen cells in less than three frames: too late to start.
+    speed(&mut sim, missiles[0], 2000.0);
+    assert!(!dodges(&sim, &view, &fresh));
+    assert!(dodges(&sim, &view, &begun(&view)));
 }
 
 #[test]

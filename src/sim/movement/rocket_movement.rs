@@ -230,6 +230,11 @@ impl RocketRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn set_current_speed_for_test(&mut self, speed: f64) {
+        self.current_speed = speed.to_bits();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn current_speed_for_test(&self) -> f64 {
         f64::from_bits(self.current_speed)
     }
