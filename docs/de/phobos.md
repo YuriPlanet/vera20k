@@ -145,6 +145,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Eigentümerwechsel der Funkverbindung](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` global und je Gebäudetyp steuert, ob ein Gebäude seine angedockten und verbundenen Einheiten beim Eigentümerwechsel mitnimmt)
 - [Befehle einer übernommenen Einheit](phobos-captive-orders.md) (eine per Gedankenkontrolle übernommene Einheit setzt ihre Angriffsbewegung fort)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` leert und tötet die Kinder eines abgeschalteten Spawners; `MissileSpawnAttackCell` zielt auf die Zelle des Ziels)
+- V3-Raketenwerfer, Dreadnoughts, Boomer und Flugzeugträger neben einer hohen Brücke: Bei einem Angriffsbefehl fahren sie auf eine Zelle abseits der Brücke und feuern. Im Original bleiben sie stehen
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Eiserner Vorhang und Kraftfeld: Organik, Tönung und Übernahme beim Entfalten](phobos-invulnerability.md) (`IronCurtain.*` und `ForceShield.*` in `[CombatDamage]`, `[AudioVisual]` und TechnoTypes)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)
