@@ -620,23 +620,29 @@ fn an_unanswered_start_ends_and_names_which_step_failed() {
 
 /// Three games on one relay, which has admitted them all.
 fn admitted_trio() -> (Vec<Boundary>, LoopbackRelay) {
-    admitted_trio_of(7)
+    admitted_games(3, 7)
 }
 
-/// [`admitted_trio`] for worlds that start with `world_hash`.
-fn admitted_trio_of(world_hash: u64) -> (Vec<Boundary>, LoopbackRelay) {
+/// The games of `players` on one relay, which has admitted them all. Their
+/// worlds start with `world_hash`.
+fn admitted_games(players: u8, world_hash: u64) -> (Vec<Boundary>, LoopbackRelay) {
     use crate::net::udp::test_support::{RelayServer, SecretKey};
     let key = SecretKey::new([21; 32]);
     let socket = relay_socket();
     let address = socket.local_addr().unwrap();
-    let games: Vec<_> = (0..3)
+    let games: Vec<_> = (0..players)
         .map(|source| {
-            let relay = (&key, address);
-            relay_game([source, 3], relay, None, Default::default(), world_hash)
+            relay_game(
+                [source, players],
+                (&key, address),
+                None,
+                Default::default(),
+                world_hash,
+            )
         })
         .collect();
     let mut relay = LoopbackRelay {
-        server: RelayServer::new(key, 3),
+        server: RelayServer::new(key, usize::from(players)),
         socket,
     };
     admitted_before_loading(&games, &mut relay);
@@ -747,7 +753,7 @@ impl PlayingTrio {
             queues.configure_sequenced_clock(30);
             world
         });
-        let (games, relay) = admitted_trio_of(worlds[0].state_hash());
+        let (games, relay) = admitted_games(3, worlds[0].state_hash());
         Self {
             worlds,
             rules,
@@ -1006,6 +1012,111 @@ fn a_player_who_quits_that_wait_leaves_when_the_connection_is_back() {
     }
     assert_eq!(place(&relay, BACK + 1_000), Some(("running", 0b110)));
     assert!(!quitter.relay_retirement_pending());
+}
+
+/// When a player closes the game in the two tests below: while the others wait
+/// at the start, and once they have begun, which they do three minutes after
+/// they were ready.
+const BEFORE: u32 = 60_000;
+const AFTER: u32 = 210_000;
+
+/// Run the relay and its games from `from` until `until`, of which game 0
+/// still loads. Returns what the relay says of the match: its phase and who is
+/// in it.
+fn run_loading(
+    games: &[Boundary],
+    relay: &mut LoopbackRelay,
+    (from, until, step): (u32, u32, usize),
+) -> (&'static str, u32) {
+    let mut status = None;
+    for now in (from..until).step_by(step) {
+        // The loading game's worker answers the relay meanwhile.
+        games[0].live.borrow_mut().transport.service(now >> 4);
+        for game in &games[1..] {
+            game.live.borrow_mut().service_transport(now >> 4);
+        }
+        relay.pass(u64::from(now), |_| true);
+        status = relay.server.local_match_status([17; 16], u64::from(now));
+    }
+    let status = status.unwrap();
+    (status.phase, status.active_sources)
+}
+
+/// A player closes the game while it still loads, for the first time or on the
+/// way back to the match. Those who wait at the start are out of it within a
+/// second. If they have begun without that player, only that player's place
+/// ends and they play on.
+#[test]
+fn a_game_closed_while_it_loads_ends_the_start_or_only_its_own_place() {
+    for (players, closed, returning) in [
+        (2, BEFORE, false),
+        (3, BEFORE, false),
+        (3, BEFORE, true),
+        (3, AFTER, false),
+        (3, AFTER, true),
+    ] {
+        let case = format!("{players} players, closed at {closed}, returning {returning}");
+        let (games, mut relay) = admitted_games(players, 7);
+        let counters = |game: &Boundary| game.live.borrow().delivery_counters().unwrap();
+        run_loading(&games, &mut relay, (17_008, closed, 160));
+        for game in &games[1..] {
+            assert_eq!(counters(game).started, closed == AFTER, "{case}");
+            assert_eq!(counters(game).failure, None, "{case}");
+        }
+
+        if returning {
+            games[0].live.borrow_mut().transport.leave_relay();
+        } else {
+            games[0].live.borrow_mut().transport.abandon_start(b"gone");
+        }
+        let (place, failure) = if closed == BEFORE {
+            (("cancelled", 0), Some("start_cancelled"))
+        } else {
+            (("running", 0b110), None)
+        };
+        let now_is = run_loading(&games, &mut relay, (closed, closed + 1_000, 16));
+        assert_eq!(now_is, place, "{case}");
+        for game in &games[1..] {
+            assert_eq!(counters(game).failure, failure, "{case}");
+        }
+        let closed = games[0].live.borrow();
+        assert!(!closed.transport.relay_retirement_pending(), "{case}");
+    }
+}
+
+/// A player whose game has loaded closes it while another one still loads. Who
+/// waits at the start as well hears it from the relay, and the player who loads
+/// from the closed game. Once the others play, or for a player who came back,
+/// that game leaves the other load alone.
+#[test]
+fn a_loaded_player_who_closes_the_game_ends_the_load_of_a_slower_one() {
+    for (players, closed, returning, phase) in [
+        (2, BEFORE, false, "cancelled"),
+        (3, BEFORE, false, "cancelled"),
+        (3, BEFORE, true, "starting"),
+        (3, AFTER, false, "running"),
+    ] {
+        let case = format!("{players} players, closed at {closed}, returning {returning}");
+        let (games, mut relay) = admitted_games(players, 7);
+        let (gone, others) = games[1..].split_last().unwrap();
+        run_loading(&games, &mut relay, (17_008, closed, 160));
+        if returning {
+            gone.live.borrow_mut().begin_match_restore();
+        }
+        gone.live.borrow_mut().abandon_start(b"gone");
+        let now_is = run_loading(&games, &mut relay, (closed, closed + 1_000, 16));
+        assert_eq!(now_is.0, phase, "{case}");
+
+        let ended = phase == "cancelled";
+        let heard = games[0].live.borrow_mut().transport.pop_global_received();
+        let heard = heard.map(|message| message.payload);
+        assert_eq!(heard, ended.then(|| b"gone".to_vec()), "{case}");
+        let failure = ended.then_some("start_cancelled");
+        for game in others {
+            let counters = game.live.borrow().delivery_counters().unwrap();
+            assert_eq!(counters.failure, failure, "{case}");
+        }
+    }
 }
 
 /// An outage does not count against the start, but a relay in reach that never
