@@ -737,8 +737,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // A base its player takes back answers to their keys on their
                 // machine alone: `player_control`, outside the shared hash.
                 // And whose signs this machine's game sends: the shared rules
-                // read them once they come back as orders.
-                ("sim/stand_in.rs", 2),
+                // read them once they come back as orders. And whether the
+                // match has let this machine's player go, so its game closes.
+                ("sim/stand_in.rs", 3),
                 // Ares IsTimerVisible (10032E80): whether the local player
                 // sees a Super's timer line; only the timer drawing asks.
                 ("sim/superweapon/ares_presentation.rs", 1),
@@ -823,9 +824,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // The same offline command refuses a local observer.
                 ("sim/skirmish_cheats.rs", 1),
                 // An observer has no base to hand over or to lose while they
-                // are away, and is nobody's teammate; each peer holds the same
-                // observer list from the room.
-                ("sim/stand_in.rs", 4),
+                // are away, or to come back to, and is nobody's teammate; each
+                // peer holds the same observer list from the room.
+                ("sim/stand_in.rs", 5),
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
                 ("sim/superweapon/mod.rs", 1),

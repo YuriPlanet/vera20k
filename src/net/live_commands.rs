@@ -405,6 +405,13 @@ impl LiveCommandSession {
         self.transport
     }
 
+    /// [`Self::into_transport`] for a player who may come back to the match
+    /// ([`LanUdpTransport::drop_relay`]).
+    pub fn into_transport_keeping_place(mut self) -> LanUdpTransport {
+        self.transport.drop_relay();
+        self.transport
+    }
+
     /// The player closes the game that has loaded and waits for the start. The
     /// relay calls it off for those who wait too, but tells nobody who is still
     /// on the loading screen: `farewell`, a global message, does

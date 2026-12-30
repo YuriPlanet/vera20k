@@ -279,6 +279,33 @@ impl Simulation {
             .then_some(house)
     }
 
+    /// Whether the player at this machine could leave the match for now and
+    /// come back: the computer would play their base until then, and somebody
+    /// else is still in the match. Not when they share their base, which its
+    /// other players go on playing.
+    pub fn local_player_may_come_back(&self) -> bool {
+        self.signing_house().is_some_and(|owner| {
+            let house = &self.houses[&owner];
+            !house.is_defeated()
+                && !house.is_to_die()
+                && !self.session.is_observer_house(owner)
+                && !self.local_house_has_teammate()
+                && self
+                    .houses
+                    .in_order()
+                    .any(|other| other.name() != owner && other.player_present())
+        })
+    }
+
+    /// Whether the match has let the player at this machine go, who leaves it
+    /// for now: nobody plays their base any longer, or the computer does.
+    pub fn local_player_let_go(&self) -> bool {
+        self.session
+            .current_house()
+            .and_then(|owner| self.houses.get(&owner))
+            .is_none_or(|house| !house.is_human() || house.is_defeated())
+    }
+
     /// The match frames from one of a player's signs to the next.
     pub fn sign_frames(&self) -> u32 {
         SIGN_SECONDS * self.match_frames_per_second()

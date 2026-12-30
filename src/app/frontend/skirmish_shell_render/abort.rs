@@ -53,6 +53,7 @@ pub fn render_abort_shell(
     )
     .expect("active B6 geometry");
     let secondary = layout.secondary_kind;
+    let for_now = menus.abort_for_now();
     let frame = super::in_game_shell::paint_dialog(
         platform,
         renderer,
@@ -74,6 +75,14 @@ pub fn render_abort_shell(
                 let id = u16::try_from(id).ok()?;
                 let (key, fallback) = match AbortButton::from_id(id) {
                     Some(button) => button.label(secondary),
+                    None if id == QUESTION && for_now => {
+                        let (key, fallback) = QUESTION_LABEL;
+                        let question = strings.label(key, fallback);
+                        return Some(format!(
+                            "{question}\n\n{}",
+                            crate::i18n::tr("VERA:QuitForNow")
+                        ));
+                    }
                     None if id == QUESTION => QUESTION_LABEL,
                     None => return None,
                 };

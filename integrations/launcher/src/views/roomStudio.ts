@@ -188,6 +188,12 @@ function paintReadiness(stage: HTMLElement, live: boolean) {
   }
 }
 
+/** Whether the player can go back into a match that is still on. */
+function offersResume(liveRoom: boolean): boolean {
+  const { room, resumableMatch, rejoinOffer } = state.online;
+  return !state.engine.running && Boolean((liveRoom && room.activeMatchId) || resumableMatch || rejoinOffer);
+}
+
 /**
  * Targeted in-place DOM update for high-frequency Room Studio ticks (`ready`, `map_status`,
  * `ladder` rating/badge updates, `timing_confirmed` / `relay_renewed` resume button state,
@@ -238,8 +244,7 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
   // 2. Resume match CTA host (`relay_renewed` / `timing_confirmed`)
   const resumeHost = stage.querySelector<HTMLElement>('[data-room-resume-host]');
   if (resumeHost) {
-    const showResume =
-      !state.engine.running && ((liveRoom && Boolean(rm.activeMatchId)) || Boolean(state.online.resumableMatch));
+    const showResume = offersResume(liveRoom);
     const existingBtn = resumeHost.querySelector('#room-resume-match-btn');
     if (showResume && !existingBtn) {
       resumeHost.innerHTML = `<button id="room-resume-match-btn" class="btn-amber h-8 px-3 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
@@ -458,7 +463,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <span data-room-resume-host class="contents">${
-          !state.engine.running && ((liveRoom && Boolean(rm.activeMatchId)) || Boolean(state.online.resumableMatch))
+          offersResume(liveRoom)
             ? `<button id="room-resume-match-btn" class="btn-amber h-8 px-3 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
                 L('Resume Match', '重连恢复对局', 'Match fortsetzen', 'กลับเข้าแมตช์ต่อ', 'Vào lại trận')
               )}</button>`
@@ -1196,7 +1201,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       }
       if (target.closest('#room-resume-match-btn')) {
         if (state.engine.running) return;
-        if (state.online.resumableMatch) {
+        if (state.online.resumableMatch ?? state.online.rejoinOffer) {
           void ctx.triggerResumeOnlineMatch();
           return;
         }

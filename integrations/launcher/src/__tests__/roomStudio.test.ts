@@ -144,6 +144,56 @@ describe('Rejoining after a restart', () => {
     expect(button()).toBeNull();
   });
 
+  it('offers the way back to a player who left for now until the match is over or they play elsewhere', async () => {
+    let sequence = 71;
+    const room = (kind: string, name: string, channelKind = 41) =>
+      app.applyLobbyEvents({ cursor: ++sequence, events: [{
+        sequence, kind,
+        payload: { channel: { id: name, name, kind: channelKind, max_users: 4 }, members: [{ name: 'Red', flags: 1 }] },
+      }] });
+    for (const [next, stays] of [
+      [() => room('joined', 'Lob_41_2'), true],
+      [() => room('joined', 'Ice'), true],
+      [() => room('room_reopened', 'Ice'), false],
+      [() => room('joined', 'Other'), false],
+      [() => room('created', 'Mine'), false],
+      [() => {
+        app.state.qm.searching = app.state.online.qm.asked = true;
+        app.state.online.qm.cancelled = false;
+        room('joined', 'Lob_40_0', 0);
+      }, false],
+    ] as const) {
+      resetLauncherState(app);
+      mocks.isTauriRuntime.mockReturnValue(true);
+      mocks.fetchRejoinOffer.mockResolvedValue({ matchId, mapName: 'Ice Lake', expiresEpochMs: Date.now() + 300000 });
+      mocks.forgetRejoin.mockClear();
+      app.state.online.connected = true;
+      app.state.online.nickname = 'Red';
+      room('joined', 'Ice');
+      app.state.online.room.activeMatchId = matchId;
+      app.state.online.resumableMatch = {
+        matchId, gameStarted: {}, hostOptions: {}, pings: [20, 30], pingsConfirmed: true,
+        mapPath: null, mapName: 'Ice Lake', backToRoom: true, tournament: 0,
+      };
+      app.handleEngineExit({
+        mode: 'online', result: 'quit', exitCode: 0, pid: 8888, label: 'Ice Lake', canReturn: true,
+        durationSeconds: 90, frames: 700, reason: null, failure: null, rulesParts: null,
+        watch: false, logTail: null, runDir: '/tmp/run',
+      });
+      expect(document.getElementById('toast-root')?.textContent).toContain('The computer plays your base');
+      expect(app.state.online.resumableMatch).toBeNull();
+      expect(await app.refreshRejoinOffer()).toBe(true);
+      app.renderAll();
+      expect(document.getElementById('room-resume-match-btn')).not.toBeNull();
+      next();
+      await flushAsync();
+      app.renderAll();
+      expect(Boolean(app.state.online.rejoinOffer)).toBe(stays);
+      expect(Boolean(document.getElementById('room-resume-match-btn'))).toBe(stays);
+      expect(mocks.forgetRejoin).toHaveBeenCalledTimes(stays ? 0 : 1);
+    }
+  });
+
   it('does not offer a stale game', async () => {
     mocks.fetchRejoinOffer.mockResolvedValue({ matchId, mapName: 'Ice Lake', expiresEpochMs: Date.now() - 1 });
     await app.boot();

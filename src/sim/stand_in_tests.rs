@@ -909,6 +909,46 @@ fn a_player_leaves_for_now_and_comes_back() {
     assert!(sim.take_executed_exit_owner().is_none());
 }
 
+/// Only a player with a base of their own to come back to, in a match that
+/// goes on without them, leaves for now. Anyone else leaves as ever.
+#[test]
+fn who_can_leave_for_now() {
+    let rules = rules();
+    let (mut sim, [ann, bob, cat]) = online(&rules, 1);
+    assert!(sim.local_player_may_come_back() && !sim.local_player_let_go());
+
+    // Those who are away may come back too.
+    for gone in [ann, cat] {
+        let leaves = leaving_for_now(&sim);
+        frame(&mut sim, &rules, &[(gone, leaves)]);
+    }
+    assert!(sim.local_player_may_come_back());
+    let leaves = leaving_for_now(&sim);
+    frame(&mut sim, &rules, &[(bob, leaves)]);
+    assert!(sim.local_player_let_go());
+    // A game that is back, but still catches up, can be closed again.
+    assert!(sim.local_player_may_come_back());
+
+    // Nobody else is left to play with.
+    for (gone, source) in [(ann, 0), (cat, 2)] {
+        assert!(sim.local_player_may_come_back());
+        frame(
+            &mut sim,
+            &rules,
+            &[(gone, Command::RemovePlayer { source })],
+        );
+    }
+    assert!(!sim.local_player_may_come_back());
+
+    // Beaten, or without the option.
+    let (mut sim, _) = online(&rules, 1);
+    frame(&mut sim, &rules, &[(bob, Command::Destruct)]);
+    assert!(!sim.local_player_may_come_back());
+    let (mut sim, _) = online(&rules, 1);
+    sim.session.game_options_mut_for_test().computer_takeover = false;
+    assert!(!sim.local_player_may_come_back());
+}
+
 /// The relay takes a player who stayed away too long out of the match, under
 /// that player's own name. Their base stays with a teammate, and goes without.
 #[test]

@@ -263,6 +263,9 @@ pub struct RelaySpawn {
     /// `[Relay] BackToRoom`: whether `finish` asks the lobby to return this
     /// player to their game room for a rematch (`back_to_room: true`).
     pub back_to_room: bool,
+    /// `[Relay] LeaveKeepsPlace`: whether the launcher offers a player who
+    /// quits the way back to the match (docs/en/spawn.md "Coming back").
+    pub leave_keeps_place: bool,
     /// `[Relay] Room` (docs/en/spawn.md "Online rooms"): the room this
     /// match plays, whose mode settings, options and seats
     /// [`SpawnRequest::read`] put in the session.
@@ -291,6 +294,7 @@ impl std::fmt::Debug for RelaySpawn {
             .field("resume", &self.resume)
             .field("cursor", &self.cursor)
             .field("back_to_room", &self.back_to_room)
+            .field("leave_keeps_place", &self.leave_keeps_place)
             .field(
                 "room",
                 &self
@@ -1490,6 +1494,10 @@ fn transport(
                 !relay.is_present("BackToRoom"),
                 "[Relay] BackToRoom cannot go with a watch ticket"
             );
+            ensure!(
+                !relay.is_present("LeaveKeepsPlace"),
+                "[Relay] LeaveKeepsPlace cannot go with a watch ticket"
+            );
             // The lobby's watch decoder checks the ticket's and certificate's
             // match and the key widths; a watch ticket names no source.
             crate::app::shell_wol::decode_external_watch_grant(
@@ -1565,6 +1573,7 @@ fn transport(
             0
         };
         let back_to_room = boolean(relay, "BackToRoom", false)?;
+        let leave_keeps_place = boolean(relay, "LeaveKeepsPlace", false)?;
         return Ok(SpawnTransport::Relay(RelaySpawn {
             address,
             match_id,
@@ -1582,6 +1591,7 @@ fn transport(
             resume,
             cursor,
             back_to_room,
+            leave_keeps_place,
             room: None,
         }));
     }

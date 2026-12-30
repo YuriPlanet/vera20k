@@ -17,6 +17,7 @@ use std::time::Duration;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 use super::{App, AppState, Instant};
+use crate::app::match_runtime::session::WayBack;
 
 /// Long enough for a logout and relay departure round trip; short enough that
 /// a closed window never seems stuck.
@@ -32,6 +33,14 @@ impl App {
         }
         // Before the goodbye's `finish`, which may go unanswered.
         crate::util::match_exit::leaving(crate::util::match_exit::Ended::Closed);
+        // A closed window leaves a match for now wherever Quit does, and so
+        // does one that closes on the way back to it.
+        if !state.device_loss.is_lost()
+            && (Self::leaves_for_now(&state.match_state)
+                || loading_the_way_back(&state.match_state))
+        {
+            Self::keep_place(&mut state.external_launch, &mut state.match_state.session);
+        }
         // Before the visit retires, which would drop the route of a match
         // that still loads without a word.
         crate::app::lan_service::leave_closed_start(
@@ -124,6 +133,13 @@ impl App {
         }
         true
     }
+}
+
+/// Whether the game still loads the match that its player comes back to.
+fn loading_the_way_back(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
+    match_state.session.way_back() == WayBack::Offered
+        && match_state.live_network.is_none()
+        && crate::app::lan_service::online_restore(match_state.lan_service.as_ref())
 }
 
 /// Leave whatever network visit is open. An online match first returns its

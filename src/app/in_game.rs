@@ -9,7 +9,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::session::SessionMode;
+use crate::app::match_runtime::session::{SessionMode, WayBack};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -108,6 +108,9 @@ impl App {
             use crate::app::match_runtime::sim_tick::InterruptedFrame;
             use crate::app::match_runtime::sim_tick_driver::resume_interrupted_frame;
             resume_interrupted_frame(state, InterruptedFrame::NetworkLeave);
+        }
+        if Self::leaves_for_now(&state.match_state) {
+            Self::keep_place(&mut state.external_launch, &mut state.match_state.session);
         }
         Self::return_disconnected_to_main_menu(state);
     }
@@ -753,6 +756,7 @@ impl App {
         }
         if next == InGameMenuState::AbortConfirm {
             let mode = match_state.session_mode();
+            let for_now = Self::leaves_for_now(match_state);
             crate::app::input::abort::on_open(
                 &mut match_state.menus,
                 mode,
@@ -761,6 +765,7 @@ impl App {
                     .sim_runtime
                     .runtime()
                     .map(|runtime| &runtime.simulation),
+                for_now,
             );
         }
 
@@ -886,7 +891,12 @@ impl App {
             ),
             ModalOutcome::LeaveMatch { destruct } => {
                 // VERA's Computer Takeover: the base stays for the computer.
-                if destruct && !match_state.is_watching() && !Self::computer_plays_on(match_state) {
+                let for_now = Self::leaves_for_now(match_state);
+                if destruct
+                    && !for_now
+                    && !match_state.is_watching()
+                    && !Self::computer_plays_on(match_state)
+                {
                     Self::queue_local_destruct(match_state);
                 }
                 Self::exit_match_to_shell(
@@ -906,6 +916,7 @@ impl App {
                     audio,
                     persistence,
                     settings,
+                    for_now,
                 )
             }
             ModalOutcome::Observe => {
@@ -974,6 +985,35 @@ impl App {
         })
     }
 
+    /// Whether the local player, leaving now, can come back: the launcher that
+    /// started this game offers it, the match is still open, and the computer
+    /// plays their base until then ([`crate::sim::stand_in`]).
+    pub(super) fn leaves_for_now(
+        match_state: &crate::app::match_runtime::state::MatchState,
+    ) -> bool {
+        matches!(
+            match_state.session.way_back(),
+            WayBack::Offered | WayBack::Leaving
+        ) && match_state.scenario_outcome.is_none()
+            && match_state.scenario_exit.is_none()
+            && !Self::local_outcome_exit_ready(match_state)
+            && match_state
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.local_player_may_come_back())
+    }
+
+    /// The local player leaves for now: neither the launcher's record of the
+    /// match nor their place at the relay is given up.
+    pub(super) fn keep_place(
+        external_launch: &mut crate::app::external_launch::ExternalLaunch,
+        session: &mut crate::app::match_runtime::session::MatchSession,
+    ) {
+        log::info!("The player leaves the match for now; their place is kept");
+        external_launch.keep_place();
+        session.set_way_back(WayBack::Kept);
+    }
+
     /// Queue EVENT_DESTRUCT (type 8) for the local House: B6 results 3 and 4
     /// construct `EventClass(PlayerPtr->ArrayIndex, 8)` (`0x0048CA34`,
     /// `0x0048CAB2`) and add it to the ring only while it holds fewer than
@@ -1001,6 +1041,9 @@ impl App {
     /// defeat teardown — no outcome announcement, no result screen, straight
     /// back to the shell. Confirmation itself only constructs and queues the
     /// event; teardown begins after the event-tail dispatcher executes it.
+    ///
+    /// VERA: a player who leaves `for_now` tells the match that they are away
+    /// instead, and the teardown begins once it has heard so.
     fn exit_match_to_shell(
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
@@ -1018,6 +1061,7 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
+        for_now: bool,
     ) {
         // The result is already decided and only its commander clip is left.
         // Leaving now cuts that clip: the card, the theme and the score page
@@ -1102,12 +1146,23 @@ impl App {
             log::warn!("Abort Mission confirmation has no local command owner");
             return;
         };
-        if match_state
-            .try_schedule_command(&owner, crate::sim::command::Command::ExitMatch)
-            .is_none()
-        {
+        let order = if for_now {
+            crate::sim::command::Command::Presence {
+                here: false,
+                reached: match_state
+                    .sim_runtime
+                    .runtime()
+                    .map_or(0, |rt| rt.simulation.session().binary_frame()),
+            }
+        } else {
+            crate::sim::command::Command::ExitMatch
+        };
+        if match_state.try_schedule_command(&owner, order).is_none() {
             log::warn!("Abort Mission EXIT event could not be queued for '{owner}'");
             return;
+        }
+        if for_now {
+            match_state.session.set_way_back(WayBack::Leaving);
         }
         if let Some(live) = match_state.live_network.as_mut() {
             // Keep the native EXIT in its queue. The network owner resumes
@@ -1237,27 +1292,35 @@ impl App {
                 .and_then(|sim| sim.interner().get(owner))
         });
         let local_outcome_exit_ready = Self::local_outcome_exit_ready(match_state);
+        // VERA: a player who leaves for now has no EXIT to wait for.
+        let let_go = match_state.session.way_back() == WayBack::Leaving
+            && match_state
+                .sim_runtime
+                .runtime()
+                .is_some_and(|rt| rt.simulation.local_player_let_go());
         // Almost every pass has no EXIT to take. Only one that does takes
         // the world for writing, which waits for a tick on the simulation
         // thread and drops the published frame.
-        if !match_state
-            .sim_runtime
-            .runtime()
-            .is_some_and(|rt| rt.simulation.executed_exit_owner_pending())
-        {
-            return;
-        }
-        let executed_owner = match_state
-            .sim_runtime
-            .write_sim(SimWrite::Lifecycle)
-            .map(|rt| &mut rt.simulation)
-            .and_then(|sim| sim.take_executed_exit_owner());
-        let Some(executed_owner) = executed_owner else {
-            return;
-        };
-        if Some(executed_owner) != local_owner_id {
-            log::warn!("Ignoring executed EXIT event not owned by the local player");
-            return;
+        if !let_go {
+            if !match_state
+                .sim_runtime
+                .runtime()
+                .is_some_and(|rt| rt.simulation.executed_exit_owner_pending())
+            {
+                return;
+            }
+            let executed_owner = match_state
+                .sim_runtime
+                .write_sim(SimWrite::Lifecycle)
+                .map(|rt| &mut rt.simulation)
+                .and_then(|sim| sim.take_executed_exit_owner());
+            let Some(executed_owner) = executed_owner else {
+                return;
+            };
+            if Some(executed_owner) != local_owner_id {
+                log::warn!("Ignoring executed EXIT event not owned by the local player");
+                return;
+            }
         }
         if crate::app::match_runtime::scenario_exit::route_scenario_termination(
             crate::app::match_runtime::scenario_exit::TerminationRequests {
@@ -1275,6 +1338,9 @@ impl App {
             return;
         }
 
+        if let_go && Self::leaves_for_now(match_state) {
+            Self::keep_place(external_launch, &mut match_state.session);
+        }
         // Abort is the independent EXIT-event route: it never inherits the
         // victory/defeat HouseClass SavourDelay or its outcome-voice wait.
         match_state.scenario_outcome = None;

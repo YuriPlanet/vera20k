@@ -9,6 +9,7 @@ import {
   fetchOnlineMapCatalog,
   fetchRememberedAccount,
   fetchRejoinOffer,
+  forgetRejoin,
   rejoinSavedMatch,
   isTauriRuntime,
   joinLobbyRoom,
@@ -1897,6 +1898,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return Boolean(state.online.rejoinOffer);
   }
 
+  /** The match on offer is over, or the player has gone on to other players: the lobby lets
+   * nobody back into it then. */
+  function dropRejoinOffer(): void {
+    const offer = state.online.rejoinOffer;
+    if (!offer) return;
+    clearTimeout(offerExpiry);
+    state.online.rejoinOffer = null;
+    void forgetRejoin(offer.matchId).catch(() => {});
+  }
+
   async function triggerResumeOnlineMatch(): Promise<void> {
     const rmMatch = state.online.resumableMatch;
     const match = rmMatch ?? state.online.rejoinOffer;
@@ -2306,6 +2317,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           // The last search is still being cancelled, and the new one has yet to ask.
           if (state.qm.searching && !state.online.qm.asked) continue;
           state.online.qm.inQueue = true;
+          dropRejoinOffer();
           ensureQuickMatchSearchTimerStarted();
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
@@ -2334,6 +2346,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const hostMem = parsedMembers.find((m) => Boolean(m.flags & 1)) || parsedMembers[0];
           // Whoever joins twice is there already, and does not get the settings again.
           const again = ev.kind === 'joined' && rm.inRoom && rm.channelId === String(ch?.id || chName);
+          if (!again) dropRejoinOffer();
           if (again && rm.hostName === hostMem?.name) continue;
           pendingHostUpload = null;
           rm.mapUploadFailed = null;

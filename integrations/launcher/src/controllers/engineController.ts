@@ -955,7 +955,18 @@ export function createEngineController(deps: EngineControllerDeps) {
           newlyUnlockedBadges = syncAchievementsNow({ notify: false });
         }
       }
-      showToast(`${ev.label} — ${resLabel}${dur}`, ev.result === 'won' ? 'success' : 'info');
+      showToast(
+        ev.canReturn
+          ? L(
+              'You left the match. The computer plays your base until you reconnect.',
+              '你已离开对局。在你重连之前，由电脑操作你的基地。',
+              'Du hast das Match verlassen. Der Computer spielt deine Basis, bis du dich wieder verbindest.',
+              'คุณออกจากแมตช์แล้ว คอมพิวเตอร์จะเล่นฐานของคุณจนกว่าคุณจะเชื่อมต่อกลับ',
+              'Bạn đã rời trận. Máy chơi căn cứ của bạn cho đến khi bạn kết nối lại.'
+            )
+          : `${ev.label} — ${resLabel}${dur}`,
+        ev.result === 'won' ? 'success' : 'info'
+      );
       if (newlyUnlockedBadges.length > 0) {
         notifyUnlockedAchievements(newlyUnlockedBadges);
       }
@@ -1001,9 +1012,10 @@ export function createEngineController(deps: EngineControllerDeps) {
         // A crash reports no frames or play time, so go by the clock.
         const ranSeconds = startedEpochMs ? (Date.now() - startedEpochMs) / 1000 : Infinity;
         const unstarted =
-          !cleanlyFinished && Boolean(prevResumable) && !prevResumable?.pingsConfirmed &&
+          !cleanlyFinished && !ev.canReturn && Boolean(prevResumable) && !prevResumable?.pingsConfirmed &&
           !ev.frames && ranSeconds >= 0 && ranSeconds <= CONNECTION_WINDOW_SECONDS;
-        if (cleanlyFinished) {
+        // The game's own record is what a player who left for now comes back by.
+        if (cleanlyFinished || ev.canReturn) {
           state.online.resumableMatch = null;
         } else if (prevResumable && unstarted) {
           void abandonUnstartedMatch(prevResumable.matchId).then((abandoned) => {

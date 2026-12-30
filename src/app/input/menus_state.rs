@@ -43,6 +43,9 @@ pub struct MatchMenusState {
     /// Secondary abort-dialog option resolved when the dialog last opened;
     /// retained for that dialog's lifetime.
     abort_secondary: AbortSecondary,
+    /// VERA: Leave leaves the match only for now, as the abort dialog says;
+    /// resolved and retained like its secondary option.
+    abort_for_now: bool,
     sound_dialog: Option<SoundState>,
     /// Active page for VERA's paged diplomacy rows.
     diplomacy_page: RowPage,
@@ -68,6 +71,7 @@ impl Default for MatchMenusState {
             options_page: None,
             options_page_category: None,
             abort_secondary: AbortSecondary::default(),
+            abort_for_now: false,
             sound_dialog: None,
             diplomacy_page: RowPage::default(),
             base_pick: None,
@@ -191,6 +195,14 @@ impl MatchMenusState {
 
     pub fn set_abort_secondary(&mut self, secondary: AbortSecondary) {
         self.abort_secondary = secondary;
+    }
+
+    pub fn abort_for_now(&self) -> bool {
+        self.abort_for_now
+    }
+
+    pub fn set_abort_for_now(&mut self, for_now: bool) {
+        self.abort_for_now = for_now;
     }
 
     pub fn sound_dialog(&self) -> Option<&SoundState> {

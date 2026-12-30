@@ -56,14 +56,17 @@ fn secondary_for(
 }
 
 /// Latch the abort dialog's secondary option once on open; it remains fixed
-/// until the dialog closes regardless of background match updates.
+/// until the dialog closes regardless of background match updates. So does
+/// what it says about leaving `for_now`.
 pub fn on_open(
     menus: &mut MatchMenusState,
     mode: SessionMode,
     campaign_installed: bool,
     sim: Option<&crate::sim::world::Simulation>,
+    for_now: bool,
 ) {
     menus.set_abort_secondary(secondary_for(mode, campaign_installed, sim));
+    menus.set_abort_for_now(for_now);
 }
 
 /// Abort dialog descriptor: no title, Resume Mission as the lower right button.

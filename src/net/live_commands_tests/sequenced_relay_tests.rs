@@ -951,14 +951,14 @@ fn the_computer_plays_for_a_lost_player_until_their_game_has_caught_up() {
     game.assert_alike();
 }
 
-/// A player leaves for now and closes the game: the computer plays on at once.
-/// The game they start later reads the match from its start, says nothing
-/// until it has caught up, and then gets the base back.
+/// A player leaves for now and closes the game: the computer plays on at once,
+/// and the relay hears nothing that would give up the player's place. The game
+/// they start later reads the match from its start, says nothing until it has
+/// caught up, and then gets the base back.
 #[test]
 fn a_player_who_closed_the_game_gets_their_base_back_in_a_new_one() {
     use crate::net::udp::test_support::SecretKey;
     let mut game = PlayingTrio::with_computer_takeover();
-    let gone = game.games[0].live.borrow().primary_addr().unwrap();
     game.run(10_000);
     let world = &mut game.worlds[0];
     let house = world.houses().order()[0];
@@ -968,9 +968,6 @@ fn a_player_who_closed_the_game_gets_their_base_back_in_a_new_one() {
     game.run(1_000);
     assert_eq!(game.computer_plays_first(), [true; 3]);
 
-    // The process is gone without a Leave.
-    game.cut_off = Some(gone);
-    game.run(20_000);
     let relay = game.relay.socket.local_addr().unwrap();
     let world = takeover_world(0);
     let again = relay_game_started(
@@ -983,7 +980,22 @@ fn a_player_who_closed_the_game_gets_their_base_back_in_a_new_one() {
     );
     again.live.borrow_mut().begin_match_restore();
     game.worlds[0] = world;
-    game.games[0] = again;
+    game.cut_off = Some(again.live.borrow().primary_addr().unwrap());
+    let closed = std::mem::replace(&mut game.games[0], again);
+    let mut closed = closed.live.into_inner().into_transport_keeping_place();
+    closed.retire_relay();
+    assert!(!closed.relay_retirement_pending());
+    for tick in 0..64 {
+        closed.service((game.now >> 4) + tick);
+    }
+    drop(closed);
+    game.run(20_000);
+    let status = game
+        .relay
+        .server
+        .local_match_status([17; 16], u64::from(game.now));
+    assert_eq!(status.unwrap().active_sources, 0b111);
+
     game.cut_off = None;
     game.run(1_000);
     assert_eq!(game.computer_plays_first()[1..], [true; 2]);

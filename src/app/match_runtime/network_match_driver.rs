@@ -425,7 +425,8 @@ pub(crate) fn say_player_is_here(match_state: &mut MatchState) {
 }
 
 /// VERA: `now` plays `owner`'s base from here on ([`crate::sim::stand_in`]).
-/// A game that only runs through what it missed says nothing about it.
+/// A game that only runs through what it missed says nothing about it, nor
+/// one that is about to close.
 pub(crate) fn post_hand_over(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -443,7 +444,7 @@ pub(crate) fn post_hand_over(
     if match_state
         .live_network
         .as_ref()
-        .is_some_and(LiveCommandSession::restoring_match)
+        .is_some_and(|live| live.restoring_match() || live.exit_requested())
     {
         return;
     }

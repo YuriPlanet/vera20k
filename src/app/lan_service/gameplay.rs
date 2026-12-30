@@ -2,7 +2,7 @@
 //! the live command owner, returning it afterwards, and sending raw bytes to sources.
 
 use crate::app::match_runtime::network_quality::{NetworkQualityReport, NetworkQualityStats};
-use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::session::{MatchSession, SessionMode, WayBack};
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::process_assets::ProcessAssets;
 use crate::net::global::GlobalDestination;
@@ -387,7 +387,11 @@ pub fn return_transport(
         session.disconnect_network_watcher(endpoint);
     }
     if let Some(service) = lan_service.as_mut() {
-        let mut transport = live.into_transport();
+        let mut transport = if session.way_back() == WayBack::Kept {
+            live.into_transport_keeping_place()
+        } else {
+            live.into_transport()
+        };
         transport.connections_mut().reset();
         if online {
             transport.retire_relay();
