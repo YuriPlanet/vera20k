@@ -1816,7 +1816,7 @@ impl Simulation {
     }
 
     /// The actual currently held own-house native product, not a type ID.
-    fn module_held_product(
+    pub(crate) fn module_held_product(
         &self, owner: InternedId, category: crate::sim::production::ProductionCategory,
         ty: Option<InternedId>, complete: bool,
     ) -> Option<u64> {

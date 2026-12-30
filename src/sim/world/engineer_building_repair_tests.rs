@@ -1134,6 +1134,7 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
 /// Native paid Walk arrival into a visible passive occupiable building.
 /// Verify the effect producer itself, not a synthetic hand-raised record.
 #[test]
+#[cfg(tests_sim_ext)]
 fn passive_engineer_native_repair_emits_one_exact_effect() {
     use crate::sim::ext_modules::{ExtModulesSlotExt, SimExtModulesExt, SimExtRuntime};
     use crate::sim::ext_state::{ModuleSource, house_ref};

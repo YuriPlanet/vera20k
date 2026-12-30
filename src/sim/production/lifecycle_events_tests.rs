@@ -569,4 +569,85 @@ mod tests {
             assert_eq!(event.subject_in_limbo, Some(false));
         }
     }
+
+    fn simple_deploy_rules(convert: Option<&str>) -> RuleSet {
+        let mut vehicle = String::from(
+            "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n[VehicleTypes]\n0=SDEP\n",
+        );
+        if convert.is_some() {
+            vehicle.push_str("1=SDEP2\n");
+        }
+        vehicle.push_str("[SDEP]\nStrength=300\nSpeed=6\nIsSimpleDeployer=yes\n");
+        if let Some(target) = convert {
+            vehicle.push_str(&format!("Convert.Deploy={target}\n"));
+        }
+        vehicle.push_str(
+            "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [SDEP2]\nStrength=300\nSpeed=6\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n",
+        );
+        RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(&vehicle),
+            &IniFile::from_str(""),
+        )
+        .unwrap()
+    }
+
+    /// Ares UnitClass_Mi_Unload_SimpleDeployer: the updater completes deploy,
+    /// then Convert.Deploy converts in place and clears Deployed. The module
+    /// fact reports the object's net deployment transition, never the erased
+    /// intermediate Deployed=true; the identity is unchanged, so no Birth.
+    #[test]
+    fn ares_convert_deploy_does_not_publish_a_stale_deployed_fact() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = simple_deploy_rules(Some("SDEP2"));
+        assert!(rules.ares_form());
+        let mut sim = Simulation::with_seed(0);
+        arena_fixture::flat_ground(&mut sim, &rules);
+        let id = sim
+            .spawn_object("SDEP", "Americans", 10, 10, 64, &rules)
+            .unwrap();
+        listen_for(&mut sim, &[EVENT_DEPLOYED, EVENT_BIRTH]);
+        begin_capture();
+        assert_eq!(
+            sim.unit_simple_mission_unload(id, &rules, &mut FrameEffects::default()),
+            Ok(450)
+        );
+        let entity = sim.entities().get(id).unwrap();
+        assert_eq!(sim.interner().resolve(entity.type_ref()), "SDEP2");
+        assert!(!entity.is_fully_deployed());
+        assert!(
+            captured().is_empty(),
+            "converted deploy must not publish Deployed=true or Birth: {:?}",
+            captured()
+        );
+    }
+
+    #[test]
+    fn plain_simple_deploy_publishes_one_deployed_true_fact() {
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let rules = simple_deploy_rules(None);
+        assert!(!rules.ares_form());
+        let mut sim = Simulation::with_seed(0);
+        arena_fixture::flat_ground(&mut sim, &rules);
+        let id = sim
+            .spawn_object("SDEP", "Americans", 10, 10, 64, &rules)
+            .unwrap();
+        listen_for(&mut sim, &[EVENT_DEPLOYED, EVENT_BIRTH]);
+        begin_capture();
+        assert_eq!(
+            sim.unit_simple_mission_unload(id, &rules, &mut FrameEffects::default()),
+            Ok(450)
+        );
+        let events = captured();
+        assert_eq!(events.len(), 1, "{events:?}");
+        let deployed = &events[0];
+        assert_eq!(deployed.event.kind, EVENT_DEPLOYED);
+        assert_eq!(
+            (deployed.event.subject, deployed.event.other, deployed.event.value),
+            (id, 0, 1)
+        );
+        assert!(deployed.subject_alive);
+    }
 }

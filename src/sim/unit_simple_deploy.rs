@@ -129,13 +129,12 @@ impl Simulation {
         // Convert.Deploy clears Deployed before the Unload returns, so the
         // converted object never publishes a stale Deployed=true (and no
         // Birth: its identity is unchanged).
-        let entity = self
+        let alive = self.substrate.entities.is_object_alive(id);
+        let deployed_now = self
             .substrate
             .entities
             .get(id)
-            .ok_or("simple deploy receiver retired")?;
-        let deployed_now = entity.is_fully_deployed();
-        let alive = self.substrate.entities.is_object_alive(id);
+            .map_or(deployed, |entity| entity.is_fully_deployed());
         if alive && deployed_now != deployed {
             self.raise_module_event(
                 rules,
