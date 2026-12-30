@@ -19,7 +19,7 @@ pub(super) fn service() -> LanService {
     service
 }
 
-fn launch() -> crate::skirmish_launch::SkirmishLaunchSession {
+pub(super) fn launch() -> crate::skirmish_launch::SkirmishLaunchSession {
     let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/map_observation.command-bar.example.json",
     ))

@@ -291,7 +291,8 @@ player sees the local reason, and the lobby tells the others the start was
 cancelled. An older game that refuses locally still leaves everyone waiting for
 the admission timeout. No packets or lobby changes are needed.
 Once the lobby has begun the match, a game that cannot start, load or install it ends
-the start for everybody within seconds. It tells the other games over the relay at once,
+the start for everybody within seconds, and so does a desktop game that its player closes
+while it loads or waits for the others. Such a game tells the others over the relay at once,
 several times, and leaves the relay a quarter of a second later
 (`LanUdpTransport::abandon_start`). They stop loading, or keep the message until they do
 load, go back to the lobby with "The match was canceled…" and report `start_cancelled`.
@@ -301,13 +302,21 @@ with both because a room opens again once every player's game has finished. A pl
 has loaded and waits at the start reads why in the match's own box, which stays until the
 OK. With three or more players the start ends for all of them too: the others do not start
 one player short. If they have already begun without that player, whose slow PC still
-loads, a failed load ends only that player's own place. Everyone can start or join
+loads, a failed load or a close ends only that player's own place, but another slow PC that
+also still loads stops loading as well. Everyone can start or join
 another match without signing in again, except a player whose relay admission failed
 after the lobby had begun the match (below). The next match waits until the last one is
 left, normally well under a second and at most
 five. A slow load that goes on is no failure and ends nothing. A game that lost its
-graphics device or was coming back to a running match keeps its place. The relay's limits
-below remain for a game that is closed or crashes while it loads, and for matches between
+graphics device keeps its place. One that was coming back to a match gives up only its own
+place, once it closes: because its player closed that second load, or because the load
+failed. Nobody could return then, as the lobby has its `finish`. Only the relay hears of it,
+so a slow PC that still loads a running match goes on. If the match has not begun and the
+relay has not given this player up, it calls the start off: who waits at the start hears it
+at once, and who is still on the loading screen hears it when that wait for the others ends,
+up to two minutes after the last progress of any player. If the relay has already given
+this player up, the others begin without them. The relay's limits below remain for a game
+that crashes or is killed while it loads, for a closed browser tab and for matches between
 older games.
 A start whose 60-second relay admission runs out tells a player whose `relay_ready` the
 lobby took that another player's game could not reach the game server, a player whose
@@ -793,11 +802,13 @@ match on the same relay, or the match's final frame after 24 hours of play ends
 membership. The relay
 remains required for progress.
 
-A closed desktop game first sends the lobby its `finish` and, if its map had loaded,
-the relay its Leave, waiting up to three seconds for them. A process that left a match without Leave (a
-crash, a closed browser tab, or a closed game whose Leave did not arrive in time) can
-be replaced within that silence limit. In a match of three or more on one relay that
-includes a process that ended while it loaded, whether or not the others have begun.
+A closed desktop game first sends the lobby its `finish` and the relay its Leave, also
+while it still loads, waiting up to three seconds for them. On macOS, Quit in the menu bar
+or the Dock counts as a close only while an online match loads or waits to begin. A process
+that left a match without Leave (a crash, a closed browser tab, or a closed game whose Leave
+did not arrive in time) can be replaced within that silence limit. In a match of three or
+more on one relay that includes a process that ended while it loaded, whether or not the
+others have begun.
 The launcher receives a fresh `[Relay]` section with `ResumePings`, the timing vector
 every client started with, and `ResumeCursor`, the end of the lobby events that process
 already consumed. The new process skips the start barriers, loads the same world
