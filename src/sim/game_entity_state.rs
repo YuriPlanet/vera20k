@@ -248,10 +248,10 @@ impl Clone for NamesUnread {
 /// Rare attached superweapon and Behind-indicator links kept out of line so
 /// common units carry a single nullable pointer instead of ~40 bytes.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct RareEntityLinks {
-    ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
-    ares_super_target: Option<(u16, u16)>,
-    behind_anim: Option<crate::sim::anim_class::AnimId>,
+pub(crate) struct RareEntityLinks {
+    pub(crate) ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
+    pub(crate) ares_super_target: Option<(u16, u16)>,
+    pub(crate) behind_anim: Option<crate::sim::anim_class::AnimId>,
 }
 
 const DEFAULT_RARE_ENTITY_LINKS: RareEntityLinks = RareEntityLinks {
@@ -439,9 +439,6 @@ pub struct Attachments {
     /// `None` represents `FootAirState::new(self.stable_id)`.
     #[serde(default)]
     foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
-    /// Rare Ares attached superweapon / target and Behind indicator Anim links.
-    #[serde(default)]
-    rare_links: Sparse<RareEntityLinks>,
     /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
     /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
     /// [`PassengerRole`] that `sim::passenger` owns.
@@ -1402,49 +1399,6 @@ impl GameEntity {
     /// its base space.
     pub fn set_unit_delivery_base_normal(&mut self, base_normal: bool) {
         self.unit_delivery_no_base = self.category().is_structure() && !base_normal;
-    }
-
-    pub fn ares_super_weapon(&self) -> Option<crate::sim::hunter_seeker_state::AttachedSuper> {
-        self.attachments().rare_links.ares_super_weapon
-    }
-
-    pub fn set_ares_super_weapon(
-        &mut self,
-        origin: crate::sim::hunter_seeker_state::AttachedSuper,
-    ) {
-        self.attachments_mut().rare_links.ares_super_weapon = Some(origin);
-    }
-
-    pub fn ares_super_target(&self) -> Option<(u16, u16)> {
-        self.attachments().rare_links.ares_super_target
-    }
-
-    /// SW_EMPulse::Activate's two stores (10071245..1007126C).
-    pub fn attach_ares_super_target(
-        &mut self,
-        origin: crate::sim::hunter_seeker_state::AttachedSuper,
-        target: Option<(u16, u16)>,
-    ) {
-        self.attachments_mut().rare_links.ares_super_weapon = Some(origin);
-        self.attachments_mut().rare_links.ares_super_target = target;
-    }
-
-    /// Saved extension effects must be admitted by the game that resumes
-    /// them: a game Ares plays in (`ares`, [`RuleSet::ares`]).
-    /// Keep the raw delivery override private to its entity owner.
-    ///
-    /// [`RuleSet::ares`]: crate::rules::ruleset::RuleSet::ares
-    pub fn validate_ares_compatibility(&self, ares: bool) -> Result<(), &'static str> {
-        if !ares && self.unit_delivery_no_base {
-            return Err("delivery base overrides require a game Ares plays in");
-        }
-        if !ares
-            && (self.attachments().rare_links.ares_super_weapon.is_some()
-                || self.attachments().rare_links.ares_super_target.is_some())
-        {
-            return Err("attached superweapons require a game Ares plays in");
-        }
-        Ok(())
     }
 
     pub fn unit_delivery_provides_base_space(&self) -> bool {
@@ -2477,8 +2431,19 @@ impl GameEntity {
     /// Retail gamemd.exe TechnoClass::Detach710410, then
     /// ObjectClass::DetachParachute5F6DA0: owner+60 clears only matching
     /// retained Anim identities, before the child's owner reference clears.
-    pub fn attached_anim_expired(&mut self, animation: u64) {
-        self.expire_behind_anim(animation);
+    pub fn attached_anim_expired(
+        &mut self,
+        animation: u64,
+        rare_links: &mut Sparse<RareEntityLinks>,
+    ) {
+        // Behind-indicator expiry, in the store's rare-links column: clear
+        // only a matching stored anim, freeing storage via `set_value`
+        // when the row falls back to the all-`None` default.
+        if rare_links.is_stored() && rare_links.behind_anim == Some(animation) {
+            let mut next = (**rare_links).clone();
+            next.behind_anim = None;
+            rare_links.set_value(next);
+        }
         self.drain.expire_anim(animation);
         if let Some(control) = self.seldom.mind_control.stored_mut() {
             control.anim_pointer_expired(animation);
