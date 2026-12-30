@@ -271,7 +271,13 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
     };
     let fd = unsafe { libc::openat(parent.as_raw_fd(), last.as_ptr(), flags, mode_bits) };
     if fd < 0 {
-        return Err(std::io::Error::last_os_error());
+        let error = std::io::Error::last_os_error();
+        // `O_NOFOLLOW` reports a final Unix symlink as ELOOP; keep the same
+        // non-regular-file error as the Windows and fallback paths.
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return Err(not_regular_file(path));
+        }
+        return Err(error);
     }
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
     let metadata = file.metadata()?;
@@ -1685,6 +1691,25 @@ mod anchored_file_tests {
             b"outside"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn final_symlink_is_rejected_as_invalid_data() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outside = dir.path().join("outside.txt");
+        std::fs::write(&outside, b"KEEP").unwrap();
+        let link = dir.path().join("linked.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+        assert_eq!(
+            regular_file(&link).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            open_regular_write(&link, false, true).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"KEEP");
     }
 
     #[test]

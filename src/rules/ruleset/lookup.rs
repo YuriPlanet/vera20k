@@ -1487,6 +1487,14 @@ impl RuleSet {
         self.npatch_fixes() || self.fixes_original_bugs()
     }
 
+    /// Whether a mind-controlled captive keeps the orders its change of owner
+    /// leaves it, an attack-move included, as Phobos has it: its Capture
+    /// (hook `0x471D40`) has no order reset (`0x00471EA5`).
+    #[inline]
+    pub fn captive_keeps_orders(&self) -> bool {
+        self.phobos
+    }
+
     /// Whether a captured building stops being others' attack target and
     /// refuses an ally's fresh C4, as NPatch's fix (issue #2973): under NPatch's fixes or
     /// [`Self::fixes_original_bugs`].

@@ -32,6 +32,10 @@ NoTurret.TrackTarget=      ; nullable Boolean; nicht gesetzt erbt [General]
 - Ein Jumpjet mit einer `OmniFire=yes`-Waffe und `OmniFire.TurnToTarget=yes` folgt derselben Einstellung über `UnitClass_UpdateFiring_OmniFireTurnToTarget` (`0x00736E6E`). Der normale Jumpjet-`FACING`-Zweig bewegt sein Locomotion-Facing weiterhin nur außerhalb von `Cruising`.
 - Mit `[General] Phobos=no` oder dem Optionsschalter **Off** bleibt der Schlüssel erhalten, hat aber keine Wirkung.
 
+## Geschütztürme unter EMP
+
+Mit eingeschaltetem Phobos nimmt ein Fahrzeug unter EMP keine neue Turmrichtung an. Eine bereits begonnene Drehung läuft zu Ende. Das Original dreht den Turm weiterhin zum Rumpf zurück, und Phobos tut das ebenso bei einem Robotpanzer, der nur sein Kontrollzentrum verloren hat (`UnitClass_UpdateRotation_TurretFacing_EMP`, Hook `0x00736990`).
+
 ## Native Stellen
 
 - `NoTurret.TrackTarget` wird in `RulesExt::Global()->NoTurret_TrackTarget` und `UnitTypeExt::NoTurret_TrackTarget` gelesen; letzteres ist ein `Nullable<bool>` mit Rückfall auf den Globalwert.

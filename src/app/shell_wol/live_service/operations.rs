@@ -440,9 +440,12 @@ impl LiveService {
     }
 
     /// Service the pending relay handshake transport and take it once ready.
+    /// While this game is still `departing` from its previous match, that
+    /// one's transport has the place this one is to take.
     pub fn take_ready_pending_relay(
         &mut self,
         now_bucket: u32,
+        departing: bool,
     ) -> Option<(crate::net::udp::LanUdpTransport, String)> {
         let pending = self.pending.as_mut()?;
         let transport = pending.transport.as_mut()?;
@@ -450,7 +453,7 @@ impl LiveService {
         // 10054 (ICMP port unreachable while the relay restarts) or a passing
         // ENOBUFS/ENETUNREACH clears while the handshake keeps retrying.
         transport.service(now_bucket);
-        if !transport.relay_ready() {
+        if departing || !transport.relay_ready() {
             return None;
         }
         let transport = pending.transport.take().expect("ready pending relay");

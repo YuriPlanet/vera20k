@@ -91,6 +91,10 @@ use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 pub use vera20k_sim_world::sim::locomotor_lift_state::DropCredit;
 pub use vera20k_sim_world::sim::locomotor_lift_state::LocomotorLift;
 
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_unmark_tests.rs"]
+mod unmark_tests;
+
 /// Magnetron shot admission compares signed Bullet strength to the current
 /// Type's binary64 Size with FILD/FCOMP (`0x004696BD`): only greater passes.
 fn shot_strength_exceeds_size(strength: i32, size: f64) -> bool {
@@ -514,6 +518,20 @@ impl Simulation {
             false,
         );
         self.apply_call_follow_ups(rules, effects);
+        if rules.phobos() {
+            // Phobos (hook at `0x00710352`): the target stops unloading and
+            // leaves its cell and a bridge it is on before the lift starts.
+            // The first frame of its flight marks it again.
+            crate::sim::miner::clear_unload_latch(&mut self.substrate, target);
+            // A Kratos wreck skips flight processing. It would never
+            // put itself back on the ground or on the bridge deck.
+            if !(rules.kratos() && object.kratos_freeze().frozen()) {
+                self.foot_mark_remove(target, rules, Some(rules.overlay_registry()));
+                if let Some(status) = self.substrate.entities.status_mut(target) {
+                    status.on_bridge_mut().store(false);
+                }
+            }
+        }
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };

@@ -283,6 +283,8 @@ mod house_ai_activation_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod lifecycle_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
+mod phobos_death_weapon_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_degenerates_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_trailer_tests;

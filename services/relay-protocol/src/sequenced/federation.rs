@@ -1534,11 +1534,7 @@ mod tests {
             let clock = self.clock(relay);
             // A hop that left takes only LEAVE (compaction spec §6.2); its
             // player reads on a renewed one.
-            if self.clients[relay]
-                .ordering
-                .as_ref()
-                .is_some_and(|ordering| ordering.leave.is_some())
-            {
+            if self.clients[relay].leave.is_some() {
                 renew(&mut self.relays[relay], &mut self.clients[relay], clock);
             }
             let mut entries: Vec<(u64, u32, Option<(u8, u64)>)> = Vec::new();
@@ -2387,6 +2383,23 @@ mod tests {
             Some((1, (1, 0))),
             "a frame-1 departure, as on one relay"
         );
+    }
+
+    #[test]
+    fn a_player_who_was_never_ready_ends_the_start_on_both_relays() {
+        for leaver in 0..2 {
+            let other = 1 - leaver;
+            let mut game = Match::build(false, [leaver != 0, leaver != 1]);
+            game.leave(leaver);
+            for _ in 0..400 {
+                game.step();
+            }
+            let ordering = game.ordering(other);
+            assert!(
+                ordering.starts_at.is_none() && ordering.finished_at.is_some(),
+                "relay {other} waits for relay {leaver}'s player"
+            );
+        }
     }
 
     #[test]

@@ -22,6 +22,8 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 /// `tarcom` is the caller's existing authority: live actor TarCom for drawing
 /// and Unit/Infantry FireAt, the call-local BuildingShot target for live
 /// Building FireAt. FireAt's independent argument is never an input here.
+/// With Phobos on, a Building is aimed at where its other effects land: the
+/// point its `TargetCoordOffset=` moves off the foundation centre.
 /// A null TarCom returns native CoordStruct::Empty (70BCCA..70BCD5).
 /// A non-null object must stay resolvable until ObjectUnInit's PointerExpired
 /// broadcast clears the reference (5F65F0 -> 7077C0); a dangling stable ID is
@@ -57,6 +59,20 @@ pub fn led_target_coordinate(
         }
         Some(TargetKind::Entity(target_id)) => target_id,
     };
+    // Phobos replaces a Building's +58 answer at 70BCE6 with its +A4 point,
+    // the centre plus `TargetCoordOffset=`. A Building never leads.
+    if rules.phobos()
+        && let Some((target, status)) = entities.get_with_status(target_id)
+        && target.category().is_structure()
+    {
+        let coord = ground_pose::object_target_coords(
+            target,
+            status.on_bridge(),
+            terrain,
+            interner.object_type(target.type_ref(), rules),
+        );
+        return ProjectileCoord::new(coord.x, coord.y, coord.z);
+    }
     // Object410540's virtual+58 forwards virtual+48: the foundation centre
     // for Building447AC0, the live Object5F65A0 coordinate for other Techno
     // and Terrain (vtable7F522C+58). Terrain retains its constructor XYZ.

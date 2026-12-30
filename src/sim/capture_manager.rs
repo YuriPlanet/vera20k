@@ -1225,14 +1225,16 @@ impl Simulation {
         ) {
             return false;
         }
-        reset_captured_orders(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            target_id,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
+        if !rules.captive_keeps_orders() {
+            reset_captured_orders(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                target_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+        }
         decide_unit_fate(
             self.playfield_bounds(),
             &mut self.substrate,
@@ -1829,6 +1831,7 @@ impl Simulation {
 /// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
 /// is deploying (Unload) or the object is Selling or under Construction,
 /// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
+/// [`RuleSet::captive_keeps_orders`] leaves this out.
 fn reset_captured_orders(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -2967,3 +2970,7 @@ fn capture_decision(table: &[i32], roll: i32) -> Option<u8> {
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "capture_manager_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "capture_manager_orders_tests.rs"]
+mod orders_tests;

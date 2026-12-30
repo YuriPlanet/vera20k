@@ -170,7 +170,8 @@ pub struct RofQuery<'a> {
 ///   returns the raw `ROF=` (`0x006FCFE0..0x006FD036` → `0x006FD1FA`);
 /// - mid-burst (burst index below `Burst=`, signed, `0x006FD05A`) a Unit's
 ///   `BurstDelay{index-1}=` for index 1..=4 when it is not -1, else
-///   `RandomRanged(3, 5)` (`0x006FD084..0x006FD094`);
+///   `RandomRanged(3, 5)` (`0x006FD084..0x006FD094`); with Phobos index 0
+///   answers 0;
 /// - otherwise `RandomRanged(0, 2)` first, then `ftol(ROF * house + r)`
 ///   (`FILD; FMUL qword; FIADD`, `0x006FD09E..0x006FD0CF`), then
 ///   `ftol(rof * VeteranROF)` for the ROF ability (`0x006FD0E2..0x006FD14C`),
@@ -209,6 +210,11 @@ pub fn get_rof(query: &RofQuery<'_>, rng: &mut SimRng) -> i32 {
         return weapon.rof;
     }
     if query.burst_index < weapon.burst {
+        // Phobos `TechnoClass_RearmDelay_BurstDelays` (`0x006FD05E`): index 0
+        // has no burst delay to wait out, so it answers 0 without a draw.
+        if query.burst_index == 0 && query.rof_random_delay.is_some() {
+            return 0;
+        }
         if let Some(delays) = query.unit_burst_delays
             && (1..=4).contains(&query.burst_index)
         {
@@ -413,6 +419,48 @@ mod phobos_tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ini_value::PartialIntPair;
+
+    /// Phobos `TechnoClass_RearmDelay_BurstDelays` (`0x006FD05E`): only burst
+    /// index 0 answers 0 without a draw; a later index keeps `RandomRanged(3, 5)`.
+    #[test]
+    fn phobos_an_unstarted_burst_has_no_delay() {
+        let ini = IniFile::from_str("[GUN]\nROF=100\nBurst=2\n");
+        let weapon = WeaponType::from_ini_section("GUN", ini.section("GUN").unwrap());
+        for (phobos, burst_index, waits) in [
+            (false, 0, true),
+            (true, 0, false),
+            (false, 1, true),
+            (true, 1, true),
+        ] {
+            let query = RofQuery {
+                npatch: false,
+                building_ammo: None,
+                weapon: Some(&weapon),
+                live: LiveParticles::default(),
+                burst_index,
+                unit_burst_delays: None,
+                house_rof: NativeF64Bits::ONE,
+                ae_rof: 1.0,
+                attached_rof: None,
+                rof_random_delay: phobos.then(|| PartialIntPair::single(0)),
+                rof_ability: false,
+                veteran_rof: 0.8,
+                occupants: None,
+                bunkered: false,
+                occupy_rof_multiplier: 1.0,
+                bunker_rof_multiplier: 1.0,
+            };
+            let mut rng = SimRng::new(31);
+            let mut expected = SimRng::new(31);
+            let delay = if waits {
+                expected.next_range_u32_inclusive(3, 5) as i32
+            } else {
+                0
+            };
+            assert_eq!(get_rof(&query, &mut rng), delay, "{phobos} {burst_index}");
+            assert_eq!(rng.native_state_hex(), expected.native_state_hex());
+        }
+    }
 
     /// Phobos `TechnoClass_RearmDelay_ROF` (`0x006FD0B5`): the stock
     /// `RandomRanged(0, 2)` at `0x006FD0B0` still runs, then a single value

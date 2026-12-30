@@ -1251,6 +1251,58 @@ fn stage_stack(
     // 3. Stage general files & subdirectories in load order.
     let mut name_index: HashMap<PathBuf, PathBuf> = HashMap::new();
     for (mod_idx, source) in sources.iter().enumerate() {
+        // Pure `[NetTransport]` mods (no gameplay loading declarations, no Wasm
+        // gameplay modules, and no loose gameplay files like `.ini`/`.mix`)
+        // only contribute their declared transport `.wasm` file so dev
+        // `src/`/`scripts/` folders never pollute `mod_files` digests.
+        let has_loose_gameplay_file = source
+            .definition
+            .net_transport
+            .as_ref()
+            .is_some_and(|transport| {
+                case_insensitive_path::native_listing(&source.dir)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .any(|entry| {
+                        if !file_system::is_file(&entry) {
+                            return false;
+                        }
+                        let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+                            return false;
+                        };
+                        if left_by_a_system(name)
+                            || name.eq_ignore_ascii_case(&transport.module)
+                            || crate::app::mod_files::uncompared(name)
+                        {
+                            return false;
+                        }
+                        let lower = name.to_ascii_lowercase();
+                        !matches!(
+                            lower.rsplit_once('.').map(|(_, ext)| ext),
+                            Some("md" | "txt" | "pdf" | "png" | "jpg" | "jpeg" | "webp" | "ico")
+                        ) && lower != "license"
+                            && lower != ".gitignore"
+                    })
+            });
+        let is_pure_net_transport = source.definition.net_transport.is_some()
+            && !source.definition.declares_loading()
+            && !rules_wasm_layers.iter().any(|(i, _, _)| *i == mod_idx)
+            && !ui_wasm_layers.iter().any(|(i, _, _)| *i == mod_idx)
+            && !has_loose_gameplay_file;
+        if is_pure_net_transport
+            && let Some(transport) = source.definition.net_transport.as_ref()
+        {
+            if let Some(module_path) =
+                case_insensitive_path::find(&source.dir, &transport.module)
+                && file_system::is_file(&module_path)
+            {
+                let rel = PathBuf::from(&transport.module);
+                let rel_key = PathBuf::from(transport.module.to_ascii_lowercase());
+                link_or_copy(&module_path, &stage_root.join(&transport.module))?;
+                name_index.insert(rel_key, rel);
+            }
+            continue;
+        }
         let entries = case_insensitive_path::native_listing(&source.dir)
             .map_err(|error| format!("Could not list {}: {error}", source.dir.display()))?;
         for entry in entries {
@@ -1465,6 +1517,21 @@ fn stage_stack(
     let requires_ares = sources.iter().any(|m| m.resources.requires_ares);
     let requires_kratos = sources.iter().any(|m| m.resources.requires_kratos);
     let requires_phobos = sources.iter().any(|m| m.resources.requires_phobos);
+    let net_transports: Vec<_> = sources
+        .iter()
+        .filter_map(|m| m.definition.net_transport.as_ref().map(|t| (&m.folder, t)))
+        .collect();
+    if net_transports.len() > 1 {
+        let names = net_transports
+            .iter()
+            .map(|(folder, _)| folder.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "Multiple enabled mods declare [NetTransport]: {names}. Keep only one transport mod enabled."
+        ));
+    }
+    let net_transport = net_transports.first().map(|(_, t)| *t);
 
     let stock_archives = ArchiveNames::default();
     let mut archives = if is_ra2_stack {
@@ -1564,6 +1631,14 @@ fn stage_stack(
             if requires_phobos {
                 ini.push_str("Phobos=yes\n");
             }
+        }
+    }
+    if let Some(transport) = net_transport {
+        ini.push_str("\n[NetTransport]\n");
+        ini.push_str(&format!("Module={}\n", transport.module));
+        ini.push_str(&format!("Name={}\n", transport.name));
+        if let Some(prefix) = &transport.address_prefix {
+            ini.push_str(&format!("AddressPrefix={prefix}\n"));
         }
     }
 

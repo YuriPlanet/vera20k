@@ -732,7 +732,7 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
         let center = crate::sim::cell_rect::get_cellclass_fallback(Some(&terrain), 5, 5);
         assert_eq!(
             entities
-                .airborne_in_query_order(&center, 0, (10, 10))
+                .airborne_in_query_order(&center, 0, (10, 10), false)
                 .collect::<Vec<_>>(),
             vec![1],
             "the fixture source is in the centre air bucket"
