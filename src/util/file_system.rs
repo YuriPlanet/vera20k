@@ -59,6 +59,15 @@ enum AnchoredOpen {
     CreateNew { append: bool },
 }
 
+/// Open a regular file, refusing a link in its place. Links among its parent
+/// folders are followed, so players can keep mods, replays and settings on
+/// another drive. Logs, crash reports and exports use
+/// [`anchored_regular_file`].
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    open_by_path(path, AnchoredOpen::Read)
+}
+
 /// Open a regular file while holding every parent directory in a no-delete
 /// handle chain.  The old implementation checked the parent path with
 /// `symlink_metadata` and then opened a string path, which still allowed a
@@ -69,7 +78,7 @@ enum AnchoredOpen {
 /// delete-sharing disabled while the final component is opened.  The returned
 /// file descriptor/handle is the authority used for all subsequent I/O.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+pub fn anchored_regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     open_anchored(path, AnchoredOpen::Read)
 }
 
@@ -161,6 +170,24 @@ fn resolve_system_root_links(path: &std::path::Path) -> std::io::Result<std::pat
     Ok(resolved)
 }
 
+/// Open a parent directory only to look names up in it. Asking to read it would
+/// fail where the game may enter a folder but not list it, such as Android's
+/// `/data`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const OPEN_FOR_LOOKUP: libc::c_int = libc::O_PATH;
+#[cfg(target_vendor = "apple")]
+const OPEN_FOR_LOOKUP: libc::c_int = libc::O_SEARCH;
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "horizon"
+    ))
+))]
+const OPEN_FOR_LOOKUP: libc::c_int = libc::O_RDONLY;
+
 #[cfg(all(unix, not(target_os = "horizon")))]
 fn open_anchored_parent(
     path: &std::path::Path,
@@ -180,7 +207,7 @@ fn open_anchored_parent(
     let root_fd = unsafe {
         libc::open(
             c"/".as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            OPEN_FOR_LOOKUP | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
         )
     };
     if root_fd < 0 {
@@ -211,7 +238,7 @@ fn open_anchored_parent(
             libc::openat(
                 parent.as_raw_fd(),
                 name.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                OPEN_FOR_LOOKUP | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             )
         };
         if fd < 0 {
@@ -477,6 +504,13 @@ pub(crate) fn replace_regular_from_stage(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
 ))]
 fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+    open_by_path(path, mode)
+}
+
+/// Check the final entry before and after opening it, without anchoring its
+/// parent folders.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn open_by_path(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         if !metadata.is_file() || is_link(&metadata) {
             if matches!(mode, AnchoredOpen::CreateNew { .. }) {
@@ -1670,7 +1704,9 @@ mod horizon_noclobber_tests {
 
 #[cfg(all(test, tests_util, unix, not(target_os = "horizon")))]
 mod anchored_file_tests {
-    use super::{open_regular_write, regular_file, replace_regular_from_stage};
+    use super::{
+        anchored_regular_file, open_regular_write, regular_file, replace_regular_from_stage,
+    };
     use std::io::Write;
 
     #[test]
@@ -1684,7 +1720,11 @@ mod anchored_file_tests {
         std::fs::write(root.join("outside/data.txt"), b"outside").unwrap();
         std::os::unix::fs::symlink(root.join("outside"), root.join("linked")).unwrap();
 
-        assert!(regular_file(&root.join("linked/data.txt")).is_err());
+        assert!(anchored_regular_file(&root.join("linked/data.txt")).is_err());
+        assert!(
+            regular_file(&root.join("linked/data.txt")).is_ok(),
+            "mods, replays and settings can be kept behind a folder link"
+        );
         assert!(open_regular_write(&root.join("linked/data.txt"), false, true).is_err());
         assert_eq!(
             std::fs::read(root.join("outside/data.txt")).unwrap(),
@@ -1701,10 +1741,12 @@ mod anchored_file_tests {
         let link = dir.path().join("linked.txt");
         std::os::unix::fs::symlink(&outside, &link).unwrap();
 
-        assert_eq!(
-            regular_file(&link).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidData
-        );
+        for open in [regular_file, anchored_regular_file] {
+            assert_eq!(
+                open(&link).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+        }
         assert_eq!(
             open_regular_write(&link, false, true).unwrap_err().kind(),
             std::io::ErrorKind::InvalidData
@@ -1721,7 +1763,7 @@ mod anchored_file_tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("nested")).unwrap();
         std::fs::write(root.join("nested/data.txt"), b"before").unwrap();
-        let mut file = regular_file(&root.join("nested/data.txt")).unwrap();
+        let mut file = anchored_regular_file(&root.join("nested/data.txt")).unwrap();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
         assert_eq!(bytes, b"before");
@@ -1733,6 +1775,30 @@ mod anchored_file_tests {
             b"after"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parent_folders_need_not_be_listable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let closed = dir.path().join("closed");
+        let file = closed.join("nested/data.txt");
+        std::fs::create_dir_all(closed.join("nested")).unwrap();
+        std::fs::write(&file, b"data").unwrap();
+        let allow = |mode| {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        // May be entered, not listed.
+        allow(0o311);
+        let opened = [
+            regular_file(&file).map(drop),
+            anchored_regular_file(&file).map(drop),
+            open_regular_write(&file, true, false).map(drop),
+        ];
+        allow(0o755);
+        for result in opened {
+            result.unwrap();
+        }
     }
 
     #[test]
@@ -1748,7 +1814,7 @@ mod anchored_file_tests {
         let escaped = root.join("linked/../outside/secret.txt");
 
         assert_eq!(
-            regular_file(&escaped).unwrap_err().kind(),
+            anchored_regular_file(&escaped).unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput
         );
         assert!(open_regular_write(&escaped, false, true).is_err());
@@ -1772,7 +1838,7 @@ mod anchored_file_tests {
 
 #[cfg(all(test, tests_util, windows, not(target_os = "horizon")))]
 mod windows_anchored_file_tests {
-    use super::{open_regular_write, regular_file, replace_regular_from_stage};
+    use super::{anchored_regular_file, open_regular_write, replace_regular_from_stage};
 
     #[test]
     fn parent_components_are_rejected_before_lexical_normalization() {
@@ -1789,7 +1855,7 @@ mod windows_anchored_file_tests {
             .join("secret.txt");
 
         assert_eq!(
-            regular_file(&escaped).unwrap_err().kind(),
+            anchored_regular_file(&escaped).unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput
         );
         assert_eq!(

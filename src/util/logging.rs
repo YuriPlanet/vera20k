@@ -2953,12 +2953,16 @@ mod tests {
         assert!(status.success(), "mklink /J failed");
         std::fs::write(target.join("probe.txt"), b"probe").unwrap();
         assert!(
-            crate::util::file_system::regular_file(&link.join("probe.txt")).is_err(),
+            crate::util::file_system::anchored_regular_file(&link.join("probe.txt")).is_err(),
             "anchored open must reject a junction parent path itself"
+        );
+        assert!(
+            crate::util::file_system::regular_file(&link.join("probe.txt")).is_ok(),
+            "mods, replays and settings can be kept behind a junction"
         );
         let canonical = super::canonical_log_dir(&link).unwrap();
         assert!(!canonical.to_string_lossy().starts_with(r"\\?\"));
-        let file = crate::util::file_system::regular_file(&canonical.join("probe.txt"))
+        let file = crate::util::file_system::anchored_regular_file(&canonical.join("probe.txt"))
             .expect("resolved log directory opens through plain directories");
         assert_eq!(file.metadata().unwrap().len(), 5);
     }

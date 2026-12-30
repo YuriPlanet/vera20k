@@ -29,6 +29,19 @@ fn reserve(size: u64, limit: usize, remaining: &mut Option<usize>) -> Option<usi
     Some(size)
 }
 
+// A DLL that cannot be read leaves the original game's names in use, so say so.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn open(path: &Path) -> Option<std::fs::File> {
+    file_system::regular_file(path)
+        .inspect_err(|error| {
+            log::warn!(
+                "The mod may start with the original game's files: could not read {}: {error}",
+                path.display()
+            );
+        })
+        .ok()
+}
+
 /// An encrypted file's plaintext, read whole and checked as [`read_bounded`] checks a file.
 fn read_decrypted(
     path: &Path,
@@ -39,7 +52,7 @@ fn read_decrypted(
     use crate::util::content_crypt::EncryptedFile;
 
     #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
-    let file = EncryptedFile::open_file(&file_system::regular_file(path).ok()?).ok()??;
+    let file = EncryptedFile::open_file(&open(path)?).ok()??;
     #[cfg(not(all(any(unix, windows), not(target_os = "horizon"))))]
     let file = EncryptedFile::open_path(path).ok()??;
     if let Some(check) = header {
@@ -83,7 +96,7 @@ fn read_bounded(
     if crate::util::content_crypt::file_is_encrypted(path) {
         return read_decrypted(path, limit, remaining, header);
     }
-    let mut file = file_system::regular_file(path).ok()?;
+    let mut file = open(path)?;
     let length = file.metadata().ok()?.len();
     let mut bytes = Vec::new();
     if let Some(check) = header {
@@ -252,4 +265,29 @@ pub(super) fn apply(
     ini.validate()
         .and_then(|()| archives.validate())
         .map_err(|err| format!("Mod DLL filenames: {err}. Set the filenames in mod.ini."))
+}
+
+#[cfg(all(test, tests_assets, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dll_names_are_read_through_a_folder_link() {
+        let root = tempfile::tempdir().unwrap();
+        let (real, link) = (root.path().join("real"), root.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        let dll = resource_filename_patch::fixture(&[(0x00826260, b"config.ini\0")]);
+        std::fs::write(real.join("names.dll"), dll).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for dir in [&real, &link] {
+            let mode = MediaArchiveMode::STOCK_DIGITAL;
+            let names = filenames(dir, &ResourceDlls::All, mode).unwrap();
+            assert_eq!(names.len(), 1, "{}", dir.display());
+            assert!(
+                names
+                    .values()
+                    .all(|name| name.as_deref() == Some("config.ini"))
+            );
+        }
+    }
 }

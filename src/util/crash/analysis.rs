@@ -256,7 +256,7 @@ fn parse_hex_u64(value: &str) -> Option<u64> {
 }
 
 fn read_text_preview(path: &Path) -> String {
-    let Ok(file) = crate::util::file_system::regular_file(path) else {
+    let Ok(file) = crate::util::file_system::anchored_regular_file(path) else {
         return String::new();
     };
     let mut text = String::new();
@@ -284,7 +284,7 @@ fn read_dump_file(path: &Path) -> Result<Vec<u8>, String> {
             super::MAX_MINIDUMP_BYTES
         ));
     }
-    let file = crate::util::file_system::regular_file(path)
+    let file = crate::util::file_system::anchored_regular_file(path)
         .map_err(|error| format!("could not read {}: {error}", path.display()))?;
     let mut data = Vec::new();
     file.take(super::MAX_MINIDUMP_BYTES + 1)
