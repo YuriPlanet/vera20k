@@ -7,6 +7,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::BuildingImage;
 use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
+use crate::sim::vision::{FoggedDrawKind, FoggedDrawRecord};
 use crate::sim::world::Simulation;
 use std::collections::BTreeMap;
 
@@ -25,7 +26,8 @@ pub(super) struct Site {
     pub cell: (u16, u16),
     pub body: u16,
     pub construction: bool,
-    observed: u64,
+    pub super_frame: Option<FoggedDrawRecord>,
+    pub(super) observed: u64,
 }
 
 impl BuildingMemory {
@@ -68,6 +70,8 @@ impl BuildingMemory {
             }
             if record.seen.translucent_fog_concealed
                 || record.seen.disguised_to_observer
+                || record.local_look().hidden
+                || DrawState::draws_disguise(record, tick, record.seen.observer)
                 || !record.is_object_alive()
                 || record.in_limbo()
                 || record.is_warped_out()
@@ -98,6 +102,27 @@ impl BuildingMemory {
             if image == BuildingImage::Null {
                 continue;
             }
+            // The missile silo has an empty body. Its visible shape is in
+            // one of the four SuperAnim slots. Freeze the frame now so a
+            // hidden charge, launch or sale cannot change the picture.
+            let super_frame = record.building_art.anim_slots()[14..=17]
+                .iter()
+                .flatten()
+                .filter_map(|&id| sim.anim(id))
+                .find(|anim| !anim.hidden_for(Some(viewer)))
+                .map(|anim| {
+                    let start = rules
+                        .art()
+                        .anim_runtime_config(types.resolve(anim.type_id()))
+                        .map_or(0, |config| config.start);
+                    FoggedDrawRecord {
+                        kind: FoggedDrawKind::Animation,
+                        type_ref: anim.type_id(),
+                        frame: anim.runtime().current_frame.wrapping_add(start),
+                        no_zshape: false,
+                        z_adjust: anim.z_adjust(),
+                    }
+                });
             self.sites.insert(
                 record.stable_id(),
                 Site {
@@ -108,6 +133,7 @@ impl BuildingMemory {
                     body: u16::try_from(art.gate_open_body_frame.unwrap_or(art.current_body_frame))
                         .unwrap_or(0),
                     construction: image == BuildingImage::Buildup,
+                    super_frame,
                     observed: generation,
                 },
             );
@@ -152,13 +178,18 @@ mod tests {
 
     impl View {
         fn new(mode: ScenarioGameMode) -> Self {
-            let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            let art =
+                IniFile::from_str("[GAPOWR]\nFoundation=2x2\nSuperAnim=SILO\n[SILO]\nStart=4\n");
+            let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
                 &IniFile::from_str(
-                    "[Clear]\nBuildable=yes\n[BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=600\n",
+                    "[Clear]\nBuildable=yes\n[BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=600\n[Animations]\n0=SILO\n",
                 ),
-                &IniFile::from_str("[GAPOWR]\nFoundation=2x2\n"),
+                &art,
             )
             .unwrap();
+            let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+            registry.bind_anim_frame_count_for_test("SILO", 24);
+            rules.install_art_data(registry);
             let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 64);
             let viewer = sim.intern("Americans");
             let enemy = sim.intern("Russians");
@@ -205,6 +236,31 @@ mod tests {
         fn ghosts(&self) -> Vec<u64> {
             self.memory.ghosts(self.viewer).map(|(id, _)| id).collect()
         }
+    }
+
+    #[test]
+    fn losing_the_silo_animation_in_fog_does_not_change_its_last_seen_frame() {
+        let mut view = View::new(ScenarioGameMode::Skirmish);
+        view.sim
+            .set_building_anim_slot(view.tower, 14, false, false, 0, &view.rules)
+            .unwrap();
+        view.capture(Some(SITE));
+        let saved = view.memory.sites[&view.tower].super_frame.unwrap();
+        assert_eq!(view.sim.interner().resolve(saved.type_ref), "SILO");
+        assert_eq!(saved.frame, 4);
+        view.sim.clear_building_anim_slot(view.tower, 14);
+        view.capture(None);
+        assert_eq!(
+            view.memory
+                .ghosts(view.viewer)
+                .next()
+                .unwrap()
+                .1
+                .super_frame,
+            Some(saved)
+        );
+        view.capture(Some(SITE));
+        assert!(view.memory.sites[&view.tower].super_frame.is_none());
     }
 
     #[test]

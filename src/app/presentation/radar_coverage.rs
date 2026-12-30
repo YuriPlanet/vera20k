@@ -19,6 +19,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::render::batch::CameraUniform;
+use crate::render::draw_state::DrawState;
 use crate::render::radar::visibility::radar_fresh_mode_one_membership;
 use crate::render::radar_coverage::{
     AirBeam, ContactIcon, ContactInstance, CoverageMoment, CoverageView, MAX_AIR_TRACKS,
@@ -261,6 +262,10 @@ impl Sighting {
             self.sample = [x, y];
             self.sample_frame = frame;
         }
+        self.turn_toward_course(frame);
+    }
+
+    fn turn_toward_course(&mut self, frame: u32) {
         // At most one of the 32 voxel facings per game frame. A redraw
         // during pause cannot turn a silhouette or advance the radar.
         let limit = 2048 * frame.wrapping_sub(self.turn_frame).min(16) as i32;
@@ -643,18 +648,18 @@ impl RadarCoverage {
                 .details()
                 .cloak
                 .is_some_and(|cloak| cloak.state() == 2);
-            if cloaked || record.seen.disguised_to_observer {
+            // A spy wearing another enemy's colours is still targetable.
+            // Neither its actual model nor its owner's colour is public.
+            if cloaked
+                || record.local_look().hidden
+                || record.in_tube
+                || record.seen.disguised_to_observer
+                || DrawState::draws_disguise(record, frame, record.seen.observer)
+            {
                 continue;
             }
             if !concealed {
-                if !crate::render::draw_state::DrawState::for_entity(
-                    record,
-                    frame,
-                    0,
-                    record.seen.observer,
-                )
-                .visible
-                {
+                if !DrawState::for_entity(record, frame, 0, record.seen.observer).visible {
                     continue;
                 }
                 let point = record.hud.center();
@@ -773,7 +778,9 @@ impl RadarCoverage {
                         mark.reported = self.updates;
                         if let Some(seen) = identified {
                             seen.observed = self.updates;
-                            seen.follow_mark(mark.at, frame);
+                            // A held echo can finish turning, but supplies no
+                            // new position for measuring the next course.
+                            seen.turn_toward_course(frame);
                         }
                         // A held mark can stay on the ground picture, but it
                         // is not confirmation of continued flight.
@@ -880,7 +887,11 @@ impl RadarCoverage {
             contact.airborne = fix.airborne && reading != Reading::Wait;
             if let Some(seen) = identified {
                 seen.observed = self.updates;
-                seen.follow_mark(contact.at, frame);
+                if reading == Reading::Wait {
+                    seen.turn_toward_course(frame);
+                } else {
+                    seen.follow_mark(contact.at, frame);
+                }
             }
             if contact.airborne {
                 self.air.push(AirReport { id, at: contact.at });

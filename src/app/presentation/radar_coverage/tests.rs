@@ -313,6 +313,39 @@ fn a_contact_is_known_from_when_it_was_in_sight_until_it_is_lost() {
 }
 
 #[test]
+fn a_disguise_as_a_third_house_never_gives_radar_the_real_unit_or_colour() {
+    let (mut game, _) = Match::with_radar();
+    let cell = [20, 32];
+    let tank = game.spawn("HTNK", "Russians", cell);
+    let worn = game.sim.intern("RELAY");
+    let third = game.sim.intern("French");
+    game.sim
+        .houses_mut_for_test()
+        .get_or_register_for_test(third, || {
+            crate::sim::house_state::HouseState::new(third, 0, None, false, 0, 10)
+        });
+    let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
+    disguise.acquire(0, Some(worn), Some(third));
+    *game
+        .sim
+        .entities_mut_for_test()
+        .get_mut_for_test(tank)
+        .unwrap()
+        .disguise_mut_for_test() = disguise;
+    game.show(cell, true);
+    let frame = PresentationFrame::of_test(&game.sim, &game.rules);
+    let target = frame.object(tank).unwrap();
+    assert!(!target.seen.disguised_to_observer);
+    assert!(DrawState::draws_disguise(target, 0, target.seen.observer));
+    game.tick(&frame, 20);
+    assert!(!game.coverage.sightings.contains_key(&tank));
+    game.show(cell, false);
+    game.run(1.0);
+    assert!(game.reports().is_empty());
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
+}
+
+#[test]
 fn radar_ghost_follows_estimates_and_a_broken_track_never_reuses_the_model() {
     let (mut game, _) = Match::with_radar();
     let tank = game.spawn("HTNK", "Russians", [20, 32]);
@@ -1270,6 +1303,7 @@ fn directional_reports_move_only_on_the_wave_even_when_the_truck_is_deselected()
     game.run(0.02);
     assert!(game.reports().is_empty());
     let visible = game.coverage.sightings[&enemy].direct.unwrap().at;
+    let sample_frame = game.coverage.sightings[&enemy].sample_frame;
     game.show([54, 32], false);
     game.sim
         .entities_mut_for_test()
@@ -1287,6 +1321,7 @@ fn directional_reports_move_only_on_the_wave_even_when_the_truck_is_deselected()
     assert!(game.coverage.sweep.radius < 25.);
     assert_eq!(game.coverage.contacts[&enemy].at, visible);
     assert_eq!(game.coverage.echoes(game.viewer).next().unwrap().1, visible);
+    assert_eq!(game.coverage.sightings[&enemy].sample_frame, sample_frame);
     game.run(0.16);
     assert!(game.coverage.sweep.radius >= 25.);
     let current = game.coverage.contacts[&enemy];

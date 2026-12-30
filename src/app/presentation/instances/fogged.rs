@@ -303,6 +303,8 @@ enum BuildingPicture<'a> {
     Saved(&'a [crate::sim::vision::FoggedDrawRecord]),
 }
 
+const LAST_SEEN_ALPHA: f32 = 0.72;
+
 fn building_picture_pieces(
     input: &FrozenDrawInputs<'_>,
     owner: InternedId,
@@ -314,7 +316,9 @@ fn building_picture_pieces(
     let mut pieces = Vec::new();
     let (type_ref, frame, no_zshape, animations) = match picture {
         BuildingPicture::Civilian(id) => (id, 0, false, &[][..]),
-        BuildingPicture::LastSeen(site) => (site.kind, site.body, false, &[][..]),
+        BuildingPicture::LastSeen(site) => {
+            (site.kind, site.body, false, site.super_frame.as_slice())
+        }
         BuildingPicture::Saved([body, rest @ ..]) if body.kind == FoggedDrawKind::Building => {
             let Ok(frame) = u16::try_from(body.frame) else {
                 return pieces;
@@ -386,6 +390,7 @@ fn building_picture_pieces(
     });
     // The live body and its shadow are stored under the ordinary object key.
     // A separate saved frame in the civilian scheme may never have existed.
+    let last_seen = matches!(picture, BuildingPicture::LastSeen(_));
     let construction = matches!(picture, BuildingPicture::LastSeen(site) if site.construction);
     let mut body_key = ShpSpriteKey {
         palette_context: match picture {
@@ -403,7 +408,7 @@ fn building_picture_pieces(
         frame,
         house_color,
     };
-    if matches!(picture, BuildingPicture::LastSeen(_)) && input.atlas.get(&body_key).is_none() {
+    if last_seen && input.atlas.get(&body_key).is_none() {
         body_key.frame = 0;
     }
     if let Some(entry) = input.atlas.get(&body_key) {
@@ -442,8 +447,8 @@ fn building_picture_pieces(
             let skip = native_z::zshape_lead_skip(input.view_left, instance.position[0]);
             instance.draw_state.fx_params[3] = skips.slot(input.atlas, &body_key, entry, skip);
         }
-        if matches!(picture, BuildingPicture::LastSeen(_)) {
-            instance.alpha = 0.72;
+        if last_seen {
+            instance.alpha = LAST_SEEN_ALPHA;
         }
         pieces.push(piece(entry, instance, RenderZPolicy::ReadWrite));
         if let Some(pad) = super::helpers::yard_pad_overlay(
@@ -458,16 +463,17 @@ fn building_picture_pieces(
             pieces.push(piece(entry, pad, RenderZPolicy::ReadOnly));
         }
     }
-    // Memories carry no live shadows or moving parts.
-    if matches!(picture, BuildingPicture::LastSeen(_)) {
+    // Only use a frozen animation when it supplies the entire building.
+    if last_seen && (!pieces.is_empty() || construction) {
         return pieces;
     }
     //4D1FCB..4D200A always attempts frame + image-frame-count/2. It does
     // not ask the live Techno shadow/visual-state predicate (705E00).
-    if let Some(shadow_frame) = input
-        .atlas
-        .object_shp_frame_count(name)
-        .and_then(|count| frame.checked_add(count / 2))
+    if !last_seen
+        && let Some(shadow_frame) = input
+            .atlas
+            .object_shp_frame_count(name)
+            .and_then(|count| frame.checked_add(count / 2))
     {
         let shadow_key = ShpSpriteKey {
             frame: shadow_frame,
@@ -492,7 +498,8 @@ fn building_picture_pieces(
             });
         }
     }
-    if let Some(art) = art
+    if !last_seen
+        && let Some(art) = art
         && let Some(bib) = art.bib_shape.as_deref()
     {
         let key = ShpSpriteKey {
@@ -521,17 +528,31 @@ fn building_picture_pieces(
         let Ok(frame) = u16::try_from(record.frame) else {
             continue;
         };
-        let context = crate::render::sprite_atlas::frozen_anim_palette_context(config);
+        let (context, key_color) = if last_seen {
+            crate::render::sprite_atlas::building_anim_palette_key(
+                config,
+                input.rules.phobos(),
+                Some(input.rules),
+                house_color,
+                HouseColorIndex(0),
+            )
+        } else {
+            let context = crate::render::sprite_atlas::frozen_anim_palette_context(config);
+            (
+                context,
+                if context == ShpPaletteContext::AnimPalette {
+                    HouseColorIndex(0)
+                } else {
+                    house_color
+                },
+            )
+        };
         let key = ShpSpriteKey {
             palette_context: context,
             type_id: name.into(),
             facing: 0,
             frame,
-            house_color: if context == ShpPaletteContext::AnimPalette {
-                HouseColorIndex(0)
-            } else {
-                house_color
-            },
+            house_color: key_color,
         };
         let Some(entry) = input.atlas.get(&key) else {
             continue;
@@ -572,6 +593,9 @@ fn building_picture_pieces(
             palette,
         );
         instance.z_adjust = super::lifted_z_adjust(lift, record.z_adjust.wrapping_sub(2));
+        if last_seen {
+            instance.alpha = LAST_SEEN_ALPHA;
+        }
         instance.z_gradient = pack_z_gradient(
             if config.is_some_and(|config| config.flat) {
                 ZGradient::Flat
@@ -792,12 +816,13 @@ mod tests {
         let mut interner = StringInterner::new();
         let owner = interner.intern("A");
         let building = interner.intern("TEST");
+        let silo = interner.intern("SILO");
         let anim = interner.intern("FLAME");
         let art = IniFile::from_str(&format!(
             "[TEST]\n{palette}\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nXDrawOffset=-7\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
         ));
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str("[BuildingTypes]\n0=TEST\n[TEST]\nStrength=100\nNoShadow=yes\n[Animations]\n0=FLAME\n"),
+            &IniFile::from_str("[BuildingTypes]\n0=TEST\n1=SILO\n[SILO]\nStrength=100\n[TEST]\nStrength=100\nNoShadow=yes\n[Animations]\n0=FLAME\n"),
             &art,
         )
         .unwrap();
@@ -904,6 +929,29 @@ mod tests {
             high_terrain: HighTerrainLift::Native,
             smooth_lighting: false,
         };
+        // A missile silo has no body sprite. Only its observed slot frame
+        // survives, even when neither the building nor the anim still exists.
+        let site = crate::app::presentation::fog_memory::Site {
+            owner,
+            kind: silo,
+            cell: (7, 8),
+            location: frozen.location,
+            body: 0,
+            construction: false,
+            super_frame: Some(frozen.records[1]),
+            observed: 1,
+        };
+        let silo_pieces = building_picture_pieces(
+            &input,
+            owner,
+            site.location,
+            frozen.level,
+            BuildingPicture::LastSeen(&site),
+            &mut Default::default(),
+        );
+        assert_eq!(silo_pieces.len(), 1);
+        assert_eq!(silo_pieces[0].target, ObjectTexture::ShpPage(3));
+        assert_eq!(silo_pieces[0].instance.alpha, LAST_SEEN_ALPHA);
         let record = FoggedObjectFootprintRecord {
             id: 1,
             viewer: owner,
