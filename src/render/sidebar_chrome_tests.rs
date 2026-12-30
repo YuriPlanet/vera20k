@@ -561,6 +561,7 @@ fn every_game_reads_beacon_files_from_its_sides_mix_group() {
                 missing: Vec::new(),
                 ares: config.is_some(),
                 layouts: Default::default(),
+                gdi_positions: [true, false, false],
             };
             for name in FILES {
                 assert_eq!(
