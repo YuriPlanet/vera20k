@@ -102,7 +102,9 @@ the match.
 5. **Pause** discards queued gifts and ignores new arrivals until **Resume**.
    The button beside the antenna also pauses or resumes incoming gifts.
    **Disconnect** or leaving the match stops the connection.
-   Reconnect explicitly for the next match.
+   Reconnect explicitly for the next match. If the connection drops,
+   the skipped counter includes undelivered groups. They do not carry
+   over to a new connection.
 
 **Connected** confirms the link to TikFinity Desktop. Check your LIVE
 connection in TikFinity itself. Each spawn shows a brief result while the

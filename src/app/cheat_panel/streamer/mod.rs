@@ -173,6 +173,7 @@ pub(super) struct Streamer {
     pub activity_open: bool,
     pub activity: VecDeque<Notice>,
     pub toast_until: Option<Instant>,
+    pub connection_alert: Option<String>,
     pub message: String,
     initialized: bool,
     path: Option<PathBuf>,
@@ -216,6 +217,14 @@ impl Streamer {
         }
         let key = self.players.get(n - 1)?;
         houses.iter().find(|h| h.house_key == *key)
+    }
+
+    pub fn seat_label(player: usize) -> String {
+        if player == 0 {
+            tr("VERA:CheatMe")
+        } else {
+            tr_fill("VERA:StreamSeat", &[("n", &player)])
+        }
     }
 
     pub fn location(&self, waypoint: Option<u32>) -> String {
@@ -366,6 +375,7 @@ impl Streamer {
     }
 
     fn notice(&mut self, gift: String, result: String, success: bool, now: Instant) {
+        self.connection_alert = None;
         self.message = format!("{gift}   •   {result}");
         self.activity.push_front(Notice {
             gift,
@@ -391,22 +401,49 @@ impl Streamer {
                 std::mem::take(&mut inbox.dropped),
             )
         };
+        self.dropped = self.dropped.saturating_add(dropped);
         if closed {
-            self.message = tr(if self.connected {
+            // Never deliver old orders after the link is gone. Count both
+            // matched gifts in the inbox and groups waiting for the next slot.
+            let unseen = gifts
+                .iter()
+                .filter(|gift| self.rows.iter().any(|p| gift.matches(&p.gift)))
+                .count();
+            self.dropped = self
+                .dropped
+                .saturating_add((self.pending.len() + unseen) as u32);
+            self.message = tr(if connected || self.connected {
                 "VERA:StreamLost"
             } else {
                 "VERA:StreamFailed"
             });
-            self.toast_until = None;
+            self.connection_alert = Some(if self.dropped > 0 {
+                format!(
+                    "{}  {}",
+                    tr_fill("VERA:StreamDropped", &[("n", &self.dropped)]),
+                    self.message
+                )
+            } else {
+                self.message.clone()
+            });
+            self.toast_until = Some(now + Duration::from_secs(6));
             self.disconnect();
             return (true, None);
         }
         let mut changed = self.connected != connected || dropped > 0 || !gifts.is_empty();
         self.connected = connected;
-        self.dropped = self.dropped.saturating_add(dropped);
         if muted {
             self.pending.clear();
             return (changed, None);
+        }
+        while self
+            .pending
+            .front()
+            .is_some_and(|(t, _)| now.saturating_duration_since(*t) > MAX_DELAY)
+        {
+            self.pending.pop_front();
+            self.dropped = self.dropped.saturating_add(1);
+            changed = true;
         }
         for gift in gifts {
             self.last_gift = Some(gift.label());
@@ -419,7 +456,9 @@ impl Streamer {
             else {
                 continue;
             };
-            if self.pending.len() == LIMIT {
+            if self.pending.len() == LIMIT
+                || now.saturating_duration_since(gift.received) > MAX_DELAY
+            {
                 self.dropped = self.dropped.saturating_add(1);
             } else if let Some(mut order) = self.order(rule, gift.repeats) {
                 order.gift = gift.label();
@@ -427,15 +466,6 @@ impl Streamer {
             } else {
                 self.notice(gift.label(), tr("VERA:StreamNoPlayer"), false, now);
             }
-        }
-        while self
-            .pending
-            .front()
-            .is_some_and(|(t, _)| now.saturating_duration_since(*t) > MAX_DELAY)
-        {
-            self.pending.pop_front();
-            self.dropped = self.dropped.saturating_add(1);
-            changed = true;
         }
         if self.next_spawn.is_none_or(|deadline| now >= deadline)
             && let Some((_, order)) = self.pending.pop_front()
@@ -460,6 +490,8 @@ impl CheatPanelData {
                 stream.activity_open = button == Button::Activity;
             }
             Button::Connect if !stream.running() => {
+                stream.connection_alert = None;
+                stream.toast_until = None;
                 stream.feed = feed::connect();
                 stream.last_gift = None;
                 stream.dropped = 0;
@@ -568,11 +600,7 @@ impl CheatPanelState {
         } else {
             spawn.gift.clone()
         };
-        let player = if spawn.player == 0 {
-            tr("VERA:CheatMe")
-        } else {
-            tr_fill("VERA:StreamSeat", &[("n", &spawn.player)])
-        };
+        let player = Streamer::seat_label(spawn.player);
         let success = matches!(result, Ok(n) if n > 0);
         let detail = match result {
             Ok(n) if n == spawn.count => format!("{player}   +{n} {unit}"),
@@ -654,6 +682,7 @@ impl CheatPanelState {
         let now = Instant::now();
         if self.data.streamer.toast_until.is_some_and(|t| now >= t) {
             self.data.streamer.toast_until = None;
+            self.data.streamer.connection_alert = None;
             self.data.touch();
         }
         let (changed, order) = self.data.streamer.poll(now, game_paused);

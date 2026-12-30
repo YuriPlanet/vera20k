@@ -226,3 +226,77 @@ fn viewer_gifts_defaults_follow_bases_and_the_last_ten_results_report_actual_cou
     assert!(!s.activity[0].success);
     assert_eq!(s.activity[0].gift, "TikTok");
 }
+
+#[test]
+fn lost_feed_accounts_for_matching_inbox_and_pending_orders_without_delivering_after_disconnect() {
+    let mut s = example();
+    let now = Instant::now();
+    let feed = s.feed.clone().unwrap();
+    {
+        let mut inbox = feed.lock().unwrap();
+        inbox.connected = true;
+        inbox.gifts.extend([rose(now), rose(now)]);
+    }
+    assert!(s.poll(now, false).1.is_some());
+    assert_eq!(s.queued_units(), 5);
+    {
+        let mut inbox = feed.lock().unwrap();
+        inbox.gifts.extend([
+            rose(now),
+            Gift {
+                name: "Other".into(),
+                id: None,
+                ..rose(now)
+            },
+        ]);
+        inbox.dropped = 2;
+        inbox.closed = true;
+    }
+    assert!(s.poll(now + GAP, false).1.is_none());
+    assert_eq!(s.dropped, 4);
+    assert!(!s.running());
+    assert!(s.connection_alert.is_some());
+    assert_eq!(s.queued_units(), 0);
+    assert!(s.poll(now + GAP + GAP, false).1.is_none());
+}
+
+#[test]
+fn activity_uses_the_same_fixed_ai_seat_as_the_editor_after_an_elimination() {
+    let mut panel = CheatPanelState::new();
+    panel.data.streamer = example();
+    let s = &panel.data.streamer;
+    let mut p = s.rows[0].clone();
+    p.player = 2;
+    let order = s.order(&p, 1).unwrap();
+    assert_eq!(order.target_house.as_deref(), Some("Other"));
+    panel.report_gift(&order, Ok(5));
+    let label = Streamer::seat_label(2);
+    assert_ne!(label, Streamer::seat_label(1));
+    assert!(panel.data.streamer.activity[0].result.starts_with(&label));
+}
+
+#[test]
+fn fresh_gift_after_stall_is_admitted_before_stale_backlog_can_fill_the_queue() {
+    let mut s = example();
+    let now = Instant::now();
+    s.next_spawn = Some(now + GAP);
+    let feed = s.feed.clone().unwrap();
+    feed.lock()
+        .unwrap()
+        .gifts
+        .extend((0..LIMIT).map(|_| rose(now)));
+    assert!(s.poll(now, false).1.is_none());
+    assert_eq!(s.pending.len(), LIMIT);
+    let later = now + MAX_DELAY + GAP;
+    feed.lock().unwrap().gifts.extend([
+        rose(now),
+        Gift {
+            repeats: 2,
+            ..rose(later)
+        },
+    ]);
+    let fresh = s.poll(later, false).1.unwrap();
+    assert_eq!(fresh.count, 10);
+    assert_eq!(s.dropped as usize, LIMIT + 1);
+    assert!(s.pending.is_empty());
+}

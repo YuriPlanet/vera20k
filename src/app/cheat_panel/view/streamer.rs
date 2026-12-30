@@ -1,6 +1,6 @@
 //! Gift preset list and editor, using the console's existing faction skin.
 use super::*;
-use crate::app::cheat_panel::streamer::{Button, Field, Layout, ROWS};
+use crate::app::cheat_panel::streamer::{Button, Field, Layout, ROWS, Streamer};
 
 pub(super) fn draw(
     view: &mut CheatPanelView,
@@ -129,7 +129,7 @@ pub(super) fn draw(
         view.text_at(
             font,
             rect(9., 57., 163., 22.),
-            &tr("VERA:StreamGift"),
+            &tr("VERA:StreamGiftShort"),
             pal.section_text,
             false,
         );
@@ -220,18 +220,16 @@ pub(super) fn draw(
             .iter()
             .find(|e| e.id.eq_ignore_ascii_case(&p.unit))
             .map_or(p.unit.as_str(), |e| e.display_name.as_str());
-        let mut units = format!("{} x {unit}", p.count);
+        let mut units = format!("{}x {unit}", p.count);
         if font.text_width(&units) > 120 {
-            units = format!("{} x {}", p.count, p.unit);
+            units = format!("{}x {}", p.count, p.unit);
         }
         view.text_at(font, rect(108., y, 120., 23.), &units, color, false);
         let player = model.player(p.player, houses);
         let label = if player.is_none() {
             tr("VERA:StreamMissing")
-        } else if p.player == 0 {
-            tr("VERA:CheatMe")
         } else {
-            tr_fill("VERA:StreamSeat", &[("n", &p.player)])
+            Streamer::seat_label(p.player)
         };
         if let Some(house) = player {
             let [r, g, b] = house.color_rgb;
@@ -334,7 +332,11 @@ pub(super) fn draw(
         view.text_at(
             font,
             rect(51., 284., 137., 28.),
-            &house.display_name,
+            &if edit.player == 0 {
+                house.display_name.clone()
+            } else {
+                Streamer::seat_label(edit.player)
+            },
             TEXT_BRIGHT,
             true,
         );

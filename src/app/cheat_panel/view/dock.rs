@@ -170,6 +170,14 @@ pub(super) fn draw(
             view.text_at(font, tip.inset(4. * s, 0.), &text, RA2_YELLOW, true);
         }
     } else if !state.open
+        && let Some(alert) = &stream.connection_alert
+    {
+        let w = (420. * s).min(vp.w);
+        let toast = PanelRect::new(vp.x + (vp.w - w) * 0.5, vp.bottom() - 44. * s, w, 32. * s);
+        view.fill(toast, CRT_BG);
+        view.outline(toast, RA2_GOLD, s);
+        view.text_at(font, toast.inset(6. * s, 0.), alert, RA2_GOLD, true);
+    } else if !state.open
         && stream.toast_until.is_some()
         && let Some(notice) = stream.activity.front()
     {
