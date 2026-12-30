@@ -737,6 +737,7 @@ fn building_sleep(
         && !object.infantry_absorb
         && !object.overpowerable
         && !object.gap_generator
+        && !object.cloak_generator
         && !object.gate
         && !object.cloakable
         && object.powers_unit.is_none()

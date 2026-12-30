@@ -1081,6 +1081,22 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
         }
         if category.is_structure() {
+            // Clear the old owner's cells before changing the building's house.
+            if crate::sim::world::cloak_generator::step_cloak_field(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                stable_id,
+                rules,
+                registry,
+                crate::sim::world::cloak_generator::FieldVisit::Collapse,
+            ) {
+                self.apply_call_follow_ups(rules, effects);
+            }
             //448260: gap removal precedes ordinary sight release and owner
             //swap. This order differs from Techno Limbo's sight-then-gap.
             // `ReReveal(0, 0, 0, 0)` (`0x00448BD9`) releases the old owner's
@@ -1714,6 +1730,14 @@ impl Simulation {
             registry,
         );
         self.apply_call_follow_ups(rules, effects);
+        super::cloak_generator::cloak_field_after_owner_change(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            self.session.binary_frame(),
+            stable_id,
+            rules,
+        );
         reapply_building_gap_after_owner_change(
             &mut self.substrate,
             &self.interner,
