@@ -30,9 +30,8 @@ fn reserve(size: u64, limit: usize, remaining: &mut Option<usize>) -> Option<usi
 }
 
 // A DLL that cannot be read leaves the original game's names in use, so say so.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn open(path: &Path) -> Option<std::fs::File> {
-    file_system::regular_file(path)
+fn readable<T>(path: &Path, result: std::io::Result<T>) -> Option<T> {
+    result
         .inspect_err(|error| {
             log::warn!(
                 "The mod may start with the original game's files: could not read {}: {error}",
@@ -52,17 +51,20 @@ fn read_decrypted(
     use crate::util::content_crypt::EncryptedFile;
 
     #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
-    let file = EncryptedFile::open_file(&open(path)?).ok()??;
+    let file = readable(
+        path,
+        file_system::regular_file(path).and_then(|file| EncryptedFile::open_file(&file)),
+    )??;
     #[cfg(not(all(any(unix, windows), not(target_os = "horizon"))))]
-    let file = EncryptedFile::open_path(path).ok()??;
+    let file = readable(path, EncryptedFile::open_path(path))??;
     if let Some(check) = header {
         let len = file.len().min(HEADER_LIMIT as u64) as usize;
-        if check(&file.read_vec(0, len).ok()?) != Ok(true) {
+        if check(&readable(path, file.read_vec(0, len))?) != Ok(true) {
             return None;
         }
     }
     reserve(file.len(), limit, remaining)?;
-    file.read_all().ok()
+    readable(path, file.read_all())
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -81,8 +83,12 @@ fn read_bounded(
     }) {
         return None;
     }
-    reserve(file_system::metadata(path).ok()?.len(), limit, remaining)?;
-    file_system::read_shared(path).ok()
+    reserve(
+        readable(path, file_system::metadata(path))?.len(),
+        limit,
+        remaining,
+    )?;
+    readable(path, file_system::read_shared(path))
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -96,8 +102,8 @@ fn read_bounded(
     if crate::util::content_crypt::file_is_encrypted(path) {
         return read_decrypted(path, limit, remaining, header);
     }
-    let mut file = open(path)?;
-    let length = file.metadata().ok()?.len();
+    let mut file = readable(path, file_system::regular_file(path))?;
+    let length = readable(path, file.metadata())?.len();
     let mut bytes = Vec::new();
     if let Some(check) = header {
         loop {
@@ -110,7 +116,7 @@ fn read_bounded(
                         return None;
                     }
                     bytes.resize(needed, 0);
-                    file.read_exact(bytes.get_mut(read..)?).ok()?;
+                    readable(path, file.read_exact(bytes.get_mut(read..)?))?;
                 }
             }
         }
@@ -118,7 +124,7 @@ fn read_bounded(
     let size = reserve(length, limit, remaining)?;
     let read = bytes.len();
     bytes.resize(size, 0);
-    file.read_exact(bytes.get_mut(read..)?).ok()?;
+    readable(path, file.read_exact(bytes.get_mut(read..)?))?;
     Some(bytes)
 }
 
@@ -165,8 +171,9 @@ fn filenames(
             continue;
         };
         let key = name.to_ascii_lowercase();
+        // A link in place of a file is refused, with a warning, when it is read.
         if let Some(dll) = key.strip_suffix(".inj").filter(|dll| dll.ends_with(".dll")) {
-            if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            if entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
                 sidecars
                     .entry(dll.to_owned())
                     .or_default()
@@ -174,7 +181,7 @@ fn filenames(
             }
         } else if key.ends_with(".dll")
             && let Some(host) = candidates.host_for(&name)
-            && entry.file_type().is_ok_and(|kind| kind.is_file())
+            && entry.file_type().is_ok_and(|kind| !kind.is_dir())
         {
             modules.push((key, entry.path(), host));
         }

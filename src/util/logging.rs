@@ -87,6 +87,11 @@ pub fn init_file_logger(
     // A platform that hands the engine a data directory (Android) keeps its
     // logs there; desktop launches keep the working-directory convention.
     let mut log_dir = match crate::util::platform_dir::get() {
+        // The path Android gives can lead through a system link, which the
+        // checks on log files refuse.
+        Some(dir) if cfg!(target_os = "android") => {
+            std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+        }
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir()?,
     };

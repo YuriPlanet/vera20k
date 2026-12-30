@@ -60,8 +60,8 @@ enum AnchoredOpen {
 }
 
 /// Open a regular file, refusing a link in its place. Links among its parent
-/// folders are followed, so players can keep mods, replays and settings on
-/// another drive. Logs, crash reports and exports use
+/// folders are followed, so players can keep mods, saves, replays and settings
+/// on another drive. Logs, crash reports and exports use
 /// [`anchored_regular_file`].
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
@@ -244,15 +244,8 @@ fn open_anchored_parent(
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
         }
-        let directory = unsafe { std::fs::File::from_raw_fd(fd) };
-        let metadata = directory.metadata()?;
-        if !metadata.is_dir() || is_link(&metadata) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("{} has a non-regular parent directory", path.display()),
-            ));
-        }
-        parent = directory;
+        // O_DIRECTORY and O_NOFOLLOW opened a directory, not a link to one.
+        parent = unsafe { std::fs::File::from_raw_fd(fd) };
     }
     let std::path::Component::Normal(last) = last else {
         return Err(not_regular_file(path));
@@ -621,27 +614,10 @@ pub fn commit_storage() -> std::io::Result<()> {
     }
 }
 
-#[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-fn create_staged_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    {
-        return create_new_regular(path, false);
-    }
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-    }
-}
-
 /// Writes `bytes` to a new hidden file in `dir`, syncs it, and hands its path
 /// to `publish` to move it into place. The staged file is removed when the
 /// write or `publish` fails, so no partial file is published or left behind.
-/// Staging file creation uses anchored, no-follow exclusive creation; callers
-/// that need an anchored rename should use `write_regular_atomic` or
-/// `replace_regular_from_stage`.
+/// Links among the parent folders are followed, as in [`regular_file`].
 #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
 pub fn write_staged<E: From<std::io::Error>>(
     dir: &std::path::Path,
@@ -654,7 +630,11 @@ pub fn write_staged<E: From<std::io::Error>>(
     let (stage, mut file) = loop {
         let id = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
         let stage = dir.join(format!(".map-{}-{id}.tmp", std::process::id()));
-        match create_staged_file(&stage) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&stage)
+        {
             Ok(file) => break (stage, file),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error.into()),
@@ -815,7 +795,7 @@ pub fn write_regular_atomic(
         #[cfg(not(target_os = "horizon"))]
         {
             reject_non_regular_target(path)?;
-            replace_regular_from_stage(stage, path)
+            std::fs::rename(stage, path)
         }
     })?;
     commit_storage()
@@ -1706,8 +1686,29 @@ mod horizon_noclobber_tests {
 mod anchored_file_tests {
     use super::{
         anchored_regular_file, open_regular_write, regular_file, replace_regular_from_stage,
+        write_regular_atomic, write_staged,
     };
     use std::io::Write;
+
+    #[test]
+    fn staged_writes_follow_a_folder_link_but_not_a_linked_target() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for bytes in [b"first".as_slice(), b"second"] {
+            write_regular_atomic(link.join("settings.ini"), bytes).unwrap();
+            assert_eq!(std::fs::read(real.join("settings.ini")).unwrap(), bytes);
+        }
+        let save = link.join("save.sav");
+        write_staged(&link, b"save", |stage| std::fs::rename(stage, &save)).unwrap();
+        assert_eq!(std::fs::read(real.join("save.sav")).unwrap(), b"save");
+
+        std::os::unix::fs::symlink(real.join("save.sav"), real.join("linked.ini")).unwrap();
+        assert!(write_regular_atomic(link.join("linked.ini"), b"lost").is_err());
+        assert_eq!(std::fs::read(real.join("save.sav")).unwrap(), b"save");
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 3);
+    }
 
     #[test]
     fn parent_symlink_is_rejected_before_any_read_or_write() {
