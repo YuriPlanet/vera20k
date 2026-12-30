@@ -723,6 +723,66 @@ fn gsi_05_03_duplicate_uninit_repeats_direct_expiry_and_queue_but_finalizes_once
     );
 }
 
+/// Whether a ship with `SensorsSight=` (or without) keeps a target of `house`
+/// when that goes out of sight. Losing it cuts the ship's scan timer short.
+fn keeps_a_departed(house: &str, phobos: bool, sensors: u8, target: &str, gone: bool) -> bool {
+    let mut rules = crate::rules::ruleset::RuleSet::from_ini(
+        &crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[VehicleTypes]\n0=SUB\n1=SQD\n[BuildingTypes]\n0=HUT\n\
+             [SUB]\nStrength=600\nArmor=heavy\nSight=5\nSensorsSight={sensors}\n\
+             [SQD]\nStrength=200\nArmor=heavy\nSight=5\n\
+             [HUT]\nStrength=200\nArmor=wood\n"
+        )),
+    )
+    .unwrap();
+    rules.set_phobos_for_test(phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 11);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
+    let hunter = sim
+        .spawn_object("SUB", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let prey = sim.spawn_object(target, house, 12, 10, 0, &rules).unwrap();
+    let house = sim.substrate.entities.get(hunter).unwrap().owner();
+    assert_eq!(sim.fog.has_sensor_for_house(house, 12, 10), sensors > 0);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(hunter)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(prey)));
+    sim.session.set_binary_frame_for_test(105);
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(hunter)
+        .unwrap()
+        .timer_mut_for_test()
+        .arm(100, 30);
+    if gone {
+        sim.uninit_with_rules(prey, &rules);
+    } else {
+        let _ = sim.techno_limbo_with_rules(prey, &rules);
+    }
+    let kept = sim.substrate.entities.attack_target_of(hunter) == Some(TargetKind::Entity(prey));
+    let scan = sim.substrate.entities.passive_scan(hunter).unwrap();
+    assert_eq!(scan.timer().start_frame() == 100, kept);
+    kept
+}
+
+/// Phobos (hook at `0x005F530B`) has a unit that leaves the map alive, such as
+/// a squid that grabs a ship, announce that it is only out of sight, so ships
+/// that detect it keep it as their target.
+#[test]
+fn with_phobos_a_unit_that_leaves_the_map_stays_the_target_of_who_detects_it() {
+    assert!(keeps_a_departed("Russians", true, 5, "SQD", false));
+    assert!(!keeps_a_departed("Russians", false, 5, "SQD", false));
+    assert!(!keeps_a_departed("Russians", true, 0, "SQD", false));
+    // A building is announced as removed, and so is a unit that is deleted.
+    assert!(!keeps_a_departed("Russians", true, 5, "HUT", false));
+    assert!(!keeps_a_departed("Russians", true, 5, "SQD", true));
+    // One of its own house needs no sensors.
+    assert!(keeps_a_departed("Americans", true, 0, "SQD", false));
+    assert!(!keeps_a_departed("Americans", false, 0, "SQD", false));
+}
+
 /// UnInit records the destruction once; the tracking leaves with the
 /// destructor at the drain, once however often the object was queued.
 #[test]

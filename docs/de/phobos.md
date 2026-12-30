@@ -82,6 +82,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Benutzerdefinierte Pip-Größen und -Frames](phobos-pip-scale.md)
 - [CurleyShuffle je Flugzeugtyp](phobos-aircraft-curley-shuffle.md) (nullable `CurleyShuffle` eines AircraftType überschreibt den globalen Positionswechsel zwischen Angriffspässen)
 - [Platzierung von Signalen](phobos-beacon-placement.md)
+- Eine Einheit, die die Karte lebend verlässt, etwa ein Schiff im Griff eines Riesenkraken oder ein Flugzeug, das auf seinem Träger landet, gilt nur als außer Sicht (Hook `0x5F530B`): Einheiten desselben Hauses und solche, deren Haus dort Sensoren hat, behalten sie als Ziel
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)

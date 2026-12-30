@@ -67,6 +67,7 @@ lang: zh-CN
 - [按 IFV 模式类型选择](phobos-ifv-type-select.md)（`TypeSelectUseIFVMode` 全局与用户端开关，以及载具的 `WeaponGroupAsN`）
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 - [信标放置](phobos-beacon-placement.md)
+- 活着离开地图的单位（例如被巨型乌贼抓住的船、降落到母舰上的飞机）只算看不见（钩子 `0x5F530B`）：同一所属方的单位，以及所属方在该处有探测范围的单位，仍把它当作目标
 - [自定义水面尾迹](phobos-custom-wake.md)
 - [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)

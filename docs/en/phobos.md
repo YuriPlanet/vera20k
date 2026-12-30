@@ -74,6 +74,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Extended aircraft missions](phobos-extended-aircraft-missions.md) (waypoints, water destinations, Guard/AreaGuard/Attack Move, loop patrol, FastScramble and the `ExtendedAircraftMissions.*` keys)
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
 - [Beacon placement](phobos-beacon-placement.md)
+- A unit that leaves the map alive, such as a ship a Giant Squid grabs or a plane that lands on its carrier, is only out of sight (hook `0x5F530B`): units of its own house, and units whose house has sensors there, keep it as their target
 - [Custom water wakes](phobos-custom-wake.md)
 - [Voxel debris limits and VoxelAnim water behaviour](phobos-voxel-debris.md)
 - [Ground units scattering under air attack](phobos-firing-force-scatter.md)
