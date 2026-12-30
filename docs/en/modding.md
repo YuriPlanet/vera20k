@@ -744,7 +744,8 @@ or changing your active mod.
   orders, including those of mods and maps. Choosing or clearing a co-pilot leaves this
   permission unchanged.
 - While an installed co-pilot is picked and may give orders, Skirmish also shows a **Co-pilot**
-  menu with the same two settings.
+  menu with the same two settings. Without the permission the co-pilot does not load into
+  matches, nor into a save begun without it, so none of its buttons show.
 
 Changed your mind during a module download? **Cancel** discards the unfinished file.
 Updates keep the old version. Choose a new bot in its seat's AI list, and a new co-pilot in

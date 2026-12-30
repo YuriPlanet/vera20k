@@ -799,10 +799,12 @@ fn copilot_storage_stem(file: &str) -> &str {
 }
 
 /// Whether this match may load the local player's `[VERA] Copilot=` module
-/// (`Source::Player`). Co-pilots run only in offline single-player matches
-/// (Skirmish or Campaign), never in online/LAN/WOL/Quick Match rooms, replays,
-/// live watching, or observer/spectator seats.
+/// (`Source::Player`). Co-pilots run only where they may give orders: in
+/// offline single-player matches with Allow Automation on, never in
+/// online/LAN/WOL/Quick Match rooms, replays, live watching, or
+/// observer/spectator seats. A campaign plays with the switch off.
 fn copilot_session_allowed(
+    automation_allowed: bool,
     session_mode: crate::app::match_runtime::session::SessionMode,
     lockstep_topology: bool,
     live_network_active: bool,
@@ -810,7 +812,8 @@ fn copilot_session_allowed(
     replay: bool,
     spectator_or_observer: bool,
 ) -> bool {
-    session_mode.is_single_player()
+    automation_allowed
+        && session_mode.is_single_player()
         && !lockstep_topology
         && !live_network_active
         && !watching
@@ -1052,8 +1055,8 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
 /// are installed (`loading::transitions::apply_map_load_result` for a new
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
 /// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
-/// player's co-pilot (only in offline non-replay, non-watcher playing
-/// sessions), the map's `[VeraUI]` parts, then `client_init` for each module.
+/// player's co-pilot (`copilot_session_allowed`), the map's `[VeraUI]` parts,
+/// then `client_init` for each module.
 pub fn install(
     ctx: &mut UiModuleCtx<'_>,
     mod_key: &str,
@@ -1079,13 +1082,16 @@ pub fn install(
     };
     let copilot_allowed = allow_player_copilot && {
         let match_view = ctx.match_state.as_view();
-        let sim_session = match_view
+        let simulation = &match_view
             .sim_runtime
             .runtime()
             .expect("checked above")
-            .simulation
-            .session();
+            .simulation;
+        let sim_session = simulation.session();
         copilot_session_allowed(
+            // A save keeps the switch its match began with, so the player's
+            // current choice counts too.
+            simulation.ext_modules().automation_allowed() && ctx.settings.automation_allowed(),
             match_view.session_mode(),
             sim_session.execution_topology().is_lockstep(),
             match_view.live_network.is_some(),
@@ -1101,6 +1107,9 @@ pub fn install(
     let copilot_file = if copilot_allowed {
         ctx.settings.copilot().trim()
     } else {
+        if allow_player_copilot && !ctx.settings.copilot().trim().is_empty() {
+            log::info!("The picked co-pilot stays out of this match: it may not give orders here");
+        }
         ""
     };
     let copilot_bytes = load_copilot_bytes(
@@ -2627,20 +2636,22 @@ mod tests {
     fn copilot_session_gate_allows_only_offline_playing_sessions() {
         use crate::app::match_runtime::session::SessionMode;
 
-        // Offline Skirmish and Campaign playing sessions allow loading a co-pilot.
+        // Offline playing sessions with Allow Automation on load a co-pilot.
         for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
-            assert!(copilot_session_allowed(mode, false, false, false, false, false));
+            assert!(copilot_session_allowed(true, mode, false, false, false, false, false));
+            // Without the permission it could only show controls that do nothing.
+            assert!(!copilot_session_allowed(false, mode, false, false, false, false, false));
             // Any lockstep, live network, watching, replay, or spectator/observer flag blocks it.
-            assert!(!copilot_session_allowed(mode, true, false, false, false, false));
-            assert!(!copilot_session_allowed(mode, false, true, false, false, false));
-            assert!(!copilot_session_allowed(mode, false, false, true, false, false));
-            assert!(!copilot_session_allowed(mode, false, false, false, true, false));
-            assert!(!copilot_session_allowed(mode, false, false, false, false, true));
+            assert!(!copilot_session_allowed(true, mode, true, false, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, true, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, true, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, true, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, false, true));
         }
         // Online / LAN / WOL (including Quick Match) and Other sessions never allow co-pilots.
         for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
-            assert!(!copilot_session_allowed(mode, false, false, false, false, false));
-            assert!(!copilot_session_allowed(mode, true, true, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, true, true, false, false, false));
         }
     }
 
