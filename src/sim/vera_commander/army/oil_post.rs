@@ -31,9 +31,8 @@ fn guard(profiles: &Profiles, id: InternedId) -> bool {
     })
 }
 
-pub(super) fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
-    !unit.docked
-        && !unit.in_team
+fn unassigned(view: &View, state: &ArmyState, unit: &Own) -> bool {
+    !unit.in_team
         && !unit.deploy_transitioning
         && !out_with_attack(state, unit.id)
         && !insertion::reserved(state, unit.id)
@@ -49,6 +48,10 @@ pub(super) fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
             .iter()
             .chain(&state.far_flank)
             .any(|h| h.units.contains(&unit.id))
+}
+
+pub(super) fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
+    !unit.docked && unassigned(view, state, unit)
 }
 
 fn post_reach(sim: &Simulation, site: Cell) -> Option<Reach> {
@@ -73,7 +76,8 @@ fn defenders<'a>(
             && distance_sq(u.cell, site) <= 12 * 12
             && (!u.deployed || distance_sq(u.cell, site) <= 25)
             && guard(profiles, u.type_id)
-            && available(view, state, u)
+            && unassigned(view, state, u)
+            && super::super::supply::for_demand(sim, view, profiles, u)
             && reaches(sim, reach, u.cell, 0)
     })
 }
@@ -160,7 +164,9 @@ pub(super) fn defend(
             continue;
         };
         let mut soldiers: Vec<_> = defenders(sim, view, profiles, state, reach, site)
-            .filter(|u| !reserved.contains(&u.id) && !orders.held(u.id))
+            .filter(|u| {
+                available(view, state, u) && !reserved.contains(&u.id) && !orders.held(u.id)
+            })
             .map(|u| u.id)
             .collect();
         soldiers.sort_by_key(|&id| (view.unit(id).map(|u| distance_sq(u.cell, site)), id));
@@ -187,6 +193,7 @@ pub(super) fn defend(
 
 fn needs_engineer(
     sim: &Simulation,
+    profiles: &Profiles,
     rules: &RuleSet,
     view: &View,
     state: &ArmyState,
@@ -198,7 +205,8 @@ fn needs_engineer(
     let nearby = |cell| distance_sq(cell, at) <= 20 * 20 && post_reach(sim, cell) == Some(reach);
     !view.own.iter().any(|u| {
         u.kind == Kind::Engineer
-            && available(view, state, u)
+            && unassigned(view, state, u)
+            && super::super::supply::for_demand(sim, view, profiles, u)
             && distance_sq(u.cell, at) <= 20 * 20
             && reaches(sim, reach, u.cell, 0)
     }) && view.tech.iter().any(|&(id, c)| {
@@ -308,7 +316,7 @@ pub(in super::super) fn train(
             ) {
                 continue;
             }
-            let engineer = needs_engineer(sim, rules, view, state, reach, b.cell);
+            let engineer = needs_engineer(sim, profiles, rules, view, state, reach, b.cell);
             if !engineer
                 && defenders(sim, view, profiles, state, reach, site)
                     .take(3)
@@ -834,6 +842,57 @@ mod tests {
             assert!(distance_sq(cell, (48, 24)) <= 25, "{cell:?}");
             assert!(cost > 0 && spent(&post.sim) - before >= cost);
         }
+    }
+
+    #[test]
+    fn a_guard_leaving_the_barracks_counts_before_it_can_be_dispatched() {
+        let mut post = Post::new();
+        let mut last = 0;
+        for x in [43, 44, 45] {
+            last = post
+                .sim
+                .spawn_object("SOLDIER", "Russians", x, 25, 0, &post.rules)
+                .unwrap();
+        }
+        post.sim
+            .entity_mut_for_test(last)
+            .unwrap()
+            .set_tether_for_test(Some(post.remote));
+        let (profiles, view) = post.survey();
+        let mut state = ArmyState::default();
+        let mut plan = Plan::default();
+        post.plan(&view, &profiles, &state, &mut plan, true);
+        assert!(plan.infantry.is_empty());
+        let posts = IncomePosts::read(
+            post.sim.entities(),
+            post.sim.interner(),
+            &post.rules,
+            &post.sim.houses()[&post.owner],
+        )
+        .unwrap();
+        let mut orders = Orders::new(post.owner, 1, view.frame);
+        let mut held = BTreeSet::new();
+        defend(
+            &post.sim,
+            &view,
+            &profiles,
+            &posts,
+            &mut state,
+            &mut orders,
+            &mut held,
+        );
+        assert_eq!(held.len(), 2);
+        assert!(!held.contains(&last));
+        post.sim
+            .entity_mut_for_test(last)
+            .unwrap()
+            .set_tether_for_test(None);
+        let (_, ready) = post.survey();
+        let mut next = Orders::new(post.owner, 2, view.frame + 1);
+        defend(
+            &post.sim, &ready, &profiles, &posts, &mut state, &mut next, &mut held,
+        );
+        assert!(held.contains(&last));
     }
 
     #[test]

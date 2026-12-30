@@ -939,8 +939,9 @@ pub(crate) fn plan_with_roster(
     };
     let raid_coast = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0 && !land_raid(view,profiles)
         && !situation.save_for_mcv && situation.approach!=Approach::LastStand
-        && !view.army().any(|u|u.kind==Kind::Naval)
-        ;
+        && !view.army().any(|u| u.kind == Kind::Naval)
+        && !super::supply::pending(sim, view)
+            .any(|id| profiles.get(id).is_some_and(|p| p.kind == Kind::Naval));
     let raider = raid_coast.then(|| profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
         .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
         .filter(|ty|ty.naval && can_build_obj(ty))
@@ -960,7 +961,8 @@ pub(crate) fn plan_with_roster(
         && !situation.save_for_mcv
         && situation.approach != Approach::LastStand
         && !land_raid(view, profiles)
-        && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment));
+        && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment))
+        && !super::supply::pending(sim, view).any(|id| profiles.get(id).is_some_and(bombardment));
     let mut first_ship = None;
     for kind in [
         UnitChoiceKind::Unit,
@@ -1650,9 +1652,9 @@ pub(crate) fn plan_with_roster(
             u.kind.building() && profiles.get(u.type_id).is_some_and(|p| p.overpowerable)
         }).count();
         let wanted = sites.saturating_mul(super::army::CHARGERS_PER_BUILDING);
-        let available = || view.army().filter(|u| {
-            u.kind == Kind::Infantry && profiles.get(u.type_id).is_some_and(|p| p.charges_buildings)
-        }).take(wanted).count();
+        let available = || super::supply::supplied(sim, view, profiles, |u| u.kind == Kind::Infantry)
+            .filter(|&id| profiles.get(id).is_some_and(|p| p.kind == Kind::Infantry && p.charges_buildings))
+            .take(wanted).count();
         if wanted > 0 && available() < wanted {
             let choice = profiles.production_candidates(UnitChoiceKind::Infantry).iter()
                 .filter_map(|&(index, _, slot)| {
@@ -1724,7 +1726,9 @@ fn first_powered_tank(
         {
             continue;
         }
-        if view.own.iter().any(|u| u.type_id == id) {
+        if view.own.iter().any(|u| u.type_id == id)
+            || super::supply::pending(sim, view).any(|ordered| ordered == id)
+        {
             return None;
         }
         let Some(center_id) = sim.interner().get(&center.id) else { continue };

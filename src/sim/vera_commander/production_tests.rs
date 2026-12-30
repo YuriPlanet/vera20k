@@ -559,6 +559,12 @@ fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     let first = decide(&sim, true, 0);
     assert!(first.naval_first);
     assert_eq!(first.naval[0], index(&rules, ObjectCategory::Vehicle, "SHELLER"));
+    let mut building = sim.clone();
+    let ship = sim.interner().get("SHELLER").unwrap();
+    building.production_mut_for_test().factories_mut().test_enqueue_kernel(
+        owner, crate::sim::production::ProductionCategory::Ship, ship, 1, 2000,
+    );
+    assert!(!decide(&building, true, 0).naval_first);
     sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
     assert!(!decide(&sim, true, 0).naval_first);
 }
@@ -655,6 +661,15 @@ fn renamed_chargers_are_planned_and_sent_only_to_chargeable_buildings() {
     assert_eq!(priority(&sim, 5000), None);
     let first = spawn(&mut sim, "ARC", 17, 10);
     assert_eq!(priority(&sim, 0), Some(arc));
+    let mut queued = sim.clone();
+    let orders = queued.production_mut_for_test().factories_mut();
+    let infantry = crate::sim::production::ProductionCategory::Infantry;
+    orders.test_enqueue_kernel(owner, infantry, sim.interner().get("SHK").unwrap(), 1, 20);
+    assert_eq!(priority(&queued, 0), Some(arc));
+    queued.production_mut_for_test().factories_mut().test_enqueue_kernel(
+        owner, infantry, sim.interner().get("HEAVY").unwrap(), 2, 800,
+    );
+    assert_eq!(priority(&queued, 0), None);
     let second = spawn(&mut sim, "HEAVY", 18, 10);
     assert_eq!(priority(&sim, 0), None);
     let passenger = spawn(&mut sim, "ARC", 16, 10);
@@ -827,7 +842,7 @@ fn gunships_and_flying_infantry_share_one_recruitment_bonus() {
 fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
     let (rules, mut sim, owner) = arena_with(
         12000,
-        "[InfantryTypes]\n1=MECH\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+        "[InfantryTypes]\n1=MECH\n2=ALT\n[ALT]\nEngineer=yes\nSize=1\nStrength=90\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
          [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=FREIGHT\n[FREIGHT]\nStrength=300\nCost=500\nSpeed=7\nPassengers=4\nSizeLimit=3\nNaval=yes\nMovementZone=Amphibious\nOwner=Russians\nTechLevel=1\nPrerequisite=GAYARD\n\
          [SMALL]\nStrength=300\nCost=300\nSpeed=8\nPassengers=2\nSizeLimit=1\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
          [ROOMY]\nStrength=300\nCost=700\nSpeed=8\nPassengers=3\nSizeLimit=3\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n",
@@ -884,6 +899,35 @@ fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
         after.infantry.first(),
         Some(&index(&rules, ObjectCategory::Infantry, "MECH"))
     );
+    let mut emerging = sim.clone();
+    let unit = emerging
+        .spawn_object("MECH", "Russians", 6, 9, 0, &rules)
+        .unwrap();
+    let producer = View::read(&emerging, &rules, &profiles, owner, false, false)
+        .unwrap()
+        .own
+        .iter()
+        .find(|u| u.type_id == sim.interner().get("GAPILE").unwrap())
+        .unwrap()
+        .id;
+    emerging
+        .entity_mut_for_test(unit)
+        .unwrap()
+        .set_tether_for_test(Some(producer));
+    assert!(!request(&emerging).0.wants_engineer);
+    let passenger = sim.interner().get("ALT").unwrap();
+    assert!(
+        sim.production_mut_for_test()
+            .factories_mut()
+            .test_enqueue_kernel(
+                owner,
+                crate::sim::production::ProductionCategory::Infantry,
+                passenger,
+                1,
+                500
+            )
+    );
+    assert!(!request(&sim).0.wants_engineer);
 }
 
 #[test]
@@ -1445,4 +1489,116 @@ fn spy_retail_lab_rewards_follow_the_unlocked_weapon() {
     assert!(rank("GAPILE").unwrap()>raid && rank("GAWEAP").unwrap()>raid);
     assert!(raid>rank("YATECH").unwrap());
     assert!(rank("YATECH").unwrap()>rank("NATECH").unwrap());
+}
+
+#[test]
+fn unit_supply_counts_the_queue_and_factory_exit_but_not_an_occupied_vehicle() {
+    use super::super::supply;
+    use crate::sim::production::ProductionCategory;
+    let (rules, mut sim, owner) = arena_with(12000, "");
+    let factory = sim
+        .spawn_object("GAWEAP", "Russians", 8, 7, 0, &rules)
+        .unwrap();
+    let bay = sim
+        .spawn_object("GAYARD", "Russians", 13, 7, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("GOOD", "Russians", 9, 10, 0, &rules)
+        .unwrap();
+    let tank_type = sim.interner().get("GOOD").unwrap();
+    let other = sim.interner().get("CHEAP").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let count = |sim: &Simulation| {
+        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let total = supply::supplied(sim, &view, &profiles, |_| true)
+            .filter(|&id| id == tank_type)
+            .count();
+        let leaving = supply::leaving(sim, &view, &profiles, view.unit(tank).unwrap());
+        (total, leaving)
+    };
+    assert_eq!(count(&sim), (1, false));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(Some(factory));
+    assert_eq!(count(&sim), (1, true));
+    let queues = sim.production_mut_for_test().factories_mut();
+    queues.test_enqueue_kernel(owner, ProductionCategory::Vehicle, other, 1, 500);
+    queues.test_enqueue_kernel(owner, ProductionCategory::Vehicle, tank_type, 2, 600);
+    assert_eq!(count(&sim), (2, true));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(Some(bay));
+    assert_eq!(count(&sim), (1, false));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(None);
+    assert_eq!(count(&sim), (2, false));
+}
+
+#[test]
+fn a_ship_at_a_repair_berth_is_not_a_new_recruit() {
+    use super::super::supply;
+    let (rules, mut sim, owner) = arena_with(12000, "");
+    let yard = sim
+        .spawn_object("GAYARD", "Russians", 13, 7, 0, &rules)
+        .unwrap();
+    let ship = sim
+        .spawn_object("BOAT", "Russians", 13, 11, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    for contact in [None, Some(yard), None] {
+        sim.entity_mut_for_test(ship)
+            .unwrap()
+            .set_tether_for_test(contact);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let u = view.unit(ship).unwrap();
+        assert!(!supply::leaving(&sim, &view, &profiles, u));
+        assert_eq!(
+            supply::for_demand(&sim, &view, &profiles, u),
+            contact.is_none()
+        );
+    }
+}
+
+#[test]
+fn a_flying_vehicle_waits_for_factory_release_and_only_ferries_cover_ferry_orders() {
+    use super::super::supply;
+    use crate::sim::production::ProductionCategory;
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[VehicleTypes]\n6=FREIGHT\n7=AIRLIFT\n\
+         [FREIGHT]\nStrength=300\nSpeed=7\nPassengers=6\nSizeLimit=3\nNaval=yes\nMovementZone=Amphibious\n\
+         [AIRLIFT]\nStrength=300\nSpeed=8\nJumpJet=yes\nPassengers=5\nSizeLimit=2\n",
+    );
+    let factory = sim
+        .spawn_object("GAWEAP", "Russians", 8, 7, 0, &rules)
+        .unwrap();
+    let aircraft = sim
+        .spawn_object("AIRLIFT", "Russians", 10, 11, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let read = |sim: &Simulation| View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+    sim.entity_mut_for_test(aircraft)
+        .unwrap()
+        .set_tether_for_test(Some(factory));
+    let view = read(&sim);
+    let u = view.unit(aircraft).unwrap();
+    assert!(profiles.get(u.type_id).unwrap().flies);
+    assert!(u.docked && supply::leaving(&sim, &view, &profiles, u));
+    sim.entity_mut_for_test(aircraft)
+        .unwrap()
+        .set_tether_for_test(None);
+    assert!(!read(&sim).unit(aircraft).unwrap().docked);
+    let ship = sim.interner().get("BOAT").unwrap();
+    let ferry = sim.interner().get("FREIGHT").unwrap();
+    let orders = sim.production_mut_for_test().factories_mut();
+    orders.test_enqueue_kernel(owner, ProductionCategory::Ship, ship, 1, 500);
+    orders.test_enqueue_kernel(owner, ProductionCategory::Ship, ferry, 2, 700);
+    orders.test_enqueue_kernel(owner, ProductionCategory::Vehicle, u.type_id, 3, 700);
+    let view = read(&sim);
+    assert_eq!(
+        supply::pending_ferries(&sim, &view, &profiles).collect::<Vec<_>>(),
+        vec![ferry]
+    );
+    assert!(!view.own.iter().any(|u| u.type_id == ferry));
 }

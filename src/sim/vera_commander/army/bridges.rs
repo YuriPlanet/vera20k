@@ -478,6 +478,21 @@ fn cease_fire(state: &mut ArmyState, orders: &mut Orders<'_>, units: &[&Own], ke
     }
 }
 
+/// Apply the same safety and retry policy before buying the engineer and
+/// when assigning the repair. The caller checks reach from the actual origin.
+pub(crate) fn usable_hut(
+    view: &View,
+    state: &ArmyState,
+    tuning: &BrainTuning,
+    id: u64,
+    cell: (u16, u16),
+) -> bool {
+    let cut_off = state.land_reach == Some(false);
+    (cut_off || tuning.mend_bridges && !blew(state, cell))
+        && !hut_given_up(state, id, view.frame)
+        && super::super::safe_for_engineer(view, tuning.next_gen, cell)
+}
+
 /// Whether `engineer` can reach within `radius` cells of `cell` on the map's
 /// zone grid (always true when no zone grid is loaded, as in bare tests).
 fn engineer_reaches(
@@ -566,11 +581,9 @@ pub(super) fn engineers(
             .huts
             .iter()
             .copied()
-            .filter(|_| cut_off || tuning.mend_bridges)
             .filter(|hut| !claimed_huts.contains(&hut.0))
-            .filter(|hut| cut_off || !blew(state, hut.1))
-            .filter(|hut| !hut_given_up(state, hut.0, frame))
-            .filter(|hut| safe(hut.1) && engineer_reaches(sim, profiles, engineer, hut.1, 2))
+            .filter(|hut| usable_hut(view, state, tuning, hut.0, hut.1))
+            .filter(|hut| engineer_reaches(sim, profiles, engineer, hut.1, 2))
             .collect();
         // The bridge that opens the most first (`MendRoutes=`): the way to
         // the enemy, then a way to ore.
