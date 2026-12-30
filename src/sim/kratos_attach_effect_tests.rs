@@ -534,6 +534,48 @@ fn status_range_cell_and_multiplier_change_effective_weapon_range() {
     assert_eq!(range_after, (5 * 256 + 256) * 2);
 }
 
+/// Only an effect that changes the range floors it at zero. A range below zero
+/// that nothing changes stays as authored, with Kratos on or off.
+#[test]
+fn only_an_effect_that_changes_the_range_floors_it_at_zero() {
+    let range_under = |effect_keys: Option<&str>, authored: i32| {
+        let effect = effect_keys.map_or_else(String::new, |keys| {
+            format!("AttachEffectTypes=Reach\n[Reach]\nDuration=-1\n{keys}")
+        });
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\n{effect}"
+        )))
+        .expect("rules");
+        assert_eq!(rules.kratos(), effect_keys.is_some());
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_22);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let id = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+        crate::sim::attach_effect::range_with_attach_effects(
+            sim.entities().get(id).unwrap(),
+            "GUN",
+            authored,
+            &rules,
+        )
+    };
+    assert_eq!(range_under(None, -257), -257, "Kratos off");
+    assert_eq!(
+        range_under(Some("Status.SpeedMultiplier=2\n"), -257),
+        -257,
+        "an effect that leaves the range alone"
+    );
+    assert_eq!(
+        range_under(Some("Status.RangeCell=-3\n"), 2 * 256),
+        0,
+        "an effect that takes more than the whole range"
+    );
+}
+
 #[test]
 fn freeze_and_disable_weapon_status_reach_shared_getters() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -1689,6 +1731,238 @@ fn destroy_anim_plays_its_animation_when_the_host_dies() {
         1,
         "death spawns the configured destroy animation"
     );
+}
+
+/// Clicking a unit draws its voice from the Main generator on that player's
+/// machine alone, so nothing that changes the match may be rolled on it.
+#[test]
+fn what_one_player_clicks_never_changes_a_kratos_roll() {
+    const EIGHT_HITS: &[i32] = &[10; 8];
+    const DEATH: &[i32] = &[1000];
+    // What is rolled, by which keys, whether the attacker carries the effect,
+    // and the damage of each hit on the target.
+    let rolls = [
+        (
+            "a dodge",
+            "DamageReaction.Mode=EVASION\nDamageReaction.Chance=0.5\n",
+            false,
+            EIGHT_HITS,
+        ),
+        (
+            "damage control",
+            "DamageControl.Mode=EVASION\nDamageControl.Value=1.0\nDamageControl.Chance=0.5\n",
+            false,
+            EIGHT_HITS,
+        ),
+        (
+            "revenge",
+            "Revenge.Chance=0.5\nRevenge.Realtime=yes\nRevenge.DamageSelfPercent=0.5\n",
+            false,
+            EIGHT_HITS,
+        ),
+        (
+            "a vampire's heal",
+            "Vampire.Percent=0.5\nVampire.Chance=0.5\n",
+            true,
+            EIGHT_HITS,
+        ),
+        (
+            "how many gifts",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=8\nGiftBox.Chances=0.5\n",
+            false,
+            DEATH,
+        ),
+        (
+            "which gifts",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT,BLOCKER\nGiftBox.Nums=8\nGiftBox.RandomType=yes\n",
+            false,
+            DEATH,
+        ),
+        (
+            "a random gift's chance",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=8\nGiftBox.RandomType=yes\nGiftBox.Chances=0.5\n",
+            false,
+            DEATH,
+        ),
+        (
+            "a gift's cell",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=1\nGiftBox.RandomRange=3\n",
+            false,
+            DEATH,
+        ),
+        (
+            "a destroy animation",
+            "DestroyAnim.Types=BOOM,FLASH\nDestroyAnim.Random=yes\n",
+            false,
+            DEATH,
+        ),
+    ];
+    // The match's hash, and what the rolls decided. The hash also holds the
+    // shared generator, so only the second part can show that it decides.
+    let outcome = |keys: &str, attacker_carries: bool, hits: &[i32], clicks: u32, shared: u32| {
+        let (mut sim, rules, firer, target) = scene("", &format!("[Luck]\nDuration=-1\n{keys}"));
+        // The hash tells names apart by the order they were first used in.
+        for name in ["BOOM", "FLASH"] {
+            sim.intern(name);
+        }
+        let carrier = if attacker_carries { firer } else { target };
+        sim.kratos_ae_attach_one(
+            carrier,
+            "Luck",
+            crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+            &rules,
+        );
+        sim.update_kratos_attach_effects(carrier, &rules, &mut FrameEffects::empty());
+        assert_eq!(ae_count(&sim, carrier), 1, "{keys}");
+        sim.entities_mut_for_test()
+            .health_mut(firer)
+            .unwrap()
+            .set(200);
+        for _ in 0..clicks {
+            sim.main_rng.next_u32();
+        }
+        for _ in 0..shared {
+            sim.scenario_rng.next_u32();
+        }
+        for &damage in hits {
+            detonate_with_damage(&mut sim, &rules, firer, target, damage);
+        }
+        let units: Vec<_> = sim
+            .entities()
+            .iter_sorted()
+            .map(|(id, unit)| {
+                let health = sim.entities().health(id).map(|health| health.current());
+                (
+                    unit.type_ref(),
+                    unit.position.rx(),
+                    unit.position.ry(),
+                    health,
+                )
+            })
+            .collect();
+        let anims: Vec<_> = sim.anims().map(|(_, anim)| anim.type_id()).collect();
+        (sim.state_hash(), (units, anims))
+    };
+    let (mut by_clicks, mut not_by_shared) = (Vec::new(), Vec::new());
+    for (rolled, keys, attacker_carries, hits) in rolls {
+        let play = |clicks, shared| outcome(keys, attacker_carries, hits, clicks, shared);
+        let (hash, decided) = play(0, 0);
+        if (1..=8).any(|clicks| play(clicks, 0).0 != hash) {
+            by_clicks.push(rolled);
+        }
+        if (1..=8).all(|shared| play(0, shared).1 == decided) {
+            not_by_shared.push(rolled);
+        }
+    }
+    assert!(by_clicks.is_empty(), "a click changes {by_clicks:?}");
+    assert!(
+        not_by_shared.is_empty(),
+        "the shared generator does not decide {not_by_shared:?}"
+    );
+}
+
+/// A unit at rest skips most of its turn, except on the machine where one of
+/// its voice lines waits to be played. Kratos effects count their carrier's
+/// turns, so a carrier must not rest: its effects would stand still, and in an
+/// online match they would run on for one player alone.
+#[test]
+fn kratos_effects_run_on_while_their_carrier_has_nothing_to_do() {
+    let rules = rules_with(
+        "",
+        "AttachEffectTypes=Brief\n\
+         [Brief]\nDuration=20\n\
+         [InfantryTypes]\n0=SOLDIER\n\
+         [SOLDIER]\nStrength=125\nArmor=none\nSpeed=4\nSpeedType=Foot\nMovementZone=Infantry\n",
+    );
+    // The frame each carrier's effect ended on, and the match's hash per frame.
+    let play = |streams: bool, rests: bool, voices_wait: bool| {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.separate_turn_streams(streams);
+        sim.sleep_idle_objects(rests);
+        let spawn = |sim: &mut Simulation, name: &str, house: &str, cell: u16| {
+            sim.spawn_object(name, house, cell, cell, 0, &rules)
+                .expect(name)
+        };
+        // A house without a building loses on the first frame.
+        spawn(&mut sim, "BOXHOST", "Russians", 28);
+        let mut carriers = vec![
+            spawn(&mut sim, "GIFT", "Americans", 6),
+            spawn(&mut sim, "SOLDIER", "Americans", 10),
+            spawn(&mut sim, "BOXHOST", "Americans", 14),
+            spawn(&mut sim, "GIFT", "Americans", 24),
+        ];
+        let frame = |sim: &mut Simulation| {
+            sim.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
+            .expect("an ordinary frame");
+        };
+        let mut rested = vec![false; carriers.len()];
+        for _ in 0..90 {
+            frame(&mut sim);
+            for (rested, &id) in rested.iter_mut().zip(&carriers) {
+                *rested |=
+                    sim.substrate.entities.sleeps_until(id).is_some() || sim.steady_for_test(id);
+            }
+        }
+        assert_eq!(rested, vec![rests; carriers.len()], "without an effect");
+        // The first three are given the effect. The others get it from their
+        // type: one becomes that type, and one is new.
+        for &id in &carriers[..3] {
+            sim.kratos_ae_attach_one(
+                id,
+                "Brief",
+                crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+                &rules,
+            );
+        }
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: "TARGET".to_owned(),
+        };
+        assert!(sim.convert_techno_type(
+            carriers[3],
+            &target,
+            &rules,
+            &mut FrameEffects::default()
+        ));
+        carriers.push(spawn(&mut sim, "TARGET", "Americans", 20));
+        let mut started = vec![false; carriers.len()];
+        let mut ended = vec![None; carriers.len()];
+        let mut hashes = Vec::new();
+        for n in 1..=40 {
+            if voices_wait {
+                sim.prepare_unit_voice_visits(carriers.iter().copied().collect());
+            }
+            frame(&mut sim);
+            for (at, &id) in carriers.iter().enumerate() {
+                let carries = ae_count(&sim, id) > 0;
+                started[at] |= carries;
+                if started[at] && !carries && ended[at].is_none() {
+                    ended[at] = Some(n);
+                }
+            }
+            hashes.push(sim.state_hash());
+        }
+        (ended, hashes)
+    };
+    // Real matches give each turn its own dice and plan the turns side by side.
+    for streams in [false, true] {
+        let awake = play(streams, false, false);
+        assert!(awake.0.iter().all(Option::is_some), "{:?}", awake.0);
+        let (at_rest, voices_wait) = (play(streams, true, false), play(streams, true, true));
+        assert_eq!([&at_rest.0, &voices_wait.0], [&awake.0, &awake.0]);
+        assert!(at_rest.1 == awake.1, "the match differs while they rest");
+        assert!(voices_wait.1 == awake.1, "the match differs with a voice");
+    }
 }
 
 #[test]
@@ -5612,43 +5886,60 @@ fn stand_master_going_down_clears_targets_and_sleeps_the_stand() {
 }
 
 #[test]
-fn stand_guard_command_forwards_area_guard_on_the_stands_own_cell() {
-    use crate::sim::combat::TargetKind;
-    use crate::sim::command::Command;
-    let rules = stand_experience_rules("", "");
+fn a_key_press_orders_unselected_stands_of_the_same_house_and_theirs() {
+    use crate::sim::kratos_attach_effect::KratosAeAttachContext;
+    let rules = stand_experience_rules("Stand.VirtualUnit=no\n", "");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_44);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
+    let stand_of = |sim: &Simulation, master: u64| {
+        let master = sim.entities().get(master).unwrap();
+        master.kratos_attach_effects().instances[0]
+            .stand_id
+            .expect("stand spawned")
+    };
     let master = sim
         .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
         .expect("master");
     let stand = spawn_test_stand(&mut sim, &rules, master);
-    let stand_cell = {
-        let stand = sim.entities().get(stand).unwrap();
-        TargetKind::Cell(stand.position.rx(), stand.position.ry())
+    spawn_test_stand(&mut sim, &rules, stand);
+    let inner = stand_of(&sim, stand);
+    let ordered = |sim: &Simulation, unit: u64, selected: &[u64]| {
+        sim.stands_ordered_with(unit, selected, &rules)
     };
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Guard {
-            entity_id: master,
-            target: Some(TargetKind::Cell(30, 30)),
+    assert_eq!(ordered(&sim, master, &[master]), [stand, inner]);
+    assert_eq!(ordered(&sim, master, &[master, inner]), [stand]);
+    // A selected Stand gets the key's own order, which takes its Stands along.
+    assert!(ordered(&sim, master, &[master, stand]).is_empty());
+    assert_eq!(ordered(&sim, stand, &[master, stand]), [inner]);
+    *sim.entities_mut_for_test()
+        .get_mut(inner)
+        .unwrap()
+        .sinking_mut() = crate::sim::world::SinkingState::active_for_test();
+    assert_eq!(ordered(&sim, master, &[master]), [stand], "one is sinking");
+
+    // The other house's effect gave this unit a Stand of theirs.
+    let host = sim
+        .spawn_object("TARGET", "Americans", 10, 10, 0, &rules)
+        .expect("host");
+    let russians = sim.interner.get("Russians");
+    sim.kratos_ae_attach_one(
+        host,
+        "StandTest",
+        KratosAeAttachContext {
+            source_house: russians,
+            ..Default::default()
         },
-        Some(&rules),
-    ));
-    assert_eq!(
-        sim.entities().get(master).unwrap().archive_target(),
-        Some(TargetKind::Cell(30, 30)),
-        "the master guards its clicked cell"
+        &rules,
     );
-    assert_eq!(
-        sim.entities().get(stand).unwrap().archive_target(),
-        Some(stand_cell),
-        "the Stand receives Area Guard on its own GetCellAgain cell"
-    );
+    sim.update_kratos_attach_effects(host, &rules, &mut FrameEffects::empty());
+    let theirs = stand_of(&sim, host);
+    assert_eq!(sim.entities().owner_of(theirs), russians);
+    assert!(ordered(&sim, host, &[host]).is_empty());
 }
 
 #[test]
-fn stand_stop_command_forwards_idle_to_its_stands() {
+fn a_stand_that_cannot_be_selected_still_guards_and_stops_when_ordered() {
     use crate::sim::combat::TargetKind;
     use crate::sim::command::Command;
     let rules = stand_experience_rules("", "");
@@ -5659,82 +5950,84 @@ fn stand_stop_command_forwards_idle_to_its_stands() {
         .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
         .expect("master");
     let stand = spawn_test_stand(&mut sim, &rules, master);
+    assert!(!sim.can_select_object(stand, &rules));
+    let own_cell = {
+        let stand = sim.entities().get(stand).unwrap();
+        TargetKind::Cell(stand.position.rx(), stand.position.ry())
+    };
+    let moving = |sim: &Simulation| {
+        let stand = sim.entities().get(stand).unwrap();
+        stand.navigation.nav_com().is_some()
+    };
     assert!(sim.apply_command(
         "Americans",
         &Command::Guard {
-            entity_id: master,
-            target: Some(TargetKind::Cell(30, 30)),
-        },
-        Some(&rules),
-    ));
-    assert!(
-        sim.entities()
-            .get(stand)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_some(),
-        "the forwarded Guard gives the Stand a destination"
-    );
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Stop { entity_id: master },
-        Some(&rules),
-    ));
-    assert!(
-        sim.entities()
-            .get(master)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_none(),
-        "the master stops"
-    );
-    assert!(
-        sim.entities()
-            .get(stand)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_none(),
-        "the Stand receives IDLE from the master's Stop"
-    );
-}
-
-#[test]
-fn stand_order_forwarding_skips_a_selected_stand() {
-    use crate::sim::combat::TargetKind;
-    use crate::sim::command::Command;
-    let rules = stand_experience_rules("Stand.VirtualUnit=no\n", "");
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_46);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let master = sim
-        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
-        .expect("master");
-    let stand = spawn_test_stand(&mut sim, &rules, master);
-    assert!(try_select_stand(&mut sim, &rules, stand));
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Guard {
-            entity_id: master,
-            target: Some(TargetKind::Cell(30, 30)),
+            entity_id: stand,
+            target: Some(own_cell),
         },
         Some(&rules),
     ));
     assert_eq!(
         sim.entities().get(stand).unwrap().archive_target(),
-        None,
-        "an explicitly selected Stand keeps its own orders"
+        Some(own_cell)
     );
-    assert!(
-        sim.entities()
-            .get(stand)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_none()
-    );
+    assert!(moving(&sim));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: stand },
+        Some(&rules),
+    ));
+    assert!(!moving(&sim));
+}
+
+/// Every player's game carries out an order, but only the one who gave it has
+/// anything selected, so the outcome may not depend on the selection.
+#[test]
+fn stop_and_guard_do_the_same_whatever_this_player_has_selected() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    let rules = stand_experience_rules("Stand.VirtualUnit=no\n", "");
+    let outcome = |guard: bool, stand_selected: bool| {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_46);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let master = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("master");
+        let stand = spawn_test_stand(&mut sim, &rules, master);
+        // Stop has something to end on both.
+        for entity_id in [master, stand] {
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::Guard {
+                    entity_id,
+                    target: Some(TargetKind::Cell(25, 25)),
+                },
+                Some(&rules),
+            ));
+        }
+        if stand_selected {
+            assert!(try_select_stand(&mut sim, &rules, stand));
+        }
+        let before = sim.state_hash();
+        let order = if guard {
+            Command::Guard {
+                entity_id: master,
+                target: Some(TargetKind::Cell(30, 30)),
+            }
+        } else {
+            Command::Stop { entity_id: master }
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        (before, sim.state_hash())
+    };
+    for guard in [true, false] {
+        assert_eq!(
+            outcome(guard, false),
+            outcome(guard, true),
+            "guard: {guard}"
+        );
+    }
 }
 
 #[test]
