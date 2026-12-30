@@ -371,10 +371,13 @@ pub const PROPERTIES: &[&str] = &[
     "GrinderRefund",
     // StandardPlayer own-building native repair quote cost (`own_repair_quote`).
     "RepairQuoteCost",
-    // StandardPlayer own-actor authority facts (AUTH-01/04): selection, native
-    // control group, and same-house TeamClass script membership (own-only).
+    // Reserved provisional 333/334: the local player's selection and control
+    // groups differ between the machines of a network game, so no simulation
+    // seat can read them. Reads return Unsupported.
     "OwnSelected",
     "OwnControlGroup",
+    // StandardPlayer own-actor authority fact (AUTH-01/04): same-house
+    // TeamClass script membership (own-only).
     "TeamScriptMember",
     // StandardPlayer W02 economy / map geometry / repack facts (append only).
     "Earned",
@@ -891,7 +894,7 @@ pub fn standard_only_property(name: &str) -> bool {
         | "ServiceLinkClear" | "Controller" | "ControlledByOwn" | "ControlImmune"
         | "FactoryHandoff" | "RepairBay" | "Repairing" | "Warping"
         | "InvulnerabilityLeft" | "ImpactCell" | "Homing" | "BuildingRepairing"
-        | "GrinderRefund" | "RepairQuoteCost" | "OwnSelected" | "OwnControlGroup"
+        | "GrinderRefund" | "RepairQuoteCost"
         | "TeamScriptMember" | "Earned" | "InPlayfield" | "HasGroundGrid"
         | "MapWidth" | "MapHeight" | "CanRepackYard" | "RulesDigest" | "RulesComplete"
         | "PlayfieldWidth" | "PlayfieldHeight" | "AirSortieDock" | "HasParasite"

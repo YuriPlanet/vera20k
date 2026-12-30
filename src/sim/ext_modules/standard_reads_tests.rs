@@ -3716,99 +3716,72 @@ fn standard_authority_facts_are_own_only_and_legal() {
     sim.fog_mut_for_test().mark_visible_for_owner(russians, 20, 4);
     assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         0, 0, BotSeatPolicy::StandardPlayer));
-    let source = ModuleSource::Bot(0);
-    let sel = property_id("OwnSelected").expect("OwnSelected ABI");
-    let group = property_id("OwnControlGroup").expect("OwnControlGroup ABI");
     let team = property_id("TeamScriptMember").expect("TeamScriptMember ABI");
-    sim.with_module_host(&rules, source, |host| {
-        for (prop, own_expected) in [(sel, 0), (group, -1), (team, 0)] {
-            assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
-            assert_eq!(host.get(own as i64, prop).unwrap(), (own_expected, Status::Ok));
-            assert_eq!(host.get(visible as i64, prop).unwrap(), HIDDEN, "prop {prop}");
-            assert_eq!(host.get(hidden as i64, prop).unwrap(), (0, Status::Gone), "prop {prop}");
-        }
-    });
-    // Selection is the seat's authoritative simulation bit; grouping is the
-    // native control-group value (-1 none, 0..=9 key), both own-only.
-    sim.entities_mut_for_test().set_selected_for_test(own, true);
-    sim.entities_mut_for_test()
-        .get_mut(own)
-        .unwrap()
-        .assign_object_group(5);
-    sim.with_module_host(&rules, source, |host| {
-        assert_eq!(host.get(own as i64, sel).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(own as i64, group).unwrap(), (5, Status::Ok));
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, team));
         assert_eq!(host.get(own as i64, team).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(visible as i64, sel).unwrap(), HIDDEN);
-        assert_eq!(host.get(visible as i64, group).unwrap(), HIDDEN);
         assert_eq!(host.get(visible as i64, team).unwrap(), HIDDEN);
+        assert_eq!(host.get(hidden as i64, team).unwrap(), (0, Status::Gone));
     });
-    sim.entities_mut_for_test().set_selected_for_test(own, false);
-    sim.entities_mut_for_test()
-        .get_mut(own)
-        .unwrap()
-        .assign_object_group(-1);
-    sim.with_module_host(&rules, source, |host| {
-        assert_eq!(host.get(own as i64, sel).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(own as i64, group).unwrap(), (-1, Status::Ok));
-    });
-    // Compatibility modules do not see the standard-only authority facts.
+    // Compatibility modules do not see the standard-only authority fact.
     let mut legacy = arena(BotSeatPolicy::Compatibility);
     let legacy_own = legacy.own;
     legacy.sim.with_module_host(&legacy.rules, ModuleSource::Bot(0), |host| {
-        for prop in [sel, group, team] {
-            assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
-            assert_eq!(host.get(legacy_own as i64, prop).unwrap(), (0, Status::Unsupported));
-        }
+        assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, team));
+        assert_eq!(host.get(legacy_own as i64, team).unwrap(), (0, Status::Unsupported));
     });
 }
 
+/// Every machine of a network game runs the bots, and each holds only its own
+/// player's selection and control groups. A seat that could read either would
+/// act differently on each machine.
 #[test]
-fn standard_own_control_state_is_seat_local_across_two_houses() {
-    let mut scene = two_standard_arena();
-    let (russian, american) = (scene.own, scene.visible_enemy);
-    let sel = property_id("OwnSelected").expect("OwnSelected ABI");
-    let group = property_id("OwnControlGroup").expect("OwnControlGroup ABI");
-    let team = property_id("TeamScriptMember").expect("TeamScriptMember ABI");
-    // House 1 selects and groups its own unit; house 0 does the same for its
-    // own unit with a different key. Neither changes the other seat's read.
-    scene.sim.entities_mut_for_test().set_selected_for_test(russian, true);
-    scene.sim.entities_mut_for_test().set_selected_for_test(american, true);
-    scene.sim.entities_mut_for_test().get_mut(russian).unwrap().assign_object_group(5);
-    scene.sim.entities_mut_for_test().get_mut(american).unwrap().assign_object_group(7);
-    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
-        assert_eq!(host.get(russian as i64, sel).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(russian as i64, group).unwrap(), (5, Status::Ok));
-        assert_eq!(host.get(russian as i64, team).unwrap(), (0, Status::Ok));
-        // The other StandardPlayer seat's own object is foreign to this
-        // seat: its selection/group/team-script state stays hidden.
-        assert_eq!(host.get(american as i64, sel).unwrap(), HIDDEN);
-        assert_eq!(host.get(american as i64, group).unwrap(), HIDDEN);
-        assert_eq!(host.get(american as i64, team).unwrap(), HIDDEN);
-    });
-    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(1), |host| {
-        assert_eq!(host.get(american as i64, sel).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(american as i64, group).unwrap(), (7, Status::Ok));
-        assert_eq!(host.get(american as i64, team).unwrap(), (0, Status::Ok));
-        // The Russian tank is unseen by house 1 fog: it does not exist for
-        // this seat (Gone) and its private state cannot leak.
-        assert_eq!(host.get(russian as i64, sel).unwrap(), (0, Status::Gone));
-        assert_eq!(host.get(russian as i64, group).unwrap(), (0, Status::Gone));
-        assert_eq!(host.get(russian as i64, team).unwrap(), (0, Status::Gone));
-    });
-    // Clearing house 1's state is still local to house 1.
-    scene.sim.entities_mut_for_test().set_selected_for_test(american, false);
-    scene.sim.entities_mut_for_test().get_mut(american).unwrap().assign_object_group(-1);
-    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
-        assert_eq!(host.get(russian as i64, sel).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(russian as i64, group).unwrap(), (5, Status::Ok));
-        assert_eq!(host.get(american as i64, sel).unwrap(), HIDDEN);
-        assert_eq!(host.get(american as i64, group).unwrap(), HIDDEN);
-    });
-    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(1), |host| {
-        assert_eq!(host.get(american as i64, sel).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(american as i64, group).unwrap(), (-1, Status::Ok));
-    });
+fn no_module_reads_the_local_players_selection_or_control_groups() {
+    let reserved = ["OwnSelected", "OwnControlGroup"].map(|name| property_id(name).expect(name));
+    let read = |scene: &mut Arena, source: ModuleSource| {
+        let objects = [scene.own, scene.visible_enemy];
+        scene.sim.with_module_host(&scene.rules, source, |host| {
+            reserved.map(|prop| {
+                assert!(
+                    !host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop),
+                    "prop {prop}"
+                );
+                objects.map(|id| host.get(id as i64, prop).unwrap())
+            })
+        })
+    };
+    let select_and_group = |scene: &mut Arena| {
+        for (id, group) in [(scene.own, 5), (scene.visible_enemy, 7)] {
+            let entities = scene.sim.entities_mut_for_test();
+            entities.set_selected_for_test(id, true);
+            entities
+                .get_mut(id)
+                .unwrap()
+                .assign_local_control_group(group);
+        }
+    };
+    let unsupported = (0, Status::Unsupported);
+    // Each seat owns one of the tanks. The first sees the second's; the
+    // second does not see the first's.
+    let mut standard = two_standard_arena();
+    for _ in 0..2 {
+        assert_eq!(
+            read(&mut standard, ModuleSource::Bot(0)),
+            [[unsupported, HIDDEN]; 2]
+        );
+        assert_eq!(
+            read(&mut standard, ModuleSource::Bot(1)),
+            [[(0, Status::Gone), unsupported]; 2],
+        );
+        select_and_group(&mut standard);
+    }
+    let mut open = arena(BotSeatPolicy::Compatibility);
+    for _ in 0..2 {
+        for source in [ModuleSource::Bot(0), ModuleSource::Map, ModuleSource::Mod] {
+            assert_eq!(read(&mut open, source), [[unsupported; 2]; 2]);
+        }
+        select_and_group(&mut open);
+    }
 }
 
 #[test]

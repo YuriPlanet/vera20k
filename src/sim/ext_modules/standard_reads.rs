@@ -4404,27 +4404,13 @@ impl<'a> StandardSeatView<'a> {
                     .saturating_mul(crate::sim::production::repair_step_cost(self.rules, object));
                 (i64::from(cost.max(0)), Status::Ok)
             }
-            "OwnSelected" => {
-                // **This StandardPlayer seat's local control state** for an
-                // own object: its authoritative simulation selection bit.
-                // The client `Selected` property stays HIDDEN in the
-                // standard simulation reader; this append-only fact never
-                // exposes a foreign object, another seat's selection or a
-                // full selection roster. Another house/seat selecting or
-                // deselecting its own objects cannot alter this seat's
-                // own-object reading.
-                (i64::from(sim.entities().is_selected(id)), Status::Ok)
-            }
-            "OwnControlGroup" => {
-                // **This StandardPlayer seat's local control state**: the
-                // native Techno+214 / local network control slot of this own
-                // object: -1 none, 0..=9 key. The caller maps only those legal
-                // values (as Copilot grouped does); anything else is unknown.
-                // Never reveals a foreign object's group, nor another seat's
-                // grouping; other houses' assignments do not affect this
-                // seat's own-object value.
-                (i64::from(entity.control_group()), Status::Ok)
-            }
+            // Reserved provisional IDs 333/334. Selection and control groups
+            // are the local player's own: in a network game each machine
+            // holds different ones, and every machine runs this bot, so an
+            // answer here could send the bot different ways on each. A guest
+            // that helps a player gets the units it may order, without those
+            // the player holds, from `copilot_intents`.
+            "OwnSelected" | "OwnControlGroup" => (0, Status::Unsupported),
             "TeamScriptMember" => {
                 // **This StandardPlayer seat's local team-script membership**:
                 // the native `team_has_member` clause of `owned_by_hand` —

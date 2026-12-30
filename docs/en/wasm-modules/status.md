@@ -1452,13 +1452,16 @@ not grinder/sale admission or execution; foreign/unseen objects are refused),
 non-constructing/selling repairable structure with missing health and
 `RepairStep>0`; the current switch state is read separately via
 `BuildingRepairing`, ineligible own structures answer `NotFound`, own
-non-buildings `Unsupported`; foreign/unseen refused). `OwnSelected` (333, this
-StandardPlayer seat's local control state: the simulation selection bit for an
-own object), `OwnControlGroup` (334, this seat's own object's native
-Techno+214/local control-group value: -1 none, 0..=9 key) and
+non-buildings `Unsupported`; foreign/unseen refused). `OwnSelected` (333) and
+`OwnControlGroup` (334) are reserved and read `Unsupported`, with `has_kind`
+false: the local player's selection and control groups differ between the
+machines of a network game, and every machine runs the bots, so no simulation
+module may read them. A guest that helps a player gets the units it may order,
+without those the player holds, from `copilot_intents`; a client module reads
+its own player's `Selected` and `ControlGroup`.
 `TeamScriptMember` (335, this seat's own actor recruited by a live same-house
 TeamClass script; local `owned_by_hand` membership only, never another
-player's team roster or revocation) are own-only seat-local AUTH-01/04 facts; `Earned` (336, own house wallet plus
+player's team roster or revocation) is an own-only seat-local AUTH-01/04 fact; `Earned` (336, own house wallet plus
 cumulative SpentCredits with wrapping i32 add), `InPlayfield` (337, public
 height-aware playfield geometry on a cell), `HasGroundGrid` (338),
 `MapWidth`/`MapHeight` (339/340, fog buffer extent), `CanRepackYard` (341,
@@ -1575,9 +1578,10 @@ existential projection of native `can_enter_grinder`: 1 when some own live
 otherwise; no grinder identity; the Enter receiver still decides).
 SDK adds `controlled_by_foreign`, `own_liberation_controller`,
 `visible_enemy_invulnerable`, `grinder_enter_available` and
-`Find::objects().visible_enemy_invulnerable()`; `own_hand_control` returns the
-own-only selection/control-group/team-script facts for Guest composition of
-native `owned_by_hand` (Host has no manual_actors/player_kept/grouped_only
+`Find::objects().visible_enemy_invulnerable()`; `own_hand_control` is for Guest
+composition of native `owned_by_hand`: the Host answers its own-only
+team-script part and leaves its selection and control-group parts
+`Unsupported` (Host has no manual_actors/player_kept/grouped_only
 policy state; Guest authority composes those with manual holds/owner/
 revocation/epoch).
 Pair/Spatial Query (DR-12H-04/07): existing `Query.viewpoint` may be one own
@@ -2269,7 +2273,7 @@ Round29 resolves the 13 legacy ABI properties found by the Round27 interface tri
 
 Round31 adds 28 append-only StandardPlayer-only properties **438..465** (`RadiationLevel` 438, `RadiationExposed` 439, `VisibleGasCloud` 440, `GasDensity` 441, `BerserkActive` 442, `BerserkRemaining` 443, `TemporalTargeted` 444, `TemporalWarpRemaining` 445, `EmpActive` 446, `EmpRemaining` 447, `Operational` 448, `OperationalReason` 449, `EffectiveArmorMultiplier` 450, `EffectiveFirepowerMultiplier` 451, `EffectiveSpeedMultiplier` 452, `EffectiveROFMultiplier` 453, `EffectiveWeaponRangeMultiplier` 454, `AttachEffectActive` 455, `AttachEffectCount` 456, `AttachEffectRemaining` 457, `InvulnerabilityKind` 458, `ForceShieldActive` 459, `IronCurtainActive` 460, `Prone` 461, `Webbed` 462, `WebRemaining` 463, `FearLevel` 464, `Psycho` 465). All 28 are added to `abi::standard_only_property`; they are read-only, no action/write/path/type is added, and no Cheat tier/tier ID/attribute exists. Compatibility/Mod/Map modules answer `has_kind(TABLE_PROPERTY)=false` and `get=Unsupported`; unseen objects/cells answer `Gone` (missing/off-map) or `HIDDEN` where no ABI object exists (fogged cell); no hidden source/owner/anim/particle identity is returned.
 
-`standard_only_property` range/count (computed against `PROPERTIES`, including the dynamic `NativeFactory.*` and named `Factory.*` families): the pre-Round31 set is **184 IDs = 252..317 + 320..437** (`ActiveWeapon` 318 and `OccupiedReach` 319 remain outside); adding 438..465 gives **212 IDs = 252..317 + 320..465** (the earlier paragraph describing 320..437 is the historical Round28 state and remains accurate for that span).
+`standard_only_property` range/count (computed against `PROPERTIES`, including the dynamic `NativeFactory.*` and named `Factory.*` families): the pre-Round31 set is **184 IDs = 252..317 + 320..437** (`ActiveWeapon` 318 and `OccupiedReach` 319 remain outside); adding 438..465 gives **212 IDs = 252..317 + 320..465** (the earlier paragraph describing 320..437 is the historical Round28 state and remains accurate for that span). Both counts still include the reserved 333 and 334, which have left the list.
 
 **Semantics / ACL (all Host reads; tests ONLY source, NOT_RUN)**
 - 438 `RadiationLevel` (Cell): current-sight cells only, `radiation().damaging_level(cell, rules.radiation.level_max).max(0)`; fogged/revealed-only HIDDEN; off-map NotFound; no site/source leak.
