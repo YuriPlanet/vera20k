@@ -736,6 +736,7 @@ impl RuleSet {
 
     /// Phobos `MindControl.IgnoreSize`: the type's own nullable, then
     /// `[General]`, constructor default true.
+    #[cfg(feature = "phobos")]
     pub fn mind_control_ignore_size_for(&self, ty: &ObjectType) -> bool {
         ty.mind_control_ignore_size
             .unwrap_or(self.mind_control.mind_control_ignore_size)
@@ -743,6 +744,7 @@ impl RuleSet {
 
     /// Phobos `MultiMindControl.ReleaseVictim`: the type's own nullable, then
     /// `[General]`, constructor default false.
+    #[cfg(feature = "phobos")]
     pub fn multi_mind_control_release_victim_for(&self, ty: &ObjectType) -> bool {
         ty.multi_mind_control_release_victim
             .unwrap_or(self.mind_control.multi_mind_control_release_victim)

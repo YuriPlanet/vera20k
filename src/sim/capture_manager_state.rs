@@ -422,6 +422,7 @@ impl CaptureManagerState {
 
     /// Phobos `GetControlledTotalSize`: the sum of the live nodes'
     /// `MindControlSize=`. A missing victim contributes 0, like a null node.
+    #[cfg(feature = "phobos")]
     pub fn controlled_total_size(&self, mut size_of: impl FnMut(u64) -> i32) -> i32 {
         self.nodes.iter().fold(0_i32, |total, node| {
             total.wrapping_add(size_of(node.victim))

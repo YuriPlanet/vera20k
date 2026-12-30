@@ -135,9 +135,12 @@ impl MindControlRules {
             ai_capture_low_money_mark: general.read_int("AICaptureLowMoneyMark", 0),
             // ReadDouble -> `FSTP dword [ESI+0xEC0]` (`0x00670509`).
             ai_capture_wounded_mark: general.read_float("AICaptureWoundedMark", 0.0),
-            mind_control_ignore_size: crate::rules::phobos_switch::phobos_read(|| {
-                general.read_phobos_bool("MindControl.IgnoreSize", true)
+            #[cfg(feature = "phobos")]
+            mind_control_ignore_size: crate::rules::ares_switch::not_ares_read(|| {
+                general.read_ares_bool("MindControl.IgnoreSize", true)
             }),
+            #[cfg(not(feature = "phobos"))]
+            mind_control_ignore_size: true,
             #[cfg(feature = "phobos")]
             mind_control_link_visible_to_house: crate::rules::phobos_shields::read_affected_house(
                 &general,
@@ -146,9 +149,12 @@ impl MindControlRules {
             ),
             #[cfg(not(feature = "phobos"))]
             mind_control_link_visible_to_house: crate::rules::phobos_shields::AffectedHouse::ALL,
-            multi_mind_control_release_victim: crate::rules::phobos_switch::phobos_read(|| {
-                general.read_phobos_bool("MultiMindControl.ReleaseVictim", false)
+            #[cfg(feature = "phobos")]
+            multi_mind_control_release_victim: crate::rules::ares_switch::not_ares_read(|| {
+                general.read_ares_bool("MultiMindControl.ReleaseVictim", false)
             }),
+            #[cfg(not(feature = "phobos"))]
+            multi_mind_control_release_victim: false,
             mind_control_threat_delay: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_phobos_int("MindControl.ThreatDelay", 0)
             }),
