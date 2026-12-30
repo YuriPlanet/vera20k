@@ -197,6 +197,11 @@ impl<'a> Orders<'a> {
         by_dest
     }
 
+    pub(super) fn search_water(&mut self, state: &mut ArmyState, ship: &Own, at: Cell) {
+        self.issue(state, &[ship], super::strikes::SEARCH_WATER, cell_key(at), None,
+            |id| attack_move(id, at));
+    }
+
     pub(crate) fn attack_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
         self.move_with_kind(state, units, ATTACK_MOVE, cell);
     }

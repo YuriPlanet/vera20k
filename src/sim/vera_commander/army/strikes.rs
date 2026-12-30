@@ -2431,6 +2431,30 @@ fn launch_cell(x: i32, y: i32) -> Option<(u16, u16)> {
     ))
 }
 
+// Do not lead the detector back and forth between the muzzle flashes
+// of the same salvo. A detected opponent or returning aircraft wins.
+pub(super) const SEARCH_WATER: u8 = 50;
+
+fn recovering_wing(sim: &Simulation, ship: u64) -> bool {
+    use crate::sim::spawn_manager::SpawnSlotState;
+    sim.spawn_manager(ship).is_some_and(|m|
+        m.slots().iter().any(|s| s.state() == SpawnSlotState::ComingHome))
+}
+
+fn searching(order: &LastOrder, from: (u16,u16), frame: u32) -> bool {
+    order.kind == SEARCH_WATER && frame.saturating_sub(order.frame) < 270
+        && distance_sq(from, decode_cell_key(order.target)) > 4
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_search_ends_on_arrival_or_if_the_report_goes_stale() {
+    let mark = LastOrder { kind: SEARCH_WATER, target: cell_key((42, 10)), frame: 300 };
+    assert!(searching(&mark, (25, 10), 420));
+    assert!(!searching(&mark, (41, 10), 420));
+    assert!(!searching(&mark, (25, 10), 570));
+}
+
 pub(super) fn torpedoes(
     sim: &Simulation,
     rules: &RuleSet,
@@ -2492,8 +2516,25 @@ pub(super) fn torpedoes(
         bearings.entry(victim).or_default().push((at, r));
     }
     let mut covered = Vec::new();
+    for ship in view.army().filter(|u| u.kind == Kind::Naval && !u.docked) {
+        let Some(last) = state.orders.get(&ship.id) else {continue;};
+        if !searching(last, ship.cell, view.frame)
+            || !matches!(ship.mission, Some(MissionType::Move | MissionType::AttackMove))
+            || orders.held(ship.id) || recovering_wing(sim, ship.id)
+            || bearings.contains_key(&ship.id) || sim.entities().attack_target_of(ship.id).is_some() {
+            continue;
+        }
+        let mark = decode_cell_key(last.target);
+        let Some(p) = profiles.get(ship.type_id) else {continue;};
+        if !shore_blocked(view, profiles, p, ship.cell, mark) && !view.contacts().any(|e|
+            e.kind == Kind::Naval && distance_sq(ship.cell, e.cell) <= 12*12
+                && profiles.get(e.type_id).is_some_and(|q| q.rate_vs(p)>0 || p.rate_vs(q)>0)) {
+            orders.hold(ship.id);
+            covered.push(mark);
+        }
+    }
     for at in searches {
-        if covered.iter().any(|&c| distance_sq(at, c) <= 3 * 3) {
+        if covered.iter().any(|&c| distance_sq(at, c) <= 6 * 6) {
             continue;
         }
         // A search uses attack-move to water, never an attack on a
@@ -2504,7 +2545,7 @@ pub(super) fn torpedoes(
                 if u.kind != Kind::Naval
                     || u.docked
                     || orders.held(u.id)
-                    || bearings.contains_key(&u.id)
+                    || bearings.contains_key(&u.id) || recovering_wing(sim, u.id)
                     || matches!(u.mission, Some(MissionType::Attack | MissionType::Enter))
                     || evading(state, u, view.frame)
                 {
@@ -2528,7 +2569,7 @@ pub(super) fn torpedoes(
             .min_by_key(|e| e.0);
         if let Some((_, hunter)) = scout {
             if distance_sq(hunter.cell, at) > 2 {
-                orders.attack_move(state, &[hunter], at);
+                orders.search_water(state, hunter, at);
                 orders.hold(hunter.id);
             }
             covered.push(at);
