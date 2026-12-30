@@ -72,6 +72,9 @@ pub enum SkirmishLeave {
 
 pub enum CopilotPick {
     File(String),
+    /// The file and the permission to give orders, the player having agreed
+    /// to both.
+    Use(String),
     ToggleAutomation,
 }
 
@@ -128,31 +131,6 @@ pub fn select_copilot_from_skirmish(
     window.request_redraw();
 }
 
-/// Pick a co-pilot and let it give orders, the player having agreed to both.
-pub fn use_copilot(
-    window: &crate::app::state::PlatformWindow,
-    config: &crate::app::config::Config,
-    skirmish_shell: &mut SkirmishShellState,
-    process_assets: &mut ProcessAssets,
-    settings: &mut RetailOptionsProfile,
-    file: String,
-) {
-    let mut pick = |settings: &mut RetailOptionsProfile, pick| {
-        select_copilot_from_skirmish(
-            window,
-            config,
-            skirmish_shell,
-            process_assets,
-            settings,
-            pick,
-        );
-    };
-    pick(settings, CopilotPick::File(file));
-    if !settings.automation_allowed() {
-        pick(settings, CopilotPick::ToggleAutomation);
-    }
-}
-
 fn apply_skirmish_copilot_selection(
     settings_dir: Option<&std::path::Path>,
     mod_ctx: Option<&crate::util::play_profiles::ActiveModProfile>,
@@ -166,6 +144,11 @@ fn apply_skirmish_copilot_selection(
     let session = *skirmish_shell.session();
     match pick {
         CopilotPick::File(file) => settings.choose_copilot(file),
+        CopilotPick::Use(file) => {
+            settings.choose_copilot(file);
+            settings.set_automation_allowed(true);
+            process_assets.set_automation_allowed(true);
+        }
         CopilotPick::ToggleAutomation => {
             let allowed = !settings.automation_allowed();
             settings.set_automation_allowed(allowed);
@@ -3010,6 +2993,23 @@ mod tests {
         );
         assert!(!settings.automation_allowed());
         assert!(!skirmish_shell.shows_copilot_menu());
+
+        // Get Mods' Yes grants both, also where the permission is on already.
+        for _ in 0..2 {
+            apply_skirmish_copilot_selection(
+                Some(dir.path()),
+                None,
+                &installed,
+                &mut skirmish_shell,
+                &mut process_assets,
+                &mut settings,
+                CopilotPick::Use("autoplay_copilot.wasm".into()),
+            );
+            assert_eq!(settings.copilot(), "autoplay_copilot.wasm");
+            assert!(settings.automation_allowed());
+            assert!(process_assets.personal_rules().automation_allowed());
+            assert!(skirmish_shell.shows_copilot_menu());
+        }
 
         // Missing or invalid filenames must not flip automation on.
         let mut fresh = RetailOptionsProfile::default();

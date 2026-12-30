@@ -124,6 +124,7 @@ pub(crate) fn dispatch_launcher_preview_event(
             frontend
                 .skirmish_shell_state
                 .set_selected_copilot(settings.copilot().to_owned());
+            persist_options_profile(config, settings);
         }
         E::SetWindowSizeRequested => platform.restore_launch_window(),
         // Profile changes need the complete dialog, including pending slider edits.
@@ -257,7 +258,11 @@ fn apply_box(
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
         // Allow Wasm client automation in offline skirmish; online rooms decide
         // this per room (`HostRules::automation_allowed`).
-        C::AutomationAllowed => process_assets.set_automation_allowed(on),
+        // Saved at once: a permission taken back must not return after a crash.
+        C::AutomationAllowed => {
+            process_assets.set_automation_allowed(on);
+            persist_options_profile(config, settings);
+        }
         // Experimental rule switch. The next offline
         // scenario reads it, and only while its master switch is on.
         C::ExperimentalMaster | C::PerFactoryQueues => {

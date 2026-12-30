@@ -736,9 +736,9 @@ Each download is a single checked WebAssembly file. You can use it without resta
 or changing your active mod.
 
 - **Bot** takes a computer seat. Choose it in that seat's AI list. Bots go in `Bots/`.
-- **Co-pilot** helps you play your own side in Skirmish and Campaign. After the download the
-  game asks whether to use it. **Yes** picks it and turns on **Allow Automation**. **No**
-  leaves it installed and unused.
+- **Co-pilot** helps you play your own side in Skirmish. It cannot give orders in Campaign or
+  online. After the download the game asks whether to use it. **Yes** picks it and turns on
+  **Allow Automation**. **No** leaves it installed and unused.
 - **Options → Extensions** has both settings: the **Co-pilot** list, where **Off** clears the
   choice, and **Allow Automation**, which starts off. It lets client modules give automatic
   orders, including those of mods and maps. Choosing or clearing a co-pilot leaves this

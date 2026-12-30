@@ -1064,8 +1064,8 @@ each other while people watch.
   order 0 passes.
 - `log` of an asynchronous worker goes to the log file (target `copilot`), 8 lines of 160
   characters per call, and never to the players' message list.
-- Offline, the player's Copilot and the external bridge need `[VERA]
-  AutomationAllowed=yes` in the player's `VERA.INI`. On a LAN every player of the room
+- Offline, the player's Copilot and the external bridge need Allow Automation in Options →
+  Extensions (`[VERA] AutomationAllowed=yes` in the player's `VERA.INI`). On a LAN every player of the room
   accepts the host's module by its SHA-256 instead, which leaves the room's Allow
   Automation, and so every other module, as it was. An option changed after the first
   Start needs a new review: the next Start publishes one.

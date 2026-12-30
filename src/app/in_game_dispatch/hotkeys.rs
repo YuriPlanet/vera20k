@@ -2029,7 +2029,7 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
             use std::io::Read;
             use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Refusal};
             PlayerAuthority::check_offline(sim).map_err(|e| match e {
-                Refusal::AutomationNotAllowed => "Set AutomationAllowed=yes under [VERA] in VERA.INI first".to_owned(),
+                Refusal::AutomationNotAllowed => "Turn on Allow Automation in Options, Extensions first".to_owned(),
                 e => format!("Copilot unavailable: {e:?}"),
             })?;
             // Environment configuration alone never starts a controller.

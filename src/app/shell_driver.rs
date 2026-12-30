@@ -1612,13 +1612,13 @@ impl App {
             ))]
             Purpose::UseCopilot(file) => {
                 if yes {
-                    super::shell_skirmish::use_copilot(
+                    super::shell_skirmish::select_copilot_from_skirmish(
                         &state.platform.window,
                         &state.config,
                         &mut state.frontend.skirmish_shell_state,
                         &mut state.process_assets,
                         &mut state.settings,
-                        file,
+                        super::shell_skirmish::CopilotPick::Use(file),
                     );
                 }
             }
