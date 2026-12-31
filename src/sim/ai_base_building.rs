@@ -811,8 +811,7 @@ pub(crate) fn redundant_tech(
         })
 }
 
-/// Whether a building of plan type `site` meets a `Prerequisite=` entry.
-pub(crate) fn supplies_prerequisite(
+fn supplies_prerequisite(
     rules: &RuleSet,
     site: i32,
     entry: crate::rules::prerequisite::Prerequisite,
@@ -1092,7 +1091,7 @@ fn node_is_open_in_plan(
 
 /// Whether choosing `ty` requires splicing a power plant first, given `power`
 /// plus any pending drain (`extra_drain`) from already-chosen/queued structures.
-fn building_needs_power_splice(
+pub(crate) fn building_needs_power_splice(
     power: &PowerState,
     rules: &RuleSet,
     session: &ScenarioSession,

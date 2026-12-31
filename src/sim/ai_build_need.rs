@@ -18,7 +18,7 @@
 //! cannot pay even then, sends everything to hunt ([`manage_build_queue`]).
 //!
 //! VERA: a computer that plays for a player who may come back
-//! ([`HouseState::player_may_return`]) doesn't give their base up for it
+//! ([`HouseState::player_may_return`]) sells nothing of their base for it
 //! ([`rebuild_for_player`]).
 //!
 //! Draws: none of their own; `AI_Choose_Building` draws as ported, and
@@ -73,7 +73,7 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_building::{
-    choose_building, find_node, node_building, node_satisfied, supplies_prerequisite,
+    building_needs_power_splice, choose_building, find_node, node_building, node_satisfied,
 };
 use crate::sim::ai_buildable::{
     first_buildable_from_array, first_owner_compatible, first_owner_compatible_harvester,
@@ -88,9 +88,10 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::power_system::PowerState;
 use crate::sim::production::ProductionState;
 use crate::sim::production::{
-    SellOrder, can_sell_building, owns_prerequisites, sell_back, techno_refund,
+    SellOrder, abandon_factories, can_sell_building, owns_prerequisites, sell_back, techno_refund,
 };
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::begin_wall_sale;
@@ -647,11 +648,11 @@ pub(crate) fn manage_build_queue(
     }
 }
 
-/// VERA: [`manage_build_queue`] for a base its player may come back to. From
-/// the end of the plan it picks what the base can do without ([`can_spare`])
-/// until that pays for the rebuild. It sells nothing when it never does, or
-/// when the base can't build it: a building takes the yard, the plan's first
-/// entry, and either order what its `Prerequisite=` asks for.
+/// VERA: [`manage_build_queue`] for a base its player may come back to. It
+/// sells none of it. What else the base is building goes instead, as a
+/// cancelled order pays back all it has cost, but only if that and the money
+/// at hand cover what the rebuild still costs. Otherwise the base goes on as
+/// it is.
 fn rebuild_for_player(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -662,77 +663,115 @@ fn rebuild_for_player(
     effects: &mut FrameEffects<'_>,
 ) {
     let house = &sim.houses[&owner];
-    let nodes = house.base_plan().nodes();
-    let building = |node: &BasePlanNode| node_building(&sim.substrate, owner, node);
-    let (wanted, placeable) = match rebuild {
-        Rebuild::Harvester(harvester) => (harvester, true),
-        Rebuild::Refinery(wanted) | Rebuild::WarFactory(wanted) => {
-            (wanted, nodes.first().and_then(building).is_some())
-        }
+    let (wanted, harvester) = match rebuild {
+        Rebuild::Harvester(wanted) => (wanted, true),
+        Rebuild::Refinery(wanted) | Rebuild::WarFactory(wanted) => (wanted, false),
+    };
+    // A building takes the yard, the plan's first entry.
+    let yard = house
+        .base_plan()
+        .nodes()
+        .first()
+        .and_then(|node| node_building(&sim.substrate, owner, node));
+    // A power plant that goes up first can be what the building still lacks.
+    let plants = if harvester {
+        0
+    } else {
+        power_plants_price(sim, rules, owner, wanted)
     };
     let entities = &sim.substrate.entities;
-    if !placeable || !owns_prerequisites(entities, &sim.interner, rules, house, wanted) {
+    if (!harvester && yard.is_none())
+        || (plants <= 0 && !owns_prerequisites(entities, &sim.interner, rules, house, wanted))
+    {
         return;
     }
-    let mut balance = house.economy().credits();
-    let mut sold = Vec::new();
-    for id in nodes.iter().rev().filter_map(building) {
-        if balance > price {
-            break;
-        }
-        if can_spare(sim, rules, id, wanted)
-            && let Some(refund) = techno_refund(
-                entities,
-                &sim.interner,
-                &sim.session,
-                &sim.houses,
-                rules,
-                id,
-            )
-        {
-            balance = balance.saturating_add(refund);
-            sold.push(id);
+
+    let mut owed = price.saturating_add(plants);
+    let mut under_way = false;
+    let mut refunds = 0_i32;
+    let mut others = Vec::new();
+    let factories = sim.production.factories();
+    for holder in factories.owner_holders_last_first(owner) {
+        let Some(factory) = factories.factory(holder) else {
+            continue;
+        };
+        let Some(order) = factory
+            .object()
+            .and_then(|held| sim.interner.object_type(held.type_id, rules))
+        else {
+            continue;
+        };
+        let cost = cost_of(&sim.interner, &sim.houses, owner, order, rules);
+        let paid = cost.saturating_sub(factory.balance());
+        if order.category == wanted.category && order.id == wanted.id {
+            under_way = true;
+            owed = owed.min(factory.balance());
+        } else if harvester || order.power <= 0 {
+            refunds = refunds.saturating_add(paid);
+            others.push(holder);
+        } else if plants > 0 {
+            owed = owed.saturating_sub(paid);
         }
     }
-    if balance <= price {
+    let money = available_money(&sim.houses, owner);
+    if money >= owed || money.saturating_add(refunds) < owed {
         return;
     }
-    for id in sold {
-        sell_back(sim, rules, id, SellOrder::Computer, registry, effects);
+    if !under_way {
+        restart_production(sim, rules, owner, rebuild, None, registry, effects);
+        return;
     }
-    restart_production(sim, rules, owner, rebuild, None, registry, effects);
+    abandon_factories(sim, rules, owner, &others, effects);
+    // The order goes on alone, chosen as `restart_production` chooses it.
+    let Some(house) = sim.houses.get_mut(&owner) else {
+        return;
+    };
+    house.ai_unit_choices_mut().clear_all();
+    if harvester {
+        choose_harvester(house, rules, wanted);
+    } else {
+        house.ai_production_mut().set_mode(1);
+    }
 }
 
-/// VERA: whether a base can do without building `id` while it waits for its
-/// player, and it can be sold. It lives on its yards, power plants, refineries
-/// and war factories, and an order for `wanted` may ask for more.
-fn can_spare(sim: &Simulation, rules: &RuleSet, id: u64, wanted: &ObjectType) -> bool {
-    let Some(object) = sim
-        .substrate
-        .entities
-        .get(id)
-        .and_then(|building| sim.object_type(building.type_ref(), rules))
-    else {
-        return false;
-    };
-    let vital = object.construction_yard
-        || object.power > 0
-        || object.resource_destination
-        || object.weapons_factory
-        || wanted
-            .prerequisite
-            .iter()
-            .any(|&entry| supplies_prerequisite(rules, object.base_plan_type_index, entry));
-    !vital
-        && can_sell_building(sim, rules, id)
-        && !crate::sim::house_strategy::keeps_manned_bunker(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            &sim.type_tech_levels,
-            rules,
-            id,
-        )
+/// The harvester becomes the Unit choice, in production mode 2.
+fn choose_harvester(house: &mut HouseState, rules: &RuleSet, harvester: &ObjectType) {
+    if let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, &harvester.id) {
+        house.ai_unit_choices_mut().set(UnitChoiceKind::Unit, index);
+    }
+    house.ai_production_mut().set_mode(2);
+}
+
+/// VERA: about what the power plants cost that `AI_Choose_Building` puts ahead
+/// of `building`, or 0 while the base has the power for it.
+fn power_plants_price(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+) -> i32 {
+    let house = &sim.houses[&owner];
+    let unpowered = PowerState::default();
+    let power = sim.power_states.get(&owner).unwrap_or(&unpowered);
+    if !building_needs_power_splice(power, rules, &sim.session, 0, building) {
+        return 0;
+    }
+    first_buildable_from_array(
+        rules,
+        &rules.build_power_types,
+        sim.interner.resolve(house.house_type_id()),
+        house.side_index(),
+        sim.session.game_options().super_weapons,
+    )
+    .map_or(0, |plant| {
+        let drain = power.total_drain().saturating_add(building.power_drain());
+        let output = power
+            .total_output()
+            .saturating_sub(power.power_surplus(rules));
+        let each = plant.power.max(1);
+        let count = drain.saturating_sub(output).saturating_add(each - 1) / each;
+        cost_of(&sim.interner, &sim.houses, owner, plant, rules).saturating_mul(count)
+    })
 }
 
 /// What original RA2's Manage_Build_Queue (game.exe `0x004E90F0..0x004E928B`)
@@ -917,10 +956,7 @@ fn restart_production(
     house.ai_production_mut().clear_building_choice();
     let building = match rebuild {
         Rebuild::Harvester(harvester) => {
-            if let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, &harvester.id) {
-                house.ai_unit_choices_mut().set(UnitChoiceKind::Unit, index);
-            }
-            house.ai_production_mut().set_mode(2);
+            choose_harvester(house, rules, harvester);
             return true;
         }
         Rebuild::Refinery(building) | Rebuild::WarFactory(building) => building,

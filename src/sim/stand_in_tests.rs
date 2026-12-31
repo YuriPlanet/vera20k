@@ -122,16 +122,6 @@ fn standing(sim: &Simulation, house: InternedId) -> String {
     kinds.join(" ")
 }
 
-/// Whether one of the House's factories has a `kind` in production.
-fn builds(sim: &Simulation, house: InternedId, kind: &str) -> bool {
-    let factories = sim.production.factories().iter_insertion_ordered();
-    factories.into_iter().any(|factory| {
-        let object = factory.object();
-        factory.owner() == house
-            && object.is_some_and(|object| sim.interner.resolve(object.type_id) == kind)
-    })
-}
-
 /// Whether the computer has sent everything it had to one last attack.
 fn hunting(sim: &Simulation, house: InternedId) -> bool {
     sim.houses[&house].strategy_emergency().all_to_hunt_bias()
@@ -1114,50 +1104,39 @@ fn a_base_beaten_meanwhile_is_not_announced() {
 
 /// A computer that can't pay for the refinery or the miner it needs sells its
 /// base for it, the yard included, and attacks with the rest if that isn't
-/// enough. For a player who may come back it sells only what the base can do
-/// without, and only if that pays. When their time is over it plays as ever.
+/// enough. A base its player may come back to stands as it is. When their time
+/// is over the computer plays it as its own.
 #[test]
 fn a_poor_base_waits_for_its_player() {
     let rules = rules_with_sales();
-    // The gun brings 300 and the barracks 250. A refinery takes a power plant
-    // and more than 2000, a miner for the base that has one more than 1400.
-    for (powered, mines, credits, left) in [
-        (true, false, 1_450, "BAR CON GUN POW POW"),
-        (true, false, 1_500, "CON POW POW"),
-        (true, false, 1_750, "BAR CON POW POW"),
-        (true, true, 850, "BAR CON GUN POW POW REF WEAP"),
-        (true, true, 900, "CON POW POW REF WEAP"),
-        (false, false, 1_750, "BAR CON GUN"),
-    ] {
+    // A refinery takes 2000 credits, and a miner for the base that has one
+    // 1400. Two plants, a gun, the barracks and the yard bring 1150 or more.
+    for (mines, credits) in [(false, 1_000), (false, 1_900), (true, 0), (true, 1_300)] {
         let (mut sim, [ann, bob, cat]) = online(&rules, 1);
         if mines {
             sim.spawn_object("REF", "Ann", 8, 9, 0, &rules).unwrap();
             sim.spawn_object("WEAP", "Ann", 12, 9, 0, &rules).unwrap();
         }
-        if !powered {
-            for plant in sim.houses[&ann].base_projection().buildings()[3..].to_vec() {
-                sim.despawn_entity_for_test(plant);
-            }
-        }
-        let waits = standing(&sim, ann) == left;
+        let base = standing(&sim, ann);
         let house = sim.houses.get_mut(&ann).unwrap();
         house.economy_mut().set_credits_for_test(credits);
         frame(&mut sim, &rules, &[]);
         let leaves = leaving_for_now(&sim);
         frame(&mut sim, &rules, &[(ann, leaves)]);
-        play_on(&mut sim, &rules, 30, &[bob, cat]);
-        assert_eq!(standing(&sim, ann), left, "{credits} credits");
+        play_on(&mut sim, &rules, 60, &[bob, cat]);
+        let now = standing(&sim, ann);
+        for kind in base.split(' ') {
+            let count = |all: &str| all.split(' ').filter(|&other| other == kind).count();
+            assert!(count(&now) >= count(&base), "{credits}: {now}");
+        }
         assert_eq!(planned(&sim, &rules, ann, "CON"), [(cell(YARD), true)]);
         assert!(!hunting(&sim, ann));
-        if waits {
-            let gone = Command::RemovePlayer { source: 0 };
-            frame(&mut sim, &rules, &[(ann, gone)]);
-            play_on(&mut sim, &rules, 30, &[bob, cat]);
-            assert_ne!(standing(&sim, ann), left, "it is the computer's own");
-        } else {
-            let wanted = if mines { "HARV" } else { "REF" };
-            assert!(builds(&sim, ann, wanted), "it orders what it sold them for");
-        }
+
+        let gone = Command::RemovePlayer { source: 0 };
+        frame(&mut sim, &rules, &[(ann, gone)]);
+        play_on(&mut sim, &rules, 30, &[bob, cat]);
+        let own = standing(&sim, ann);
+        assert!(own.len() < base.len(), "{credits}: {own}");
     }
 }
 

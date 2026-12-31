@@ -48,10 +48,10 @@ are back, with or without a teammate, and lines tell everyone what happens:
   player joins another room or Quick Match. The last person there ends the match by
   quitting. A match started from the game's own lobby has no such way back, so there
   quitting is leaving for good.
-- **A base in trouble.** The computer never gives up a base its player may come back to:
-  it doesn't sell everything for one last attack, as it might with its own. If the base
-  can't pay for a refinery or a miner it needs, the computer may sell other buildings for
-  one, but not the Construction Yard, power plants, refineries or war factories.
+- **A base in trouble.** The computer never gives up a base its player may come back to.
+  It doesn't sell everything for one last attack, as it might with its own, and sells
+  nothing to pay for a refinery or a miner. It cancels other orders for one if that is
+  enough. Otherwise the base holds out for its player.
 - **Staying away.** After ten minutes the player is out of the match, as in every online
   game. The computer keeps the base if somebody on their team still plays. Otherwise the
   base is destroyed.
@@ -65,9 +65,8 @@ counted at the speed the match started with.
 In a skirmish, open the Diplomacy page (Tab). **Your base is played by** lists you, the
 three original computers and VERA AI. Pick one and close the page, and it plays your
 base on from there. The three original computers play as they do in a slot of their
-own, with their usual price and combat bonuses. None of the four gives your base up. As
-online, it may sell a building for a refinery or a miner, but never everything for one
-last attack.
+own, with their usual price and combat bonuses. None of the four gives your base up: as
+online, they don't sell it for one last attack, a refinery or a miner.
 
 You look on meanwhile. You see what your base and units see and can still select them,
 but they take no orders from you, and they leave any path you planned for them. A

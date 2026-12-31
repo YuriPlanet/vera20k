@@ -166,7 +166,7 @@ pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
 pub use self::factory_lifecycle::abandon_uncommanded_house_queues;
 pub use self::factory_lifecycle::step_factories;
 pub(in crate::sim) use self::factory_lifecycle::{
-    abandon_house_factories, cancel_production_notes,
+    abandon_factories, abandon_house_factories, cancel_production_notes,
     delete_building_factory_at_destruction, detach_building_category_cancel,
     plan_building_production_detach, queue_factory_update, recalculate_strips,
     recheck_commander_orders, refresh_factory_rates_for_house, step_factories_for_frame,
