@@ -97,8 +97,14 @@ fn replace_live_type<'w>(
     if let Some(mover_facts) = entities.mover_facts_mut(id) {
         *mover_facts = crate::sim::world::MoverFacts::stamp(destination);
     }
-    let actor = entities.get_mut(id)?;
+    // One hand-out, one wake: the Kratos attitude clear rides the same
+    // borrow as the type write and its refresh, inside
+    // `store_live_type`'s caller, not a second `clear_…(id)` call.
+    let Some((actor, attitude)) = entities.get_mut_with_kratos_aircraft_attitude(id) else {
+        return None;
+    };
     actor.store_live_type(LiveTypeStore::issue(), new_type, destination, rules);
+    *attitude = None;
     if let Some(locomotor) = actor.locomotor.as_mut() {
         locomotor.rebind_type_caches(destination);
     }

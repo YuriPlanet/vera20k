@@ -21,6 +21,7 @@ export const mocks = {
   runVeraGenerateMap: vi.fn(async () => null as unknown),
   listLocalMaps: vi.fn(async () => ({ maps: [] as LocalMapEntry[], dirsScanned: [] as string[] })),
   listLocalMods: vi.fn(async () => ({ modsDir: '/mods', available: true, mods: [] })),
+  importMod: vi.fn(async () => null as string | null),
   listLocalReplays: vi.fn(async () => ({ replaysDir: '/replays', replays: [] })),
   renderMapPreview: vi.fn(
     async (
@@ -126,7 +127,7 @@ export const mocks = {
   deleteLobbyAccount: vi.fn(async () => ({ ok: true }) as unknown),
   renameLobbyAccount: vi.fn(async () => ({ name: 'NewCommander' }) as unknown),
   sendLobbyChat: vi.fn(async () => null as unknown),
-  sendLobbyCommand: vi.fn(async () => ({ events: [] })),
+  sendLobbyCommand: vi.fn(async (_operation: string, _payload?: unknown) => ({ events: [] })),
   translateLobbyText: vi.fn(async () => null as unknown),
   refreshLobbySnapshot: vi.fn(async () => null as unknown),
   fetchLobbyLeaderboard: vi.fn(async () => null as unknown),
@@ -144,7 +145,7 @@ export const mocks = {
   probeRoomMap: vi.fn(async () => null as unknown),
   uploadRoomMap: vi.fn(async () => null as unknown),
   downloadRoomMap: vi.fn(async (_bin: string | null, _sha: string, _name: string, _onTransfer: () => void) => null as unknown),
-  launchOnlineMatch: vi.fn(async () => null as unknown),
+  launchOnlineMatch: vi.fn(async () => ({ pid: 7778, runDir: '/tmp/run' }) as unknown),
   resumeOnlineMatch: vi.fn(async () => ({
     pid: 8888,
     runDir: '/tmp/resume',
@@ -235,6 +236,10 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.lobbyPreviewEnded = false;
   app.state.showSpawnOverlay = true;
   app.state.user.activeMod = null;
+  app.state.user.originalGame = false;
+  app.state.engine.checkingMod = undefined;
+  app.state.engine.importingMod = false;
+  app.state.engine.modError = undefined;
   app.state.user.isGuest = false;
   app.state.online.connected = false;
   app.state.online.signInBusy = false;
@@ -254,6 +259,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.room.visitingLobby = false;
   app.state.online.room.isQuickMatch = false;
   app.state.online.room.qmAutoStarted = false;
+  app.state.online.room.unpublished = null;
   app.state.online.room.stagingDigest = '';
   app.state.online.room.randomMapMeta = null;
   app.state.online.room.seed = 4242;
@@ -266,6 +272,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.upgradeRequiredMessage = null;
   app.state.online.resumableMatch = null;
   app.state.online.rejoinOffer = null;
+  app.state.online.endedMatchId = null;
   app.state.online.rejoining = false;
   app.state.activeRoom.modeId = 1;
   app.state.activeRoom.mode = 'Battle';
@@ -306,6 +313,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.syncMenuMusicState();
   app.menuMusicController.selectTrack(0, false);
   app.state.discord.status = null;
+  app.state.discord.preferencesLoaded = false;
   app.state.discord.lastKey = '';
   app.state.discord.qmStartedEpochSec = null;
   app.state.pendingDeepLink = null;
@@ -339,7 +347,9 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.stopQuickMatchSearchTimer();
   app.cleanupQuickMatchObservers();
   app.state.qm.poolIndex = 0;
-  app.state.online.qm.inQueue = false;
+  Object.assign(app.state.online.qm, {
+    inQueue: false, paired: null, asked: false, cancelled: false, dropped: null, cancelling: null, stray: false,
+  });
   app.state.onlineMapSort = 'players';
   app.state.onlineMapCategory = 'choice';
   app.state.onlineMapPlayers = app.state.onlineMapSize = 'all';

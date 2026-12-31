@@ -416,6 +416,8 @@ pub(crate) enum ObjectExtrasRun {
         rank_insignia: Option<String>,
         background: Option<u32>,
         shield_background: Option<u32>,
+        /// VERA: a teammate's solid health bar (`TechnoExtras::teammate_bar`).
+        teammate_bar: Option<u32>,
         fills: std::ops::Range<u32>,
         scale: std::ops::Range<u32>,
         self_heal: Option<u32>,
@@ -440,6 +442,7 @@ pub(crate) enum ObjectExtrasRun {
 pub(crate) struct FrameHealthBar {
     pub background: Option<u32>,
     pub shield_background: Option<u32>,
+    pub teammate_bar: Option<u32>,
     pub fills: std::ops::Range<u32>,
 }
 
@@ -465,6 +468,7 @@ pub(crate) enum ExtrasDrawOp {
 /// One pairwise-disjoint wave of deferred zoomed frame health bars.
 pub(crate) struct FrameHealthBatch {
     pub backgrounds: std::ops::Range<u32>,
+    pub teammate_bars: std::ops::Range<u32>,
     pub fills: std::ops::Range<u32>,
 }
 
@@ -645,6 +649,19 @@ impl NativeDisplayOrder {
             policy,
         })
     }
+
+    pub(crate) fn anim_draw(&self, id: DrawId, surface_wake: bool) -> Option<ObjectDraw> {
+        let mut draw = self.object_draw(id, SpriteEncoding::Plain)?;
+        if surface_wake && draw.layer.0 == DisplayLayer::GROUND.index() {
+            // Hulls only read depth. Sailing up-screen can put an older ripple
+            // after the hull even with the wake's negative YSortAdjust. Draw
+            // it on Surface, using its absolute rank to keep wakes in order
+            // after existing Surface draws and before every Ground unit.
+            draw.display_order += self.starts[usize::from(draw.layer.0)] as u64;
+            draw.layer = TacticalLayer(DisplayLayer::SURFACE.index());
+        }
+        Some(draw)
+    }
 }
 
 /// Restore the Display draw order ([`NativeDisplayOrder`]) after the
@@ -731,6 +748,11 @@ pub(super) fn lower_object_instances_with_status(
                     lowered.extras_instances.push(instance);
                     index
                 });
+                let teammate_bar = strip.teammate_bar.map(|instance| {
+                    let index = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.push(instance);
+                    index
+                });
                 let start = lowered.extras_instances.len() as u32;
                 lowered.extras_instances.extend(strip.fills);
                 let end = lowered.extras_instances.len() as u32;
@@ -812,6 +834,7 @@ pub(super) fn lower_object_instances_with_status(
                     rank_insignia: strip.rank_insignia,
                     background,
                     shield_background,
+                    teammate_bar,
                     fills: start..end,
                     scale: end..scale_end,
                     self_heal,
@@ -857,6 +880,7 @@ pub(super) fn lower_object_instances_with_status(
                         rank_insignia: rank_insignia.clone(),
                         background: None,
                         shield_background: None,
+                        teammate_bar: None,
                         fills: fills.start..fills.start,
                         scale: fills.start..fills.start,
                         self_heal: None,
@@ -920,6 +944,7 @@ pub(super) fn lower_object_instances_with_status(
                 rank_insignia,
                 background,
                 shield_background,
+                teammate_bar,
                 fills,
                 scale,
                 self_heal,
@@ -945,6 +970,7 @@ pub(super) fn lower_object_instances_with_status(
                     || rank.is_some()
                     || background.is_some()
                     || shield_background.is_some()
+                    || teammate_bar.is_some()
                     || !fills.is_empty()
                     || !scale.is_empty()
                     || self_heal.is_some()
@@ -974,6 +1000,7 @@ pub(super) fn lower_object_instances_with_status(
                         rank_insignia,
                         background,
                         shield_background,
+                        teammate_bar,
                         fills,
                         scale,
                         self_heal,

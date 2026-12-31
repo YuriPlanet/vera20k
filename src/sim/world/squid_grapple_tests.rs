@@ -373,8 +373,11 @@ impl Encounter {
                         .parasite()
                         .is_paralyzed(self.sim.session.binary_frame())
                 );
-                if target
-                    .rocking()
+                if self
+                    .sim
+                    .substrate
+                    .entities
+                    .rocking(self.ship)
                     .is_some_and(|r| r.angle_sideways().abs() > SimFixed::lit("0.005"))
                 {
                     assert_eq!(
@@ -405,7 +408,15 @@ impl Encounter {
         let target = self.sim.substrate.entities.get(self.ship).unwrap();
         assert_eq!(target.parasite().eater(), None);
         assert_eq!(target.parasite().paralysis().duration(), 0);
-        assert_eq!(target.rocking().unwrap().angle_sideways(), SimFixed::ZERO);
+        assert_eq!(
+            self.sim
+                .substrate
+                .entities
+                .rocking(self.ship)
+                .unwrap()
+                .angle_sideways(),
+            SimFixed::ZERO
+        );
         // Destroy is synchronous, physical removal remains deferred.
         assert!(
             self.sim.anim(old_anim).is_none()
@@ -440,7 +451,7 @@ impl Encounter {
 
 #[test]
 fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
-    use crate::sim::superweapon::invulnerability::{InvulnKind, apply_invulnerability};
+    use crate::sim::superweapon::invulnerability::InvulnKind;
 
     let Some(mut scene) = Encounter::retail(false) else {
         return;
@@ -449,8 +460,8 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
     assert!(duration > 60);
     // Explicit retained Techno70E2B0 timer prior, before the queued ordinary
     // Attack is delivered. This control does not claim a superweapon launch.
-    apply_invulnerability(
-        scene.sim.substrate.entities.get_mut(scene.ship).unwrap(),
+    scene.sim.substrate.entities.apply_invulnerability(
+        scene.ship,
         scene.sim.session.binary_frame(),
         duration,
         InvulnKind::IronCurtain,
@@ -483,7 +494,7 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
         assert_eq!(target_core.health().current(), 600);
         assert_eq!(target.parasite().eater(), None);
         assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            scene.sim.substrate.entities.invulnerability(scene.ship).as_ref(),
             scene.sim.session.binary_frame(),
         ));
     }
@@ -689,16 +700,19 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
     let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
     assert_eq!(host.parasite().eater(), None);
     assert_eq!(host.parasite().paralysis().duration(), 0);
-    assert_eq!(host.rocking().unwrap().angle_sideways(), SimFixed::ZERO);
-
-    assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
+    assert_eq!(
         scene
             .sim
             .substrate
             .entities
-            .get(scene.ship)
+            .rocking(scene.ship)
             .unwrap()
-            .invulnerability(),
+            .angle_sideways(),
+        SimFixed::ZERO
+    );
+
+    assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
+        scene.sim.substrate.entities.invulnerability(scene.ship).as_ref(),
         scene.sim.session.binary_frame()
     ));
     scene.step();
@@ -1130,7 +1144,13 @@ fn stock_squid_owner_receiver_death_destroys_owned_anim_without_unparalyzing_hos
     assert_eq!(host.parasite().eater(), None);
     assert_eq!(host.parasite().paralysis(), paralysis);
     assert_eq!(
-        host.rocking().unwrap().angle_sideways(),
+        scene
+            .sim
+            .substrate
+            .entities
+            .rocking(scene.ship)
+            .unwrap()
+            .angle_sideways(),
         SimFixed::ZERO,
         "next native Techno rocking visit clears zero-velocity roll after owner death"
     );
@@ -1316,8 +1336,11 @@ fn compare_native_grapple_state(scene: &Encounter, expected: &serde_json::Value)
     );
     let expected_roll = f32::from_bits(expected["victim"]["angle_bits"].as_u64().unwrap() as u32);
     // No sparse component is the native constructor's zero angle.
-    let actual_roll = victim
-        .rocking()
+    let actual_roll = scene
+        .sim
+        .substrate
+        .entities
+        .rocking(scene.ship)
         .map_or(0.0, |rocking| rocking.angle_sideways().to_num::<f64>());
     assert!(
         (actual_roll - f64::from(expected_roll)).abs() <= 1.0 / 65536.0,

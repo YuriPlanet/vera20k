@@ -56,6 +56,8 @@ Start-Process (Get-Content logs\dashboard-url.txt)
 
 至少安排两台电脑并加上 `--watchers 1`，当场上只剩一方时，报告会记录获胜电脑的席位。没有观察者的离线基准测试只统计指定时长内的数据，不判定胜负。每次运行请选择新的报告目录，已有的报告文件不会被覆盖。
 
+旁观遭遇战时，在战报参数中加上 `--ticks 6000 --keep-vrep match.vrep`，就能保存同一局的可跳转回放。请选择新文件。计时包含录像开销。可另跑 `--verify-replay-seeks match.vrep` 检查跳转和播放。只录回放时，用 `--ticks 6000 --record-skirmish-replay match.vrep --live-vrep`，可加 `--verify-recording` 逐帧校验。使用检查点时仍需 JSON 格式。
+
 记录器只观察模拟过程，不改变命令、计时器或随机数序列。要对比两套 AI 配置，可将下面的示例保存为 `experiment.json`，与待测的 AI 参数文件放在同一目录。
 
 ```json

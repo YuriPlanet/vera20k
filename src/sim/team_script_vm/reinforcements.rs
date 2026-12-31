@@ -609,7 +609,7 @@ impl SimTeamReinforcements for Simulation {
             && members.iter().all(|&id| {
                 self.entities()
                     .get(id)
-                    .is_some_and(|member| member.category() == EntityCategory::Infantry)
+                    .is_some_and(|member| member.category().is_infantry())
             }) {
             self.resolved_terrain().and_then(|terrain| {
                 use crate::map::resolved_terrain::NativeCellQuery;
@@ -838,8 +838,8 @@ impl SimTeamReinforcements for Simulation {
             let category = actor.category();
             // Original WhatAmI slots: Unit746E20=1, Aircraft41C180=2,
             // Infantry523340=15. The two65ED39/65ED4C flags are Unit/Aircraft.
-            let unit = category == EntityCategory::Unit;
-            let aircraft = category == EntityCategory::Aircraft;
+            let unit = category.is_unit();
+            let aircraft = category.is_aircraft();
             let object = self
                 .object_type(actor.type_ref(), rules)
                 .expect("resolved member type");
@@ -1526,7 +1526,7 @@ impl SimTeamReinforcements for Simulation {
             let aircraft = self
                 .entities()
                 .get(member)
-                .is_some_and(|member| member.category() == EntityCategory::Aircraft);
+                .is_some_and(|member| member.category().is_aircraft());
             let heading = if nearby {
                 0
             } else {

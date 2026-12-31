@@ -179,8 +179,8 @@ fn gassed_computer_fortress_charges_the_chaos_drone() {
         600,
         false,
     );
-    let (unit, unit_core) = sim.substrate.entities.get_with_core(fortress).unwrap();
-    assert!(unit.berserk().is_active());
+    let (_unit, unit_core) = sim.substrate.entities.get_with_core(fortress).unwrap();
+    assert!(sim.substrate.entities.berserk_is_active(fortress));
     assert_eq!(
         unit_core.health().current(),
         rules.object("BFRT").unwrap().strength
@@ -213,12 +213,7 @@ fn phobos_allow_berzerk_on_allies_gas_allies_and_respects_affects_allies() {
             600,
             false,
         );
-        sim.substrate
-            .entities
-            .get(target)
-            .unwrap()
-            .berserk()
-            .is_active()
+        sim.substrate.entities.berserk_is_active(target)
     };
 
     let mut default_off = base.clone();
@@ -267,12 +262,7 @@ fn phobos_allow_berzerk_on_allies_admits_a_distinct_allied_house() {
             600,
             false,
         );
-        sim.substrate
-            .entities
-            .get(target)
-            .unwrap()
-            .berserk()
-            .is_active()
+        sim.substrate.entities.berserk_is_active(target)
     };
     assert!(!gassed(false), "an allied house stays inert by default");
     assert!(gassed(true), "AllowBerzerkOnAllies admits a distinct ally");
@@ -309,12 +299,7 @@ fn phobos_allow_berzerk_on_allies_keeps_ares_can_target_house() {
             600,
             false,
         );
-        sim.substrate
-            .entities
-            .get(target)
-            .unwrap()
-            .berserk()
-            .is_active()
+        sim.substrate.entities.berserk_is_active(target)
     };
 
     let Some(denied) = rules_with_affects_owner("no") else {

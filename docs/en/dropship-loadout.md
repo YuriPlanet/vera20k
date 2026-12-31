@@ -20,9 +20,10 @@ mod's rules turn it on. Stock maps play as before.
 To play with it on any map, tick **Dropships** in the Game Options of a
 skirmish, or of a LAN or custom online room you host. Every player can then buy
 up to ten units with their own credits, and two dropships land them. The box is
-off in every new room and online games with it are unranked. Quick Match,
-campaigns and co-op campaign rooms play without it; the Cooperative game mode can
-use it. Computer players buy no units.
+off in every new room and stays ticked when your room comes back after a match.
+Online games with it are unranked. Quick Match, campaigns and co-op campaign
+rooms play without it; the Cooperative game mode can use it. Computer players buy
+no units.
 
 A mod, a mode or a map that sets `DropshipCount` in `[General]` keeps its own
 number, `0` included, and so does a map with `StartingDropships` in `[Basic]`. A
@@ -544,8 +545,12 @@ sidebar hangar is shown scaled. The hint line uses
   picks of a player who leaves or loses the connection are confirmed as they
   stand, at once. Quitting from the menu or losing the connection destroys the
   House when the battle starts, so nothing arrives for it. Online, a player who
-  drops out can still reconnect, and until the server removes them the time
-  limit applies.
+  drops out can still reconnect and keeps their place. Once every other player
+  is ready, the match waits 30 seconds from the last sign of such a player and
+  then accepts their picks so far. A player who is still choosing, however
+  slowly, has the whole time limit. One whose PC is still loading when the
+  others begin has given no sign yet: once the others are ready and the choosing has
+  gone on for 30 seconds, the battle starts without that player's picks.
 - Map triggers count from the battle's start, so a "3 seconds" dropship comes
   3 seconds into the battle.
 - Observer (spectator) Houses and live watchers never choose a loadout:

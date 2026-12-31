@@ -44,8 +44,13 @@
 use super::client_outbox::SimExtClientOutbox;
 use super::{SimExtModulesExt, SimExtRuntime, ext_runtime_mut, ext_slots, ext_slots_mut};
 use vera20k_wasm_ext::triggers::{
-    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_COMMANDED, EVENT_ORDER_REFUSED,
-    EVENT_ORDER_SUCCEEDED, EVENT_TIMER, EventDef, FilterClause, FilterSubject, VarTarget,
+    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_BIRTH, EVENT_BOMB_EXPLODED,
+    EVENT_C4_EXPLODED, EVENT_C4_PLANTED, EVENT_ENGINEER_REPAIRED, EVENT_COMMANDED, EVENT_DEPLOYED,
+    EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_GRINDER_REFUND, EVENT_HOUSE_TRANSFERRED, EVENT_KILLED,
+    EVENT_ORDER_DISPATCHED, EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED, EVENT_PASSENGER_ADDED,
+    EVENT_PASSENGER_REMOVED, EVENT_PRODUCTION_CANCELLED, EVENT_REPAIR_TOGGLED,
+    EVENT_SALE_REFUND, EVENT_SOLD, EVENT_SUICIDE_DETONATED, EVENT_SUPER_WEAPON_LAUNCHED, EVENT_TIMER,
+    EVENT_TRANSPORT_ENTERED, EVENT_TRANSPORT_EXITED, EventDef, FilterClause, FilterSubject, VarTarget,
 };
 use vera20k_wasm_ext::{
     EventRecord, Fault, Invalid, NAME_PROJECTILE, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON,
@@ -148,18 +153,23 @@ impl Host<'_, '_> {
             return Ok((0, Status::Refused));
         }
         if self.is_standard_player() {
-            // StandardPlayer subscriptions are the bot's own command-outcome
-            // feed: Commanded on its own actors, and OrderRefused /
-            // OrderSucceeded on its own issuing house. Delivery is filtered
-            // again in offer_module_event, so a public type binding cannot
-            // observe another house's actor or house-wide outcome.
+            // StandardPlayer observes its own command outcomes and narrow
+            // own-object lifecycle facts. Delivery is filtered again at the
+            // native event site; no foreign carrier or killer information.
             let Some(own_house) = self.seat_house() else {
                 return Ok((0, Status::Refused));
             };
             if !def.events.iter().all(|event| {
                 matches!(
                     event.kind,
-                    EVENT_COMMANDED | EVENT_ORDER_REFUSED | EVENT_ORDER_SUCCEEDED
+                    EVENT_COMMANDED | EVENT_ORDER_REFUSED | EVENT_ORDER_SUCCEEDED | EVENT_ORDER_DISPATCHED
+                        | EVENT_FACTORY_PRODUCT_ABANDONED | EVENT_PRODUCTION_CANCELLED
+                        | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED | EVENT_GRINDER_REFUND | EVENT_KILLED
+                        | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
+                        | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED
+                        | EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED
+                        | EVENT_SPIED_BY | EVENT_SUPER_WEAPON_LAUNCHED | EVENT_HOUSE_TRANSFERRED
+                        | EVENT_DEPLOYED | EVENT_BIRTH | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED
                 )
             }) {
                 return Ok((0, Status::Refused));
@@ -294,19 +304,36 @@ impl Host<'_, '_> {
         let Some(handle) = self.trigger_handle(reference)? else {
             return Ok(Status::Gone);
         };
-        let scope = self
-            .sim
-            .trigger_runtime()
-            .module_triggers()
-            .get(handle)
-            .map(|trigger| trigger.scope());
+        let trigger = self.sim.trigger_runtime().module_triggers().get(handle);
+        let scope = trigger.map(|trigger| trigger.scope());
+        let subject_events_only = trigger.is_some_and(|trigger| {
+            trigger.events().iter().all(|event| standard_bindable_subject_event(event.kind))
+        });
         let refuse = |what: &str| {
             Err(Invalid(format!(
                 "trigger {reference:#x} ({scope:?}) takes no {what} binding"
             )))
         };
         let target_ref = decode_ref(target)?;
-        let object_scope = matches!(scope, Some(TriggerScope::Object { .. }));
+        // StandardPlayer subject events start house-wide. The first valid
+        // binding narrows the trigger permanently to object instances. Pure
+        // house receipts and mixed subject/house triggers cannot be bound:
+        // their global payloads do not identify a routable live object.
+        let standard_global_binding = self.is_standard_player()
+            && subject_events_only
+            && scope == Some(TriggerScope::Global)
+            && matches!(
+                target_ref,
+                Some(Ref::Object(_)) | Some(Ref::Type { kind: NAME_TECHNO_TYPE, .. })
+            );
+        let object_scope = matches!(scope, Some(TriggerScope::Object { .. })) || standard_global_binding;
+        if self.is_standard_player()
+            && scope == Some(TriggerScope::Global)
+            && !standard_global_binding
+            && matches!(target_ref, Some(Ref::Object(_) | Ref::Type { .. }))
+        {
+            return Ok(Status::Refused);
+        }
         match target_ref {
             None => return Ok(Status::Gone),
             Some(Ref::Cell { .. }) if scope != Some(TriggerScope::Cell) => return refuse("cell"),
@@ -332,6 +359,9 @@ impl Host<'_, '_> {
                 }
                 let triggers = self.sim.module_triggers_mut();
                 if bind {
+                    if standard_global_binding {
+                        triggers.restrict_global_to_objects(handle);
+                    }
                     triggers.bind_object(handle, object);
                     true
                 } else {
@@ -348,6 +378,9 @@ impl Host<'_, '_> {
                 }
                 let triggers = self.sim.module_triggers_mut();
                 if bind {
+                    if standard_global_binding {
+                        triggers.restrict_global_to_objects(handle);
+                    }
                     triggers.bind_type(handle, id);
                     true
                 } else {
@@ -418,6 +451,13 @@ impl Host<'_, '_> {
             ),
             ("Repeat", None) => (trigger.repeat() as i64, Status::Ok),
             ("House" | "Repeat", Some(_)) => (0, Status::Refused),
+            // ACL_RESTRICTED: `MapId` is the stock map trigger ID, not a
+            // module trigger field. Map trigger definitions are simulation-
+            // private and have no module handle; tags have no handles yet
+            // (RFC References). Refuse without inventing a map ID. The
+            // StandardPlayer seat never reaches this handler (module handles
+            // are Gone) and ClientView hides sim-only trigger handles.
+            ("MapId", _) => (0, Status::Refused),
             _ => (0, Status::Unsupported),
         })
     }
@@ -514,6 +554,9 @@ impl SimExtTriggers for Simulation {
         {
             Some(index) => {
                 self.with_ext_module(rules, overlay_registry, &mut effects, index, |_, host| {
+                    // A native caller (including tests) can use host.sim
+                    // directly; it is not a read-only guest callback.
+                    host.read_batch = None;
                     f(host)
                 })
             }
@@ -527,6 +570,7 @@ impl SimExtTriggers for Simulation {
                 name: None,
                 orders: &mut Vec::new(),
                 rules_ini: None,
+                read_batch: None,
             }),
         }
     }
@@ -544,6 +588,19 @@ impl SimExtTriggers for Simulation {
         event: ModuleEvent,
     ) {
         if !self.trigger_runtime().module_listens(event.kind) {
+            return;
+        }
+        if matches!(event.kind, EVENT_ORDER_DISPATCHED | EVENT_FACTORY_PRODUCT_ABANDONED
+            | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
+            | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
+            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED)
+        {
+            // Only the canonical command drain / native refund site publishes
+            // these aggregate/own-seat economic facts. No client forwarding and
+            // no object/type-based subscription.
+            for handle in self.trigger_runtime().module_triggers().global(event.kind) {
+                self.offer_module_event(rules, frame_effects, handle, 0, &event);
+            }
             return;
         }
         // Client modules' `SimEvent` ([`super::client_outbox`]).
@@ -570,14 +627,18 @@ impl SimExtTriggers for Simulation {
         } else {
             Vec::new()
         };
-        let handles = self.trigger_runtime().module_triggers().bound(
-            event.kind,
-            event.subject,
-            type_id,
-            &weapons,
-        );
+        let triggers = self.trigger_runtime().module_triggers();
+        let mut handles = triggers.bound(event.kind, event.subject, type_id, &weapons);
+        // Only unbound house subscriptions belong to the global route.
+        // A StandardPlayer trigger narrowed by binding uses the normal
+        // per-object route and holder, with the same seat ACL at emission.
+        handles.extend(triggers.global(event.kind));
+        handles.sort_unstable();
+        handles.dedup();
         for handle in handles {
-            self.offer_module_event(rules, frame_effects, handle, event.subject, &event);
+            let holder = if self.trigger_runtime().module_triggers().get(handle).is_some_and(|t| t.is_global())
+            { 0 } else { event.subject };
+            self.offer_module_event(rules, frame_effects, handle, holder, &event);
         }
     }
 
@@ -655,6 +716,17 @@ impl SimExtTriggers for Simulation {
         let (source, created, poll_start) =
             (trigger.source(), trigger.created(), trigger.poll_start());
         let fixed_house = trigger.house();
+        // A StandardPlayer seat receives only the normalized, house-scoped
+        // record of a lifecycle event it was admitted. The raw payload never
+        // crosses the seat boundary.
+        let standard_seat = standard_bot_house(self, source).is_some();
+        let scoped = (standard_seat && standard_scoped_kind(event.kind))
+            .then(|| standard_scoped_event(self, source, event));
+        let event = match &scoped {
+            Some(Some(event)) => event,
+            Some(None) => return,
+            None => event,
+        };
         let events: Vec<(usize, EventDef)> = trigger
             .events()
             .iter()
@@ -710,23 +782,189 @@ impl SimExtTriggers for Simulation {
     }
 }
 
-/// Whether a standard bot's trigger may be offered `event`. A standard
-/// subscription only hears its own actors' `Commanded`, `OrderRefused` and
-/// the global `OrderSucceeded` issued by its own house; event delivery is
-/// filtered here even when the trigger is bound to a public TechnoType (which
-/// would otherwise match another house's object).
+/// Stock 2 (`SpiedBy`): raised for module triggers only by
+/// `Simulation::raise_module_event` at the native infiltration site.
+pub(super) const EVENT_SPIED_BY: i32 = 2;
+
+/// StandardPlayer events with a live subject and normal object dispatch.
+/// Receipt-only and subjectless events deliberately stay house-wide.
+fn standard_bindable_subject_event(kind: i32) -> bool {
+    matches!(
+        kind,
+        EVENT_COMMANDED | EVENT_KILLED | EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED
+            | EVENT_SPIED_BY | EVENT_HOUSE_TRANSFERRED | EVENT_DEPLOYED | EVENT_BIRTH
+            | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED
+    )
+}
+
+/// Kinds a StandardPlayer trigger receives with a normalized payload
+/// (`standard_scoped_event`), regardless of house or object routing.
+fn standard_scoped_kind(kind: i32) -> bool {
+    matches!(
+        kind,
+        EVENT_KILLED | EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED | EVENT_SPIED_BY
+            | EVENT_SUPER_WEAPON_LAUNCHED | EVENT_HOUSE_TRANSFERRED | EVENT_DEPLOYED
+            | EVENT_BIRTH | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED
+            | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
+            | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
+            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED
+    )
+}
+
+fn standard_bot_house(sim: &Simulation, source: ModuleSource) -> Option<u32> {
+    let ModuleSource::Bot(seat) = source else { return None; };
+    if sim.ext_modules().claims().bot_policy_of_seat(seat)
+        != Some(crate::skirmish_launch::BotSeatPolicy::StandardPlayer)
+    { return None; }
+    sim.ext_modules().claims().bot_house(seat).map(|index| index as u32)
+}
+
+/// The lawful own-seat payload of an admitted lifecycle event. Only the
+/// own house, own object serials, a public garrison site, an owned producer,
+/// the observed own superweapon launch id/target cell, and non-identifying
+/// state flags cross the seat boundary. No killer, weapon, warhead,
+/// attacker position or foreign owner is carried.
+fn standard_scoped_event(
+    sim: &Simulation,
+    source: ModuleSource,
+    event: &ModuleEvent,
+) -> Option<ModuleEvent> {
+    let index = standard_bot_house(sim, source)?;
+    let own_house = *sim.houses().order().get(index as usize)?;
+    let own = |id: u64| {
+        sim.entities()
+            .get(id)
+            .is_some_and(|entity| entity.owner() == own_house)
+    };
+    Some(match event.kind {
+        EVENT_KILLED => ModuleEvent {
+            house: Some(index),
+            ..ModuleEvent::new(EVENT_KILLED, event.subject)
+        },
+        EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED => ModuleEvent {
+            house: Some(index),
+            other: event.other,
+            value: event.value,
+            value2: event.value2,
+            ..ModuleEvent::new(event.kind, event.subject)
+        },
+        EVENT_SPIED_BY => ModuleEvent {
+            house: Some(index),
+            other: event.other,
+            ..ModuleEvent::new(EVENT_SPIED_BY, event.subject)
+        },
+        EVENT_SUPER_WEAPON_LAUNCHED => ModuleEvent {
+            house: Some(index),
+            id: event.id,
+            cell: event.cell,
+            ..ModuleEvent::new(EVENT_SUPER_WEAPON_LAUNCHED, 0)
+        },
+        EVENT_HOUSE_TRANSFERRED => ModuleEvent {
+            house: Some(index),
+            value: event.value,
+            ..ModuleEvent::new(EVENT_HOUSE_TRANSFERRED, event.subject)
+        },
+        EVENT_DEPLOYED => ModuleEvent {
+            house: Some(index),
+            other: if own(event.other) { event.other } else { 0 },
+            value: event.value,
+            ..ModuleEvent::new(EVENT_DEPLOYED, event.subject)
+        },
+        EVENT_BIRTH => ModuleEvent {
+            house: Some(index),
+            other: if own(event.other) { event.other } else { 0 },
+            ..ModuleEvent::new(EVENT_BIRTH, event.subject)
+        },
+        EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED => ModuleEvent {
+            house: Some(index),
+            other: event.other,
+            value: event.value,
+            value2: event.value2,
+            ..ModuleEvent::new(event.kind, event.subject)
+        },
+        // Own-seat economic facts: only the exact owner house, serial,
+        // TechnoType, refund and balance/reason cross the seat boundary.
+        // Any other payload fields (other, cell, at, projectile, weapon,
+        // warhead) are dropped by ModuleEvent::new.
+        EVENT_PRODUCTION_CANCELLED => ModuleEvent {
+            house: Some(index),
+            value: event.value,
+            value2: event.value2,
+            id: event.id,
+            ..ModuleEvent::new(EVENT_PRODUCTION_CANCELLED, event.subject)
+        },
+        EVENT_SOLD | EVENT_SALE_REFUND => ModuleEvent {
+            house: Some(index),
+            value: event.value,
+            value2: event.value2,
+            id: event.id,
+            ..ModuleEvent::new(event.kind, event.subject)
+        },
+        EVENT_GRINDER_REFUND => ModuleEvent {
+            house: Some(index),
+            value: event.value,
+            value2: event.value2,
+            id: event.id,
+            ..ModuleEvent::new(EVENT_GRINDER_REFUND, event.subject)
+        },
+        EVENT_REPAIR_TOGGLED => ModuleEvent {
+            house: Some(index),
+            value: event.value,
+            value2: event.value2,
+            id: event.id,
+            // `other` is the exact switch origin (0 command, 1 automatic,
+            // 2 engineer, 3 capture, 4 selling, 5 debug trainer); not an
+            // object reference for this event.
+            other: event.other,
+            ..ModuleEvent::new(EVENT_REPAIR_TOGGLED, event.subject)
+        },
+        // Own-seat ordinary engineer repair receipt: exact actor/target/type/cell
+        // only; house normalized to this seat, `id` = actor type low ID,
+        // `other` = target raw serial, `value` = target type low ID,
+        // `value2` = target house reference, `frame` = effect tick. These
+        // fields are populated by world_orders.rs, not reserved zeroes.
+        EVENT_ENGINEER_REPAIRED => ModuleEvent {
+            house: Some(index),
+            other: event.other,
+            id: event.id,
+            cell: event.cell,
+            value: event.value,
+            value2: event.value2,
+            ..ModuleEvent::new(EVENT_ENGINEER_REPAIRED, event.subject)
+        },
+        EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED | EVENT_C4_PLANTED | EVENT_C4_EXPLODED => {
+            ModuleEvent {
+                house: Some(index),
+                other: event.other,
+                id: event.id,
+                cell: event.cell,
+                value: 0,
+                value2: 0,
+                ..ModuleEvent::new(event.kind, event.subject)
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// Filter at emission, while the victim and ordinary cargo endpoints
+/// still have authoritative owners. Missing owners never grant visibility.
 fn standard_trigger_admits(
     sim: &Simulation,
     source: ModuleSource,
     event: &ModuleEvent,
 ) -> bool {
+    let standard_only = matches!(event.kind, EVENT_ORDER_DISPATCHED | EVENT_FACTORY_PRODUCT_ABANDONED
+        | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
+        | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
+        | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED);
     let ModuleSource::Bot(seat) = source else {
-        return true;
+        return !standard_only;
     };
     if sim.ext_modules().claims().bot_policy_of_seat(seat)
         != Some(crate::skirmish_launch::BotSeatPolicy::StandardPlayer)
     {
-        return true;
+        return !standard_only;
     }
     let Some(index) = sim.ext_modules().claims().bot_house(seat) else {
         return false;
@@ -734,12 +972,155 @@ fn standard_trigger_admits(
     let Some(&house) = sim.houses().order().get(index) else {
         return false;
     };
+    let owned = |id: u64| {
+        sim.entities()
+            .get(id)
+            .is_some_and(|entity| entity.owner() == house)
+    };
+    let exists = |id: u64| sim.entities().get(id).is_some();
     match event.kind {
-        EVENT_COMMANDED => sim
-            .entities()
-            .get(event.subject)
-            .is_some_and(|entity| entity.owner() == house),
-        EVENT_ORDER_REFUSED | EVENT_ORDER_SUCCEEDED => event.house == Some(index as u32),
+        EVENT_COMMANDED | EVENT_KILLED => owned(event.subject),
+        EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED => {
+            if event.subject == event.other || event.subject == 0 || event.other == 0 {
+                return false;
+            }
+            if event.value2 == 0 {
+                event.value > 0 && owned(event.subject) && owned(event.other)
+            } else if event.value2 == 1 {
+                // Garrison entry/ejection/inside loss: the occupant is ours;
+                // the garrison site may be ours, neutral or civilian. Only
+                // our own occupant's lawful event is exposed, never a foreign
+                // occupier's identity or count.
+                event.value >= 0 && owned(event.subject)
+                    && exists(event.other)
+            } else {
+                false
+            }
+        }
+        EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED => {
+            // Carrier-side mirror of the transport pair. Both endpoints must
+            // be ours, in cargo and garrison form alike: a foreign occupant
+            // of one of our buildings is never identified to the seat.
+            if event.subject == event.other || event.subject == 0 || event.other == 0 {
+                return false;
+            }
+            matches!(event.value2, 0 | 1)
+                && event.value >= 0
+                && owned(event.subject)
+                && owned(event.other)
+        }
+        EVENT_SPIED_BY => {
+            // Native SpiedBy is on the infiltrated building with our spy as
+            // other. Foreign spies and absent objects never grant visibility.
+            event.subject != 0
+                && event.subject != event.other
+                && owned(event.other)
+                && exists(event.subject)
+        }
+        EVENT_SUPER_WEAPON_LAUNCHED => event.house == Some(index as u32),
+        EVENT_HOUSE_TRANSFERRED => {
+            // Raised after ChangeOwner: event.house is the old owner and the
+            // entity carries the new one. A transfer is visible only when it
+            // takes our object away or brings one to us; foreign-to-foreign
+            // moves stay hidden (their old owner index is never exposed).
+            let Some(old) = event
+                .house
+                .and_then(|old| sim.houses().order().get(old as usize).copied())
+            else {
+                return false;
+            };
+            event.subject != 0
+                && exists(event.subject)
+                && matches!(event.value, 0 | 1)
+                && (old == house || owned(event.subject))
+        }
+        EVENT_DEPLOYED => {
+            // Deploy/undeploy/repack of one of our objects. `other` is the
+            // object it became; a foreign one is normalized to 0 rather than
+            // hidden or leaked.
+            event.subject != 0
+                && owned(event.subject)
+                && matches!(event.value, 0 | 1)
+        }
+        EVENT_BIRTH => {
+            // Production, deploy, undeploy and survivor birth of our object.
+            // The producer is exposed only when it is ours too.
+            event.subject != 0 && owned(event.subject)
+        }
+        EVENT_ORDER_REFUSED | EVENT_ORDER_SUCCEEDED | EVENT_ORDER_DISPATCHED | EVENT_FACTORY_PRODUCT_ABANDONED => event.house == Some(index as u32),
+        EVENT_PRODUCTION_CANCELLED => {
+            // Refunded active product abandonment: own owner only, exact held
+            // serial, TechnoType and native refund/balance. No foreign serial
+            // or illegal payload reaches the seat.
+            event.house == Some(index as u32)
+                && event.subject > 0
+                && event.subject <= i64::MAX as u64
+                && event.other == 0
+                && event.id >= 0
+                && event.value2 >= 0
+                && i32::try_from(event.value).is_ok()
+        }
+        EVENT_SOLD | EVENT_SALE_REFUND => {
+            // Completed native sale and its refund credit. Owner-at-refund
+            // match, exact sold serial/type, reason 0 building or 1 unit.
+            event.house == Some(index as u32)
+                && event.subject > 0
+                && event.subject <= i64::MAX as u64
+                && event.other == 0
+                && event.id >= 0
+                && matches!(event.value2, 0 | 1)
+                && i32::try_from(event.value).is_ok()
+        }
+        EVENT_GRINDER_REFUND => {
+            // Actual grinder refund credit: exact grinder owner house, victim
+            // serial/type, credited i32 refund, source 0 victim / 1 cargo /
+            // 2 parasite, and no extra payload fields.
+            event.house == Some(index as u32)
+                && event.subject > 0
+                && event.subject <= i64::MAX as u64
+                && event.other == 0
+                && event.id >= 0
+                && matches!(event.value2, 0..=2)
+                && i32::try_from(event.value).is_ok()
+        }
+        EVENT_REPAIR_TOGGLED => {
+            // Only an actual opposite-state switch on an own building; `other`
+            // carries the exact origin (0 explicit ToggleRepair command, 1 auto,
+            // 2 engineer, 3 capture/owner change, 4 selling, 5 debug trainer).
+            // Legacy command matching accepts only source 0.
+            event.house == Some(index as u32)
+                && event.subject > 0
+                && event.subject <= i64::MAX as u64
+                && matches!(event.other, 0..=5)
+                && event.id >= 0
+                && matches!(event.value, 0 | 1)
+                && matches!(event.value2, 0 | 1)
+                && event.value != event.value2
+        }
+        EVENT_ENGINEER_REPAIRED => {
+            event.house == Some(index as u32)
+                && event.subject > 0 && event.subject <= i64::MAX as u64
+                && event.other > 0 && event.other <= i64::MAX as u64
+                && event.subject != event.other && event.id >= 0
+                && i32::try_from(event.value).is_ok_and(|v|v>=0)
+                && sim.houses().order().iter().enumerate().any(|(i, _)| house_ref(i) == event.value2)
+                && event.cell.is_some()
+        }
+        EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED | EVENT_C4_PLANTED | EVENT_C4_EXPLODED => {
+            // Exact own-seat F3 effect receipt. Target visibility/ownness was
+            // authenticated before the effect (and may have died with it), so
+            // the normalized payload only needs owner house, positive actor/
+            // target raws, TechnoType, exact cell, and reserved zeros.
+            event.house == Some(index as u32)
+                && event.subject > 0
+                && event.subject <= i64::MAX as u64
+                && event.other > 0
+                && event.other <= i64::MAX as u64
+                && event.id >= 0
+                && event.value == 0
+                && event.value2 == 0
+                && event.cell.is_some()
+        }
         _ => false,
     }
 }

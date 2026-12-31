@@ -1106,6 +1106,48 @@ fn full_map_span_controls_air_acquisition_and_blast_membership() {
     }
 }
 
+/// Retail Aegis and Kirov, 7 cells and 2 rows apart. On an 80-cell grid that
+/// is bucket (3, 1) from the Aegis, which the original's search leaves out:
+/// neither the scan nor an area hit finds the Kirov. Phobos (`0x412B40`)
+/// reads the whole square.
+#[test]
+fn an_aegis_finds_a_kirov_in_every_near_bucket_with_phobos() {
+    use crate::sim::combat::{RAD_NO_ATTACKER, world_receiver::apply_area_damage};
+    use crate::sim::projectile::ProjectileCoord;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for phobos in [false, true] {
+        let mut rules = retail.rules.clone();
+        rules.set_phobos_for_test(phobos);
+        let mut scene = water_scene(80, 38, &[(45, 40)], &rules);
+        let id = scene.targets[0];
+        let sim = &mut scene.sim;
+        assert_eq!(
+            eligible_air_target(sim, &rules, scene.aegis),
+            phobos.then_some(id),
+            "Phobos={phobos}"
+        );
+        let before = sim.substrate.entities.health(id).unwrap().current();
+        let nuke = sim.interner.intern("NUKE");
+        let center = 38 * 256 + 128;
+        apply_area_damage(
+            sim,
+            &rules,
+            None,
+            ProjectileCoord::new(center, center, 624),
+            240,
+            rules.warhead("NUKE").unwrap(),
+            true,
+            (RAD_NO_ATTACKER, None, nuke),
+            &mut FrameEffects::default(),
+        );
+        let after = sim.substrate.entities.health(id).unwrap().current();
+        assert_eq!(after < before, phobos, "Phobos={phobos}");
+    }
+}
+
 #[test]
 fn full_map_span_breaks_equal_kirov_scores_in_search_order() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -1181,7 +1223,7 @@ fn air_tracker_restore_keeps_entry_order_and_continues_across_bucket_boundary() 
         let center = crate::sim::cell_rect::CellRef::Real(&cell);
         assert_eq!(
             entities
-                .airborne_in_query_order(&center, 1, (80, 80))
+                .airborne_in_query_order(&center, 1, (80, 80), false)
                 .collect::<Vec<_>>(),
             [b, a]
         );

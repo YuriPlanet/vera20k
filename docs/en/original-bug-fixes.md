@@ -38,10 +38,12 @@ when the option is on and where the fix came from.
 - Stray anti-air shots spare the airfield
 - Ships recover when their Giant Squid dies
 - Radiation kills a soldier only once
+- A deployed Desolator can't stack radiation without bound by force-firing the ground
 - Beams use the weapon that fired
 - Dogs and Terror Drones can't fire at water
 - Subs and Dolphins can't fire at shore trees
 - Units stop firing at destroyed walls
+- Units driving onto a bridge keep their target
 - Captured buildings are spared fire and C4
 - Night Hawks from off the map can be shot
 - Harriers and Black Eagles don't double-shoot
@@ -57,6 +59,7 @@ when the option is on and where the fix came from.
 - Magnetrons can't lift tanks out of bunkers
 - Harvesters find the nearest refinery on huge maps
 - Hover harvesters no longer park at the factory
+- Slaves freed without a killer join the right side
 - MCVs lose no health when deploying
 - Aircraft shot down off the map are removed
 - Stop no longer strands boarding passengers
@@ -114,10 +117,11 @@ VERA has its own fixes for remote Service Depot repairs, the airfield attack loo
 Dreadnought missile that flies past its target, off-centre tanks leaving a Tank Bunker
 or an RA2 War Factory, the Tank Bunker wall drawn over the building beside it,
 the passenger stopped under a transport, the refinery accepting
-a transport, the warp after losing the last Chronosphere, the carrier recall,
+a transport, the slaves freed by a hit that has only a house behind it,
+the warp after losing the last Chronosphere, the carrier recall,
 the paratroopers dropped beside a crowd,
-the aircraft double shot, the hover wall slide, the hover harvester parked at
-its War Factory, the Jumpjet that flies into
+the aircraft double shot, the hover wall slide, the unit that drops its target as it drives onto a bridge,
+the hover harvester parked at its War Factory, the Jumpjet that flies into
 the map, the captured War Factory and the building frozen in fog. For the two-barrelled
 vehicle's single shots, VERA uses a narrower form of NPatch's fix. Missile aim uses a narrower
 form of the Phobos fix. The switch turns on the same code without the rest of those extensions.
@@ -151,7 +155,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A crashing Rocketeer or aircraft still fires and is fired at | GetFireError's check T19 (`0x006FC2D2`) asks only the falling flag, and the target checks have no crash check, so a Techno going down keeps firing and drawing fire until it lands. | A crashing Techno neither fires nor is a target. | NPatch plays the same fix (#2963). |
 | Anti-air fire that downs a landing aircraft flies into its airbase | When a projectile's target expires, `BulletClass::PointerExpired` (`0x00468517`) hands it the cell under the target; a dying or docked aircraft is low, so the missile goes on to that cell on the pad. | A projectile loses its aircraft target when the aircraft dies, or when it expires on the ground with a home pad. | NPatch plays the same fix (#2951). |
 | A ship stays paralysed for good after its Giant Squid dies with its owner | `FootClass::PointerExpired` (`0x004D998C..0x004D99A4`) drops a dead squid's link to the ship but leaves the ship's paralysis timer. | The timer ends with the link. | NPatch plays the same fix (#2959). |
-| Stop does not make a Magnetron put down what it holds | The IDLE event clears radio contact, destination and target (`0x004C75F8`) but not the lift, and a wave that decays releases nothing, so the victim stays in the air with no beam. | Stop, and a wave that decays (a new target, the range above), let the victim go. | NPatch plays the same fix (#2962). |
+| Stop does not make a Magnetron put down what it holds | The IDLE event clears radio contact, destination and target (`0x004C75F8`) but not the lift, and a wave that decays releases nothing, so the victim stays in the air with no beam. | Stop, and a wave that decays (a new target, the range above), let the victim go. | NPatch plays the same fix (#2962). With Phobos on, a changed target alone lets go (hook `0x6FCF3E`). |
 | A vehicle a Magnetron lifts flies at Jumpjet speed with its own engine sounds | The lift copies the victim's Jumpjet block (`0x0054AD5C`), so it flies at `JumpjetSpeed=`, and `FootClass::AI @ 0x004DA530` plays its move sounds (drawing a random number at `0x004DAACB`) and, when dropped, its crash voice and sound (the drop's crash latch, `0x004DEBD3..0x004DEC5F`). | A lifted vehicle flies at its own `Speed=`, plays no move sound and, dropped, no crash voice or sound. | NPatch plays the same fix (#2956). |
 | Radiation kills a dead soldier again | Foot radiation (`0x004DA554..0x004DA635`) has no health check, and `TechnoClass::ReceiveDamage` reports a soldier at 0 health dead again (`0x0070202E`), so one dying in radiation runs his death a second time. | Radiation skips a soldier already at 0 health. | NPatch plays the same fix (#2950). |
 | A wave weapon in another slot draws and damages as the primary | A wave reads `GetFLH(0)` (`0x00762AF0`, `0x00762CA9`) and its sonic damage weapon 0 (`0x0075F395`); the radiation beam's anchor reads index 0 too (`0x006FD620`). Retail: the Magnetron's `MagneShake` (`TELE` Secondary) and the IFV's `Weapon10`/`Weapon11`. | Each follows the weapon that fired. | NPatch plays the same fix (#2944). Ares reads its own wave slot (hooks `0x762B62`, `0x75F38F`) and the firing index for the beam (`0x6FD64A`), which an Ares game keeps. |
@@ -159,6 +163,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A Chronosphere warp chosen beforehand still fires while the Chronosphere is held | With low power or no online provider the Chronosphere is suspended, which `SuperClass::CanFire @ 0x006CC360` refuses, but a warp already chosen goes through ClickFire's PostClick exemption (`0x006CB933..0x006CB95F`): `Fire_SW @ 0x004FAE50` launches it and only then restarts the Chronosphere's countdown (`0x004FAEA6..0x004FAEC1`). | A held Chronosphere refuses the warp click before anything happens. | NPatch plays the same fix (#2936). |
 | A Construction Yard that cannot repack leaves an unreachable MCV, and its house can never lose | When the MCV of a repacking yard cannot be put down (`BuildingClass::Mission_Selling`, Put refused), the sale is refunded (`0x0044A16B..0x0044A176`), the yard disappears and the MCV stays in limbo, unreachable; its tracking count (`0x004FF700`) keeps ShortGame's base count (`0x004F8E92..0x004F8F77`) above zero, so the house is never defeated. | The MCV that cannot be put down is deleted with the yard, so the house can be defeated. The refund stays: it is the original's own fallback for a refused Put, and the yard is then simply sold. | NPatch plays the same fix (#2965). Ares instead forces the Put (`IKnowWhatImDoing`, `1005C5D0`, hook `0x449FF8`) and refunds nothing; that puts the MCV on a cell the original refuses (a tracked MCV on water), a rule change rather than the fix, so the switch leaves it to Ares games, which keep it. |
 | A damaged MCV loses a point of health each time it deploys or undeploys | `UnitClass::Deploy` (`0x0073992B..0x00739953`) and the undeploy in `BuildingClass::Mission_Selling` (`0x00449E64..0x00449E74`, `0x0044A010..0x0044A039`) scale the health by the source's health over its type's `Strength=` times the new type's `Strength=`, under the chop control word, and truncate. Retail's MCVs and Construction Yards (`Strength=1000`) and the Slave Miner and its refinery (`2000`) share one Strength, yet nearly every damaged value loses a point: an MCV at 999 deploys into a yard at 998, which undeploys into an MCV at 997. | The new object keeps the same share of its `Strength=`, rounded to the nearest point and at least 1, so equal Strengths keep the health exactly. | Phobos plays the same fix. Neither Ares nor NPatch fixes it. |
+| Slaves freed by a Lightning Storm, a Psychic Dominator or a falling vehicle go to a neutral house | The death of a Slave Miner hands its slaves to the attacking unit's owner, but passes 0 for the house (`0x0070205C`) even when the hit names one. A Lightning Storm's hit (`0x0053A5BD..0x0053A5D0`) names the storm's owner and no unit, so the slaves turn civilian. A Psychic Dominator's (`0x0053B150..0x0053B16B`) has no unit either and does not even name the Dominator's owner (see its kills below). A dropped vehicle removes the Slave Miner it crushes, or itself, without freeing the slaves for anyone (`0x0054CD6E`, `0x00746381`). | The slaves go to the house behind the hit when no unit is, for a Dominator its owner, whom the fix for its kills below names. For a dropped vehicle they go to the Magnetron's side, or, if no one is recorded for the drop, to the owner of the vehicle that crushed the miner. | None of them fixes it. |
 | An aircraft shot down past the map's edge never lands and never goes away | The fall of a shot-down Fly aircraft (`0x004CD67F..0x004CD7A4` in `0x004CD600`, which `FlyLocomotionClass::Process` calls) drops it only over a cell `MapClass::In_Bounds @ 0x00568300` admits (`0x004CD748`). A combat aircraft may fly past the map's `Size=` edge on its way, and one shot down out there never reaches the ground: its impact, death weapon and removal (`0x004CD7AA..0x004CD8A8`) never run, and `AircraftClass::AI`'s map-leave removal (`0x00414F47..0x00414FD1`) spares a shot-down combat aircraft. The wreck stays its house's for the rest of the game, so it still counts toward the aircraft its airfields allow (`HouseClass::CheckBuildLimit @ 0x0050B370`, `0x0050B570..0x0050B5EB`): the house can build one aircraft fewer. | A wreck over a cell outside the map meets its impact at once and is removed, as with Phobos's fix, even one that would have drifted back over the map or that the map's edge would have removed quietly; over the map it falls as before. A shot-down Rocketeer needs no change: off the map its fall is slower but it still lands. | Phobos plays the same fix. Neither Ares nor NPatch fixes it. |
 | A shipyard's rally point can be set on land, and the ships beach | `BuildingClass::SetRallyPoint @ 0x00443860` resolves the click in the Amphibious zone, so a land cell is accepted. | A naval factory's rally point takes only a water cell. | NPatch plays the same fix (#2953). |
 | A War Factory still being built lets out a finished vehicle, which sticks in it | `BuildingClass::Exit_Object @ 0x00443C60` does not ask the build state, which `Factory_AI` asks only when production starts. | An unfinished War Factory holds its vehicle until it is built. | NPatch plays the same fix (#2954). |
@@ -167,9 +172,10 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | An engineer's capture of a mind-controlled building leaves the controller's link | `TechnoClass::ChangeOwner @ 0x007017A0` clears only `+0x2E0`, so the old Yuri keeps the building on his control ring and in his control count. | The capture ends the mind control first. | NPatch plays the same fix (#2969). |
 | Units keep attacking a building their house has just captured, and an ally can plant C4 on it | ChangeOwner resets only the captured building's own orders (`0x00448CEF`), so others keep it as their target, and a C4 charge is not refused on an ally's building. | A captured building is dropped as a target, and a demolition unit refuses an ally's building. | NPatch plays the same fix (#2973). |
 | A unit force-firing a wall keeps shooting the ground after the wall is gone | Only `MapClass::DamageArea` drops a vanished wall as a target (`0x0070D4A0`), and only for the cells of its own spread whose wall is gone (`0x004896B2..0x004896BA`). `CellClass::DestroyOverlay` (`0x00480EF3..0x00480F03`) and the removal of an isolated damaged wall in `PostDestructionWallCleanup` (`0x004808A2..0x0048095F`) clear the wall without it. A wall that falls to its neighbour's destruction, to a crusher (`0x0073B056`) or to the Dolphin's sonic wave (`0x0075F46E`) therefore stays the target of whoever force-fires it, and they keep firing at the empty ground. | Every wall a blast, a crusher or a wave destroys is dropped as a target at once, as `DamageArea` drops its own cells. | Phobos plays the same fix. Neither Ares nor NPatch fixes it. |
+| A unit chasing its target can lose it as it drives onto a high bridge | `FootClass::Approach_Target @ 0x004D5690` compares each cell it could fire from with the zone of the cell the unit is entering, but picks deck or ground by the unit's own OnBridge byte (`0x004D63D0`, and `0x004D669E` for the neighbouring cells). That byte is still false while the body is on the bank, so a search made there, as when the target has driven off, reads the zone of the ground under the deck. Every cell then fails and the unit drops its target. | The lookup asks whether the unit is moving onto the bridge, as the rest of the same function does (`0x004D6833`, `0x004D69A8`), so the unit keeps its target and crosses. `CloseRange=` units (the Brute) use a separate lookup with the same flaw (`0x004D6314`, `0x004D65F6`), which this fix leaves alone. | None of them fixes it. |
 | An airfield on an attack loop reloads aircraft early and lets two share a pad | Connecting the airfield to a planning node (`0x00639800`) copies the loop. Each new order can break the first pad's radio link (`0x004C72F8`) while the aircraft stays there and restart Repair before its reload delay (`0x0044C937..0x0044C948`) expires. | An unarmed airfield cannot join an existing path. Its aircraft keep their pads and reload on schedule. | Ares gives each pad its own timer (`0x0044C844`, Ares `10014190`), preventing early reloads but leaving the pad conflict. Neither NPatch nor Phobos alone prevents either problem. |
 | Stop leaves a passenger standing under a transport | Stop sends BREAK (`EventClass::RespondTo`, IDLE, `0x004C75E0`). A soldier or vehicle already in the transport's cell loses contact before it can board (`InfantryClass::Per_Cell_Process` at `0x0051A0D4`, `UnitClass::Per_Cell_Process` at `0x0073A5EA`) and stays in the cell with the transport. | Once the passenger shares the vehicle's cell and is still in contact, it finishes boarding despite Stop. Stop still works on the approach. | VERA's own fix. Ares, NPatch and Phobos in VERA leave this to the box. |
-| Stop frees a landed aircraft's pad, and another aircraft lands on top of it | Stop (`EventClass::RespondTo`, IDLE) sends BREAK to every radio contact (`0x004C75E0`). An aircraft sleeping or guarding on its pad loses the pad but stays on it, and an aircraft waiting for a pad there takes it and lands on the same spot. | An aircraft on its pad keeps the pad through Stop; everything else Stop does is unchanged. | Phobos plays the same fix (Phobos's wider Stop rework is not ported). Neither Ares nor NPatch fixes it. |
+| Stop frees a landed aircraft's pad, and another aircraft lands on top of it | Stop (`EventClass::RespondTo`, IDLE) sends BREAK to every radio contact (`0x004C75E0`). An aircraft sleeping or guarding on its pad loses the pad but stays on it, and an aircraft waiting for a pad there takes it and lands on the same spot. | An aircraft on its pad keeps the pad through Stop; everything else Stop does is unchanged. | Phobos plays the same fix as part of its wider [Stop rework](phobos-stop-order.md). Neither Ares nor NPatch fixes it. |
 | A built Psychic Sensor detects nothing, and removing it takes away detection it never added | `BuildingClass::AddSensorArrayAt @ 0x00455820` refuses the Construction mission the new building still holds, so nothing is stamped; removal re-reads the owner and radius and subtracts them anyway, so the count goes negative or wipes a captor's coverage. | The built sensor stamps its circles, and removal takes back exactly what was stamped. | NPatch plays the same fix (#2972). A game whose Rules are read the Ares way counts `SensorArray=` activations instead (`BuildingClass_SensorArrayActivate`, hook `0x455828`) and keeps that; its `DetectDisguise=` circle keeps the native path, so that half of the bug stays there. |
 | Several Secret Labs repeat a technology, or grant nothing when they outnumber the technologies | `0x0068C112..0x0068C1B5` removes a drawn slot from a temporary list but indexes the original arrays by the drawn position, and returns early once the labs outnumber the choices. | Each lab draws evenly from the technologies not yet granted; when they run out, the list refills. | NPatch plays the same fix (#2933). |
 | The Guard key puts an enemy's harvester in the selection on Area Guard | The harvester arm of the Guard key (`0x00730D60`) asks no ownership, and the event executor (`0x004C73B9`) asks none either, so a selected enemy harvester stalls on Area Guard. | The harvester arm asks that the player controls the harvester. | NPatch plays the same fix (#2955); Ares makes the same check (`GuardCommandClass_Execute`, `1005CAF0`, hook `0x730DB0`). |
@@ -207,6 +213,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | The front wall of an occupied Tank Bunker draws over the building beside it, such as a Psychic Tower's base (#6771) | The raised wall is an animation with `SpecialAnimYSort=750`, so it sorts 750 ahead of the bunker, while a 1x1 building next to the bunker sorts only 256 ahead. The neighbour draws first and the wall covers part of its base. An empty bunker has no wall. | While a vehicle is inside, the bunker, the vehicle and the walls all sort where the bunker stands and keep their own order among themselves: back wall, vehicle, front wall. A building in front of the bunker draws after all of them, and so does a vehicle standing at its left or right corner. Until the vehicle is installed, while the walls fall after it leaves, and for other buildings' animations, the original order stays. | VERA's fix for #6771. |
 | A cliff covers a corner of a Construction Yard's pad (#6795) | Negative values in the building depth mask put the outer pad behind a neighbouring cliff. | With the fix enabled, an opaque 4×4 Construction Yard uses the base depth for recessed pixels where an adjacent cliff overlaps the pad, both in view and under fog. This extra draw leaves the depth buffer unchanged for units and animations. Art with a nonzero `NormalZAdjust=` or `ZShapePointMove=` keeps its own settings. | VERA's fix for #6795. |
 | Defense turrets lack the marker behind buildings (#6431) | The Gattling Cannon, Sentry Gun, Flak Cannon, Patriot Missile System and Grand Cannon set `CanBeHidden=False` in ART. This skips the check for cover. | With See Hidden Objects on, these defenses get a marker when another building covers their centre cell. They keep the original setting if a mod changes their image, foundation or turret. | VERA's fix for #6431. |
+| A deployed Desolator force-firing the ground stacks radiation without bound (#7085) | `BulletClass::DetonateAtCoord @ 0x004690B0` merges any site at the detonation centre (`RadSiteClass` merge `0x0065B534..0x0065B541`), keeping the old site's decayed level and adding the new `RadLevel` with no cap. `TechnoClass::Fire_At`'s `AreaFire=` branch rewrites the detonation to the cell under the firer, so repeated same-cell detonations less than `RadLevelMax` frames apart (a deployed Desolator force-firing, or trigger-delivered Nukes on one waypoint) add `RadLevel` minus the elapsed frames to the site's level and lifetime. The field's lifetime can outlast a match even though damage caps at `RadLevelMax=500`, but it still expires when its remaining time reaches zero. The deployed Desolator's Attack arm (`0x0051F330`) bypasses the Guard shim's `site->GetRadLevel() < weapon->RadLevel/3` gate. | With Fix Original Gameplay Bugs on, a stock merge adds at most the difference between `RadLevelMax` and what is left of the old field: repeated Desolator fire holds at 500 and expires once firing stops, and a faded field is still refreshed to full strength. Default stock play keeps the uncapped merge; a Phobos game already uses its own capped merge. | VERA's fix for #7085. No matching fix is documented for Ares or NPatch. |
 
 No fix applies twice: a game with Ares, NPatch's fixes or Phobos already on plays that fix once,
 in the form the table names.
@@ -311,23 +318,28 @@ against `[AAGattling3]`'s 40).
   Magnetron's lift ends (`0x004AF94D`, `0x0054DADC`, `0x0069F05D`, `0x00719F17`). Only a
   deactivated unit has its locomotor off, and in retail data that is only the Robot Tank, which
   is Hover (an Ares game's EMP can deactivate others); Fix Original Gameplay Bugs leaves it.
+  With Phobos on, a unit that lands from a lift has its locomotor on when it is active and off
+  when it is deactivated or under EMP.
 - A hover unit a Magnetron lifts from a high bridge is said to become unselectable and
   undamageable. Phobos clears its bridge state when it is lifted (hook `0x710352`); VERA has not
   reproduced it, so it is left until it is.
-- Two entry bugs from the same list are not reproduced in VERA either, so they are left until
-  they are: a Bio Reactor said to take more infantry than its five seats, as an arriving
-  infantryman is let into a building without CAN_LOAD (`0x0051A298`; with one seat free, one of
-  three Initiates sent gets in), and the first soldier said to give up boarding an Amphibious
-  Transport afloat, as `FootClass::Mission_Enter` takes the transport's DOCKING answer as a
-  refusal (`0x004D92CE`; five soldiers on the bank all board one on a river).
+- An entry bug from the same list is not reproduced in VERA either, so it is left until it is: a
+  Bio Reactor said to take more infantry than its five seats, as an arriving infantryman is let
+  into a building without CAN_LOAD (`0x0051A298`; with one seat free, one of three Initiates sent
+  gets in).
+- The first vehicle ordered into an Amphibious Transport afloat gives up as the transport sets out
+  to fetch it: `FootClass::Mission_Enter` takes the transport's DOCKING answer as a refusal
+  (`0x004D92CE`). Five soldiers on the bank all board one on a river. With Phobos on, the vehicle
+  waits (hook `0x4D92BF`); Fix Original Gameplay Bugs leaves it.
 - Selling a vehicle that stands on a wall through the sell cursor (`0x00692AD6`, `0x004C6F55`)
   does not happen in VERA: its wall-selling cursor refuses a cell with an object on it, and a
   unit is sold only in an Ares game, at a building that takes it. There is nothing to fix.
-- Two or more infantrymen who reach a full transport together may leave an occupation mark
-  behind: the refused one scatters (`0x0051A488..0x0051A4B5`), and Scatter runs his locomotor
-  again at once (`0x0051D45B..0x0051D478`). Phobos skips that run for this caller (hook
-  `0x51D45B`). VERA has not reproduced the leftover mark (three soldiers sent into one IFV), so
-  the switch leaves it.
+- An infantryman who finds a transport full as he takes his last step may leave an occupation
+  mark behind: he scatters (`0x0051A488..0x0051A4B5`), and Scatter runs his locomotor again at
+  once (`0x0051D45B..0x0051D478`), inside the arrival that then ends the new walk
+  (`0x0075BE98..0x0075BF38`). He stays in the transport's cell, and the cell he was sent to stays
+  marked. With Phobos on, VERA skips that run for a refused man (hook `0x51D45B`), and he walks
+  away on his next frame; Fix Original Gameplay Bugs leaves it.
 - Phobos also skips a Teleport's final mark for a unit on its way into a transport (hook
   `0x7196BB`) and, together with it, refuses boarding on a bridge (hooks `0x73769E`, `0x70D842`,
   `0x70D910`). That is a change of design, not a repair, and the leak it guards against has not
@@ -356,10 +368,11 @@ against `[AAGattling3]`'s 40).
   has nothing to fix in VERA: a Rocketeer sent at a far target stops within range and fires.
 - Stop's other quirks stay: it does not end Area Guard or an attack-move, a stopped aircraft
   may pause in the air before it flies home, and a unit under an elevated bridge does not stop.
-  Phobos changes these with its Stop rework (hook `0x4C75DA`); they are choices about what Stop
-  should do, not slips. Fix Original Gameplay Bugs keeps only its pad fix, and that covers an
-  aircraft already on its pad: one still coming down onto it gives the pad up to Stop either
-  way, as the stop sends it to a cell near where it is and that order releases the pad
+  With Phobos on its [Stop rework](phobos-stop-order.md) (hook `0x4C75DA`) changes these, the
+  last only for the unit's target; they are choices about what Stop should do, not slips. Fix
+  Original Gameplay Bugs keeps only its pad fix, and that covers an aircraft already on its pad:
+  without Phobos one still coming down onto it gives the pad up to Stop, as the stop sends it to
+  a cell near where it is and that order releases the pad
   (`0x0041ACC0..0x0041ADA6`). It asks for the pad again at once and lands as before.
 - A sonic wave damages a wall whatever its warhead says: `WaveClass::DamageArea` (`0x0075F330`)
   damages a wall at `0x0075F46E` without asking `Wall=`, unlike every other damage path, and

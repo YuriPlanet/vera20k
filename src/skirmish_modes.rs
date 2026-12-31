@@ -336,14 +336,17 @@ pub fn skirmish_modes_from_assets(
                 name: name.to_owned(),
             })?;
     log::info!("Loading {} ({} bytes) from {}", name, data.len(), source);
-    let roster_ini =
-        IniFile::from_bytes(&data).map_err(|err| SkirmishModeLoadError::InvalidRoster {
+    // Read like the game's other lists: a mod's can keep its modes in included
+    // files, and a Multi-Mod stack's is nothing but includes.
+    let roster = crate::rules::retail_sources::select_ini(assets, name).map_err(|message| {
+        SkirmishModeLoadError::InvalidRoster {
             name: name.to_owned(),
             archive: source.clone(),
-            message: err.to_string(),
-        })?;
+            message,
+        }
+    })?;
 
-    skirmish_modes_from_selected_ini(assets, &roster_ini, &source)
+    skirmish_modes_from_selected_ini(assets, &roster.ini, &source)
 }
 
 /// Consume the same selected roster in the app and provenance-bearing tools.
@@ -548,6 +551,30 @@ mod tests {
 
         assert!(modes[0].allies_allowed);
         assert!(modes[0].must_ally);
+    }
+
+    #[test]
+    fn a_roster_made_of_includes_lists_every_included_mode() {
+        use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
+        let game = TestDirectory::new("modes-includes-game");
+        let stack = TestDirectory::new("modes-includes-stack");
+        for (name, text) in [
+            ("mpmodesmd.ini", "[$Include]\n1=one.ini\n2=two.ini\n"),
+            (
+                "one.ini",
+                "[Battle]\n1=GUI:Battle, STT:ModeBattle, one-mode.ini, standard, true\n",
+            ),
+            (
+                "two.ini",
+                "[ManBattle]\n6=GUI:Duel, STT:ModeDuel, two-mode.ini, duel, false\n",
+            ),
+        ] {
+            std::fs::write(stack.path().join(name), text).unwrap();
+        }
+        let assets = AssetManager::from_loose_roots_with_mod_for_test(game.path(), stack.path());
+        let modes = skirmish_modes_from_assets(&assets).expect("the included modes");
+        let ids: Vec<i32> = modes.iter().map(|mode| mode.id).collect();
+        assert_eq!(ids, [1, 6]);
     }
 
     #[test]

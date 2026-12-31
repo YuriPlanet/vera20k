@@ -186,6 +186,7 @@ pub(super) fn on_launch(
             owner,
             sw_type: data,
             message: !flags.has(F::NO_MESSAGE),
+            by_trigger: super_weapons.trigger_launches(owner, typ),
         });
     }
 }

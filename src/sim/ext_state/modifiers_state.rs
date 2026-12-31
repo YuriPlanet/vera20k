@@ -378,7 +378,9 @@ pub const FIXED_ONE: f64 = 65536.0;
 pub fn stat_phobos(stat: Stat, entity: &GameEntity) -> f64 {
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
     match stat {
-        Stat::Firepower => entity.phobos_stat_multipliers().firepower,
+        Stat::Firepower => {
+            entity.phobos_stat_multipliers().firepower * entity.kratos_ae_stats().firepower
+        }
         Stat::Armor => entity.phobos_armor_multiplier(),
         Stat::Speed => entity.phobos_speed_multiplier(),
         Stat::Rof => entity.phobos_rof_multiplier(),

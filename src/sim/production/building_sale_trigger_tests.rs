@@ -45,7 +45,7 @@ fn accounting_fixture(category: EntityCategory, loss_index: i32) -> (Simulation,
         sim.houses
             .register(HouseState::new(owner, 0, None, true, 1000, 10));
     }
-    let kind = if category == EntityCategory::Structure {
+    let kind = if category.is_structure() {
         "HOST"
     } else {
         "TANK"
@@ -84,7 +84,7 @@ fn building_sale_sentinel_suppresses_only_the_victim_building_loss() {
         assert_eq!(sim.houses[&killer].stats().kills(), 1);
         assert_eq!(
             sim.houses[&killer].economy().score(),
-            if category == EntityCategory::Structure {
+            if category.is_structure() {
                 800
             } else {
                 700

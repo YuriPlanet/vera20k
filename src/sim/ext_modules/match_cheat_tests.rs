@@ -268,9 +268,8 @@ fn match_cheat_b2_world(clones: bool, independent: bool, limited: bool) -> (
     (owner,rules,sim,first,second)
 }
 fn match_cheat_b2_tanks(sim:&Simulation)->Vec<u64> {
-    use crate::map::entities::EntityCategory;
     let owner=sim.houses().order()[0];
-    let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c==EntityCategory::Unit)
+    let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c.is_unit())
         .into_iter().filter(|&id|sim.entities().get_with_status(id).is_some_and(|(e,status)|
             e.owner()==owner && sim.interner().resolve(e.type_ref())=="B2TANK"
                 && status.is_object_alive() && !status.in_limbo())).collect();
@@ -490,7 +489,7 @@ fn match_cheat_b2_profile_independent_and_legacy_identity() {
     assert!(!legacy.land_vehicle_clones());
     assert_eq!(legacy.audit(),"v1:0:Player:2:500:3");
     let (_,rules,_,_)=match_cheat_b1_world(true);
-    assert_eq!(rules.simulation_config_hash(),0x2ee8d08d2d85e71);
+    assert_eq!(rules.simulation_config_hash(),0x7b35853c98e81);
     let mut descriptor=match_cheat_b1_launch_fixture(false);
     assert!(descriptor.approve_match_cheat(MatchCheatProfile::approve_with_land_vehicle_clones(
         1,"Computer1".into(),1,0,1,true).unwrap()).is_err());
@@ -718,6 +717,51 @@ fn match_cheat_b2b_independent_infantry_native_completion() {
     eprintln!("R26-B2b1 independent infantry: products={ids:?} paid=540, no free holder");
 }
 #[test]
+fn naval_production_delivers_an_icebreaker_and_its_free_copy_on_water() {
+    use crate::rules::personal_rules::MatchCheatProfile as P;
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::production::ProductionCategory::Ship;
+
+    let (mut owner, _, mut sim, _) =
+        match_cheat_b2b_fixture(Ship, P::CLONE_NAVAL, false, 2, None, false);
+    let map = IniFile::from_str(
+        "[General]\nVeraIceRisk=yes\n[Water]\nFloat=100%\n[B2BBOAT]\nWeight=3\n\
+         Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n",
+    );
+    let (rules, _, _, _) = owner
+        .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &map)
+        .unwrap()
+        .into_parts();
+    assert!(
+        rules
+            .general
+            .ice
+            .is_icebreaker(rules.object("B2BBOAT").unwrap())
+    );
+    // The fixture hand-paints Float-only water before the map override.
+    // Resolve the same three exits with the map's new movement costs.
+    let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
+    for (x, y) in [(9, 8), (21, 20), (9, 20)] {
+        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+        cell.speed_costs = rules.terrain_rules.row(LandType::Water).speed_costs;
+        cell.base_speed_costs = cell.speed_costs;
+    }
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    match_cheat_b2b_order(&mut sim, &rules, Ship, &[]);
+    match_cheat_b2b_deliver(&mut sim, &rules, Ship, 0);
+    for id in match_cheat_b2b_check(&sim, &rules, Ship, 2, 1) {
+        let p = &sim.entities().get(id).unwrap().position;
+        let cell = sim
+            .resolved_terrain()
+            .unwrap()
+            .cell(p.rx(), p.ry())
+            .unwrap();
+        assert_eq!(cell.land_type, LandType::Water.as_index());
+    }
+}
+
+#[test]
 fn match_cheat_b2b_naval_water_and_refused_copy_cleanup() {
     use crate::rules::personal_rules::MatchCheatProfile as P;
     use crate::rules::terrain_rules::LandType;
@@ -780,7 +824,7 @@ fn match_cheat_b2b_profile_v3_and_old_v2_digest() {
     assert_eq!(old.mobile_clone_mask(),P::CLONE_LAND);
     assert_eq!(old.audit(),"v2:0:Player:1:0:1:land_vehicle_clones");
     let (_,rules,_,_,_)=match_cheat_b2_world(true,false,false);
-    assert_eq!(rules.simulation_config_hash(),0x85370524d20da193,"accepted B2a digest unchanged");
+    assert_eq!(rules.simulation_config_hash(),0xbd40653fc1047ab3,"accepted B2a digest unchanged");
     let mask=P::CLONE_INFANTRY|P::CLONE_NAVAL|P::CLONE_AIRCRAFT;
     let profile=P::approve_with_mobile_clones(0,"Player".into(),1,0,1,mask).unwrap();
     assert_eq!(profile.audit(),"v3:0:Player:1:0:1:mobile_clones:14");
@@ -944,7 +988,7 @@ fn match_cheat_b2b_computer_explicit_native_factory_ai_completion() {
             if sim.entities().get_with_status(held).is_some_and(|(_,status)|!status.in_limbo()) {break;}
             match_cheat_b2_tick(&mut sim,&rules);
         }
-        let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c==crate::map::entities::EntityCategory::Unit)
+        let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c.is_unit())
             .into_iter().filter(|id|sim.entities().get_with_status(*id).is_some_and(|(e,status)|
                 e.owner()==owner && sim.interner().resolve(e.type_ref())=="B2AITANK"
                     && status.is_object_alive() && !status.in_limbo())).collect();

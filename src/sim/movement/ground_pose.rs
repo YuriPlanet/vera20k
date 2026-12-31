@@ -446,7 +446,7 @@ pub(crate) fn object_target_coords(
     object_type: Option<&crate::rules::object_type::ObjectType>,
 ) -> DriveCoord {
     let mut coord = object_get_coords(entity, on_bridge, terrain);
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && let Some(kind) = object_type
     {
         let [x, y, z] = kind.target_coord_offset();
@@ -546,7 +546,7 @@ pub(crate) fn current_destination_coords(
         .is_some_and(|m| m.effective().known() == Some(MissionType::Attack));
     let target = if attacking {
         entities.attack_target_of(entity.stable_id())
-    } else if entity.category() != crate::map::entities::EntityCategory::Structure {
+    } else if !entity.category().is_structure() {
         entity
             .navigation
             .nav_com_aux()
@@ -581,7 +581,7 @@ pub(crate) fn resolve_target_distance_endpoint(
     let foundation = match target {
         crate::sim::combat::TargetKind::Entity(target) => entities
             .get(target)
-            .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .map(|building| {
                 let (width, height) = building.seldom.type_facts.foundation().dimensions();
                 (i32::from(width), i32::from(height))
@@ -907,13 +907,14 @@ impl Simulation {
 /// ([`super::navcom::object_navigation_coordinate`]), then one lookup.
 pub fn entity_navigation_cell_identity(
     entity: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     cells: &NativeCellQuery<'_>,
     rules: Option<(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
 ) -> Result<NativeCellIdentity, String> {
-    entity_navigation_cell_words(entity, Some(cells.terrain()), rules)
+    entity_navigation_cell_words(entity, active_tube, Some(cells.terrain()), rules)
         .map(|cell| cells.lookup(cell))
 }
 
@@ -921,13 +922,14 @@ pub fn entity_navigation_cell_identity(
 /// from the object already in hand, even in a frame without terrain.
 pub fn entity_navigation_cell_words(
     entity: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: Option<(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
 ) -> Result<(i16, i16), String> {
-    let point = super::navcom::object_navigation_coordinate(entity, None, terrain, rules, || {
+    let point = super::navcom::object_navigation_coordinate(entity, active_tube, None, terrain, rules, || {
         Err("a null requester has no coordinate".into())
     })?;
     Ok(navigation_cell_words(point))

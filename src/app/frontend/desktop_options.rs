@@ -115,7 +115,8 @@ fn revision(config: &GameConfig, bytes: &[u8]) -> String {
 }
 
 /// Only the keys whose typed representation changed are written. A slider's
-/// rounded position must never quantize another preference on Apply.
+/// rounded position must never quantize another preference on Apply. Any
+/// change first settles the saved mods, as every save of the settings does.
 fn patch_options(
     before: &RetailOptionsProfile,
     after: &RetailOptionsProfile,
@@ -123,7 +124,7 @@ fn patch_options(
 ) -> Vec<u8> {
     let old = before.formatted_sections();
     let new = after.formatted_sections();
-    let mut output = bytes.to_vec();
+    let mut output = None;
     for (name, left, right) in [
         ("Options", old.options.as_slice(), new.options.as_slice()),
         ("Video", &old.video, &new.video),
@@ -137,10 +138,11 @@ fn patch_options(
             .map(|(_, (key, value))| (*key, value.as_str()))
             .collect();
         if !changes.is_empty() {
-            output = set_ini_values(&output, name, &changes);
+            let input = output.unwrap_or_else(|| crate::util::config::settle_mod_order(bytes));
+            output = Some(set_ini_values(&input, name, &changes));
         }
     }
-    output
+    output.unwrap_or_else(|| bytes.to_vec())
 }
 
 /// A normal probe uses defaults until VERA.INI exists. The first save can

@@ -170,6 +170,8 @@ pub enum StillFrame {
         sidebar_view: u64,
         /// The message rows shown; each new or expired row changes it.
         messages: usize,
+        /// The teammate cursors' `picture_key`, 0 while none are drawn.
+        teammate_cursors: u64,
         /// The published detail frame rate (lasers, beams, particles).
         detail_fps: u32,
         /// Whether the talk bubble shows.
@@ -494,6 +496,7 @@ mod tests {
             tooltip: None,
             sidebar_view,
             messages: 2,
+            teammate_cursors: 0,
             detail_fps: 15,
             talk_bubble: bubble,
             atlas_growths: 0,

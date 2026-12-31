@@ -33,6 +33,18 @@ impl Arrival {
         }
     }
 
+    pub(super) fn goal(&self) -> Point {
+        self.goal
+    }
+
+    /// The same slot for an order taken up again after a pause.
+    pub(super) fn resumed(self, now: u32) -> Self {
+        Self {
+            issued: now,
+            ..self
+        }
+    }
+
     pub(super) fn extend_for_pacing(&mut self, now: u32) {
         if now.wrapping_sub(self.issued) <= self.lifetime {
             self.lifetime = self.lifetime.saturating_add(1);
@@ -40,6 +52,7 @@ impl Arrival {
     }
 
     fn eligible(&self, entities: &EntityStore, actor: &GameEntity, now: u32) -> bool {
+        let in_tube = entities.active_tube(actor.stable_id()).is_some();
         let Some((_, core, mission)) = entities.get_with_core_and_mission(actor.stable_id()) else {
             return false;
         };
@@ -49,7 +62,7 @@ impl Arrival {
             && core.status().is_live_on_map(core.is_alive())
             && !core.status().is_dying()
             && actor.unit_follower().is_none()
-            && actor.active_tube().is_none()
+            && !in_tube
             && actor
                 .locomotor
                 .as_ref()
@@ -92,9 +105,12 @@ impl PathBatch {
         })
     }
 
-    pub(crate) fn cancel_arrival(&mut self, actor: u64) {
+    /// Forget the vehicle's order. The answer is the move it was on, for an
+    /// order that continues it ([`Self::prepare_move`]).
+    pub(crate) fn cancel_arrival(&mut self, actor: u64) -> Option<super::back_out::Trip> {
         self.arrivals.remove(&actor);
         self.files.remove(&actor);
+        self.trips.remove(&actor)
     }
 }
 

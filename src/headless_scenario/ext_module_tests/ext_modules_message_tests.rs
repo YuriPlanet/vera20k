@@ -8,7 +8,6 @@ use super::SimExtModulesExt;
 use super::tests::{mem_i32, mem_i64, scenario};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
-use crate::map::entities::EntityCategory;
 use crate::sim::command::{CommandEnvelope, DropshipLoadoutRecord, ModuleMessageRecord};
 use crate::sim::ext_modules::client_outbox::take_client_outbox;
 use crate::sim::intern::InternedId;
@@ -36,7 +35,7 @@ fn house_and_unit(scene: &HeadlessScenario) -> (InternedId, u64) {
         .entities()
         .iter_sorted()
         .find(|&(id, e)| {
-            e.category() == EntityCategory::Unit
+            e.category().is_unit()
                 && scene.sim().entities().is_object_alive(id)
                 // Only a house the DoList serves executes its records.
                 && scene

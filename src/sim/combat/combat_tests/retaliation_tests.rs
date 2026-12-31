@@ -436,11 +436,14 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
         let id = sim
             .spawn_object("VICTIM", "VictimHouse", rx, 5, 0, &rules)
             .expect("protected victim spawns");
+        sim.substrate.entities.set_invulnerability(
+            id,
+            Some(InvulnerabilityState::new(
+                crate::sim::timer::CdTimer::started(0, 100),
+                kind,
+            )),
+        );
         let victim = sim.substrate.entities.get_mut(id).unwrap();
-        victim.set_invulnerability(Some(InvulnerabilityState::new(
-            crate::sim::timer::CdTimer::started(0, 100),
-            kind,
-        )));
         if warping {
             victim.install_teleport_state_for_test(Some(TeleportState::for_test(
                 TeleportPhase::Relocate,
@@ -458,14 +461,13 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
         .spawn_object("VICTIM", "VictimHouse", 12, 5, 0, &rules)
         .expect("ignore-defenses control spawns");
     for id in [healing_id, ignored_id] {
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_invulnerability(Some(InvulnerabilityState::new(
+        sim.substrate.entities.set_invulnerability(
+            id,
+            Some(InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(0, 100),
                 InvulnKind::IronCurtain,
-            )));
+            )),
+        );
     }
     sim.substrate
         .entities
@@ -1220,23 +1222,19 @@ fn phobos_mind_control_threat_delay_blocks_retaliation_until_expiry() {
     assert!(retaliates(&mut sim), "the delay expires on frame 120");
 
     sim.session.set_binary_frame_for_test(0);
-    sim.substrate
-        .entities
-        .get_mut(GATE_VICTIM)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.substrate.entities.set_berserk_for_test(
+        GATE_VICTIM,
+        crate::sim::combat::BerserkState::for_test(true, 0),
+    );
     assert!(
         retaliates(&mut sim),
         "a berserk retaliator ignores the delay"
     );
 
-    sim.substrate
-        .entities
-        .get_mut(GATE_VICTIM)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(false);
+    sim.substrate.entities.set_berserk_for_test(
+        GATE_VICTIM,
+        crate::sim::combat::BerserkState::for_test(false, 0),
+    );
     sim.install_house_alliances(
         crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(
             crate::map::houses::HouseAllianceMap::new(),

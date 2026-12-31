@@ -32,7 +32,7 @@ Money.Amount=-500
 经独立核对的 [Ares 费用契约](https://ares-developers.github.io/Ares-docs/new/superweapons/cost.html)规定：零为免费，负数为收费，正数为奖励。VERA 对单阶段超级武器实现了该契约，包括 GenericWarhead、UnitDelivery 与 HunterSeeker，以及下文所述的凭票据两阶段超级武器。它保留现有的阵营钱包，作为余额、支出与得分的唯一所有者：
 
 - 零费用仍要求可用余额非负，用于原生 Ares 侧边栏与自动发射准入（`0x10034E2F`、`0x100382F2`）。余额为负时仍可选中正奖励。排队的普通零成本发射保留其原生事件处理。
-- 负金额走现有的 Spend_Money 所有者。必须备足全额费用，不接受部分支付。有符号 i32 的最小值在有符号钱包下必然付不起，也绝不会取负而溢出。
+- 负金额走现有的 Spend_Money 所有者。侧边栏和指令准入要求备足全额费用，不足时发出超级武器的本地拒绝提示音 `EVA.InsufficientFunds`；自动发射检查同样要求备足全额费用。上述路径均不接受部分支付。Phobos 动作 506 的触发发射直接调用 Ares `Launch`：Activate 成功后通过 `TransactMoney` 无条件结算费用，因此余额不足时会扣光可用余额而不发出该拒绝提示。有符号 i32 的最小值在有符号钱包下必然付不起，也绝不会取负而溢出。
 - 正金额走 Add_Credits 及其现有的回绕 i32 语义。奖励不增加支出或得分。
 - 就绪、配置受支持、所需建筑与目标/载荷准入都在结算之前。AI 在搜索目标之前检查可负担性，最终命令在任何输入延迟之后重新核对当前钱包。
 - GenericWarhead、UnitDelivery 与 HunterSeeker 在 Activate 成功后结算一次，跟随 Ares 的 `SWTypeExt::Launch`（`0x10032EEF..0x10032FF6`）。效果被拒绝不收费；普通的就绪消耗仍按 ClickFire 执行。UnitDelivery 以入队表示接受：之后提供者丢失、着陆受阻或存读档都不会重复结算。

@@ -568,6 +568,9 @@ impl SimHost {
         self.lent_factory_slots = None;
         self.early_returns += u32::from(early);
         let wait_started = Instant::now();
+        let _sim_wait = crate::util::observability::PhaseGuard::enter(
+            crate::util::observability::Phase::SimWait,
+        );
         let (runtime, result, cpu) = match self.ended.take() {
             Some(returned) => returned,
             None => self
@@ -576,6 +579,7 @@ impl SimHost {
                 .expect("a lent runtime has a worker")
                 .wait(),
         };
+        drop(_sim_wait);
         let waited = wait_started.elapsed();
         if let Some(cpu) = cpu {
             self.simulation_thread_cpu = cpu;
@@ -730,6 +734,18 @@ impl SimHost {
     }
 
     pub fn stop_copilot(&mut self) { self.copilot.stop(); }
+
+    /// `owner`'s base changed hands ([`crate::sim::stand_in`]). The Copilot
+    /// gives its orders for the local player, so it stops with their base
+    /// instead of failing on the next frame.
+    pub fn stop_copilot_of(&mut self, owner: crate::sim::intern::InternedId) {
+        let own = self
+            .runtime()
+            .is_some_and(|runtime| runtime.simulation.session().current_house() == Some(owner));
+        if own {
+            self.stop_copilot();
+        }
+    }
 
     /// Why the Copilot stopped by itself since the last call, for the player.
     pub fn take_copilot_fault(&mut self) -> Option<String> {
@@ -934,7 +950,7 @@ impl SimWorker {
         let (jobs, returned) = (Arc::new(Handoff::default()), Arc::new(Handoff::default()));
         let (job_queue, send_back) = (Arc::clone(&jobs), Arc::clone(&returned));
         std::thread::Builder::new()
-            .name("simulation".into())
+            .name("sim".into())
             // The main thread's size: a tick recurses as deep there.
             .stack_size(crate::util::GAME_STACK_BYTES)
             .spawn(move || run_jobs(&job_queue, &send_back))
@@ -1002,7 +1018,9 @@ type LentJob = (SimRuntime, SimJob, Option<SimWake>);
 /// The simulation thread's loop.
 fn run_jobs(jobs: &Handoff<Option<LentJob>>, returned: &Handoff<Returned>) {
     while let Some((mut runtime, job, wake)) = jobs.wait() {
+        crate::util::observability::sim_job_started();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut runtime)));
+        crate::util::observability::sim_job_finished();
         // For the performance panel's Threads row: this thread's clock, read
         // here, goes back with the job.
         let cpu = crate::app::diagnostics::thread_load::calling_thread_cpu();
@@ -1115,8 +1133,8 @@ mod tests {
     fn copilot_host_needs_the_rooms_agreement_on_a_lan() {
         use crate::net::{live_commands::{StartupAgreement,LiveCommandSession,LiveCommandMode},
             reliable::{LanConnectionConfig,LanConnections,RetryTiming},udp::{LanUdpTransport,UdpBindConfig}};
-        use std::{net::{Ipv4Addr,SocketAddrV4},num::NonZeroU32};
-        let bind=SocketAddrV4::new(Ipv4Addr::LOCALHOST,0);
+        use std::{net::{Ipv4Addr,SocketAddr},num::NonZeroU32};
+        let bind=SocketAddr::from((Ipv4Addr::LOCALHOST,0));
         let transport=LanUdpTransport::bind(UdpBindConfig {primary:bind,alternate:bind},
             LanConnections::new(LanConnectionConfig::default(),RetryTiming::LAN_GUEST_COMPLETED_GLOBAL)).unwrap();
         let rate=NonZeroU32::new(5).unwrap();
@@ -1169,6 +1187,24 @@ mod tests {
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
         assert!(!host.copilot_active(), "no automatic restart in a new match");
         assert!(host.edit_copilot(CopilotEdit::SetCell(12,10)).is_err());
+
+        let mut world = Simulation::new();
+        let player = world.intern("Player");
+        let teammate = world.intern("Teammate");
+        world
+            .session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        host.install(Some(SimRuntime::from_simulation(world)));
+        host.toggle_copilot(None, || panic!("the driver is there"))
+            .unwrap();
+        host.stop_copilot_of(teammate);
+        assert!(
+            host.copilot_active(),
+            "a teammate's base changed hands, not the player's"
+        );
+        host.stop_copilot_of(player);
+        assert!(!host.copilot_active());
+        assert_eq!(host.take_copilot_fault(), None, "stopped, not failed");
     }
 
     fn strike_dominator(runtime: &mut SimRuntime, cell: (i16, i16)) {

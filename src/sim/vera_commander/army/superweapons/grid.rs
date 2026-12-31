@@ -1,9 +1,15 @@
 //! Form the source square with individual moves. The original spell checks
 //! still decide on actual occupants, including late arrivals and bystanders.
 use super::*;
+#[cfg(test)]
+use crate::map::entities::EntityCategory;
 
 const SHIELD: u8 = 20;
 const WARP: u8 = 21;
+
+pub(super) fn staging(order: &LastOrder, frame: u32) -> bool {
+    matches!(order.kind, WARP | SHIELD) && frame.saturating_sub(order.frame) <= 450
+}
 type Cell = (u16, u16);
 pub(super) fn inside(a: Cell, b: Cell) -> bool {
     a.0.abs_diff(b.0) <= 1 && a.1.abs_diff(b.1) <= 1

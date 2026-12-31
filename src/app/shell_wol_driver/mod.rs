@@ -113,7 +113,7 @@ pub(crate) fn online_cleanup_pending(frontend: &FrontendState, match_state: &Mat
 /// online / offline WOL service pumps; the caller schedules the earliest
 /// deadline with the other shell timers.
 pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
-    [
+    let next = [
         crate::app::online_driver::wol::route(state, crate::app::online_driver::wol::WolCall::Poll)
             .deadline,
         live_service::poll(state),
@@ -121,5 +121,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     ]
     .into_iter()
     .flatten()
-    .min()
+    .min();
+    live_service::note_match(&state.frontend);
+    next
 }

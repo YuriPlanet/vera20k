@@ -11,7 +11,9 @@ use super::rooms::{
     GAME_WITHOUT_ROOMS, MAP_WITHOUT_DIGEST,
 };
 use super::spawn_ini::{is_bare_logical_map_name, official_scenario_override};
-use super::ws::{find_watch_started_payload, record_watch_started_events, update_session_from_events};
+use super::ws::{
+    find_watch_started_payload, record_watch_started_events, update_session_from_events, AckWatch,
+};
 use crate::vera_cli::{ProbeMapInfo, ProbeReport, ProbeRoomAgreement};
 use reqwest::header::USER_AGENT;
 use std::path::PathBuf;
@@ -703,6 +705,55 @@ fn two_player_match(seed: u64) -> (Value, Value) {
     (game_started, host_options)
 }
 
+/// The computer plays the base of a player who quits a match with Computer Takeover, so their
+/// game may leave them the way back. Every other launch stays as it was.
+#[test]
+fn only_a_match_with_computer_takeover_keeps_the_place_of_a_player_who_quits() {
+    let (gs, off) = two_player_match(42);
+    let mut on = off.clone();
+    on["launch"]["options"]["computer_takeover"] = json!(true);
+    let room = || RelayRoomKeys {
+        room: true,
+        cursor: Some(4096),
+        back_to_room: true,
+    };
+    for (opts, keys) in [
+        (&off, "BackToRoom=Yes\nCursor=4096\n"),
+        (&on, "BackToRoom=Yes\nLeaveKeepsPlace=Yes\nCursor=4096\n"),
+    ] {
+        let ini = build_player_relay_spawn_ini_with_resume(
+            &gs,
+            opts,
+            "p0",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            None,
+            room(),
+        )
+        .unwrap();
+        assert!(ini.contains(keys), "{ini}");
+    }
+    let watch = build_watch_spawn_ini_with_scenario(
+        &json!({
+            "match_id": gs["match_id"],
+            "seed": gs["seed"],
+            "version": gs["version"],
+            "rules_digest": gs["rules_digest"],
+            "relay": gs["relay"],
+            "users": gs["users"],
+            "options": on,
+        }),
+        "watcher-1",
+        "https://lobby.vera20k.org",
+        "tok",
+        None,
+        room(),
+    )
+    .unwrap();
+    assert!(!watch.contains("LeaveKeepsPlace="));
+}
+
 #[test]
 fn relay_spawn_ini_names_the_room_file_and_where_the_launcher_stopped_reading() {
     let (gs, opts) = two_player_match(42);
@@ -855,6 +906,7 @@ fn update_session_from_events_tracks_room_tournament_across_join_visit_and_leave
         room_tournament: 0,
         room_quick_coop: false,
         watch_started: HashMap::new(),
+        requests: Default::default(),
     };
 
     // Joining a Quick Match room captures tournament=1.
@@ -909,6 +961,46 @@ fn update_session_from_events_tracks_room_tournament_across_join_visit_and_leave
     );
     assert_eq!(sess.room_tournament, 0);
     assert!(!sess.room_quick_coop);
+
+    // A start the lobby takes back leaves no match to resume.
+    update_session_from_events(
+        &mut sess,
+        &[json!({ "kind": "game_started", "payload": { "match_id": "m1" } })],
+    );
+    assert_eq!(sess.active_match_id.as_deref(), Some("m1"));
+    update_session_from_events(
+        &mut sess,
+        &[json!({ "kind": "start_rejected", "payload": { "message": "Players changed." } })],
+    );
+    assert_eq!(sess.active_match_id, None);
+}
+
+#[test]
+fn an_unanswered_ack_marks_the_lobby_connection_dead() {
+    let start = Instant::now();
+    let mut ack = AckWatch::default();
+    assert_eq!(ack.due, None, "silence before the first ACK proves nothing");
+
+    ack.sent(start);
+    let due = ack.due.expect("a sent ACK expects an answer");
+    ack.sent(start + Duration::from_secs(15));
+    assert_eq!(ack.due, Some(due), "the next ACK does not buy more time");
+
+    ack.heard();
+    assert_eq!(ack.due, None);
+    ack.sent(start + Duration::from_secs(30));
+    assert!(ack.due > Some(due));
+}
+
+#[test]
+fn retries_only_commands_the_lobby_did_not_refuse() {
+    use reqwest::StatusCode;
+    for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::BAD_GATEWAY, StatusCode::SERVICE_UNAVAILABLE] {
+        assert!(temporary_status(status), "{status}");
+    }
+    for status in [StatusCode::UNAUTHORIZED, StatusCode::CONFLICT, StatusCode::GONE, StatusCode::PAYLOAD_TOO_LARGE] {
+        assert!(!temporary_status(status), "{status}");
+    }
 }
 
 #[test]

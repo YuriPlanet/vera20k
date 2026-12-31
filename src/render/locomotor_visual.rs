@@ -125,7 +125,7 @@ fn entity_terrain_correction(
     entity: &(impl Placed + ?Sized),
     high_terrain: HighTerrainLift,
 ) -> i32 {
-    if entity.placed_category() == EntityCategory::Structure {
+    if entity.placed_category().is_structure() {
         building_terrain_correction(i32::from(entity.placed_position().z() as i8), high_terrain)
     } else {
         0

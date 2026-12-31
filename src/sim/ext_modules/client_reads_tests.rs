@@ -150,6 +150,10 @@ impl Scene {
         &mut self.runtime.simulation
     }
 
+    fn sim(&self) -> &crate::sim::world::Simulation {
+        &self.runtime.simulation
+    }
+
     fn techno(&self, name: &str) -> i64 {
         let handle = self.runtime.resources.rules.type_handle(name).expect(name);
         type_ref(NAME_TECHNO_TYPE, handle.0)
@@ -179,6 +183,18 @@ fn query(scope: i32) -> Query {
         clauses: Vec::new(),
         max_scan: MAX_SCAN,
     }
+}
+
+fn clause_query(clauses: &[(&str, Op, i64)]) -> Query {
+    let mut query = query(SCOPE_OBJECTS);
+    query
+        .clauses
+        .extend(clauses.iter().map(|&(name, op, value)| Clause {
+            subject: ClauseSubject::Property(prop(name)),
+            op,
+            value,
+        }));
+    query
 }
 
 fn found(view: &ClientView<'_>, query: &Query) -> Vec<i64> {
@@ -758,4 +774,385 @@ fn client_rules_get_reads_merged_rules_and_hides_scenario_and_house_state() {
         rules_get(&fallback_view, RULES_PACK, "1").unwrap(),
         (None, Status::Refused)
     );
+}
+
+#[test]
+fn dynamic_weapon_and_occupant_reach_are_not_foreign_client_facts() {
+    let scene = scene();
+    let view = scene.player();
+    for id in [scene.spy, scene.seen_tank, scene.ally_tank] {
+        assert!(sees_object(&view, id as i64));
+        for name in ["ActiveWeapon", "OccupiedReach"] {
+            assert_eq!(
+                read(&view, id as i64, name),
+                (0, Status::Refused),
+                "{id} {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn client_pending_delete_own_rows_are_gone_and_not_listed() {
+    let mut scene = scene();
+    let own = scene.own_tank;
+    let live = scene.own_gi;
+    let seen = scene.seen_tank;
+    let fogged = scene.fogged_tank;
+    {
+        let view = scene.player();
+        assert_eq!(read(&view, own as i64, "Type").1, Status::Ok);
+        assert!(found(&view, &query(SCOPE_OBJECTS)).contains(&(own as i64)));
+    }
+    assert!(scene.sim_mut().entities_mut_for_test().begin_uninit(own));
+    assert!(scene.sim_mut().entities().get(own).is_some(), "raw row remains pending delete");
+    let view = scene.player();
+    for name in ["Type", "Owner", "Health", "OnMap"] {
+        assert_eq!(
+            read(&view, own as i64, name),
+            (0, Status::Gone),
+            "own pending-delete {name} answers Gone"
+        );
+    }
+    assert!(!found(&view, &query(SCOPE_OBJECTS)).contains(&(own as i64)));
+    // Live own and visible enemy rows keep working; fogged enemy stays Gone.
+    assert_eq!(read(&view, live as i64, "Type").1, Status::Ok);
+    assert_eq!(read(&view, seen as i64, "Type").1, Status::Ok);
+    assert_eq!(read(&view, fogged as i64, "Type"), (0, Status::Gone));
+}
+
+#[test]
+fn disguise_reports_worn_house_and_relation_not_real_owner() {
+    let mut scene = scene();
+    let spy_id = scene.spy;
+    let spy = spy_id as i64;
+    {
+        let view = scene.player();
+        assert!(sees_object(&view, spy));
+        assert_eq!(
+            read(&view, spy, "Owner"),
+            (house_ref(scene.americans), Status::Ok)
+        );
+        assert_eq!(read(&view, spy, "Type"), (scene.techno("E1"), Status::Ok));
+        assert_eq!(
+            read(&view, spy, "Relation"),
+            (0, Status::Ok),
+            "worn house is this viewer, not the real Russian owner"
+        );
+        for name in [
+            "Mission",
+            "Target",
+            "Ammo",
+            "Visible",
+            "ActiveWeapon",
+            "OccupiedReach",
+        ] {
+            assert_eq!(
+                read(&view, spy, name),
+                (0, Status::Refused),
+                "{name} stays refused on a seen disguise"
+            );
+        }
+        assert_eq!(
+            found(&view, &clause_query(&[("Relation", Op::Eq, 2)])),
+            objects(&[scene.seen_tank]),
+            "disguised spy is not listed as an enemy"
+        );
+        assert_eq!(
+            found(
+                &view,
+                &clause_query(&[("Visible", Op::Eq, 1), ("Relation", Op::Eq, 2)])
+            ),
+            objects(&[scene.seen_tank])
+        );
+    }
+    // Wearing the allied house reports ally and hides the Russian owner.
+    let british = scene.sim().interner().get("British").expect("British");
+    let gi = scene.sim().interner().get("E1").expect("E1");
+    scene
+        .sim_mut()
+        .entities_mut_for_test()
+        .get_mut(spy_id)
+        .expect("spy")
+        .disguise_mut_for_test()
+        .acquire(0, Some(gi), Some(british));
+    {
+        let view = scene.player();
+        assert_eq!(
+            read(&view, spy, "Owner"),
+            (house_ref(scene.british), Status::Ok)
+        );
+        assert_eq!(read(&view, spy, "Relation"), (1, Status::Ok));
+        assert_eq!(
+            found(&view, &clause_query(&[("Relation", Op::Eq, 1)])),
+            objects(&[scene.ally_tank, scene.spy])
+        );
+        assert_eq!(
+            found(&view, &clause_query(&[("Relation", Op::Eq, 2)])),
+            objects(&[scene.seen_tank])
+        );
+    }
+    // Clearing the disguise reveals the real Russian owner and enemy relation.
+    assert!(scene.sim_mut().clear_disguise(spy_id));
+    let view = scene.player();
+    assert_eq!(
+        read(&view, spy, "Owner"),
+        (house_ref(scene.russians), Status::Ok)
+    );
+    assert_eq!(read(&view, spy, "Type"), (scene.techno("SPY"), Status::Ok));
+    assert_eq!(read(&view, spy, "Relation"), (2, Status::Ok));
+    assert_eq!(
+        found(&view, &clause_query(&[("Relation", Op::Eq, 2)])),
+        objects(&[scene.seen_tank, scene.spy])
+    );
+    assert_eq!(read(&view, spy, "Visible"), (0, Status::Refused));
+}
+
+#[test]
+fn invalid_disguise_house_fails_closed_never_real_owner() {
+    let scene = scene();
+    let view = scene.player();
+    let (entity, status) = scene
+        .sim()
+        .entities()
+        .get_with_status(scene.spy)
+        .expect("spy");
+    let real_owner = entity.owner();
+    let americans = scene.sim().interner().get("Americans").expect("Americans");
+    assert_eq!(
+        real_owner,
+        scene.sim().interner().get("Russians").expect("Russians")
+    );
+    let registered = scene.sim().houses().order().len();
+    for house in [registered, usize::MAX] {
+        let broken = Sight::Disguised {
+            worn: Some(0),
+            house,
+        };
+        assert_eq!(broken.disguised_house(&view), None, "no house at {house}");
+        assert_eq!(
+            broken.normalized(&view),
+            Sight::Unseen,
+            "invalid disguise house {house} is unseen"
+        );
+        assert_eq!(sight_owner(&view, entity, broken), None);
+        assert_ne!(
+            sight_owner(&view, entity, broken),
+            Some(real_owner),
+            "invalid disguise house {house} must not fall back to the real owner"
+        );
+    }
+    // A valid disguise owner and an ordinary sight still resolve as before.
+    let valid = sight(&view, entity, status);
+    assert!(matches!(valid, Sight::Disguised { .. }));
+    assert_eq!(sight_owner(&view, entity, valid), Some(americans));
+    let (tank, _) = scene
+        .sim()
+        .entities()
+        .get_with_status(scene.seen_tank)
+        .expect("tank");
+    assert_eq!(
+        sight_owner(&view, tank, Sight::AsItself),
+        Some(tank.owner())
+    );
+    assert_eq!(sight_owner(&view, tank, Sight::Unseen), None);
+}
+
+#[test]
+fn visible_clause_and_direct_reads_cover_own_limbo_seen_and_unseen() {
+    let mut scene = scene();
+    let own_tank = scene.own_tank;
+    let own = scene.own_tank as i64;
+    let seen = scene.seen_tank as i64;
+    let fogged = scene.fogged_tank as i64;
+    let all_listed = objects(&[
+        scene.own_tank,
+        scene.own_gi,
+        scene.ally_tank,
+        scene.seen_tank,
+        scene.spy,
+    ]);
+    {
+        let view = scene.player();
+        // Own on-map object: native Visible 1 and direct reads agree.
+        assert_eq!(read(&view, own, "OnMap"), (1, Status::Ok));
+        assert_eq!(read(&view, own, "Visible"), (1, Status::Ok));
+        assert_eq!(read(&view, own, "Relation"), (0, Status::Ok));
+        assert_eq!(found(&view, &query(SCOPE_OBJECTS)), all_listed);
+        assert_eq!(
+            found(&view, &clause_query(&[("Visible", Op::Eq, 1)])),
+            all_listed
+        );
+        assert!(found(&view, &clause_query(&[("Visible", Op::Eq, 0)])).is_empty());
+        // Seen foreign object: direct Visible stays refused; the clause reads 1.
+        assert_eq!(read(&view, seen, "Visible"), (0, Status::Refused));
+        assert_eq!(read(&view, seen, "OnMap"), (1, Status::Ok));
+        assert_eq!(read(&view, seen, "Relation"), (2, Status::Ok));
+        assert_eq!(
+            found(
+                &view,
+                &clause_query(&[("Visible", Op::Eq, 1), ("Relation", Op::Eq, 2)])
+            ),
+            objects(&[scene.seen_tank])
+        );
+        assert!(found(&view, &clause_query(&[("Visible", Op::Ge, 1)])).contains(&seen));
+        // Unseen object: direct reads are Gone; neither Visible clause lists it.
+        assert!(!sees_object(&view, fogged));
+        assert_eq!(read(&view, fogged, "Type"), (0, Status::Gone));
+        assert_eq!(read(&view, fogged, "Owner"), (0, Status::Gone));
+        assert_eq!(read(&view, fogged, "Relation"), (0, Status::Gone));
+        assert!(!found(&view, &clause_query(&[("Visible", Op::Eq, 0)])).contains(&fogged));
+        assert!(!found(&view, &clause_query(&[("Visible", Op::Eq, 1)])).contains(&fogged));
+    }
+    // Own object kept off the map (limbo): identity stays with OnMap=0 and
+    // native Visible=0; Visible clauses answer truthfully instead of guessing.
+    scene
+        .sim_mut()
+        .entities_mut_for_test()
+        .status_mut_for_test(own_tank)
+        .expect("status")
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    {
+        let view = scene.player();
+        assert!(sees_object(&view, own));
+        assert_eq!(read(&view, own, "Type"), (scene.techno("MTNK"), Status::Ok));
+        assert_eq!(read(&view, own, "OnMap"), (0, Status::Ok));
+        assert_eq!(read(&view, own, "Visible"), (0, Status::Ok));
+        assert_eq!(read(&view, own, "Relation"), (0, Status::Ok));
+        assert!(found(&view, &query(SCOPE_OBJECTS)).contains(&own));
+        let visible = found(&view, &clause_query(&[("Visible", Op::Eq, 1)]));
+        assert!(!visible.contains(&own));
+        assert_eq!(
+            visible,
+            objects(&[scene.own_gi, scene.ally_tank, scene.seen_tank, scene.spy])
+        );
+        assert_eq!(
+            found(&view, &clause_query(&[("Visible", Op::Eq, 0)])),
+            objects(&[scene.own_tank])
+        );
+        assert_eq!(
+            found(&view, &clause_query(&[("Visible", Op::Ne, 1)])),
+            objects(&[scene.own_tank])
+        );
+    }
+    // Back on the map, the same object is Visible=1 again.
+    scene
+        .sim_mut()
+        .entities_mut_for_test()
+        .status_mut_for_test(own_tank)
+        .expect("status")
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    let view = scene.player();
+    assert_eq!(read(&view, own, "OnMap"), (1, Status::Ok));
+    assert_eq!(read(&view, own, "Visible"), (1, Status::Ok));
+    assert!(found(&view, &clause_query(&[("Visible", Op::Eq, 1)])).contains(&own));
+    assert!(found(&view, &clause_query(&[("Visible", Op::Eq, 0)])).is_empty());
+}
+
+#[test]
+fn relation_tracks_alliance_graph_and_owner_changes() {
+    let mut scene = scene();
+    let rules = scene.runtime.resources.rules.clone();
+    let extra_ally = scene
+        .sim_mut()
+        .spawn_object("MTNK", "British", 14, 14, 0, &rules)
+        .expect("allied tank in explored ground");
+    let extra = extra_ally as i64;
+    let seen_id = scene.seen_tank;
+    let seen = seen_id as i64;
+    let ally = scene.ally_tank as i64;
+    let enemy_query = clause_query(&[("Relation", Op::Eq, 2)]);
+    let ally_query = clause_query(&[("Relation", Op::Eq, 1)]);
+    {
+        let view = scene.player();
+        assert_eq!(read(&view, extra, "Relation"), (1, Status::Ok));
+        assert_eq!(read(&view, ally, "Relation"), (1, Status::Ok));
+        assert_eq!(read(&view, seen, "Relation"), (2, Status::Ok));
+        assert_eq!(
+            read(&view, scene.own_gi as i64, "Relation"),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            found(&view, &ally_query),
+            objects(&[scene.ally_tank, extra_ally])
+        );
+        assert_eq!(found(&view, &enemy_query), objects(&[scene.seen_tank]));
+    }
+    // Dropping the alliance turns the in-sight ally into an enemy in reads
+    // and Find, and hides the out-of-sight former ally.
+    scene
+        .sim_mut()
+        .house_alliances_mut_for_test()
+        .get_mut("AMERICANS")
+        .expect("Americans")
+        .remove("BRITISH");
+    {
+        let view = scene.player();
+        assert_eq!(read(&view, extra, "Relation"), (2, Status::Ok));
+        assert_eq!(read(&view, ally, "Relation"), (0, Status::Gone));
+        assert_eq!(read(&view, ally, "Owner"), (0, Status::Gone));
+        assert_eq!(
+            found(&view, &enemy_query),
+            objects(&[scene.seen_tank, extra_ally])
+        );
+        assert!(found(&view, &ally_query).is_empty());
+        assert!(!found(&view, &query(SCOPE_OBJECTS)).contains(&ally));
+    }
+    // Restoring the alliance brings both back as allies.
+    scene
+        .sim_mut()
+        .house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("BRITISH".into());
+    {
+        let view = scene.player();
+        assert_eq!(read(&view, extra, "Relation"), (1, Status::Ok));
+        assert_eq!(read(&view, ally, "Relation"), (1, Status::Ok));
+        assert_eq!(
+            found(&view, &ally_query),
+            objects(&[scene.ally_tank, extra_ally])
+        );
+        assert_eq!(found(&view, &enemy_query), objects(&[scene.seen_tank]));
+    }
+    // Owner changes are reflected in Owner, Relation and readable properties.
+    let british = scene.sim().interner().get("British").expect("British");
+    let americans = scene.sim().interner().get("Americans").expect("Americans");
+    let russians = scene.sim().interner().get("Russians").expect("Russians");
+    scene.sim_mut().change_owner(seen_id, british);
+    {
+        let view = scene.player();
+        assert_eq!(
+            read(&view, seen, "Owner"),
+            (house_ref(scene.british), Status::Ok)
+        );
+        assert_eq!(read(&view, seen, "Relation"), (1, Status::Ok));
+        assert_eq!(
+            found(&view, &ally_query),
+            objects(&[scene.ally_tank, scene.seen_tank, extra_ally])
+        );
+    }
+    scene.sim_mut().change_owner(seen_id, americans);
+    {
+        let view = scene.player();
+        assert_eq!(
+            read(&view, seen, "Owner"),
+            (house_ref(scene.americans), Status::Ok)
+        );
+        assert_eq!(read(&view, seen, "Relation"), (0, Status::Ok));
+        assert_eq!(read(&view, seen, "Mission").1, Status::Ok);
+        assert_eq!(read(&view, seen, "Visible"), (1, Status::Ok));
+    }
+    scene.sim_mut().change_owner(seen_id, russians);
+    {
+        let view = scene.player();
+        assert_eq!(
+            read(&view, seen, "Owner"),
+            (house_ref(scene.russians), Status::Ok)
+        );
+        assert_eq!(read(&view, seen, "Relation"), (2, Status::Ok));
+        assert_eq!(read(&view, seen, "Mission"), (0, Status::Refused));
+    }
 }

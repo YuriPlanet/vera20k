@@ -94,7 +94,9 @@ use super::combat_targeting::AttackerSnapshot;
 #[cfg(test)]
 use super::combat_weapon::get_weapon;
 use super::combat_weapon::{
-    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts, controlled_transport_house,
+    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts,
+    attacker_facts_with_gattling_stage,
+    controlled_transport_house,
     current_weapon, fixed_weapon_index_with_slots, get_weapon_against, is_ally_by_object, is_armed,
     is_occupied, occupied_reach_cells_upgraded, passive_scan_class_bits,
     primary_warhead_spares_medium_and_wood, resolve_selected_weapon, resolve_weapon_index_against,
@@ -450,7 +452,12 @@ pub(crate) fn calculate_threat_score_prepared(
         rules,
         scorer.scorer,
         pair.scorer_type,
-        &attacker_facts(scorer.scorer, scorer.scorer_mission, pair.scorer_type),
+        &attacker_facts_with_gattling_stage(
+            scorer.scorer,
+            scorer.scorer_mission,
+            pair.scorer_type,
+            entities.gattling(scorer.scorer.stable_id()).stage(),
+        ),
         Some(&candidate_as_target),
         entities,
         interner,
@@ -527,7 +534,7 @@ fn threat_score(
     // B: the candidate's selected weapon against the scorer. Unarmed
     // non-structures cannot have upgrades or garrison weapons, so skip
     // building attacker/target facts for them altogether.
-    if candidate.category() == EntityCategory::Structure || candidate_type.weapon_record_count() > 0
+    if candidate.category().is_structure() || candidate_type.weapon_record_count() > 0
     {
         let scorer_as_target = match scorer_as_target_base {
             Some(base) => base.with_ally(candidate_allies_scorer),
@@ -546,7 +553,12 @@ fn threat_score(
             rules,
             candidate,
             candidate_type,
-            &attacker_facts(candidate, candidate_mission, candidate_type),
+            &attacker_facts_with_gattling_stage(
+                candidate,
+                candidate_mission,
+                candidate_type,
+                entities.gattling(candidate.stable_id()).stage(),
+            ),
             Some(&scorer_as_target),
             entities,
             interner,
@@ -647,7 +659,17 @@ fn threat_score(
         // Weapon+B4 leptons (`0x0070CF6F`), which `CDQ ; AND EDX,0xff ;
         // ADD EAX,EDX ; SAR EAX,8` (`0x0070CF90..0x0070CF99`) divides by 256
         // toward zero.
-        |selected| selected.weapon.range_leptons / 256,
+        |selected| {
+            if rules.phobos() && !rules.ra2() && is_occupied(scorer, scorer_type) {
+                // Phobos (hook at `0x0070CF6F`) asks
+                // `WeaponTypeExt::GetRangeWithModifiers`, which answers an
+                // occupied building's range with this for any weapon. The
+                // original Red Alert 2 has no such key.
+                rules.garrison_rules.occupy_weapon_range
+            } else {
+                selected.weapon.range_leptons / 256
+            }
+        },
     );
     let beyond_range = distance.wrapping_sub(range_cells).max(0);
     score = ScoreX87::add(
@@ -714,7 +736,7 @@ fn keeps_score(order: super::ThreatOrder, score: f64, best: f64) -> bool {
 fn phobos_object_distance(scanner: &GameEntity, candidate: &GameEntity) -> i32 {
     let from = crate::sim::movement::ground_pose::object_center_xy(scanner);
     let to = crate::sim::movement::ground_pose::object_center_xy(candidate);
-    let target_foundation = (candidate.category() == EntityCategory::Structure).then(|| {
+    let target_foundation = (candidate.category().is_structure()).then(|| {
         let (width, height) = candidate.seldom.type_facts.foundation().dimensions();
         (i32::from(width), i32::from(height))
     });
@@ -1088,7 +1110,7 @@ impl<'a> ScanWorld<'a> {
             requires_player_discovery: campaign_discovery
                 && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
-            team: (attacker.category != EntityCategory::Structure)
+            team: (!attacker.category.is_structure())
                 .then(|| self.teams.team_for_member(attacker.stable_id))
                 .flatten()
                 .map(|(_, is_base_defense)| is_base_defense),
@@ -1437,7 +1459,7 @@ impl ScanContext<'_> {
             && self.scanner_mission.current().known() == Some(MissionType::AreaGuard)
             && ratio(self.rules.general.condition_red)
                 .is_some_and(|order| order != MaskedX87Ordering::Greater)
-            && candidate.category() == EntityCategory::Structure
+            && candidate.category().is_structure()
             && obj()
                 .zip(self.fire_world)
                 .is_some_and(|(obj, world)| world.cost_of(candidate.owner(), obj, self.rules) > 0)
@@ -1485,10 +1507,10 @@ impl ScanContext<'_> {
         if (!self.healer && !self.engineer) || (raw_refuses && !shield_damaged) {
             return true;
         }
-        if self.attacker.category != EntityCategory::Unit {
+        if !self.attacker.category.is_unit() {
             return false;
         }
-        if candidate.category() == EntityCategory::Aircraft {
+        if candidate.category().is_aircraft() {
             // `0x006F7F85..0x006F7FB7`: a vehicle takes an aircraft on the
             // ground (GetHeight, vt+0x1C8), and not on a building's cell (the
             // cell at its GetCoords, `0x00565730`; `0x0047C520` walks `+0xE4`).
@@ -1534,8 +1556,8 @@ impl ScanContext<'_> {
     ) -> bool {
         if self.standing.human
             || !self.standing.respects_passive_houses
-            || candidate.category() != EntityCategory::Structure
-            || self.attacker.category != EntityCategory::Infantry
+            || !candidate.category().is_structure()
+            || !self.attacker.category.is_infantry()
             || self.standing.team == Some(true)
         {
             return false;
@@ -1684,7 +1706,7 @@ pub(crate) struct ThreatScanOutcome {
     /// nothing ([`ScanContext::computer_detects_disguise`]).
     scenario_rng: Option<Box<SimRng>>,
     /// VERA-only: the scan refused a disguised candidate only because it was
-    /// not blinking, so a blink starting later would have it roll
+    /// not blinking. A later blink could trigger a roll or direct acquisition
     /// (`techno_ai::scan_batch`).
     met_idle_disguise: bool,
 }
@@ -1814,7 +1836,12 @@ pub(crate) fn greatest_threat(
     let scanner_mission = entities.mission_at(scanner_slot);
     let scanner_coords = object_get_coords(scanner, scanner_status.on_bridge(), terrain);
     let scan_coord = scan_coord.unwrap_or([scanner_coords.x, scanner_coords.y, scanner_coords.z]);
-    let facts = attacker_facts(scanner, scanner_mission, attacker_obj);
+    let facts = attacker_facts_with_gattling_stage(
+        scanner,
+        scanner_mission,
+        attacker_obj,
+        entities.gattling_at(scanner_slot).stage(),
+    );
     let standing = ScannerStanding::resolve(fire_world, attacker);
     // Resolve slots 0 and 1 once for this scanner so healer check, mask
     // override, fixed-weapon check, web-duration check, armed check, and
@@ -2022,7 +2049,7 @@ pub(crate) fn greatest_threat(
         fixed_weapon_index_with_slots(rules, attacker_obj, &facts, true, slot0, slot1).map(
             |index| {
                 let selected = match index {
-                    0 | 1 if scanner.category() != EntityCategory::Structure => {
+                    0 | 1 if !scanner.category().is_structure() => {
                         scanner_weapon_at(index)
                             .and_then(|w| selected_weapon_from_type(rules, index, w))
                     }
@@ -2042,7 +2069,7 @@ pub(crate) fn greatest_threat(
     let slot_weapons = fixed_weapon.is_none().then(|| {
         std::array::from_fn(|slot| {
             let index = slot as i32;
-            if scanner.category() != EntityCategory::Structure {
+            if !scanner.category().is_structure() {
                 let weapon = scanner_weapon_at(index)?;
                 let selected = selected_weapon_from_type(rules, index, weapon);
                 return Some((Some(weapon), selected));
@@ -2086,7 +2113,7 @@ pub(crate) fn greatest_threat(
         })
         .find_map(|warhead| warhead.webby())
         .map(|web| web.duration);
-    let scanner_world_coord = if scanner.category() == EntityCategory::Structure {
+    let scanner_world_coord = if scanner.category().is_structure() {
         position_world_coord(&scanner.position)
     } else {
         scanner_coords
@@ -2150,9 +2177,9 @@ pub(crate) fn greatest_threat(
         standing,
         cells: occupancy,
         healer,
-        engineer: attacker.category == EntityCategory::Infantry && attacker_obj.engineer,
-        berserk: scanner.has_attachments() && scanner.berserk().is_active(),
-        psycho: attacker.category == EntityCategory::Infantry
+        engineer: attacker.category.is_infantry() && attacker_obj.engineer,
+        berserk: entities.berserk_is_active_at(scanner_slot),
+        psycho: attacker.category.is_infantry()
             && scanner
                 .infantry
                 .as_ref()
@@ -2257,7 +2284,9 @@ pub(crate) fn greatest_threat(
     let airborne = air_center
         .as_ref()
         .zip(air_extent)
-        .map(|(center, extent)| entities.airborne_in_query_order(center, radius, extent))
+        .map(|(center, extent)| {
+            entities.airborne_in_query_order(center, radius, extent, rules.phobos())
+        })
         .into_iter()
         .flatten();
     for candidate_id in airborne {
@@ -4151,7 +4180,7 @@ fn admit_candidate<'a>(
         candidate_xy,
         candidate_cell_real_present,
     )?;
-    let building = candidate.category() == EntityCategory::Structure;
+    let building = candidate.category().is_structure();
     if !admit_target_policy_and_layer_gates(
         ctx,
         state,
@@ -4478,10 +4507,10 @@ fn admit_weapon_and_state_gates(
         return None;
     }
 
-    if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 && candidate.has_attachments() {
+    if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 {
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            candidate.invulnerability(),
+            ctx.entities.invulnerability(candidate.stable_id()).as_ref(),
             frame,
         ) {
             return None;
@@ -4532,7 +4561,7 @@ fn resolve_candidate_coords(
     cache: &mut Option<DriveCoord>,
 ) -> DriveCoord {
     *cache.get_or_insert_with(|| {
-        let [x, y] = if candidate.category() == EntityCategory::Structure {
+        let [x, y] = if candidate.category().is_structure() {
             object_center_xy(candidate)
         } else {
             candidate_xy
@@ -4550,7 +4579,7 @@ fn candidate_high_flying(
     candidate_status: crate::sim::entity_store::HotStatus,
     candidate_cell_real_present: bool,
 ) -> bool {
-    if candidate.category() != EntityCategory::Aircraft {
+    if !candidate.category().is_aircraft() {
         if !candidate_status.cell_marked() {
             return false;
         }
@@ -4812,7 +4841,7 @@ fn admit_target_policy_and_layer_gates(
         && ctx.standing.requires_player_discovery
         && !candidate.seldom.discovery.owned_by_current_house()
         && !candidate.seldom.discovery.discovered_by_current_house()
-        && candidate.category() != EntityCategory::Aircraft
+        && !candidate.category().is_aircraft()
     {
         return false;
     }
@@ -4902,10 +4931,20 @@ fn admit_target_policy_and_layer_gates(
     if !ctx.attacker_obj.detect_disguise
         && let Some(disguise) = candidate.disguise_state()
     {
-        let candidate_disguised_to_attacker =
-            candidate.is_disguised_to(ctx.attacker.owner, ctx.fog, ctx.alliances(), ctx.interner);
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         let blink = disguise.blink_remaining(frame);
+        // Only local scans can use a brief observation. A global Hunt
+        // still follows its ordinary disguise rule.
+        let local = !matches!(ctx.range, ScanRange::NoCutoff);
+        let candidate_disguised_to_attacker =
+            candidate.is_disguised_to(ctx.attacker.owner, ctx.fog, ctx.alliances(), ctx.interner)
+                && !(local && crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                    ctx.standing.house,
+                    ctx.standing.human,
+                    candidate,
+                    candidate_obj,
+                    frame,
+                ));
         match crate::sim::cloak_disguise::disguise_rejects_candidate(
             candidate_disguised_to_attacker,
             false,
@@ -4916,7 +4955,13 @@ fn admit_target_policy_and_layer_gates(
             crate::sim::cloak_disguise::DisguiseGateOutcome::Reject => {
                 if candidate_disguised_to_attacker
                     && blink == 0
-                    && !ctx.standing.player_disguise_rules
+                    && (!ctx.standing.player_disguise_rules
+                        || (local && crate::sim::cloak_disguise::vera_reads_stationary_disguises(
+                            ctx.standing.house,
+                            ctx.standing.human,
+                            candidate,
+                            candidate_obj,
+                        )))
                 {
                     state.met_idle_disguise = true;
                 }

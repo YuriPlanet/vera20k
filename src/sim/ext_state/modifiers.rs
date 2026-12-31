@@ -27,9 +27,13 @@
 //!   base 1.0, truncated toward zero): Fly's paid speed each frame
 //!   (`fly_process`), Jumpjet's speed cap and target speeds (`JumpjetSpeed=`,
 //!   `jumpjet_flight`), Rocket's type speed. As on the ground the factor is
-//!   the movement speed; Phobos' own speed effects keep not reaching them.
-//!   Lead and range estimates that read Fly's speed (FireAt's lead, Hunter
-//!   Seeker, aircraft release) keep the type speed.
+//!   the movement speed. With Phobos on, its own speed effects reach Fly's paid
+//!   speed (`fly_process::paid_fly_speed`, `0x4CDA78`) and `JumpjetSpeed=`
+//!   (`0x54D138`) too, through `foot_speed::phobos_speed_factor`, which leaves
+//!   the module modifiers out. The speed of a bomb released in level flight
+//!   (`0x415F5C`) gets the Phobos effects but no module modifier. Hunter
+//!   Seeker's range estimate keeps the type speed.
+//!   FireAt's lead asks the target's GetCurrentSpeed.
 //! - `ROFMultiplier`: the Phobos `TechnoClass_RearmDelay_ROF` factor
 //!   (`0x006FD0B5`) GetROF multiplies `ROF=` by (`rof::RofQuery::ae_rof`).
 //!   Phobos' `ROFMultiplier.ApplyOnCurrentTimer` is not applied: a modifier
@@ -81,8 +85,8 @@
 //!   restores the exact native word when the last such modifier goes. The
 //!   store keeps that native word while the property holds (`native_rots`,
 //!   saved), and the engine's later type-rate writes on the body
-//!   (conversion, a Carryall's drop) go through
-//!   [`set_body_rot`], which updates it. A rate change during a
+//!   (conversion, a Carryall's drop, Phobos' Magnetron lift and its end) go
+//!   through [`set_body_rot`], which updates it. A rate change during a
 //!   turn is native `Set_ROT`: the turn keeps its start and its frame count,
 //!   so it still ends when it would have, and the heading in between is
 //!   resampled at the new rate (it jumps; a rate above the remaining arc
@@ -164,6 +168,18 @@
 //! with the power owner's blackout timer, which several owners read);
 //! `CritMultiplier`, `CritExtraChance` and `Unkillable` answer `Unsupported`
 //! in a build without Phobos, whose owners are not compiled there.
+//!
+//! Round31 contract note (no semantic change to existing modifier props):
+//! the properties with real Host modifier terms are the wired ones listed
+//! above; those stages are the module/Phobos composition only, not the full
+//! native effective multiplier (the Round31 StandardPlayer `Effective*`
+//! properties compose additionally with crate levels, Ares/Phobos attached
+//! stages and other native owners as documented at their handlers). The seven
+//! appendix 7.2 properties `TargetPriorityMultiplier`, `DamageReceivedExtra`,
+//! `ReflectDamagePercent`, `RevengeWeapon`, `PenetratesForceShield`,
+//! `LaserTrailType` and `PowerOutage` have no Host modifier handler: they are
+//! not in READABLE, `has_kind(TABLE_PROPERTY)` is false for them, and both
+//! `get` and `modify` answer `Unsupported` (never fabricated state).
 
 use std::collections::BTreeMap;
 
@@ -184,7 +200,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
 use vera20k_sim_world::sim::ext_state::modifiers_state::FIXED_ONE;
-pub(crate) use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
+pub use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::ModifierOp;
 use vera20k_sim_world::sim::ext_state::modifiers_state::Terms;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, ModuleTurret, Stat};
@@ -588,8 +604,9 @@ impl Modifier {
 
 /// The engine's type-rate write on an object's body facing after
 /// construction (`Set_ROT @ 0x004C9680` with a type's `ROT=`): Ares'
-/// type conversion and a Carryall's drop. A module `ROTMultiplier` on
-/// the object scales the new native rate; without one this is
+/// type conversion, a Carryall's drop, and with Phobos a Magnetron lift
+/// (the Jumpjet's `JumpjetTurnRate=`) and its end. A module `ROTMultiplier`
+/// on the object scales the new native rate; without one this is
 /// `set_rot` itself. The class constructor's write
 /// ([`GameEntity::set_body_facing_rot`]) needs no module: a new object
 /// holds no modifier.
@@ -667,7 +684,7 @@ impl Simulation {
             return;
         };
         let desired = u16::from(facing) << 8;
-        if entity.category() == crate::map::entities::EntityCategory::Structure {
+        if entity.category().is_structure() {
             body.set(desired, frame);
             return;
         }

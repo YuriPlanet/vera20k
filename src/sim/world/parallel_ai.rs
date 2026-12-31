@@ -371,7 +371,7 @@ fn compute_pre_move_one(
     }
     // Both the cached decision and a fresh plan require an actor outside
     // tunnels with no warp work. Entering either wakes the actor.
-    debug_assert!(!entity.ai_frozen(status) && entity.active_tube().is_none());
+    debug_assert!(!entity.ai_frozen(status) && world.entities.active_tube_at(slot).is_none());
     let retry = if already_steady {
         PreMovePlan::DeferredFullAi
     } else {
@@ -580,10 +580,10 @@ pub(super) fn try_commit_pure_sleeper(
     if !unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id) {
         return false;
     }
-    if (radiation_changed || building_placed) && category == EntityCategory::Infantry {
+    if (radiation_changed || building_placed) && category.is_infantry() {
         return false;
     }
-    if radiation_changed && phobos_rules && category == EntityCategory::Structure {
+    if radiation_changed && phobos_rules && category.is_structure() {
         return false;
     }
     let Some(actual_slot) = entities.resolve_slot(Some(slot), stable_id) else {
@@ -592,7 +592,7 @@ pub(super) fn try_commit_pure_sleeper(
     if entities.sleeps_until_at(actual_slot) != Some((expected_wake_at, expected_note)) {
         return false;
     }
-    if category == EntityCategory::Structure
+    if category.is_structure()
         && power_note(power_states, binary_frame, entities.owner_at(actual_slot)) != expected_note
     {
         return false;
@@ -776,13 +776,14 @@ impl FootVisit {
             {
                 crate::sim::animation::tick_unit_firing_counter(counter);
             }
-            if local_ticks & LOCAL_TICK_ROCKING != 0 {
+            if local_ticks & LOCAL_TICK_ROCKING != 0 && entities.rocking_updates_at(actual_slot) {
                 let body_facing = entities.body_facing_at(actual_slot).current(binary_frame);
-                if let Some(entity) = entities.get_mut_if(stable_id, crate::sim::rocking::updates)
-                    && let Some(object) = interner.object_type(entity.type_ref(), rules)
+                if let Some(object) = entities
+                    .get(stable_id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
                 {
-                    let needs_damage = crate::sim::rocking::update(
-                        entity,
+                    let needs_damage = entities.update_rocking(
+                        stable_id,
                         object,
                         rules.general.fallback_coefficient,
                         body_facing,

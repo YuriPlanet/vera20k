@@ -89,7 +89,8 @@ resume `0x4B116B`) and `ShipLocomotionClass_WhileMoving_CrushSlowdown` at
 - `rules/object_type/queries.rs` — the effective keys and stock fallbacks.
 - `rules/ruleset/config_hash.rs` — the general and per-type values enter the
   multiplayer rules digest.
-- `sim/rocking/mod.rs` — the stock rate writer and the extra add.
+- `sim/rocking/rocking_state.rs`, `sim/entity_store/rocking.rs` — the stock rate
+  writer and the extra add.
 - `sim/movement/per_cell.rs` — the per-cell vehicle and overlay tilt writes,
   and the stock-unconditional extra.
 - `sim/movement/track_host.rs` — the base tilt write and rate selection.

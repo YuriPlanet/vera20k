@@ -370,6 +370,9 @@ export function guessFeaturedMapId(mapName: string | undefined | null): string {
   return 'heck';
 }
 
+/** In a room's `flags`: it has a password. */
+export const CHANNEL_KEYED = 0x100;
+
 export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
   const rawMap = ch.room_summary?.map || '';
   const mapId = guessFeaturedMapId(rawMap || ch.name);
@@ -380,7 +383,7 @@ export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
       : ch.max_users === 2
         ? '1v1'
         : `${ch.max_users}P`;
-  const locked = Boolean(ch.flags & 0x04);
+  const locked = Boolean(ch.flags & CHANNEL_KEYED);
   const ranked = ch.tournament > 0;
   const liveRttMs = state.online.stats?.rttMs;
   const ping = ch.ping > 0 ? ch.ping : liveRttMs != null && liveRttMs > 0 ? liveRttMs : null;
@@ -625,13 +628,16 @@ export function clearLiveRoomState(): void {
   rm.members = [];
   resetRoomReports(rm);
   rm.hostOptions = null;
+  rm.unpublished = null;
   rm.officialMapFileName = null;
+  rm.mapUploadFailed = null;
   rm.officialRuleset = null;
   rm.roomEdition = 'yr';
   rm.roomProbe = null;
   rm.visitingLobby = false;
   rm.visitLobbyPending = false;
   rm.startPending = false;
+  rm.rejectedMatchId = null;
   rm.isQuickMatch = false;
   rm.tournament = null;
   rm.qmAutoStarted = false;
@@ -792,6 +798,9 @@ export function countryLabelToIndex(label: string): number {
       (!state.user.activeMod && c.name && canonicalStockCountryKey(c.name) === canon)
   );
   if (found) return found.index;
+  if (state.user.activeMod && !state.online.room.isQuickMatch && state.engine.liveProbeJson?.countries) {
+    return -2;
+  }
   const idx = COUNTRIES.indexOf(canon as (typeof COUNTRIES)[number]);
   return idx > 0 ? idx - 1 : -2;
 }
@@ -1244,7 +1253,7 @@ export function localizeDemoReplayDate(raw: string): string {
 
 export function getSelectableCountries(): { index: number; name?: string; label: string }[] {
   const probed = state.engine.liveProbeJson?.countries?.filter((c) => c.selectable);
-  if (probed && probed.length > 0) {
+  if (probed && (probed.length > 0 || state.user.activeMod)) {
     return probed.map((c) => ({ index: c.index, name: c.name, label: c.label || c.name }));
   }
   return [

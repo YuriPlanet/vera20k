@@ -499,7 +499,7 @@ impl RendererState {
         self.gpu.resize(width, height);
         self.depth_target.window = self.gpu.create_depth_texture();
         self.depth_target.window_size = (width.max(1), height.max(1));
-        self.depth_target.surface = self.gpu.create_depth_texture();
+        self.depth_target.surface = self.depth_target.window.clone();
         self.shell_surface_presenter.resize(&self.gpu);
     }
 
@@ -510,7 +510,13 @@ impl RendererState {
     pub fn ensure_depth_target(&mut self, size: (u32, u32)) {
         let size = (size.0.max(1), size.1.max(1));
         if self.depth_target.window_size != size {
-            self.depth_target.window = self.gpu.create_depth_texture_of(size);
+            let surface = &self.depth_target.surface;
+            let extent = surface.texture().size();
+            self.depth_target.window = if size == (extent.width, extent.height) {
+                surface.clone()
+            } else {
+                self.gpu.create_depth_texture_of(size)
+            };
             self.depth_target.window_size = size;
         }
     }
@@ -739,7 +745,12 @@ impl FramePassLog {
         let rested = since.is_none_or(|since| since >= Duration::from_secs(1));
         let first = self.frames <= Self::FIRST_FRAMES;
         let grew = (passes > self.max_passes || slower) && rested;
-        let due = since.is_some_and(|since| since >= Self::SUMMARY_EVERY);
+        let every = if crate::util::diagnostics::is_active() {
+            Duration::from_secs(5)
+        } else {
+            Self::SUMMARY_EVERY
+        };
+        let due = since.is_some_and(|since| since >= every);
         if let Some(ms) = gpu_ms {
             self.slowest_gpu_ms = self.slowest_gpu_ms.max(ms);
         }

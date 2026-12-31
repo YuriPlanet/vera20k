@@ -19,6 +19,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::{FrameEffects, Simulation};
+use crate::skirmish_launch::AiDifficulty;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -333,6 +334,10 @@ impl Simulation {
     /// Replace the controller but retain the seat. The game still consults
     /// its identity for economics, rule options and automatic responses.
     pub fn play_computer_inputs(&mut self) -> Result<()> {
+        self.play_computer_inputs_with_crate_entry(true)
+    }
+
+    pub fn play_computer_inputs_with_crate_entry(&mut self, enabled: bool) -> Result<()> {
         ensure!(
             self.computer_inputs.mode == Mode::Live,
             "controller already bound"
@@ -341,7 +346,7 @@ impl Simulation {
             if let Some(house) = self.houses.get_mut(&owner)
                 && house.plays_commander()
             {
-                house.use_recorded_commander(house.commander_last_stand());
+                house.start_recorded_commander(house.commander_last_stand(), enabled);
             }
         }
         self.computer_inputs.mode = Mode::Playback;
@@ -362,16 +367,26 @@ impl Simulation {
                 .houses
                 .get_mut(id)
                 .ok_or_else(|| anyhow::anyhow!("unknown house"))?;
+            // A player's seat has a computer only while one stands in there
+            // (`crate::sim::stand_in`), whatever it has in the fresh world.
+            let level = house.stand_in_level();
             ensure!(
                 house.vera_commander().is_none()
-                    && fresh
-                        .houses
-                        .get(id)
-                        .is_some_and(|h| h.recorded_commander().is_some() == stance.is_some()),
+                    && fresh.houses.get(id).is_some_and(|fresh| {
+                        let commanded = if house.is_player_seat() {
+                            level == Some(AiDifficulty::Vera)
+                        } else {
+                            fresh.recorded_commander().is_some()
+                        };
+                        fresh.is_player_seat() == house.is_player_seat()
+                            && commanded == stance.is_some()
+                    }),
                 "computer identity differs"
             );
             if let Some(active) = stance {
-                house.use_recorded_commander(active);
+                let crate_entry =
+                    level.is_some() || fresh.houses[id].commander_allows_crate_entry();
+                house.start_recorded_commander(active, crate_entry);
             }
         }
         self.computer_inputs.mode = Mode::Playback;
@@ -437,9 +452,9 @@ impl Simulation {
         use Command::*;
         let valid = |target: &Option<crate::sim::combat::TargetKind>| !matches!(target, Some(Cell(x,y)) if *x >= 512 || *y >= 512);
         let domain = match &c.payload {
-            CancelProductionByType { .. } | SellBuilding { .. } => {
-                DOMAIN_FORCES | DOMAIN_PRODUCTION
-            }
+            CancelProductionByType { .. }
+            | SellBuilding { .. }
+            | TogglePrimaryFactory { .. } => DOMAIN_FORCES | DOMAIN_PRODUCTION,
             Move {
                 target_rx,
                 target_ry,
@@ -463,7 +478,7 @@ impl Simulation {
                 DOMAIN_FORCES | DOMAIN_PRODUCTION
             }
             MegaMission {
-                mission: MissionType::Enter,
+                mission: MissionType::Enter | MissionType::Eaten,
                 target: None,
                 destination: Some(Entity(_)),
                 ..
@@ -1187,7 +1202,7 @@ mod tests {
         sim.houses
             .get_mut(&owner)
             .unwrap()
-            .use_recorded_commander(false);
+            .start_recorded_commander(false, false);
         assert!(sim.houses[&owner].plays_commander());
         assert!(sim.houses[&owner].vera_commander().is_none());
         let mut rng = sim.scenario_rng.clone();
@@ -1212,6 +1227,7 @@ mod tests {
         next.resume_computers(&sim, &[Some(true)]).unwrap();
         assert!(next.houses[&owner].commander_last_stand());
         assert!(next.houses[&owner].vera_commander().is_none());
+        assert!(!next.houses[&owner].commander_allows_crate_entry());
     }
 
     #[test]
@@ -1265,12 +1281,59 @@ mod tests {
             target_ry: 42,
         };
         assert!(!sim.admits_order(&command));
+        use crate::rules::mission_data::MissionType;
+        use crate::sim::combat::TargetKind;
+        command.payload = Command::clicked_mission(1, MissionType::Eaten, TargetKind::Entity(2));
+        assert!(sim.admits_order(&command));
+        command.payload = Command::clicked_mission(1, MissionType::Eaten, TargetKind::Cell(3, 4));
+        assert!(!sim.admits_order(&command));
         command.payload = Command::Destruct;
         assert!(!sim.admits_order(&command));
         let input = RecordedComputerInput(Input::Orders(vec![vec![command]]));
         sim.queue_computer_inputs(&[input]).unwrap();
         sim.run_vera_commanders(&rules, &mut FrameEffects::empty());
         assert!(sim.check_computer_inputs().is_err());
+    }
+
+    #[test]
+    fn recorded_primary_change_selects_the_same_factory_once() {
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=WORKS\n[WORKS]\nStrength=800\nFactory=UnitType\n",
+        ))
+        .unwrap();
+        let mut live = rival_arena(&rules, 27);
+        let owner = live.interner.get("Russians").unwrap();
+        let house = live.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        let ids = [10, 18].map(|x| {
+            live.spawn_object("WORKS", "Russians", x, 16, 0, &rules)
+                .unwrap()
+        });
+        let mut viewer = live.clone();
+        live.begin_action_capture().unwrap();
+        viewer.play_computer_inputs().unwrap();
+        live.apply_house_order_groups(
+            vec![vec![CommandEnvelope::new(
+                owner,
+                live.session.tick(),
+                Command::TogglePrimaryFactory { entity_id: ids[1] },
+            )]],
+            &rules,
+            &mut FrameEffects::empty(),
+        );
+        let tape = live.take_frame_actions().computers;
+        assert_eq!(tape.len(), 1);
+        viewer.queue_computer_inputs(&tape).unwrap();
+        viewer.run_vera_commanders(&rules, &mut FrameEffects::empty());
+        viewer.check_computer_inputs().unwrap();
+        for game in [&live, &viewer] {
+            assert_eq!(
+                ids.map(|id| game.production().is_primary_factory(id)),
+                [false, true]
+            );
+        }
     }
 
     #[test]
@@ -1303,6 +1366,10 @@ mod tests {
             );
             assert_eq!(
                 allows(Command::SellBuilding { entity_id: 1 }),
+                domain == DOMAIN_SUPER_WEAPONS,
+            );
+            assert_eq!(
+                allows(Command::TogglePrimaryFactory { entity_id: 1 }),
                 domain == DOMAIN_SUPER_WEAPONS,
             );
             assert_eq!(

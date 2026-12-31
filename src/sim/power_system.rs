@@ -571,10 +571,7 @@ pub fn is_operational_for_output(
 /// signed-health/live-Strength ratio times its output.
 fn health_scaled_output(power: i32, health: Health, strength: i32) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
-    X87::ftol_i32_low_masked(X87::mul(
-        health.ratio(strength),
-        X87::load_i32(power),
-    ))
+    X87::ftol_i32_low_masked(X87::mul(health.ratio(strength), X87::load_i32(power)))
 }
 
 /// Phobos `ApplyPowerEnhancers`' shared selection: every active same-owner
@@ -669,7 +666,7 @@ pub fn active_power_plant_enhancers<'a>(
         .iter()
         .filter_map(|&id| {
             let (entity, core) = entities.get_with_core(id)?;
-            if entity.category() != EntityCategory::Structure
+            if !entity.category().is_structure()
                 || !entity.is_power_plant_enhancer_active(core.status(), core.health())
             {
                 return None;
@@ -686,12 +683,7 @@ pub fn active_power_plant_enhancers<'a>(
 /// clamps at zero. Phobos is built with `/arch:SSE2` (`Phobos.props`), so its
 /// 1.0 product rounds to nearest where the stock product kept here chops; see
 /// the residuals in `docs/en/phobos-power-plant-enhancer.md`.
-fn scaled_power_plant_output(
-    power: i32,
-    damage_factor: f64,
-    health: Health,
-    strength: i32,
-) -> i32 {
+fn scaled_power_plant_output(power: i32, damage_factor: f64, health: Health, strength: i32) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
     if damage_factor == 1.0 {
         health_scaled_output(power, health, strength)
@@ -1036,7 +1028,7 @@ pub fn tick_power_states(
     owners.extend(
         entities
             .values()
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .map(GameEntity::owner),
     );
     owners.sort_unstable();
@@ -1048,7 +1040,7 @@ pub fn tick_power_states(
         let buildings: Vec<u64> = entities
             .values()
             .filter(|entity| {
-                entity.owner() == owner_id && entity.category() == EntityCategory::Structure
+                entity.owner() == owner_id && entity.category().is_structure()
             })
             .map(|entity| entity.stable_id())
             .collect();
@@ -1245,7 +1237,7 @@ pub fn is_building_powered(
     entity: &GameEntity,
     interner: &crate::sim::intern::StringInterner,
 ) -> bool {
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return true;
     }
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
@@ -1445,7 +1437,9 @@ mod tests {
         store.health_mut_for_test(id).unwrap().set_for_test(hp);
         let status = store.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
     }
 
     fn make_building(id: u64, type_ref: &str, owner: &str, hp: i32) -> (GameEntity, i32) {

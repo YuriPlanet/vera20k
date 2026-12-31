@@ -93,3 +93,15 @@ pub(super) fn transact(
     crate::sim::credit_income::transact_money(houses, owner, sw.money_amount);
     true
 }
+
+/// Ares `SWTypeExt::Launch` reaches `TransactMoney` unconditionally after a
+/// successful Activate. Phobos action 506 calls `Launch` directly, bypassing
+/// ClickFire's CanTransactMoney admission and refusal cue; a fee larger than
+/// the balance therefore uses `Spend_Money`'s whole-balance partial spend.
+pub(super) fn transact_trigger_launch(
+    houses: &mut Houses,
+    owner: InternedId,
+    sw: &SuperWeaponType,
+) {
+    crate::sim::credit_income::transact_money(houses, owner, sw.money_amount);
+}

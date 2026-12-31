@@ -23,9 +23,8 @@ fn pixel(rgba: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
 
 #[test]
 fn each_piece_scales_alone_with_its_edges_continued() {
-    // A red|blue piece and a green one, a clear column apart. Scaled with the
-    // clear pixels beside it, xBR would blend black into the red|blue
-    // piece's bottom corners.
+    // Filtering the packed atlas would bleed the next piece or padding
+    // into the red and blue tile. It must match the isolated tile exactly.
     let rgba = image(5, 3, |x, y| match (x, y) {
         (0, 0..2) => RED,
         (1, 0..2) => BLUE,
@@ -34,12 +33,18 @@ fn each_piece_scales_alone_with_its_edges_continued() {
     });
     let source = SmoothSource::new(rgba, [5, 3], vec![[0, 0, 2, 2], [3, 0, 2, 3]]);
     let scaled = source.upscale(3, false).unwrap();
+    let tile = SmoothSource::new(
+        image(2, 2, |x, _| if x == 0 { RED } else { BLUE }),
+        [2, 2],
+        vec![[0, 0, 2, 2]],
+    )
+    .upscale(3, false)
+    .unwrap();
     assert_eq!(scaled.len(), 15 * 9 * 4);
     for y in 0..9 {
         for x in 0..15 {
             let expected = match (x, y) {
-                (0..3, 0..6) => RED,
-                (3..6, 0..6) => BLUE,
+                (0..6, 0..6) => pixel(&tile, 6, x, y),
                 (9..15, _) => GREEN,
                 _ => [0; 4],
             };
@@ -67,7 +72,7 @@ fn scales_past_xbr_add_blocks() {
 }
 
 #[test]
-fn smooths_at_four_tenths_strength() {
+fn stock_art_uses_the_four_tenths_xbr_blend() {
     // Each pixel of the copy moves 40% of the way from its own block's colour
     // toward xBR's.
     let rgba = image(3, 3, |x, y| if x == y { RED } else { BLUE });
@@ -87,6 +92,49 @@ fn smooths_at_four_tenths_strength() {
         }
     }
     assert!(blended > 0, "xBR rounds the diagonal");
+}
+
+#[test]
+fn native_detail_stays_local_and_does_not_sharpen_against_clear_pixels() {
+    let src = image(5, 1, |x, _| match x {
+        1 => [120, 120, 120, 255],
+        3 => [0; 4],
+        _ => GREY,
+    });
+    let source = SmoothSource::new(src, [5, 1], vec![[0, 0, 5, 1]]);
+    let out = source.upscale(1, false).unwrap();
+    assert_eq!(pixel(&out, 5, 1, 0), [122, 122, 122, 255]);
+    assert_eq!(pixel(&out, 5, 0, 0), [94, 94, 94, 255]);
+    assert_eq!(pixel(&out, 5, 3, 0), [0; 4]);
+    assert_eq!(pixel(&out, 5, 4, 0), GREY);
+    assert!(source.upscale(0, false).is_none());
+}
+
+#[test]
+fn frame_and_cameo_art_share_the_blend_and_preserve_every_source_alpha() {
+    let src = image(5, 4, |x, y| match (x, y) {
+        (0, _) => [0; 4],
+        (2, 2) => [100, 100, 100, 128],
+        _ if x > y => RED,
+        _ => BLUE,
+    });
+    let art = || SmoothSource::new(src.clone(), [5, 4], vec![[0, 0, 5, 4]]);
+    for scale in 1..=4 {
+        let frame = art().upscale(scale, false).unwrap();
+        let cameo = art()
+            .with_cameo_names(vec![false; 20])
+            .upscale(scale, false)
+            .unwrap();
+        assert_eq!(frame, cameo, "at scale {scale}");
+        let f = scale as usize;
+        for y in 0..4 * f {
+            for x in 0..5 * f {
+                let alpha = pixel(&src, 5, x / f, y / f)[3];
+                assert_eq!(pixel(&frame, 5 * f, x, y)[3], alpha);
+                assert_eq!(pixel(&cameo, 5 * f, x, y)[3], alpha);
+            }
+        }
+    }
 }
 
 #[test]
@@ -128,21 +176,30 @@ fn draws_sharp_pixels_as_blocks() {
         .map(|index| (1..=3).contains(&(index / 9)) && (2..=7).contains(&(index % 9)))
         .collect();
     let source = || SmoothSource::new(rgba.clone(), [9, 5], vec![[0, 0, 9, 5]]);
-    let smooth = source().upscale(2, false).unwrap();
-    let kept = source()
-        .with_sharp_pixels(sharp.clone())
-        .upscale(2, false)
-        .unwrap();
-    // xBR alone would round the stroke.
-    assert_ne!(kept, smooth);
-    for y in 0..10 {
-        for x in 0..18 {
-            let expected = if sharp[y / 2 * 9 + x / 2] {
-                pixel(&rgba, 9, x / 2, y / 2)
-            } else {
-                pixel(&smooth, 18, x, y)
-            };
-            assert_eq!(pixel(&kept, 18, x, y), expected, "at ({x}, {y})");
+    for scale in 1..=4 {
+        let smooth = source()
+            .with_cameo_names(vec![false; 45])
+            .upscale(scale, false)
+            .unwrap();
+        let kept = source()
+            .with_cameo_names(sharp.clone())
+            .upscale(scale, false)
+            .unwrap();
+        assert_ne!(kept, smooth);
+        let f = scale as usize;
+        for y in 0..5 * f {
+            for x in 0..9 * f {
+                let expected = if sharp[y / f * 9 + x / f] {
+                    pixel(&rgba, 9, x / f, y / f)
+                } else {
+                    pixel(&smooth, 9 * f, x, y)
+                };
+                assert_eq!(
+                    pixel(&kept, 9 * f, x, y),
+                    expected,
+                    "at ({x}, {y}) scale {scale}"
+                );
+            }
         }
     }
 }

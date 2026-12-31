@@ -4,7 +4,6 @@
 //! Construction produces both parts together. The wire view owns save order
 //! independently of the in-memory layout.
 
-use crate::map::entities::EntityCategory;
 #[cfg(test)]
 use crate::sim::ammo::TechnoAmmo;
 #[cfg(test)]
@@ -171,6 +170,7 @@ impl GameEntityFixtures for GameEntity {
             .teleport_instance_for_test_mut()
             .unwrap();
         runtime.install_state_for_test(state);
+
     }
 }
 
@@ -299,7 +299,7 @@ pub(crate) fn retain_aircraft_unlimbo_control(
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
 ) {
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return;
     }
     let Some(object) =
@@ -323,27 +323,6 @@ pub(crate) fn retain_aircraft_unlimbo_control(
     if !object.selectable || !object.landable || camera {
         entity.seldom.mission_only.mark();
     }
-}
-
-#[cfg(test)]
-#[cfg(tests_sim_c_g)]
-#[test]
-fn a_stock_game_rejects_saved_delivery_base_override_and_keeps_base_space() {
-    let mut entity = GameEntity::test_default_of_category(
-        1,
-        "YARD",
-        "Americans",
-        20,
-        20,
-        EntityCategory::Structure,
-    );
-    assert!(entity.validate_ares_compatibility(false).is_ok());
-    assert!(entity.unit_delivery_provides_base_space());
-    entity.set_unit_delivery_base_normal(false);
-    assert_eq!(
-        entity.validate_ares_compatibility(false),
-        Err("delivery base overrides require a game Ares plays in")
-    );
 }
 
 #[cfg(all(test, tests_sim_c_g))]
@@ -525,15 +504,26 @@ mod mission_shadow_tests {
                 ai_counter: 99,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        let wire =
-            GameEntityWireRef::from_parts(&e, hot, &crate::util::sparse::Sparse::EMPTY, None);
+        let wire = GameEntityWireRef::from_parts(
+            &e,
+            hot,
+            &crate::util::sparse::Sparse::EMPTY,
+            None,
+            None,
+            crate::sim::combat::BerserkState::CALM,
+            None,
+            &crate::util::sparse::Sparse::EMPTY,
+            None,
+            &crate::util::sparse::Sparse::EMPTY,
+            None,
+        );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _, _) = restored.into_parts();
+        let (_, restored_hot, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

@@ -291,6 +291,82 @@ fn relay_spawn_admission_timeout_defaults_to_a_minute_and_honors_overrides() {
 }
 
 #[test]
+fn spawn_ini_accepts_ipv6_direct_peer_and_relay_addresses() {
+    let direct = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=2001:db8::2");
+    let network = parse_network(&direct);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(spawn.local_port, 1300);
+    assert_eq!(
+        spawn.peers,
+        vec![None, Some("[2001:db8::2]:1234".parse().unwrap())]
+    );
+    let invalid = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=224.0.0.1");
+    assert!(SpawnRequest::parse(&invalid).is_err());
+
+    let mapped = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=::ffff:10.0.0.2");
+    let network = parse_network(&mapped);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(
+        spawn.peers,
+        vec![
+            None,
+            Some(SocketAddr::from((Ipv4Addr::new(10, 0, 0, 2), 1234)))
+        ]
+    );
+
+    let scoped = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=fe80::1%3");
+    let network = parse_network(&scoped);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(
+        spawn.peers,
+        vec![
+            None,
+            Some(SocketAddr::V6(std::net::SocketAddrV6::new(
+                "fe80::1".parse().unwrap(),
+                1234,
+                0,
+                3
+            )))
+        ]
+    );
+
+    for invalid in [
+        "::",
+        "ff02::1",
+        "fe80::1",
+        "fe80::1%0",
+        "::ffff:255.255.255.255",
+        "::ffff:255.255.255.255%3",
+        "::ffff:224.0.0.1%3",
+        "2001:db8::2%3",
+    ] {
+        let text = network_spawn(2, 0, "").replace("Ip=10.0.0.2", &format!("Ip={invalid}"));
+        assert!(
+            SpawnRequest::parse(&text).is_err(),
+            "{invalid} must not be a direct peer"
+        );
+    }
+
+    let relay = network_spawn(2, 0, &relay_section(0, 0b11))
+        .replace("Address=203.0.113.5:5000", "Address=[2001:db8::5]:5000");
+    let network = parse_network(&relay);
+    let SpawnTransport::Relay(spawn) = network.transport else {
+        panic!("relay transport")
+    };
+    assert_eq!(spawn.address, "[2001:db8::5]:5000".parse().unwrap());
+    for invalid in ["[fe80::1]:5000", "[::1]:0", "[::ffff:224.0.0.1]:5000"] {
+        let text = relay.replace("[2001:db8::5]:5000", invalid);
+        assert!(SpawnRequest::parse(&text).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn one_human_with_ai_uses_the_certified_relay_transport() {
     let text = network_spawn(1, 0, &relay_section(0, 1)).replacen(
         "[Settings]\n",
@@ -488,6 +564,13 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
             .to_string()
             .contains("BackToRoom cannot go with a watch ticket")
     );
+    let watch_keeps = watch_text.replacen("[Relay]\n", "[Relay]\nLeaveKeepsPlace=No\n", 1);
+    assert!(
+        relay(&watch_keeps)
+            .unwrap_err()
+            .to_string()
+            .contains("LeaveKeepsPlace cannot go with a watch ticket")
+    );
     for bad in [
         "Cursor=-1\n",
         "Cursor=x\n",
@@ -498,6 +581,29 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
         let text = text.replacen("[Relay]\n", &format!("[Relay]\n{bad}"), 1);
         assert!(relay(&text).is_err(), "{bad}");
     }
+}
+
+/// docs/en/spawn.md "Coming back": a launcher that lets a player who quits
+/// back into the match says so, and offers a watcher no such thing.
+#[test]
+fn a_launch_knows_whether_a_player_who_quits_can_come_back() {
+    let relay = |text: &str| {
+        let SpawnGame::Network(network) = SpawnRequest::parse(text)?.game else {
+            panic!("network spawn")
+        };
+        let SpawnTransport::Relay(relay) = network.transport else {
+            panic!("relay transport")
+        };
+        Ok::<_, anyhow::Error>(relay)
+    };
+    let text = network_spawn(2, 1, &relay_section(1, 0b11));
+    let with = |key: &str| text.replacen("[Relay]\n", &format!("[Relay]\n{key}\n"), 1);
+    assert!(!relay(&text).unwrap().leave_keeps_place);
+    for (line, keeps) in [("LeaveKeepsPlace=Yes", true), ("LeaveKeepsPlace=No", false)] {
+        let relay = relay(&with(line)).unwrap();
+        assert_eq!(relay.leave_keeps_place, keeps, "{line}");
+    }
+    assert!(relay(&with("LeaveKeepsPlace=maybe")).is_err());
 }
 
 /// docs/en/spawn.md "Online rooms": `[Relay] Room` names the room's options

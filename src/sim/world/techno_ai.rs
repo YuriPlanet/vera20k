@@ -243,7 +243,7 @@ pub(crate) fn wave_update_context(
     let target_is_unit = match wave.target_ref() {
         Some(TargetKind::Entity(id)) => entities
             .get_if_object_alive(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit),
+            .is_some_and(|entity| entity.category().is_unit()),
         _ => false,
     };
     let ares = ares_weapon.map(|weapon| {
@@ -689,7 +689,7 @@ impl Simulation {
         let target_is_aircraft = match projectile.target() {
             crate::sim::projectile::ProjectileTarget::Entity(target) => {
                 self.substrate.entities.get_if_object_alive(target).is_some_and(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Aircraft
+                    entity.category().is_aircraft()
                 })
             }
             _ => false,
@@ -1180,7 +1180,7 @@ impl Simulation {
         // `Simulation::visit_building_operational_for_test` repeats this order
         // for the tests that visit one building. Any other class answers no
         // edge there.
-        if category == Some(EntityCategory::Structure)
+        if category.is_some_and(|c| c.is_structure())
             && let Some(operational) = visit_building_operational(
                 &self.substrate.entities,
                 &self.interner,
@@ -1209,7 +1209,7 @@ impl Simulation {
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. The function keeps the
         // retail path inert while the game's Phobos switch is off.
-        if category == Some(EntityCategory::Structure)
+        if category.is_some_and(|c| c.is_structure())
             && let Some(dose) = building_radiation_dose(
                 &self.receiver_fixture,
                 &self.substrate.entities,
@@ -1219,22 +1219,24 @@ impl Simulation {
                 rules,
                 id,
             )
-            && let Some(receipt) = apply_radiation(
+        {
+            apply_radiation(
                 self,
                 rules,
                 id,
                 dose,
                 ctx.overlay_registry,
                 &mut ctx.effects,
-            )
-        {
-            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-            outcome.destroyed_structure |= receipt.structure_destroyed;
+                |receipt| {
+                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                    outcome.destroyed_structure |= receipt.structure_destroyed;
+                },
+            );
         }
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.
         // A Unit took none of the building blocks above, so it still stands.
-        if category == Some(EntityCategory::Unit) {
+        if category.is_some_and(|c| c.is_unit()) {
             deactivated_unit_sparks(
                 &mut self.substrate,
                 &self.interner,
@@ -1333,7 +1335,7 @@ impl Simulation {
         // Infantry traversing a map tunnel tube skip the temporal prologue and
         // ordinary mission body; vehicles still run temporal/death-frame checks
         // before deferring to the tunnel movement step later in the turn.
-        if entity.category() == EntityCategory::Infantry && !quiet && entity.active_tube().is_some()
+        if entity.category().is_infantry() && !quiet && self.substrate.entities.active_tube(id).is_some()
         {
             return outcome;
         }
@@ -1365,7 +1367,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// Attack. It neither reads nor clears the separate readiness latch+6D2.
     fn aircraft_ammo_after_commence(&mut self, id: u64) {
         let due = self.entities.slot_of(id).is_some_and(|slot| {
-            self.entities.category_at(slot) == EntityCategory::Aircraft
+            self.entities.category_at(slot).is_aircraft()
                 && self.entities.mission_at(slot).current().raw() != 1
         });
         if due && let Some(ammo) = self.entities.get_mut_if_object_alive(id).and_then(GameEntity::ammo_mut) {
@@ -1519,13 +1521,7 @@ fn unit_ai_header(
     if sim.unit_death_count(id, rules, ctx.overlay_registry, &mut ctx.effects) {
         return false;
     }
-    if !quiet
-        && sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.active_tube().is_some())
-    {
+    if !quiet && sim.substrate.entities.active_tube(id).is_some() {
         return false;
     }
     // Unit7363C9..7363DE precedes Hunt/Ready/Foot AI, after the existing

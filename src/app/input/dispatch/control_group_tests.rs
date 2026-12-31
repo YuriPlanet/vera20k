@@ -844,7 +844,7 @@ fn native_tail_corpus_matches_control_group_production_text_builder() {
             category,
             0,
             5,
-            category == EntityCategory::Aircraft,
+            category.is_aircraft(),
         );
         if let Some(foundation) = case["foundation"].as_str() {
             entity

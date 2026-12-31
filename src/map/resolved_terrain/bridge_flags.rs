@@ -78,7 +78,7 @@ impl StampCells for Vec<ResolvedTerrainCell> {
     }
 }
 
-impl StampCells for crate::util::synced::ChunkedVec<ResolvedTerrainCell> {
+impl StampCells for crate::util::synced::SharedChunks<ResolvedTerrainCell> {
     fn cell_count(&self) -> usize {
         self.len()
     }

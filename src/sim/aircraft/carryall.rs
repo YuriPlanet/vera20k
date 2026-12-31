@@ -260,7 +260,7 @@ pub(crate) fn is_carryall(
     rules: &RuleSet,
 ) -> bool {
     entities.get(aircraft).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Aircraft
+        entity.category().is_aircraft()
             && entity_object_type(interner, entity, rules).is_some_and(|object| object.carryall)
     })
 }
@@ -385,7 +385,7 @@ pub(crate) fn carryall_tote_ready(
     };
     is_carryall(entities, interner, aircraft, rules)
         && carrier.passenger_role().passenger_count() == 0
-        && unit.category() == crate::map::entities::EntityCategory::Unit
+        && unit.category().is_unit()
         && mutually_allied(interner, alliances, carrier.owner(), unit.owner())
 }
 
@@ -430,7 +430,7 @@ pub(crate) fn carryall_tote_target(
     let unit = entities.get(target)?;
     if carrier.passenger_role().passenger_count() != 0
         || !mutually_allied(interner, alliances, carrier.owner(), unit.owner())
-        || unit.category() != crate::map::entities::EntityCategory::Unit
+        || !unit.category().is_unit()
     {
         return None;
     }

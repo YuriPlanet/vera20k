@@ -32,7 +32,7 @@ pub use shadow_cache::{ShadowBody, UnitShadowPart, composite_mask_part};
 #[path = "unit_hd.rs"]
 mod hd;
 use hd::Coverage;
-pub(super) use hd::write_hd_indices;
+pub(super) use hd::grow_hd_page;
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::hva_file::HvaFile;
@@ -112,10 +112,12 @@ pub struct UnitSpriteKey {
     pub layer: VxlLayer,
     /// HVA animation frame index. 0 for most units; >0 for multi-frame animations.
     pub frame: u32,
-    /// Terrain slope type (0–16). 0 = flat, 1-4 = edge ramps, 5-8 = corner
-    /// ramps, 9-12 = corner tilt at NW/NE/SE/SW (alias of 5-8 in gamemd.exe),
-    /// 13-16 = edge tilt at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
-    /// clamps any value ≥ 17 to 0 before constructing this key. Different
+    /// Slope table row (`voxel_slope::ramp_row`): the terrain slope type
+    /// (0–16), or 21–24 for an edge ramp with Phobos on. 0 = flat,
+    /// 1-4 = edge ramps, 5-8 = corner ramps, 9-12 = corner tilt at
+    /// NW/NE/SE/SW (alias of 5-8 in gamemd.exe), 13-16 = edge tilt
+    /// at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
+    /// clamps any slope type ≥ 17 to 0 before constructing this key. Different
     /// slopes produce distinct sprites with tilted models.
     pub slope_type: u8,
     /// A barrel's pitch step, `d32 - 8` of the unit's barrel elevation
@@ -241,17 +243,25 @@ struct Resident {
     failed: HashSet<UnitSpriteKey>,
     /// Models own the frame ranges and last pose used to draw their parts.
     models: HashMap<smol_str::SmolStr, AtlasModel>,
-    /// The page first-use draws place on, and its free space.
+    /// Both bindings share a shelf: moving even one sprite changes
+    /// floating-point interpolation when zoomed out.
     shelf: Option<GrowthShelf>,
-    /// Every page's size, including those [`UnitAtlas::upload`] has not
-    /// created yet.
-    page_sizes: Vec<[u32; 2]>,
+    /// The HD binding of the current shelf, created on its first HD picture.
+    hd_slot: Option<usize>,
+    page_slots: Vec<PageSlot>,
     /// Texels placed since the last upload, in the order they were placed.
     uploads: Vec<PendingTexels>,
     /// One index per HD picture waiting for the first close view or a replacement.
     hd_uploads: Vec<usize>,
     /// Sprites rasterized so far.
     rendered: u32,
+}
+
+/// A native texture or a second binding that shares it. The latter samples
+/// a one-byte HD texture above 100% zoom. Both use identical native UVs.
+struct PageSlot {
+    size: [u32; 2],
+    shared_with: Option<usize>,
 }
 
 /// One write in draw order. A first placement reads from the picture,
@@ -299,15 +309,14 @@ fn voxel_models<'a>(
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> impl Iterator<Item = VoxelModel<'a>> + 'a {
-    use crate::map::entities::EntityCategory;
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     objects.filter_map(move |entity| {
         let voxel = entity.is_voxel();
         let category = entity.category();
-        if !voxel && category != EntityCategory::Structure {
+        if !voxel && !category.is_structure() {
             return None;
         }
-        let aircraft = category == EntityCategory::Aircraft;
+        let aircraft = category.is_aircraft();
         if !asked.insert((entity.type_ref(), voxel, aircraft)) {
             return None;
         }
@@ -509,18 +518,18 @@ impl UnitAtlas {
     /// and before drawing them; the queue writes land before its draws.
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer) {
         let resident = self.resident.get_mut();
-        for &[width, height] in resident
-            .page_sizes
-            .get(self.pages.len()..)
-            .unwrap_or_default()
-        {
-            let texture = batch.create_blank_unit_atlas_texture(device, width, height);
+        for slot in &resident.page_slots[self.pages.len()..] {
+            let [width, height] = slot.size;
+            let texture = match slot.shared_with {
+                Some(native) => self.pages[native].clone(),
+                None => batch.create_blank_unit_atlas_texture(device, width, height),
+            };
             self.pages.push(texture);
         }
         for PendingTexels { index, write } in resident.uploads.drain(..) {
             let picture = &resident.pictures[index];
             let entry = picture.entry;
-            let [width, height] = resident.page_sizes[entry.page];
+            let [width, height] = resident.page_slots[entry.page].size;
             let origin = [
                 (entry.uv_origin[0] * width as f32).round() as u32,
                 (entry.uv_origin[1] * height as f32).round() as u32,
@@ -548,7 +557,11 @@ impl UnitAtlas {
     pub fn statistics(&self) -> anyhow::Result<UnitAtlasStatistics> {
         let mut pages = Vec::with_capacity(self.pages.len());
         let mut total_texel_payload_bytes = 0_u64;
-        for page in &self.pages {
+        let resident = self.resident.borrow();
+        for (index, page) in self.pages.iter().enumerate() {
+            if resident.page_slots[index].shared_with.is_some() {
+                continue;
+            }
             // wgpu 27 exposes the original descriptor through TextureView's
             // texture handle. Do not estimate from sprite sizes or roster keys.
             let texture = page.view.texture();
@@ -581,7 +594,6 @@ impl UnitAtlas {
                 texel_payload_bytes,
             });
         }
-        let resident = self.resident.borrow();
         Ok(UnitAtlasStatistics {
             resident_sprite_count: resident.entries.len(),
             last_build_rasterized_sprite_count: resident.rendered,
@@ -590,7 +602,7 @@ impl UnitAtlas {
         })
     }
 
-    /// Uploaded textures in page index order. Only the atlas can replace a page.
+    /// Draw bindings in page index order. Two bindings can share one native texture.
     pub fn pages(&self) -> &[BatchTexture] {
         &self.pages
     }
@@ -673,11 +685,19 @@ impl Resident {
             );
             return;
         }
+        let hd = sprite
+            .hd
+            .take()
+            .filter(|hd| hd.palette_indices.len() == 4 * sprite.palette_indices.len())
+            .map(|hd| match std::sync::Arc::try_unwrap(hd) {
+                Ok(data) => data.palette_indices,
+                Err(shared) => shared.palette_indices.clone(),
+            });
         let spot = self
             .shelf
             .as_mut()
             .and_then(|open| Some((open.page, open.shelf.place(width, height)?)));
-        let (page, origin) = match spot {
+        let (native, origin) = match spot {
             Some(spot) => spot,
             None => {
                 let size = [width, height].map(|side| PAGE_SIZE.max(side).min(max_dim));
@@ -689,20 +709,31 @@ impl Resident {
                     );
                     return;
                 };
-                let page = self.page_sizes.len();
-                log::info!("Unit atlas page {page} ({}x{})", size[0], size[1]);
-                self.page_sizes.push(size);
+let page = self.page_slots.len();
+                log::debug!("Unit atlas page {page} ({}x{})", size[0], size[1]);
+                self.page_slots.push(PageSlot {
+                    size,
+                    shared_with: None,
+                });
                 self.shelf = Some(GrowthShelf { page, shelf });
+                self.hd_slot = None;
                 (page, origin)
             }
         };
-        let entry = unit_entry(
-            &sprite,
-            native_draw_bounds,
-            origin,
-            page,
-            self.page_sizes[page],
-        );
+        let size = self.page_slots[native].size;
+        let page = if hd.is_some() {
+            *self.hd_slot.get_or_insert_with(|| {
+                let alias = self.page_slots.len();
+                self.page_slots.push(PageSlot {
+                    size,
+                    shared_with: Some(native),
+                });
+                alias
+            })
+        } else {
+            native
+        };
+        let entry = unit_entry(&sprite, native_draw_bounds, origin, page, size);
         let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
             &sprite.palette_indices,
             [width, height],
@@ -710,14 +741,6 @@ impl Resident {
             native_draw_bounds,
         );
         let index = self.pictures.len();
-        let hd = sprite
-            .hd
-            .take()
-            .filter(|hd| hd.palette_indices.len() == 4 * sprite.palette_indices.len())
-            .map(|hd| match std::sync::Arc::try_unwrap(hd) {
-                Ok(data) => data.palette_indices,
-                Err(shared) => shared.palette_indices.clone(),
-            });
         let coverage = hd.as_ref().map(|pixels| Coverage::new(pixels, width));
         if hd.is_some() {
             self.hd_uploads.push(index);
@@ -1388,6 +1411,32 @@ impl UnitModel {
         })
     }
 
+    /// In the Nighthawk animation the first two sections are rotors.
+    /// Only anchor this layout when its fuselage really is stationary.
+    fn animation_anchor(&self, key: &UnitSpriteKey) -> Option<usize> {
+        const FUSELAGE: usize = 2;
+        if key.frame != 1 || key.layer != VxlLayer::Composite || self.type_id != "SHAD" {
+            return None;
+        }
+        let body = self.body.as_ref()?;
+        let hva = body.hva()?;
+        if body.identity() != ("SHAD", Some("SHAD"))
+            || body.vxl().limbs.len() != 3
+            || hva.frame_count != 2
+            || hva.section_count != 3
+            || !matches!(self.gun_parts(key.turret_index), (None, None))
+        {
+            return None;
+        }
+        for section in 0..hva.section_count {
+            let fixed = hva.get_transform(0, section)? == hva.get_transform(1, section)?;
+            if fixed != (section as usize == FUSELAGE) {
+                return None;
+            }
+        }
+        Some(FUSELAGE)
+    }
+
     /// Invalid mod indices have no gun parts. Native instead performs an
     /// unchecked array access (73B8D9..73B94F); no fallback to gun zero is
     /// claimed as parity. A valid model's hull remains drawable.
@@ -1447,6 +1496,7 @@ impl UnitModel {
         }
         let params = key.raster_params(None, true);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1478,6 +1528,7 @@ impl UnitModel {
         }
         let params = key.raster_params(slope_blend, use_buffer);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1778,6 +1829,7 @@ impl UnitModel {
         };
         let params = VxlRenderParams {
             frame: key.frame,
+            anchor_section: self.animation_anchor(key),
             facing: key.facing,
             slope_type: key.slope_type,
             body_tilt: Some(body_tilt),
@@ -2235,10 +2287,13 @@ impl UnitAtlas {
             pages,
             ..Self::new(8192)
         };
-        atlas.resident.borrow_mut().page_sizes = atlas
+        atlas.resident.borrow_mut().page_slots = atlas
             .pages
             .iter()
-            .map(|page| [page.width, page.height])
+            .map(|page| PageSlot {
+                size: [page.width, page.height],
+                shared_with: None,
+            })
             .collect();
         atlas
     }

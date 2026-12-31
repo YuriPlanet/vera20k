@@ -22,6 +22,7 @@ fn lines(sim: &Simulation, rules: &RuleSet, planning: bool, time: u32) -> Vec<Su
         time,
         view(),
         None,
+        None,
     )
 }
 
