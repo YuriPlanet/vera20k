@@ -195,7 +195,12 @@ impl LobbyManager {
             return;
         }
         let lobby = self.clone();
-        tauri::async_runtime::spawn(async move { lobby.away(&launch).await });
+        // From before the page hears of it and offers the way back.
+        let report = self.away_report.clone().blocking_lock_owned();
+        tauri::async_runtime::spawn(async move {
+            lobby.away(&launch).await;
+            drop(report);
+        });
     }
 
     /// The lobby counts a player as there until their game says otherwise,
@@ -214,7 +219,7 @@ impl LobbyManager {
             .map_or(session.cursor, |active| active.cursor);
         drop(guard);
         let _ = self
-            .http
+            .fresh_http
             .post(format!("{}/v1/commands", session.lobby_url))
             .bearer_auth(&session.token)
             .json(&json!({
@@ -342,8 +347,12 @@ mod tests {
     #[cfg(not(windows))]
     mod told_lobby {
         use super::*;
-        use crate::lobby_v4::ws_tests::lobby_reading;
+        use crate::lobby_v4::ws_tests::{lobby_reading, read_request};
+        use futures_util::future::join;
+        use std::io::Write;
+        use std::net::TcpListener;
         use std::sync::mpsc;
+        use std::time::Duration;
         use tauri::async_runtime::block_on;
         use tauri::test::mock_app;
 
@@ -415,6 +424,80 @@ mod tests {
                         vec![]
                     }
                 );
+            }
+        }
+
+        /// A lobby that hears nothing more on a connection once it has answered there, as when the
+        /// player's network has changed since.
+        fn lobby_after_a_network_change(asked: mpsc::Sender<String>) -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let mut dead = Vec::new();
+                for mut socket in listener.incoming().map(Result::unwrap) {
+                    let (request, _) = read_request(&socket);
+                    let answer = match request.as_str() {
+                        "chat" | "finish" => json!({ "events": [], "cursor": 40 }),
+                        _ => grant(1),
+                    }
+                    .to_string();
+                    asked.send(request).unwrap();
+                    let head = format!("HTTP/1.1 200 -\r\nContent-Length: {}", answer.len());
+                    write!(socket, "{head}\r\n\r\n{answer}").unwrap();
+                    dead.push(socket);
+                }
+            });
+            url
+        }
+
+        #[test]
+        fn a_player_gets_back_only_once_the_lobby_knows_they_were_away() {
+            let (asked, requests) = mpsc::channel();
+            let mut player = launch(false);
+            player.session.lobby_url = lobby_after_a_network_change(asked);
+            player.options["launch"]["options"] = json!({ "computer_takeover": true });
+            let launcher = LobbyManager::default();
+            *block_on(launcher.session.lock()) = Some(player.session.clone());
+            let app = mock_app();
+            block_on(launcher.send_command(app.handle(), "chat", json!({}))).unwrap();
+
+            // Something holds the report up.
+            let session = block_on(launcher.session.clone().lock_owned());
+            launcher.game_lost(player.clone(), false);
+            let report = async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                drop(session);
+            };
+            let (back, ()) = block_on(async {
+                let back = launcher.refresh_player_grant(app.handle(), &mut player, ID);
+                join(tokio::time::timeout(Duration::from_secs(5), back), report).await
+            });
+            back.expect("no answer").unwrap();
+            let resume = format!("get /v1/match/resume?match_id={ID} http/1.1");
+            let asked: Vec<_> = requests.try_iter().collect();
+            assert_eq!(asked, ["chat", "finish", &resume]);
+        }
+
+        /// The lobby may have let the player in, but no game of theirs starts.
+        #[test]
+        fn the_lobby_hears_that_a_way_back_got_no_answer() {
+            for cut in ["", "HTTP/1.1 200 -\r\nContent-Length: 99\r\n\r\n{"] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let mut player = launch(false);
+                player.session.lobby_url = format!("http://{}", listener.local_addr().unwrap());
+                player.options["launch"]["options"] = json!({ "computer_takeover": true });
+                let (asked, requests) = mpsc::channel();
+                std::thread::spawn(move || {
+                    for mut socket in listener.incoming().map(Result::unwrap) {
+                        asked.send(read_request(&socket).0).unwrap();
+                        socket.write_all(cut.as_bytes()).unwrap();
+                    }
+                });
+                let (launcher, app) = (LobbyManager::default(), mock_app());
+                block_on(launcher.refresh_player_grant(app.handle(), &mut player, ID)).unwrap_err();
+                let resume = format!("get /v1/match/resume?match_id={ID} http/1.1");
+                let asked: Vec<_> = requests.try_iter().collect();
+                assert_eq!(asked, [&resume, "finish"]);
             }
         }
     }

@@ -151,6 +151,16 @@ pub struct ClientMap {
 pub struct ClientMode {
     pub name: String,
     pub map_code: Option<PathBuf>,
+    pub teams: ClientTeamRules,
+    /// Only populated for a mode that switches off default checkboxes.
+    pub option_code: Option<Vec<PathBuf>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClientTeamRules {
+    pub force_no_teams: bool,
+    pub disable_build_off_ally: bool,
+    pub disable_ingame_allying: bool,
 }
 
 impl ClientInstall {
@@ -167,8 +177,9 @@ impl ClientInstall {
         let definitions = ClientIni::read(&definitions)?;
         let resource_dlls = ResourceDlls::from_launch(&definitions);
         let theme_dir = selected_theme_dir(&root, &definitions);
+        let options = game_options(&root, theme_dir);
         let (default_option_code, superweapon_disabled_code) =
-            read_default_option_code(&root, theme_dir);
+            read_default_option_code(&root, &options, &[]);
         let mut client = Self {
             maps: Vec::new(),
             modes: Vec::new(),
@@ -180,7 +191,7 @@ impl ClientInstall {
             default_option_code,
             superweapon_disabled_code,
         };
-        match client.read_multiplayer(&root, &definitions) {
+        match client.read_multiplayer(&root, &definitions, &options) {
             Ok(false) if client.campaigns.is_none() => return Ok((None, resource_dlls)),
             Err(error) => {
                 log::warn!("Skipping the client's multiplayer catalog: {error}");
@@ -190,7 +201,12 @@ impl ClientInstall {
         Ok((Some(client), resource_dlls))
     }
 
-    fn read_multiplayer(&mut self, root: &Path, definitions: &ClientIni) -> Result<bool, String> {
+    fn read_multiplayer(
+        &mut self,
+        root: &Path,
+        definitions: &ClientIni,
+        options: &ClientIni,
+    ) -> Result<bool, String> {
         let catalog_name = definitions
             .value("Settings", "MPMapsPath")
             .filter(|name| !name.is_empty());
@@ -211,20 +227,20 @@ impl ClientInstall {
         let mut modes = Vec::new();
         let mut mode_names = BTreeSet::new();
         for (_, name) in catalog.entries("GameModes") {
-            if name.is_empty()
-                || unsupported(&catalog, name, true)
-                || !mode_names.insert(name.to_ascii_lowercase())
-            {
+            let Some(teams) = supported_mode(&catalog, name, options) else {
+                continue;
+            };
+            if name.is_empty() || !mode_names.insert(name.to_ascii_lowercase()) {
                 continue;
             }
-            let Some(mode) = read_mode(root, &catalog, name)? else {
+            let Some(mode) = read_mode(root, &catalog, name, options, teams)? else {
                 continue;
             };
             modes.push(mode);
         }
         let mode_names: BTreeMap<_, _> = modes
             .iter()
-            .map(|mode| (mode.name.to_ascii_lowercase(), mode.name.as_str()))
+            .map(|mode| (mode.name.to_ascii_lowercase(), mode))
             .collect();
         let mut maps = Vec::new();
         for (_, name) in catalog.entries("MultiMaps") {
@@ -244,7 +260,12 @@ impl ClientInstall {
                         .split(',')
                 })
                 .filter_map(|name| mode_names.get(&name.trim().to_ascii_lowercase()))
-                .map(|name| (*name).to_owned())
+                // A map can override ForceNoTeams. The shell only has a
+                // mode-wide switch, so omit a conflicting membership.
+                .filter(|mode| {
+                    !mode.teams.force_no_teams || catalog.value(name, "ForceNoTeams").is_none()
+                })
+                .map(|mode| mode.name.clone())
                 .collect();
             if game_modes.is_empty() {
                 continue;
@@ -353,29 +374,56 @@ fn read_theme(root: &Path, directory: Option<&str>) -> ClientTheme {
     }
 }
 
+fn game_options(root: &Path, directory: Option<&str>) -> ClientIni {
+    theme_file(root, directory, "GameOptions.ini")
+        .ok()
+        .flatten()
+        .and_then(|path| ClientIni::read(&path).ok())
+        .unwrap_or_default()
+}
+
+/// GameColorIndex is the fourth field of each client [MPColors] row.
+/// Only a complete zero-based set identifies a contiguous player palette.
+/// Row order and translated colour names carry no meaning here.
+pub fn contiguous_player_colors(root: &Path) -> Option<u8> {
+    let root = canonical(root).ok()?;
+    let path = resolve_file(&root, "Resources/ClientDefinitions.ini").ok()??;
+    let definitions = ClientIni::read(&path).ok()?;
+    let options = game_options(&root, selected_theme_dir(&root, &definitions));
+    let rows = options.entries("MPColors");
+    let count = u8::try_from(rows.len()).ok()?;
+    let mut seen = BTreeSet::new();
+    for (_, value) in rows {
+        let mut fields = value.split(',').map(str::trim);
+        for _ in 0..3 {
+            fields.next()?.parse::<u8>().ok()?;
+        }
+        let index = fields.next()?.parse::<u8>().ok()?;
+        if fields.next().is_some() || index >= count || !seen.insert(index) {
+            return None;
+        }
+    }
+    (count != 0).then_some(count)
+}
+
+fn lobby(ini: &ClientIni) -> Option<&'static str> {
+    ["SkirmishLobby", "GameLobby", "MultiplayerGameLobby"]
+        .into_iter()
+        .find(|section| {
+            ini.value(section, "CheckBoxes").is_some() || ini.value(section, "DropDowns").is_some()
+        })
+}
+
 /// Collect the map-code INI files enabled by default in `GameOptions.ini` for
 /// Skirmish matches (such as a default-checked `chkStolenTech` -> `Stolen Tech.ini`),
 /// and the disabling choice of a `Superweapons` map-code dropdown.
 /// Missing, unreadable or escaping paths are skipped rather than blocking load.
 fn read_default_option_code(
     root: &Path,
-    directory: Option<&str>,
+    ini: &ClientIni,
+    unchecked: &[(String, String)],
 ) -> (Vec<PathBuf>, Option<PathBuf>) {
-    let Some(path) = theme_file(root, directory, "GameOptions.ini")
-        .ok()
-        .flatten()
-    else {
-        return (Vec::new(), None);
-    };
-    let Ok(ini) = ClientIni::read(&path) else {
-        return (Vec::new(), None);
-    };
-    let lobby = ["SkirmishLobby", "GameLobby", "MultiplayerGameLobby"]
-        .into_iter()
-        .find(|section| {
-            ini.value(section, "CheckBoxes").is_some() || ini.value(section, "DropDowns").is_some()
-        });
-    let Some(lobby) = lobby else {
+    let Some(lobby) = lobby(ini) else {
         return (Vec::new(), None);
     };
     let mut seen = BTreeSet::new();
@@ -398,6 +446,12 @@ fn read_default_option_code(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
+            if unchecked
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case(name))
+            {
+                continue;
+            }
             if ini.value(name, "Checked").is_some_and(|value| {
                 ["true", "yes", "1", "on"]
                     .iter()
@@ -449,7 +503,13 @@ fn read_default_option_code(
 
 // Missing explicitly named code omits the mode. A missing implicit default
 // remains None, as the client's IniFile constructor reads it as an empty file.
-fn read_mode(root: &Path, ini: &ClientIni, name: &str) -> Result<Option<ClientMode>, String> {
+fn read_mode(
+    root: &Path,
+    ini: &ClientIni,
+    name: &str,
+    options: &ClientIni,
+    teams: ClientTeamRules,
+) -> Result<Option<ClientMode>, String> {
     let map_code = if let Some(legacy) = ini
         .value(name, "CustomIniPath")
         .filter(|value| !value.is_empty())
@@ -484,7 +544,61 @@ fn read_mode(root: &Path, ini: &ClientIni, name: &str) -> Result<Option<ClientMo
     Ok(Some(ClientMode {
         name: name.to_owned(),
         map_code,
+        teams,
+        option_code: ini
+            .value(name, "ForcedOptions")
+            .filter(|key| !key.is_empty())
+            .map(|key| read_default_option_code(root, options, ini.entries(key)).0),
     }))
+}
+
+/// Only admit forced checkboxes we can honor both in the lobby and at launch.
+/// Use the control's SpawnIniOption, not its display text or a mod-specific ID.
+fn supported_mode(ini: &ClientIni, name: &str, options: &ClientIni) -> Option<ClientTeamRules> {
+    if unsupported(ini, name, true) {
+        return None;
+    }
+    let force_no_teams = match ini
+        .value(name, "ForceNoTeams")
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "yes" | "true" | "1" => true,
+        "" | "no" | "false" | "0" => false,
+        _ => return None,
+    };
+    let mut teams = ClientTeamRules {
+        force_no_teams,
+        ..Default::default()
+    };
+    let Some(section) = ini.value(name, "ForcedOptions").filter(|s| !s.is_empty()) else {
+        return Some(teams);
+    };
+    let entries = ini.entries(section);
+    if !teams.force_no_teams || entries.is_empty() || entries.len() > 2 {
+        return None;
+    }
+    let controls = options.value(lobby(options)?, "CheckBoxes")?;
+    for (key, value) in entries {
+        if !controls
+            .split(',')
+            .any(|s| s.trim().eq_ignore_ascii_case(key))
+            || !matches!(value.to_ascii_lowercase().as_str(), "false" | "no" | "0")
+        {
+            return None;
+        }
+        match options
+            .value(key, "SpawnIniOption")?
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "buildoffally" => teams.disable_build_off_ally = true,
+            "alliesallowed" => teams.disable_ingame_allying = true,
+            _ => return None,
+        }
+    }
+    Some(teams)
 }
 
 fn unsupported(ini: &ClientIni, section: &str, mode: bool) -> bool {
@@ -493,7 +607,6 @@ fn unsupported(ini: &ClientIni, section: &str, mode: bool) -> bool {
             .is_some_and(|value| !value.is_empty())
     };
     if [
-        "ForcedOptions",
         "ForcedSpawnIniOptions",
         "BaseSection",
         "AllowedStartingLocations",
@@ -515,7 +628,6 @@ fn unsupported(ini: &ClientIni, section: &str, mode: bool) -> bool {
             "HumanPlayersOnly",
             "IsCoopMission",
             "ForceRandomStartLocations",
-            "ForceNoTeams",
             "UseDifficultyDropDown",
         ]
         .iter()
@@ -529,7 +641,9 @@ fn unsupported(ini: &ClientIni, section: &str, mode: bool) -> bool {
     {
         return true;
     }
-    if !mode && has("CustomIniPath") {
+    if !mode
+        && (has("CustomIniPath") || has("ForcedOptions") || ini.enabled(section, "ForceNoTeams"))
+    {
         return true;
     }
     mode && (ini.enabled(section, "EnforceMinPlayers")
@@ -1060,7 +1174,7 @@ mod tests {
             std::fs::write(dir.path().join(file), "[Building]\nTechLevel=10\n").unwrap();
         }
         let root = canonical(dir.path()).unwrap();
-        let (defaults, disabled) = read_default_option_code(&root, None);
+        let (defaults, disabled) = read_default_option_code(&root, &game_options(&root, None), &[]);
         assert_eq!(defaults, vec![root.join("All.ini")]);
         assert_eq!(disabled, Some(root.join("None.ini")));
     }
@@ -1106,7 +1220,7 @@ mod tests {
 
 impl ClientInstall {
     // read-only diagnostic: list declared launcher modes rejected by the
-    // existing unsupported helper (mode=true). declaration order and original
+    // shared mode capability check. declaration order and original
     // spelling are preserved; empty names and ascii case-insensitive duplicates
     // are skipped. no new policy lists are introduced.
     pub fn unsupported_mode_names(root: &Path) -> Result<Vec<String>, String> {
@@ -1135,6 +1249,7 @@ impl ClientInstall {
         };
         let catalog = ClientIni::read(&catalog_path)?;
 
+        let options = game_options(&root, selected_theme_dir(&root, &definitions));
         // duplicate tracking only; the returned vec keeps declaration order
         let mut seen = BTreeSet::new();
         let mut modes: Vec<String> = Vec::new();
@@ -1143,8 +1258,10 @@ impl ClientInstall {
             if name.trim().is_empty() {
                 continue;
             }
-            // reuse the existing predicate on the catalog with mode=true
-            if unsupported(&catalog, name, true) && seen.insert(name.to_ascii_lowercase()) {
+            // use the same mode admission as the catalog
+            if supported_mode(&catalog, name, &options).is_none()
+                && seen.insert(name.to_ascii_lowercase())
+            {
                 modes.push(name.clone());
             }
         }

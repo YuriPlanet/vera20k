@@ -31,7 +31,7 @@ fn target(e: &Seen) -> bool {
 // A promotion or a weapon module can replace the deployed weapon.
 // Use the same slot and resolver as the engine, including the site's
 // damage warhead rather than the one which creates the field.
-fn site<'a>(
+pub(super) fn site<'a>(
     sim: &'a Simulation,
     rules: &'a RuleSet,
     ps: &'a Profiles,
@@ -60,8 +60,12 @@ fn site<'a>(
     }
     let rad = crate::rules::phobos_radiation::effective_radiation(rules, gun.rad_type.as_deref());
     let wh = rules.warhead(rad.site_warhead)?;
-    let buildings = rules.phobos()
-        && (rules.radiation.use_global_rad_application_delay || rad.application_delay_building > 0);
+    let building_delay = if rules.radiation.use_global_rad_application_delay {
+        rules.radiation.application_delay_building
+    } else {
+        rad.application_delay_building
+    };
+    let buildings = rules.phobos() && building_delay > 0;
     Some((radius, move |id| {
         let Some(p) = ps.get(id) else { return 0 };
         if (!buildings && p.kind.building()) || !sim.interner().object_type(id, rules)
@@ -182,6 +186,7 @@ pub(super) fn guard(
             continue;
         }
         let mut friendly = Vec::new();
+        let mut exposed_building = false;
         for (cell, id) in view
             .own
             .iter()
@@ -197,6 +202,8 @@ pub(super) fn guard(
                     if let (Some(x), Some(y)) =
                         (cell.0.checked_add_signed(dx), cell.1.checked_add_signed(dy))
                     {
+                        // Even a small part of a foundation can receive a dose.
+                        exposed_building |= distance_sq(u.cell, (x, y)) <= (radius + 1).pow(2);
                         friendly.push((x, y));
                     }
                 }
@@ -292,7 +299,7 @@ pub(super) fn guard(
             }
             gain > if count >= 8 { 2 * loss } else { 3 * loss }
         };
-        let clear = safe(u.cell) || (hit(u.cell) && swarmed());
+        let clear = safe(u.cell) || (!exposed_building && hit(u.cell) && swarmed());
         if u.deployed || (clear && hit(u.cell)) {
             if u.deployed && (!clear || (!hit(u.cell) && !recent)) {
                 orders.deploy(state, u);
@@ -383,6 +390,55 @@ mod tests {
             Profile::of(rules.object("GGI").unwrap(), rules).field_radius,
             0
         );
+    }
+
+    #[test]
+    fn an_infantry_wave_cannot_override_an_exposed_allied_foundation() {
+        use crate::sim::vera_commander::view::AlliedObject;
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let mut rules = retail.rules;
+        rules.set_phobos_for_test(true);
+        rules.radiation.use_global_rad_application_delay = true;
+        rules.warhead_mut("RadSite").unwrap().verses_f64.fill(1.0);
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 7, 96);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let id = sim.spawn_object("DESO", "Russians", 51, 51, 0, &rules).unwrap();
+        let ps = Profiles::new(sim.interner(), &rules);
+        let mut unit = engineer_at(id, (51, 51));
+        unit.type_id = sim.interner().get("DESO").unwrap();
+        unit.kind = Kind::Infantry;
+        let mut view = huts_view(120, vec![unit], Vec::new());
+        for i in 0..4 {
+            view.seen.push(Seen {
+                id: 20 + i, owner: InternedId::default(),
+                type_id: sim.interner().get("E1").unwrap(), kind: Kind::Infantry,
+                cell: (53 + i as u16, 51), hp: 100, on_bridge: false,
+                cargo: Vec::new(), invulnerable: false,
+            });
+        }
+        // The yard starts outside the field, but its east edge is inside.
+        let yard = sim.interner().get("GACNST").unwrap();
+        view.allies.push(AlliedObject {
+            cell: (39, 51),
+            category: crate::map::entities::EntityCategory::Structure,
+            type_id: yard,
+        });
+        for delay in [1, 0] {
+            rules.radiation.application_delay_building = delay;
+            let (radius, hurts) = site(&sim, &rules, &ps, view.own[0].type_id, Some(id)).unwrap();
+            assert_eq!(radius, 10);
+            assert_eq!(hurts(yard) > 0, delay > 0);
+            let mut orders = Orders::new(view.owner, 120, 120);
+            guard(&sim, &rules, &view, &ps, &mut ArmyState::default(), &mut orders,
+                &mut BTreeSet::new());
+            let deployed = orders.groups().iter().flatten().any(|e| {
+                matches!(e.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id == id)
+            });
+            assert_eq!(deployed, delay == 0);
+        }
     }
 
     #[test]

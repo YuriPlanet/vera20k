@@ -211,6 +211,17 @@ pub(crate) fn execute_type_select_tap(
     );
 }
 
+fn delete_selected_beacon(match_state: &mut MatchState) {
+    let mode = match_state.session_mode();
+    let effects = crate::app::input::beacon::delete_selected(
+        match_state.match_presentation.beacons_mut(),
+        &match_state.sim_runtime,
+        &mut match_state.session,
+        mode,
+    );
+    match_state.apply_beacon_minimap_effects(effects);
+}
+
 pub(crate) fn handle_hotkey_pressed(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
@@ -315,6 +326,10 @@ fn handle_hotkey_pressed_inner(
                 settings,
                 command,
             )
+        }
+        // Backspace targets the selected beacon even if a waypoint is highlighted.
+        HotkeyResolution::Fallback(HotkeyFallback::DeleteSelectedBeacon) => {
+            delete_selected_beacon(match_state);
         }
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
             let rules_source =
@@ -974,14 +989,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 &match_state.input,
                 &mut match_state.sim_runtime,
             ) {
-                let mode = match_state.session_mode();
-                let effects = crate::app::input::beacon::delete_selected(
-                    match_state.match_presentation.beacons_mut(),
-                    &match_state.sim_runtime,
-                    &mut match_state.session,
-                    mode,
-                );
-                match_state.apply_beacon_minimap_effects(effects);
+                delete_selected_beacon(match_state);
             }
         }
         HotkeyCommand::ScatterObject => {

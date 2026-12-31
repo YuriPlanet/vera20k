@@ -343,10 +343,10 @@ impl Simulation {
             .entities
             .get_with_core(id)
             .and_then(|(entity, core)| {
-            entity
-                .building_power_health_sample()
-                .filter(|sample| *sample != core.health().current())
-                .map(|_| entity.owner())
+                entity
+                    .building_power_health_sample()
+                    .filter(|sample| *sample != core.health().current())
+                    .map(|_| entity.owner())
             })
         else {
             return;
@@ -430,8 +430,12 @@ impl Simulation {
         let debug_full_power =
             debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).infinite_power;
         let generation_multiplier = if self.session.is_offline_skirmish() {
-            rules.match_cheat_for_owner(self.interner.resolve(owner)).map_or(1, |p| p.power())
-        } else { 1 };
+            rules
+                .match_cheat_for_owner(self.interner.resolve(owner))
+                .map_or(1, |p| p.power())
+        } else {
+            1
+        };
         let state = self.power_states.house_mut(owner);
         state.set_debug_full_power(debug_full_power);
         if unit_power_recheck {
@@ -778,6 +782,138 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
         mind_control: bool,
     ) {
+        self.change_owner_impl_inner(stable_id, new_owner, rules, registry, effects, mind_control);
+    }
+
+    /// Change one object's owner through the inherited owner-change authority,
+    /// then run the Phobos `TechnoClass_ChangeHouse_Passenger_SyncOwner` hook
+    /// (`0x701881`, end of `TechnoClass::ChangeOwner`). Native reaches that
+    /// tail once for every object `ChangeOwner` actually changes, including
+    /// each unit in a follower chain; a same-owner call returns before it.
+    fn change_owner_inherited_with_passengers(
+        &mut self,
+        stable_id: u64,
+        new_owner: InternedId,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+        mind_control: bool,
+    ) {
+        let before = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .map(|entity| entity.owner());
+        self.change_owner_inherited(stable_id, new_owner, rules, registry, effects, mind_control);
+        if before.is_some_and(|owner| owner != new_owner) {
+            self.sync_passengers_owner_after_change(stable_id, rules, registry, effects);
+        }
+    }
+
+    /// The ChangeHouse hook's cargo walk. The transport's own owner is
+    /// already `new_owner`; each living passenger goes through the same
+    /// owner-change chokepoint with the rules registry and effects.
+    fn sync_passengers_owner_after_change(
+        &mut self,
+        transport_id: u64,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let Some(transport) = self.substrate.entities.get(transport_id) else {
+            return;
+        };
+        let new_owner = transport.owner();
+        let Some(transport_type) = self.interner.object_type(transport.type_ref(), rules) else {
+            return;
+        };
+        let sync_owner = transport_type
+            .passengers_sync_owner()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner);
+        if !sync_owner {
+            return;
+        }
+        let Some(passengers) = transport
+            .passenger_role()
+            .cargo()
+            .map(|cargo| cargo.passengers().to_vec())
+        else {
+            return;
+        };
+        for passenger_id in passengers {
+            if passenger_id == transport_id
+                || !self.substrate.entities.is_object_alive(passenger_id)
+            {
+                continue;
+            }
+            self.change_owner_with_rules(passenger_id, new_owner, rules, registry, effects);
+        }
+    }
+
+    /// Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`, head of
+    /// UnitClass::ReceiveDamage's dying passenger block): when the transport
+    /// resolves both `SyncOwner` and `RevertOnExit`, each passenger with an
+    /// `OriginalPassengerOwner` returns to it before passengers escape or
+    /// Ares' survivor hook runs.
+    pub(crate) fn revert_sync_owner_passengers(
+        &mut self,
+        transport_id: u64,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let Some(transport) = self.substrate.entities.get(transport_id) else {
+            return;
+        };
+        let Some(transport_type) = self.interner.object_type(transport.type_ref(), rules) else {
+            return;
+        };
+        let sync_owner = transport_type
+            .passengers_sync_owner()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner);
+        let revert_on_exit = transport_type
+            .passengers_sync_owner_revert_on_exit()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner_revert_on_exit);
+        if !(sync_owner && revert_on_exit) {
+            return;
+        }
+        let Some(passengers) = transport
+            .passenger_role()
+            .cargo()
+            .map(|cargo| cargo.passengers().to_vec())
+        else {
+            return;
+        };
+        for passenger_id in passengers {
+            let Some(original) = self
+                .substrate
+                .entities
+                .get(passenger_id)
+                .and_then(|passenger| passenger.seldom.original_passenger_owner)
+            else {
+                continue;
+            };
+            if self.substrate.entities.is_object_alive(passenger_id) {
+                self.change_owner_with_rules(passenger_id, original, rules, registry, effects);
+            }
+        }
+    }
+
+    fn change_owner_impl_inner(
+        &mut self,
+        stable_id: u64,
+        new_owner: InternedId,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+        mind_control: bool,
+    ) {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
@@ -795,7 +931,7 @@ impl Simulation {
             self.free_unit(controller, stable_id, rules, registry, effects);
         }
         if !category.is_unit() {
-            self.change_owner_inherited(
+            self.change_owner_inherited_with_passengers(
                 stable_id,
                 new_owner,
                 rules,
@@ -872,7 +1008,14 @@ impl Simulation {
                     .unwrap()
                     .set_is_unit_follower(true);
             }
-            self.change_owner_inherited(id, new_owner, rules, registry, effects, mind_control);
+            self.change_owner_inherited_with_passengers(
+                id,
+                new_owner,
+                rules,
+                registry,
+                effects,
+                mind_control,
+            );
         }
     }
 
@@ -2015,14 +2158,7 @@ fn apply_owner_swap_and_house_counters(
 ) {
     entities.change_owner(stable_id, new_owner);
     phobos_attach_effects_on_owner_change(
-        entities,
-        session,
-        interner,
-        houses,
-        stable_id,
-        old_owner,
-        new_owner,
-        rules,
+        entities, session, interner, houses, stable_id, old_owner, new_owner, rules,
     );
     *ownership_changed_since_output = true;
     spatial_threat_after_owner_change(
@@ -2125,10 +2261,7 @@ fn apply_owner_swap_and_house_counters(
         // NPATCH (#2969): an ordinary capture also drops the +2CC house
         // controller; a mind-control release (mind_control) keeps the
         // native write order for its own links.
-        if !mind_control
-            && category.is_structure()
-            && rules.capture_dissolves_mind_control()
-        {
+        if !mind_control && category.is_structure() && rules.capture_dissolves_mind_control() {
             entity.seldom.mind_control.clear_house_controller();
         }
     }

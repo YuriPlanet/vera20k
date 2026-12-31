@@ -145,10 +145,12 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
-        kratos_aircraft_attitude:
-            Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+        kratos_aircraft_attitude: Option<
+            &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
+        >,
         rare_links: &'a Sparse<RareEntityLinks>,
         invulnerability: Option<&'a InvulnerabilityState>,
+        foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -172,7 +174,7 @@ impl<'a> GameEntityWireRef<'a> {
             deactivated: status.deactivated(),
             lifecycle: status.lifecycle(),
             in_playfield: status.playfield_membership(),
-            foot_air: attachments.foot_air.as_deref().copied().unwrap_or_else(|| {
+            foot_air: foot_air.copied().unwrap_or_else(|| {
                 crate::sim::game_entity::foot_air_state::FootAirState::new(entity.stable_id)
             }),
             locomotor: &entity.locomotor,
@@ -428,6 +430,7 @@ impl GameEntityWire {
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
         Sparse<RareEntityLinks>,
         Option<InvulnerabilityState>,
+        Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -494,7 +497,6 @@ impl GameEntityWire {
         // Rare links now live in the store column, so a rare-links-only
         // load installs no `Attachments` box.
         let linked = self.emp.is_stored()
-            || foot_air.is_some()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
             || self.cloak.is_some()
@@ -508,7 +510,6 @@ impl GameEntityWire {
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
                 emp: self.emp,
-                foot_air,
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
                 cloak: self.cloak,
@@ -562,6 +563,7 @@ impl GameEntityWire {
             self.kratos_aircraft_attitude,
             rare_links,
             self.invulnerability,
+            foot_air,
         )
     }
 }
@@ -588,13 +590,14 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                None,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -648,12 +651,13 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                None,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -831,5 +835,37 @@ mod tests {
 
         store.clear_kratos_aircraft_attitude(17);
         assert!(store.kratos_aircraft_attitude(17).is_none());
+    }
+
+    #[test]
+    fn foot_air_round_trips_through_the_entity_store_column() {
+        use crate::sim::entity_store::EntityStore;
+
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "SHAD", "Americans", 8, 8));
+        assert_eq!(store.foot_air(17), None);
+        assert!(!store.get(17).unwrap().has_attachments());
+
+        store.set_air_membership(17, Some(5), 9);
+        store.retain_air_tracker_cell(17, (6, 7));
+        store.occupy_air_slot(17, (8, 9));
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(restored.air_spatial_bucket(17), Some(5));
+        assert_eq!(restored.air_spatial_enter_order(17), 9);
+        assert_eq!(restored.air_tracker_cell(17), (6, 7));
+        assert_eq!(restored.air_slot_cell(17), (8, 9));
+        // A foot-air-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
+
+        // An unwritten row stays unwritten through a round trip.
+        let mut plain = EntityStore::new();
+        plain.insert(GameEntity::test_default(17, "SHAD", "Americans", 8, 8));
+        let plain_bytes = save_codec::serialize(&plain).unwrap();
+        let plain_restored: EntityStore = save_codec::deserialize(&plain_bytes).unwrap();
+        assert_eq!(plain_restored.foot_air(17), None);
+        assert_eq!(plain_restored.air_spatial_enter_order(17), 17);
+        assert_eq!(save_codec::serialize(&plain_restored).unwrap(), plain_bytes);
     }
 }

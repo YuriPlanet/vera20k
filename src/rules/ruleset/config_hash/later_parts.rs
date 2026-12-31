@@ -5,10 +5,12 @@
 //! saves that read it differently do not start or load together. A new key
 //! takes its declaration, its reader and one [`DigestPart`] at the end of
 //! [`LATER_PARTS`]. Everything else follows from that entry: the digest folds
-//! it, and a save written before it existed still loads (see
-//! [`RuleSet::matches_save_without_newest_parts`]). The inline parts stay
-//! where they are: moving one would change every digest.
+//! it, and a save written before it existed still loads; an ordinary
+//! single-player load keeps the save's retained processed rules even when the
+//! recorded digest differs. The inline parts stay where they are: moving one
+//! would change every digest.
 
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
 use crate::util::state_hasher::StateHasher;
@@ -17,6 +19,7 @@ use super::super::general::{
     DROPSHIP_COUNTDOWN_DEFAULT, DROPSHIP_START_COUNTDOWN_DEFAULT, DropshipDeliveryMode,
 };
 use super::super::{RadiationRules, RuleSet};
+use crate::rules::object_type::ObjectCategory;
 
 /// One later part of the rules digest.
 #[allow(dead_code, reason = "only the key probe test reads `keys`")]
@@ -88,6 +91,64 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_multi_weapon,
     },
+    DigestPart {
+        tag: "phobos-no-queue-up-to-enter-unload-v1",
+        under: 0x8FD1_415D,
+        keys: &[
+            "NoQueueUpToEnter",
+            "NoQueueUpToEnter.Buildings",
+            "NoQueueUpToEnter.BoardDistance",
+            "NoQueueUpToUnload",
+            "NoQueueUpToUnload.Buildings",
+        ],
+        fold: fold_phobos_no_queue,
+    },
+    DigestPart {
+        tag: "phobos-initial-strength-v1",
+        under: 0xCDAE_60BC,
+        keys: &["InitialStrength", "InitialStrength.Cloning"],
+        fold: fold_phobos_initial_strength,
+    },
+    DigestPart {
+        tag: "phobos-transport-passengers-v1",
+        under: 0xB73C_7FE7,
+        keys: &[
+            "ReloadInTransport",
+            "OpenTopped.RangeBonus",
+            "OpenTopped.WarpDistance",
+            "OpenTopped.IgnoreRangefinding",
+            "OpenTopped.AllowFiringIfDeactivated",
+            "OpenTopped.AllowFiringIfAttackedByLocomotor",
+            "OpenTopped.ShareTransportTarget",
+            "OpenTopped.DecloakToFire",
+            "OpenTransport.RangeBonus",
+            "Ammo.Shared",
+            "Ammo.Shared.Group",
+            "Passengers.SyncOwner",
+            "Passengers.SyncOwner.RevertOnExit",
+        ],
+        fold: fold_phobos_transport_passengers,
+    },
+    DigestPart {
+        tag: "phobos-mind-control-v1",
+        under: 0xB73C_7FE7,
+        keys: &[
+            "MindControlRangeLimit",
+            "MindControl.IgnoreSize",
+            "MindControlSize",
+            "MindControlLink.VisibleToHouse",
+            "MultiMindControl.ReleaseVictim",
+            "MindControl.Anim",
+            "Convert.ResetMindControl",
+            "Overload.Count",
+            "Overload.Damage",
+            "Overload.Frames",
+            "Overload.DeathSound",
+            "Overload.ParticleSys",
+            "Overload.ParticleSysCount",
+        ],
+        fold: fold_phobos_mind_control,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -153,6 +214,241 @@ fn fold_phobos_multi_weapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     if !entries.is_empty() {
         entries.hash(hasher);
+    }
+}
+
+/// Phobos mind-control globals, per-type limits, overload rows and warhead
+/// animation. The older mind-control keys also stay in their inline blocks so
+/// their existing tags and saves keep their digests; this part names the full
+/// runtime-read set and folds it whenever Phobos is active and any value is
+/// non-default.
+fn fold_phobos_mind_control(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = (
+        rules.mind_control.mind_control_ignore_size,
+        rules.mind_control.mind_control_link_visible_to_house.bits(),
+        rules.mind_control.multi_mind_control_release_victim,
+        rules.mind_control.convert_reset_mind_control,
+        rules.mind_control.overload_particle_system_count,
+    );
+    let default_globals = (
+        true,
+        crate::rules::phobos_shields::AffectedHouse::ALL.bits(),
+        false,
+        false,
+        5,
+    );
+    let objects = RuleSet::by_upper_id(rules.object_list.iter().filter_map(|object| {
+        let value = (
+            object.mind_control_range_limit,
+            object.mind_control_ignore_size,
+            object.mind_control_size,
+            object
+                .mind_control_link_visible_to_house
+                .map(|house| house.bits()),
+            object.multi_mind_control_release_victim,
+            object.overload_count.as_ref(),
+            object.overload_damage.as_ref(),
+            object.overload_frames.as_ref(),
+            object.overload_death_sound.as_ref(),
+            object.overload_particle_sys.as_ref(),
+            object.overload_particle_sys_count,
+            object.convert_reset_mind_control,
+        );
+        (value
+            != (
+                0, None, 1, None, None, None, None, None, None, None, None, None,
+            ))
+            .then_some((&object.id, value))
+    }));
+    let warheads = RuleSet::by_upper_id(rules.warhead_entries().filter_map(|(name, wh)| {
+        wh.mind_control_anim
+            .as_ref()
+            .map(|anim| (name, anim.to_ascii_uppercase()))
+    }));
+    if globals != default_globals || !objects.is_empty() || !warheads.is_empty() {
+        (globals, objects, warheads).hash(hasher);
+    }
+}
+
+/// Phobos `NoQueueUpToEnter`/`NoQueueUpToUnload` global and per-type keys.
+fn fold_phobos_no_queue(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let general = &rules.general;
+    let globals = (
+        general.phobos_no_queue_up_to_enter,
+        general.phobos_no_queue_up_to_enter_buildings,
+        general.phobos_no_queue_up_to_enter_board_distance,
+        general.phobos_no_queue_up_to_unload,
+        general.phobos_no_queue_up_to_unload_buildings,
+    );
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        let fields = (
+            object.phobos_no_queue_up_to_enter,
+            object.phobos_no_queue_up_to_unload,
+            object.phobos_no_queue_up_to_enter_board_distance,
+        );
+        if fields != (None, None, None) {
+            entries.push((object.id.to_ascii_uppercase(), fields));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if globals != (false, None, 384, false, None) || !entries.is_empty() {
+        globals.hash(hasher);
+        entries.hash(hasher);
+    }
+}
+
+/// Phobos `InitialStrength` (every constructed object's starting health) and
+/// `InitialStrength.Cloning` (infantry exiting a Cloning=yes building).
+/// Values that match the stock answer fold nothing, so a Phobos game without
+/// them keeps the digest it had before this part.
+fn fold_phobos_initial_strength(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let initial_strengths: BTreeMap<(ObjectCategory, String), i32> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let strength = object.initial_strength?;
+            if strength == object.strength {
+                return None;
+            }
+            Some(((object.category, object.id.to_ascii_uppercase()), strength))
+        })
+        .collect();
+    if !initial_strengths.is_empty() {
+        b"initial-strength".hash(hasher);
+        initial_strengths.hash(hasher);
+    }
+    let cloning_initial_strengths: BTreeMap<(ObjectCategory, String), (u64, u64)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            if object.category != ObjectCategory::Building || !object.cloning {
+                return None;
+            }
+            let range = object.initial_strength_cloning;
+            if range.is_single() && range.low.to_bits() == 1.0_f64.to_bits() {
+                return None;
+            }
+            Some((
+                (object.category, object.id.to_ascii_uppercase()),
+                (
+                    range.low.to_bits(),
+                    if range.is_single() {
+                        0
+                    } else {
+                        range.high.to_bits()
+                    },
+                ),
+            ))
+        })
+        .collect();
+    if !cloning_initial_strengths.is_empty() {
+        b"initial-strength-cloning".hash(hasher);
+        cloning_initial_strengths.hash(hasher);
+    }
+}
+
+/// Phobos transport/passenger globals and per-type keys. A game that leaves
+/// them at their defaults folds nothing and keeps its previous digest.
+fn fold_phobos_transport_passengers(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let transport_passenger_types = rules.object_list.iter().any(|object| {
+        object.reload_in_transport().is_some()
+            || object.open_topped_range_bonus().is_some()
+            || object.open_topped_warp_distance().is_some()
+            || object.open_topped_ignore_rangefinding().is_some()
+            || object.open_topped_allow_firing_if_deactivated().is_some()
+            || object
+                .open_topped_allow_firing_if_attacked_by_locomotor()
+                .is_some()
+            || object.open_topped_share_transport_target().is_some()
+            || object.open_topped_decloak_to_fire().is_some()
+            || object.open_transport_range_bonus().is_some()
+            || object.ammo_shared()
+            || object.ammo_shared_group() != -1
+            || object.passengers_sync_owner().is_some()
+            || object.passengers_sync_owner_revert_on_exit().is_some()
+    });
+    if !(rules.phobos_globals.transport_globals_changed()
+        || rules.garrison_rules.open_transport_range_bonus != 0
+        || transport_passenger_types)
+    {
+        return;
+    }
+    rules.phobos_globals.reload_in_transport.hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_ignore_rangefinding
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_allow_firing_if_deactivated
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_allow_firing_if_attacked_by_locomotor
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_share_transport_target
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_decloak_to_fire
+        .hash(hasher);
+    rules.phobos_globals.passengers_sync_owner.hash(hasher);
+    rules
+        .phobos_globals
+        .passengers_sync_owner_revert_on_exit
+        .hash(hasher);
+    rules.garrison_rules.open_transport_range_bonus.hash(hasher);
+    for object in &rules.object_list {
+        let default = object.reload_in_transport().is_none()
+            && object.open_topped_range_bonus().is_none()
+            && object.open_topped_warp_distance().is_none()
+            && object.open_topped_ignore_rangefinding().is_none()
+            && object.open_topped_allow_firing_if_deactivated().is_none()
+            && object
+                .open_topped_allow_firing_if_attacked_by_locomotor()
+                .is_none()
+            && object.open_topped_share_transport_target().is_none()
+            && object.open_topped_decloak_to_fire().is_none()
+            && object.open_transport_range_bonus().is_none()
+            && !object.ammo_shared()
+            && object.ammo_shared_group() == -1
+            && object.passengers_sync_owner().is_none()
+            && object.passengers_sync_owner_revert_on_exit().is_none();
+        if !default {
+            object.id.hash(hasher);
+            object.reload_in_transport().hash(hasher);
+            object.open_topped_range_bonus().hash(hasher);
+            object.open_topped_warp_distance().hash(hasher);
+            object.open_topped_ignore_rangefinding().hash(hasher);
+            object
+                .open_topped_allow_firing_if_deactivated()
+                .hash(hasher);
+            object
+                .open_topped_allow_firing_if_attacked_by_locomotor()
+                .hash(hasher);
+            object.open_topped_share_transport_target().hash(hasher);
+            object.open_topped_decloak_to_fire().hash(hasher);
+            object.open_transport_range_bonus().hash(hasher);
+            object.ammo_shared().hash(hasher);
+            object.ammo_shared_group().hash(hasher);
+            object.passengers_sync_owner().hash(hasher);
+            object.passengers_sync_owner_revert_on_exit().hash(hasher);
+        }
     }
 }
 

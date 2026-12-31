@@ -11,7 +11,7 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::ares_tunnel::is_ares_tunnel;
 use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -523,6 +523,10 @@ mod multi_engineer_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "passenger_entry_tests.rs"]
 mod passenger_entry_tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "transport_passengers_tests.rs"]
+mod transport_passengers_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "self_deploy_site_tests.rs"]
@@ -2020,10 +2024,12 @@ pub fn entry_click_action_with_modifiers(
 ///   answers NoEnter;
 /// - otherwise the target's CAN_LOAD decides (`vt+0x278(0x0F)`,
 ///   [`can_load_query`]): ROGER is Enter, NEGATORY NoEnter, any other
-///   answer leaves the base action (`None`).
+///   answer leaves the base action (`None`). On ROGER, a Phobos
+///   `NoQueueUpToEnter` building overrides Enter with Grind (Repair).
 ///
-/// Ares refuses a `NoManualEnter` target with the Passengers test; its
-/// Infantry hook also admits Ares tunnels, which VERA does not port.
+/// Ares refuses a `NoManualEnter` target with the Passengers test. Its
+/// Infantry and Unit hooks also admit Ares tunnels; the NoQueueUpToEnter
+/// override never applies to Ares tunnels.
 ///
 /// [`can_load_query`]: crate::sim::radio::receive::can_load_query
 fn passenger_click_action(
@@ -2053,9 +2059,8 @@ fn passenger_click_action(
     };
     // Ares 3.0 Infantry 100176E0 (hook 0x51ED8E) also lets him enter a
     // `Tunnel=` building, whatever its Passengers= (`sim::ares_tunnel`).
-    let tunnel = rules.ares()
-        && infantry
-        && ares_tunnel_type(entities, interner, target_id, rules).is_some();
+    let ares_tunnel = is_ares_tunnel(entities, interner, target_id, rules);
+    let tunnel = infantry && ares_tunnel;
     let target_obj = interner.object_type(target.type_ref(), rules)?;
     if !combat::combat_weapon::is_ally_by_object(
         Some(alliances),
@@ -2106,7 +2111,7 @@ fn passenger_click_action(
     {
         return Some(EntryClickAction::NoEnter);
     }
-    match crate::sim::radio::receive::can_load_query(
+    let response = crate::sim::radio::receive::can_load_query(
         occupancy,
         entities,
         interner,
@@ -2115,8 +2120,25 @@ fn passenger_click_action(
         target_id,
         actor_id,
         rules,
-    ) {
-        crate::sim::radio::RadioResponse::Roger => Some(EntryClickAction::Enter),
+    );
+    match response {
+        crate::sim::radio::RadioResponse::Roger => {
+            if rules.phobos()
+                && target.category() == EntityCategory::Structure
+                && target_obj.passengers > 0
+                && target_obj.phobos_no_queue_up_to_enter(rules)
+                && !ares_tunnel
+            {
+                // Phobos hooks 0x51EE36 / 0x740375 run only inside the
+                // CAN_LOAD ROGER branch of the native mouse-over handler:
+                // a NoQueueUpToEnter building answers Repair there instead
+                // of Enter. NEGATORY / no answer keep NoEnter / the stock
+                // base action.
+                Some(EntryClickAction::Grind)
+            } else {
+                Some(EntryClickAction::Enter)
+            }
+        }
         crate::sim::radio::RadioResponse::Negatory => Some(EntryClickAction::NoEnter),
         _ => None,
     }

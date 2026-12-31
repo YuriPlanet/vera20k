@@ -799,6 +799,9 @@ impl App {
                 &state.settings,
             );
             let facts = state.match_state.cheat_admission_facts();
+            let fresh_skirmish = state.match_state.startup.offline_launch().is_some();
+            let streamer_paused = state.match_state.paused()
+                || crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
             let cheat_theme = match crate::app::presentation::sidebar_render::current_sidebar_theme(
                 state.match_state.presentation_view(),
                 state.match_state.sim_runtime.rules(),
@@ -832,6 +835,28 @@ impl App {
                 panel,
                 cheat_rpc,
             ) = state.match_state.cheat_service_parts_mut();
+            // A series started from the pause menu opts in only for that series.
+            // Prepare the new round before restoring its roster and connection.
+            let rematch = if !matches!(state.frontend.chrome.screen(), GameScreen::Loading)
+                && !sim_runtime.is_lent()
+                && !sim_runtime.has_pending_job_result()
+            {
+                state.loading.take_audience_rematch().filter(|_| {
+                    in_game
+                        && fresh_skirmish
+                        && !spectator_map_view
+                        && crate::app::cheat_panel_runtime::viewer_gifts_available(
+                            state.frontend.chrome.screen(),
+                            facts,
+                            sim_runtime,
+                        )
+                })
+            } else {
+                None
+            };
+            if rematch.is_some() && !state.settings.viewer_gifts() {
+                panel.open_gifts_for_match();
+            }
             crate::app::cheat_panel_runtime::service(
                 &mut state.platform,
                 &state.renderer,
@@ -852,7 +877,16 @@ impl App {
                 extra_debug_active,
                 spectator_map_view,
                 cheat_rpc,
+                state
+                    .config
+                    .game_config()
+                    .map(|cfg| cfg.paths.settings_dir()),
+                streamer_paused,
+                fresh_skirmish,
             );
+            if let Some(series) = rematch {
+                panel.resume_audience(series);
+            }
         }
         #[cfg(feature = "debug-tools")]
         if !fast_catch_up_pass {

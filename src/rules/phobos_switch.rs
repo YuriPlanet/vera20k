@@ -84,7 +84,9 @@
 //! `[AudioVisual] RadialIndicatorVisibility`), the ready-to-next-mission
 //! moving check (`[General] ReadyToNextMission.MovingCheck`), building
 //! waypoints (`[General] BuildingWaypoints`), cloning power
-//! (a BuildingType's `Cloning.Powered`) and the building burst charge
+//! (a BuildingType's `Cloning.Powered`), cloning initial health (a TechnoType's
+//! `InitialStrength` and a BuildingType's `InitialStrength.Cloning`) and the
+//! building burst charge
 //! (a BuildingType ART's `IsAnimDelayedBurst`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
 //! `DestroyAnim.Random`), the optional
@@ -215,11 +217,28 @@
 //! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
 //! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
 //! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
-//! `Psychedelic.StackingMode`). Phobos also reads the Ares-owned
+//! `Psychedelic.StackingMode`), and the transport/passenger keys
+//! (`PassengerDeletion.*` with its `[General]` defaults, a TechnoType's
+//! `OpenTopped.*`/`ReloadInTransport`/`Passengers.SyncOwner*` with their
+//! `[General]` defaults, `Ammo.Shared*`, and a TechnoType's `OpenTransport.*`
+//! with its `[CombatDamage]` `OpenTransport.RangeBonus`/
+//! `OpenTransport.DamageMultiplier` defaults, plus `[CombatDamage]`
+//! `OpenToppedDamageMultiplier`/`OpenToppedRangeBonus`/
+//! `OpenToppedWarpDistance`). Phobos also reads the
+//! Ares-owned
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! Phobos also turns on from the mind-control threat delay (`[General]` and a
-//! WarheadType's `MindControl.ThreatDelay`), nonprovocative warheads
+//! WarheadType's `MindControl.ThreatDelay`), mind-control sizing, range and
+//! link visibility (`[General]` `MindControl.IgnoreSize`,
+//! `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`,
+//! `Convert.ResetMindControl`, `[CombatDamage] Overload.ParticleSysCount`,
+//! a TechnoType's `MindControlRangeLimit`, `MindControl.IgnoreSize`,
+//! `MindControlSize`, `MindControlLink.VisibleToHouse`,
+//! `MultiMindControl.ReleaseVictim`, `Convert.ResetMindControl` and
+//! `Overload.Count`/`Damage`/`Frames`/`DeathSound`/`ParticleSys`/
+//! `ParticleSysCount`, and a WarheadType's `MindControl.Anim`),
+//! nonprovocative warheads
 //! (`Nonprovocative`), allied berserk
 //! (`[CombatDamage] AllowBerzerkOnAllies`) and the dropship loadout's
 //! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),

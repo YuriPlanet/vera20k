@@ -146,6 +146,18 @@ pub(crate) fn ares_tunnel_type(
         .map(|_| tunnel)
 }
 
+/// Whether Ares plays in this game and `building_id` is one of its
+/// `[TunnelTypes]` buildings. Ares tunnel data is read in the Ares form
+/// (`RuleSet::ares_form`), the same gate the tunnel production paths use.
+pub(crate) fn is_ares_tunnel(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    rules.ares_form() && ares_tunnel_type(entities, interner, building_id, rules).is_some()
+}
+
 /// CAN_LOAD's tunnel capacity test (`10017617`): MaxCap, read unsigned,
 /// holds one more member of `house`'s network.
 pub(crate) fn ares_tunnel_has_room(
