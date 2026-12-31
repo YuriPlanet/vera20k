@@ -373,10 +373,13 @@ In a LAN game, turns between command frames run at the next one.
   `vera_ai_adaptive.ini`; the historical commanders keep these off) also
   saves for its best choice once money runs short: a factory leaves out
   every choice worth less than half the best per credit and waits for the
-  money for the best, and where its war factory and naval yard share one
-  choice, the one whose best is worth less than half the other's waits
-  (`SaveForBest=50`; not while it defends its base or makes its last
-  stand). While enemy land units fight within 16 cells of its base's
+  money for the best. The war factory and naval yard have separate player
+  queues. With enough credits to cover both orders and the building reserve,
+  VERA AI can start the idle queue while the other builds. When credits run
+  short and both factories share a suggestion, the less valuable choice
+  waits if it falls below the configured share of the better one
+  (`SaveForBest=50`). Base defense and a last stand suspend that saving rule.
+  While enemy land units fight within 16 cells of its base's
   middle, a land unit goes before a ship in that shared choice and the
   land units are not left out for the ships (`RaidLandFirst=yes`): a ship
   choice would leave its war factories idle while raiders its ships

@@ -685,6 +685,52 @@ fn check_overload(need_help: bool) {
 }
 
 #[test]
+fn only_an_imminent_refund_takes_precedence_over_overload() {
+    for (row, immediate) in [(11, true), (24, false)] { check_refund(row, immediate); }
+}
+
+fn check_refund(row: u16, immediate: bool) {
+    use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
+    use crate::sim::vera_commander::army::{Orders, salvage};
+    let mut rules = rules();
+    rules.mind_control.overload_count = vec![1, 2];
+    rules.mind_control.overload_damage = vec![0, 5];
+    rules.mind_control.overload_frames = vec![30, 60];
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let mut manager = CaptureManagerState::constructed(1, true);
+    let mut victims = Vec::new();
+    for x in [14, 18] {
+        let id = a.sim.spawn_object("Guard", "Russians", x, row, 0, &rules).unwrap();
+        crate::sim::commander_bridge::fixtures::put_world_xy(
+            a.sim.entities_mut_for_test().get_mut(id).unwrap(),
+            [i32::from(x) * 256 + 64, i32::from(row) * 256 + 128],
+        );
+        victims.push(id);
+        manager.enlist(ControlNode::new(
+            id, a.sim.interner().get("Americans").unwrap(), Default::default(),
+        ));
+    }
+    a.sim.entities_mut_for_test().get_mut(a.infantry).unwrap()
+        .install_capture_manager(Box::new(manager));
+    rules.warhead_mut("AP").unwrap().cell_spread_f64 = 0.5;
+    for &id in &victims { send_to_grinder(&mut a.sim, &rules, id); }
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    let mut orders = Orders::new(a.owner, 0, 30);
+    salvage::plan(&a.sim, &rules, &mut v, &profiles, &mut Default::default(), &mut orders);
+    let firing: std::collections::BTreeSet<_> = orders.into_groups().into_iter().flatten()
+        .filter_map(|e| match e.payload {
+            Command::ForceAttackCell { attacker_id, .. } => Some(attacker_id),
+            _ => None,
+        }).collect();
+    if immediate {
+        assert!(firing.is_empty());
+    } else {
+        assert!(victims.iter().all(|id| firing.contains(id)));
+    }
+}
+
+#[test]
 fn overload_skips_unreachable_subcells_and_releases_captives_for_recycling() {
     use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
     use crate::sim::vera_commander::army::{Orders, salvage};
