@@ -34,17 +34,24 @@ Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `
    Starten Sie ein Offline-Gefecht. Die Cheatcodes dürfen ausgeschaltet
    bleiben. Für das **Zuschauerduell** ist ein neues Gefecht gegen genau
    einen KI-Gegner nötig.
-3. Wählen Sie im separaten Fenster unter **Spielen** einen Modus.
-   Das Spiel erkennt TikFinity automatisch am lokalen Port 21213.
-   **Vorschau** zeigt jede Regel einmal kostenlos. Sie können die Vorschau
-   stoppen oder im Standby mit den Pfeilen durch die Seiten blättern.
-   **Für Chat kopieren**
-   kopiert die aktuellen Regeln mit Zielen und Wegpunkten.
-4. Klicken Sie auf **Interaktionen starten**. Warten Sie auf **Interaktionen aktiv**,
-   bevor Sie um Geschenke bitten. Frühere Geschenke zählen
-   nicht. **Anleitung im Spiel** blendet die Regeln im Wechsel ein.
-   Erfolgreiche Aktionen erscheinen kurz im Spiel. Unter **Aktivität**
-   sehen Sie die letzten zehn Versuche einschließlich Tests und Fehlern.
+3. Wählen Sie im Fenster **Zuschauergeschenke** unter **Spielen** einen
+   **Modus**. Das Spiel erkennt TikFinity Desktop automatisch am lokalen
+   Port 21213. Unter **Zuschauerhilfe** können Sie die Regeln kostenlos
+   ansehen, im Spiel einblenden oder für den Chat kopieren. Mit den Pfeilen
+   blättern Sie durch längere Listen.
+4. Klicken Sie auf **Interaktionen starten**. Die kompakte Ansicht zeigt die
+   letzten drei Interaktionen und im Zuschauerduell auch Runde und Spielstand.
+   **Live** bedeutet, dass das Spiel Geschenke annimmt. Prüfen Sie die
+   Übertragung in TikFinity. Geschenke vor dem Start und während einer
+   Pause zählen nicht.
+5. Bei einer Pause bleibt das Fenster kompakt. **Anpassen** zeigt die
+   aktiven Regeln, ohne die Anzeige im Spiel zu ändern. **Aktivität** zeigt
+   die letzten zehn Versuche einschließlich Tests und Fehlern. Unter
+   **Spielen** finden Sie wieder die kompakte Ansicht. Nach einem Stopp
+   oder Verbindungsabbruch erscheint die Einrichtung. Starten Sie die
+   Interaktionen nach dem Wiederverbinden erneut.
+
+Unter **?** finden Sie Hinweise zur Aufnahme, Limits und Tastenkürzel.
 
 Wählen Sie in OBS die Fensteraufnahme für **VERA20K**. Prüfen Sie die
 Vorschau mit geöffnetem Geschenkfenster. Wer den Bildschirm oder alle

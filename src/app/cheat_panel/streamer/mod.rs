@@ -17,8 +17,8 @@ use super::{
 use crate::app::os_clipboard::OsClipboard;
 use crate::i18n::{tr, tr_fill};
 use crate::util::time::{Duration, Instant};
+pub use layout::WindowProfile;
 pub(super) use layout::{CONTENT, Layout, Target};
-pub use layout::{MIN_SIZE, WINDOW_SIZE};
 use presets::Preset;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,15 @@ pub struct Spawn {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Modes,
+    Guide,
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
+    Menu(Menu),
     Tab(Page),
     Mode(Mode),
     Guide,
@@ -228,6 +236,7 @@ pub(super) struct Streamer {
     pub offline: bool,
     retry_at: Option<Instant>,
     pub activity: VecDeque<Notice>,
+    pub recent: usize,
     pub dashboard: dashboard::Input,
     pub announcements: Vec<Announcement>,
     tick: u64,
@@ -266,6 +275,7 @@ pub(super) struct Announcement {
 
 pub(super) struct Notice {
     pub gift: String,
+    pub recipient: Option<String>,
     pub result: String,
     pub success: bool,
 }
@@ -465,7 +475,12 @@ impl Streamer {
     }
 
     fn stop(&mut self) {
+        if self.live {
+            self.page = Page::Play;
+            self.dashboard.dismiss();
+        }
         self.live = false;
+        self.recent = 0;
         self.paused = false;
         self.dashboard.feedback = None;
         self.audience = audience::Audience::default();
@@ -501,13 +516,24 @@ impl Streamer {
     }
 
     fn notice(&mut self, gift: String, result: String, success: bool) {
-        self.message = format!("{gift}   •   {result}");
+        self.record(gift, result, None, success);
+    }
+
+    fn record(&mut self, gift: String, result: String, recipient: Option<String>, success: bool) {
+        self.message = match &recipient {
+            Some(target) => format!("{gift}   •   {target}  {result}"),
+            None => format!("{gift}   •   {result}"),
+        };
         self.activity.push_front(Notice {
             gift,
             result,
+            recipient,
             success,
         });
         self.activity.truncate(10);
+        if self.live {
+            self.recent = (self.recent + 1).min(3);
+        }
     }
 
     fn poll(&mut self, now: Instant, game_paused: bool) -> (bool, Option<Spawn>) {
@@ -641,7 +667,29 @@ impl CheatPanelData {
         if !stream.available || !stream.initialized {
             return None;
         }
-        if stream.live && stream.page == Page::Editor && !matches!(button, Button::Tab(_)) {
+        if let Button::Menu(menu) = button {
+            if !stream.visible(button) {
+                return None;
+            }
+            let input = &mut stream.dashboard;
+            input.menu = (input.menu != Some(menu)).then_some(menu);
+            stream.confirm_delete = false;
+            return None;
+        }
+        stream.dashboard.menu = None;
+        if stream.live
+            && !matches!(
+                button,
+                Button::Tab(_)
+                    | Button::Guide
+                    | Button::GuidePage(_)
+                    | Button::CopyGuide
+                    | Button::Stop
+                    | Button::Pause
+                    | Button::Resume
+                    | Button::Mode(_)
+            )
+        {
             return None;
         }
         let confirm = std::mem::take(&mut stream.confirm_delete);
@@ -649,11 +697,8 @@ impl CheatPanelData {
         stream.dashboard.feedback = None;
         match button {
             Button::Tab(page) => {
-                if page == Page::Editor && stream.live {
-                    stream.dashboard.show_feedback("VERA:StreamStopFirst");
-                } else {
-                    stream.page = page;
-                }
+                stream.page = page;
+                stream.dashboard.browse_page = 0;
             }
             Button::Mode(mode) => {
                 if stream.live {
@@ -666,9 +711,7 @@ impl CheatPanelData {
                 stream.guide.hidden = !stream.guide.hidden;
                 stream.guide.preview = false;
             }
-            Button::GuidePage(d) if !stream.live && !stream.guide.preview => {
-                stream.guide.change_page(d)
-            }
+            Button::GuidePage(d) if stream.visible(button) => stream.page_guide(d),
             Button::CopyGuide if !stream.guide.lines.is_empty() => stream.clipboard = Some(button),
             Button::Preview if !stream.live && !stream.guide.lines.is_empty() => {
                 stream.guide.index = 0;
@@ -681,6 +724,9 @@ impl CheatPanelData {
                 } else {
                     stream.flush(false);
                     stream.live = true;
+                    stream.recent = 0;
+                    stream.dashboard.dismiss();
+                    stream.dashboard.show_feedback("VERA:StreamReplay");
                     stream.guide.preview = false;
                     stream.guide.next = None;
                     stream.guide.index = 0;
@@ -734,6 +780,7 @@ impl CheatPanelData {
                     // screen still has a built-in pack selected.
                     order.count = p.count;
                     order.test = true;
+                    stream.dashboard.show_feedback("VERA:StreamReplay");
                     return Some(CheatPanelAction::StreamSpawn(order));
                 }
                 Ok(p) => match stream.store(Some(p)) {
@@ -828,8 +875,8 @@ impl CheatPanelState {
         };
         let success = matches!(result, Ok(n) if n > 0);
         let detail = match &result {
-            Ok(n) if *n == spawn.count => format!("{player}   {}", result_text(*n)),
-            Ok(n) => format!("{player}   {n}/{} {unit}", spawn.count),
+            Ok(n) if *n == spawn.count => result_text(*n),
+            Ok(n) => format!("{n}/{} {unit}", spawn.count),
             Err(message) => message.clone(),
         };
         if success
@@ -855,7 +902,7 @@ impl CheatPanelState {
             let recipient = if spawn.player == 0 && spawn.rival.is_none() {
                 tr("VERA:StreamHost")
             } else {
-                player
+                player.clone()
             };
             // A nuke descends for about 200 game frames. The storm has
             // its own rules-driven warning. Keep both labels visible
@@ -880,7 +927,7 @@ impl CheatPanelState {
                 expires: Instant::now() + Duration::from_secs(4),
             });
         }
-        stream.notice(gift, detail, success);
+        stream.record(gift, detail, result.is_ok().then_some(player), success);
         self.data.touch();
     }
 

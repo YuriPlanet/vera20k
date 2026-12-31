@@ -156,16 +156,15 @@ fn viewer_gifts_window_owns_all_gift_controls_and_leaves_the_wrench_independent(
         |n| n <= 1,
     );
     for size in [
-        MIN_SIZE,
-        WINDOW_SIZE,
+        WindowProfile::Details.minimum(),
+        WindowProfile::Details.size(),
         (555, 678),
         (624, 640),
         (888, 1084),
         (910, 1420),
     ] {
-        let ui = Layout::new(size, &panel.data.streamer);
         let click = |panel: &mut CheatPanelState, b| {
-            let rect = ui.button(b);
+            let rect = Layout::new(size, &panel.data.streamer).button(b);
             let (x, y) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
             assert!(panel.data.hit_test(x, y).is_none());
             panel.dashboard_pointer(size, x, y);
@@ -177,6 +176,7 @@ fn viewer_gifts_window_owns_all_gift_controls_and_leaves_the_wrench_independent(
             panel.dashboard_click(false);
         };
         click(&mut panel, Button::Tab(Page::Activity));
+        let ui = Layout::new(size, &panel.data.streamer);
         let field = ui.field(Field::Gift);
         assert!(
             ui.hit(&panel.data.streamer, field.x + 3., field.y + 3.)
@@ -368,7 +368,11 @@ fn activity_uses_the_same_fixed_ai_seat_as_the_editor_after_an_elimination() {
     panel.report_gift(&order, Ok(5));
     let label = Streamer::seat_label(2);
     assert_ne!(label, Streamer::seat_label(1));
-    assert!(panel.data.streamer.activity[0].result.starts_with(&label));
+    assert_eq!(
+        panel.data.streamer.activity[0].recipient.as_ref(),
+        Some(&label)
+    );
+    assert!(panel.data.streamer.message.contains(&label));
 }
 
 #[test]
@@ -687,6 +691,9 @@ fn viewer_gifts_only_the_same_live_duel_can_resume_and_queues_do_not_cross_round
     let mut next = streamer_match();
     next.resume_audience(series);
     assert!(next.data.streamer.live);
+    assert_eq!(next.dashboard_profile(), WindowProfile::Compact);
+    assert_eq!(next.data.streamer.recent, 0);
+    assert_eq!(next.data.streamer.audience.round(), 2);
     assert_eq!(next.data.streamer.audience.wins, [0, 1]);
     assert_eq!(next.data.streamer.audience.seat(Some(1)), 1);
     assert!(next.data.streamer.pending.is_empty());
@@ -805,16 +812,16 @@ fn viewer_gifts_can_inspect_every_custom_page_and_cancel_the_preview() {
 fn viewer_gifts_controls_match_the_visible_editor_at_each_size() {
     use winit::window::CursorIcon;
     for size in [
-        MIN_SIZE,
-        WINDOW_SIZE,
+        WindowProfile::Details.minimum(),
+        WindowProfile::Details.size(),
         (555, 678),
         (888, 1084),
         (640, 540),
         (910, 1420),
     ] {
         let mut panel = streamer_match();
-        panel.dashboard_resized(size);
         panel.data.stream_button(Button::Tab(Page::Editor));
+        panel.dashboard_resized(size);
         let click = |panel: &mut CheatPanelState, button| {
             let ui = Layout::new(size, &panel.data.streamer);
             let r = ui.button(button);
@@ -891,68 +898,224 @@ fn viewer_gifts_controls_match_the_visible_editor_at_each_size() {
         }
         panel.dashboard_blur();
         assert_eq!(panel.dashboard_cursor(), CursorIcon::Default);
-        panel.dashboard_resized(WINDOW_SIZE);
+        panel.dashboard_resized(WindowProfile::Details.size());
         let stream = &panel.data.streamer;
         assert_eq!(stream.first + ROWS - 1, stream.selected.unwrap());
         assert_eq!(stream.editor_rows(), ROWS);
     }
 }
 
+fn dashboard_target(panel: &CheatPanelState, b: Button) -> Option<Target> {
+    let stream = &panel.data.streamer;
+    let ui = Layout::new(panel.dashboard_profile().size(), stream);
+    let r = ui.button(b);
+    ui.hit(stream, r.x + r.w / 2., r.y + r.h / 2.)
+}
+
+fn press(panel: &mut CheatPanelState, b: Button) {
+    let before = panel.dashboard_profile();
+    let size = before.size();
+    let ui = Layout::new(size, &panel.data.streamer);
+    let r = ui.button(b);
+    assert!(
+        r.x >= 0. && r.y >= 0. && r.right() <= size.0 as f32 && r.bottom() <= size.1 as f32,
+        "{b:?} outside {size:?}"
+    );
+    panel.dashboard_pointer(size, r.x + r.w / 2., r.y + r.h / 2.);
+    assert_eq!(
+        panel.data.streamer.dashboard.hovered,
+        Some(Target::Button(b))
+    );
+    panel.dashboard_click(true);
+    panel.dashboard_click(false);
+    panel.refresh_gift_guide();
+    if before != panel.dashboard_profile() {
+        panel.dashboard_resized(panel.dashboard_profile().size());
+    }
+}
+
 #[test]
 fn viewer_gifts_play_controls_follow_connection_and_live_status() {
     let mut panel = streamer_match();
-    let size = WINDOW_SIZE;
-    let target = |panel: &CheatPanelState, button| {
-        let stream = &panel.data.streamer;
-        let ui = Layout::new(size, stream);
-        let rect = ui.button(button);
-        ui.hit(stream, rect.x + rect.w / 2., rect.y + rect.h / 2.)
-    };
     panel.data.streamer.connected = false;
-    assert_eq!(target(&panel, Button::Start), None);
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Setup);
+    assert_eq!(dashboard_target(&panel, Button::Start), None);
     assert_eq!(
-        target(&panel, Button::Connect),
+        dashboard_target(&panel, Button::Connect),
         Some(Target::Button(Button::Connect))
     );
     panel.poll_streamer(false, 0, 0);
-    for mode in Mode::ALL {
-        assert_eq!(
-            target(&panel, Button::Mode(mode)),
-            Some(Target::Button(Button::Mode(mode)))
-        );
-    }
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Setup);
     for button in [
         Button::Disconnect,
-        Button::Preview,
-        Button::Guide,
-        Button::CopyGuide,
+        Button::Menu(Menu::Modes),
+        Button::Menu(Menu::Guide),
         Button::Start,
     ] {
-        assert_eq!(target(&panel, button), Some(Target::Button(button)));
+        assert_eq!(
+            dashboard_target(&panel, button),
+            Some(Target::Button(button))
+        );
     }
-    panel.data.stream_button(Button::Start);
+    for mode in Mode::ALL {
+        assert_ne!(
+            dashboard_target(&panel, Button::Mode(mode)),
+            Some(Target::Button(Button::Mode(mode)))
+        );
+        press(&mut panel, Button::Menu(Menu::Modes));
+        press(&mut panel, Button::Mode(mode));
+        assert_eq!(panel.data.streamer.mode, mode);
+        assert_eq!(panel.data.streamer.dashboard.menu, None);
+    }
+    press(&mut panel, Button::Menu(Menu::Guide));
+    for button in [Button::Preview, Button::Guide, Button::CopyGuide] {
+        assert_eq!(
+            dashboard_target(&panel, button),
+            Some(Target::Button(button))
+        );
+    }
+    press(&mut panel, Button::Preview);
+    assert!(panel.data.streamer.guide.preview);
+    press(&mut panel, Button::Start);
+    assert!(!panel.data.streamer.guide.preview);
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Compact);
+    assert!(!panel.data.streamer.active());
     acknowledge_start(&mut panel);
-    assert_eq!(target(&panel, Button::Start), None);
-    assert_eq!(target(&panel, Button::Preview), None);
+    assert!(panel.data.streamer.active());
+    assert!(!panel.data.streamer.visible(Button::Start));
+    assert!(!panel.data.streamer.visible(Button::Preview));
+    assert!(!panel.data.streamer.visible(Button::Menu(Menu::Modes)));
+    press(&mut panel, Button::Menu(Menu::Guide));
+    press(&mut panel, Button::Pause);
+    assert!(panel.data.streamer.paused);
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Compact);
+    press(&mut panel, Button::Resume);
+    acknowledge_start(&mut panel);
+    assert!(panel.data.streamer.active());
+    press(&mut panel, Button::Tab(Page::Activity));
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Details);
+    assert_eq!(dashboard_target(&panel, Button::Guide), None);
+    press(&mut panel, Button::Tab(Page::Play));
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Compact);
+    press(&mut panel, Button::Menu(Menu::Help));
+    press(&mut panel, Button::Stop);
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Setup);
+    assert!(!panel.data.streamer.live);
+}
+
+#[test]
+fn viewer_gifts_menus_close_without_clicking_through_or_closing_the_dashboard() {
+    use winit::keyboard::{Key, NamedKey};
+    let mut panel = streamer_match();
+    let key = |panel: &mut CheatPanelState, k| assert!(!panel.dashboard_key(&Key::Named(k), None));
+    press(&mut panel, Button::Menu(Menu::Modes));
+    key(&mut panel, NamedKey::ArrowDown);
+    key(&mut panel, NamedKey::Enter);
+    assert_eq!(panel.data.streamer.mode, Mode::Audience);
+    press(&mut panel, Button::Menu(Menu::Guide));
+    key(&mut panel, NamedKey::ArrowDown);
+    key(&mut panel, NamedKey::Enter);
+    assert!(panel.data.streamer.guide.hidden);
+    press(&mut panel, Button::Menu(Menu::Help));
+    key(&mut panel, NamedKey::Escape);
+    assert!(panel.data.streamer.dashboard.menu.is_none());
+    press(&mut panel, Button::Menu(Menu::Help));
+    assert_eq!(dashboard_target(&panel, Button::Disconnect), None);
+    let size = WindowProfile::Setup.size();
+    let r = Layout::new(size, &panel.data.streamer).button(Button::Start);
+    panel.dashboard_pointer(size, r.x + 4., r.y + 4.);
+    panel.dashboard_click(true);
+    panel.dashboard_pointer(size, r.x + 4., r.y + 4.);
+    panel.dashboard_click(false);
+    assert!(panel.data.streamer.dashboard.menu.is_none());
+    assert!(!panel.data.streamer.live);
+    press(&mut panel, Button::Menu(Menu::Guide));
+    panel.dashboard_blur();
+    assert!(panel.data.streamer.dashboard.menu.is_none());
+}
+
+#[test]
+fn viewer_gifts_live_rule_browsing_is_read_only_and_independent_of_the_broadcast() {
+    let mut panel = streamer_match();
+    let rule = panel.data.streamer.rows[0].clone();
+    panel.data.streamer.rows = (0..12)
+        .map(|i| Preset {
+            gift: format!("Gift {i}"),
+            ..rule.clone()
+        })
+        .collect();
+    press(&mut panel, Button::Menu(Menu::Modes));
+    press(&mut panel, Button::Mode(Mode::Custom));
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    press(&mut panel, Button::Tab(Page::Editor));
+    let draft = panel.data.streamer.edit.gift.clone();
+    let guide = panel.data.streamer.guide.index;
+    assert!(!panel.data.streamer.editing());
+    press(&mut panel, Button::GuidePage(1));
+    assert_eq!(panel.data.streamer.guide_page(), 1);
+    panel.dashboard_scroll(-1.);
+    assert_eq!(panel.data.streamer.guide_page(), 2);
+    assert_eq!(panel.data.streamer.guide.index, guide);
+    assert!(panel.data.streamer.guide_visible());
+    for b in [
+        Button::New,
+        Button::Delete,
+        Button::Test,
+        Button::Save,
+        Button::Effect(1),
+    ] {
+        assert_ne!(dashboard_target(&panel, b), Some(Target::Button(b)));
+        assert!(panel.data.stream_button(b).is_none());
+    }
+    assert_eq!(panel.data.streamer.edit.gift, draft);
+    assert_eq!(panel.data.streamer.rows.len(), 12);
+    assert!(!panel.has_pending_actions());
+    press(&mut panel, Button::Menu(Menu::Guide));
+    press(&mut panel, Button::Guide);
+    assert!(panel.data.streamer.guide.hidden);
+    press(&mut panel, Button::Tab(Page::Play));
+    press(&mut panel, Button::Menu(Menu::Guide));
+    let feed = panel.data.streamer.feed.clone().unwrap();
+    feed.lock().unwrap().closed = true;
+    panel.poll_streamer(false, 0, 0);
+    assert!(!panel.data.streamer.live);
+    assert_eq!(panel.dashboard_profile(), WindowProfile::Setup);
+    assert!(panel.data.streamer.dashboard.menu.is_none());
+    assert_eq!(panel.data.streamer.message, tr("VERA:StreamLost"));
+}
+
+#[test]
+fn viewer_gifts_compact_history_only_includes_this_session() {
+    let mut panel = streamer_match();
+    let s = &panel.data.streamer;
+    let mut order = s.order(&s.rows[0], 1).unwrap();
+    order.test = true;
+    panel.report_gift(&order, Ok(order.count));
+    assert_eq!(panel.data.streamer.recent, 0);
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    assert_eq!(panel.data.streamer.recent, 0);
+    order.test = false;
+    for name in ["A", "B", "C", "D"] {
+        order.gift = name.to_owned();
+        panel.report_gift(&order, Ok(order.count));
+    }
+    let s = &panel.data.streamer;
+    assert_eq!(s.recent, 3);
     assert_eq!(
-        target(&panel, Button::Stop),
-        Some(Target::Button(Button::Stop))
+        s.activity
+            .iter()
+            .take(s.recent)
+            .map(|n| n.gift.as_str())
+            .collect::<Vec<_>>(),
+        ["D", "C", "B"]
     );
-    assert_eq!(
-        target(&panel, Button::Pause),
-        Some(Target::Button(Button::Pause))
-    );
-    panel.data.stream_button(Button::Pause);
-    assert_eq!(
-        target(&panel, Button::Resume),
-        Some(Target::Button(Button::Resume))
-    );
-    panel.data.stream_button(Button::Tab(Page::Activity));
-    assert_eq!(target(&panel, Button::Guide), None);
-    assert_eq!(
-        target(&panel, Button::Stop),
-        Some(Target::Button(Button::Stop))
-    );
+    assert_eq!(s.activity.len(), 5);
+    press(&mut panel, Button::Stop);
+    press(&mut panel, Button::Start);
+    assert_eq!(panel.data.streamer.recent, 0);
+    assert_eq!(panel.data.streamer.activity.len(), 5);
 }
 
 #[test]
@@ -965,7 +1128,8 @@ fn viewer_gifts_keep_action_feedback_visible_through_a_burst() {
     feed.lock().unwrap().events.extend([rose(now), rose(now)]);
     panel.poll_streamer(false, 0, 0);
     assert_eq!(panel.data.streamer.queued(), 1);
-    panel.data.stream_button(Button::Tab(Page::Editor));
+    // A mode click already in flight when the stream starts cannot edit the pack.
+    panel.data.stream_button(Button::Mode(Mode::Chaos));
     let stream = &mut panel.data.streamer;
     assert_eq!(stream.page, Page::Play);
     let (key, end) = stream.dashboard.feedback.unwrap();

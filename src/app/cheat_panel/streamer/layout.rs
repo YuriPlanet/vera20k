@@ -1,9 +1,32 @@
 //! The native dashboard uses the same geometry for painting and hit testing.
 use super::super::PanelRect;
-use super::{Button, Effect, Field, Mode, Page, ROWS, Streamer};
+use super::{Button, Effect, Field, Menu, Mode, Page, ROWS, Streamer};
 
-pub const WINDOW_SIZE: (u32, u32) = (444, 542);
-pub const MIN_SIZE: (u32, u32) = (400, 488);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowProfile {
+    Setup,
+    Compact,
+    Details,
+}
+
+impl WindowProfile {
+    pub fn size(self) -> (u32, u32) {
+        (
+            444,
+            match self {
+                Self::Setup => 354,
+                Self::Compact => 264,
+                Self::Details => 494,
+            },
+        )
+    }
+
+    pub fn minimum(self) -> (u32, u32) {
+        let (w, h) = self.size();
+        (400, (400 * h).div_ceil(w))
+    }
+}
+
 pub(in crate::app::cheat_panel) const CONTENT: f32 = 404.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +38,7 @@ pub(in crate::app::cheat_panel) enum Target {
 pub(in crate::app::cheat_panel) struct Layout {
     x: f32,
     y: f32,
+    pub profile: WindowProfile,
     pub scale: f32,
     pub column_scale: f32,
     pub extra_height: f32,
@@ -22,23 +46,48 @@ pub(in crate::app::cheat_panel) struct Layout {
     effect: Effect,
     first: usize,
     scrollable: bool,
+    live: bool,
+    page: Page,
+}
+
+impl Menu {
+    pub(super) fn items(self) -> impl Iterator<Item = Button> {
+        let modes = if self == Self::Modes {
+            &Mode::ALL[..]
+        } else {
+            &[]
+        };
+        let guide = if self == Self::Guide {
+            &[Button::Guide, Button::Preview, Button::CopyGuide][..]
+        } else {
+            &[]
+        };
+        modes
+            .iter()
+            .copied()
+            .map(Button::Mode)
+            .chain(guide.iter().copied())
+    }
 }
 
 impl Layout {
     // Coordinates start at the first row of controls, below the tab strip.
     pub fn new((width, height): (u32, u32), stream: &Streamer) -> Self {
         let (w, h) = (width as f32, height as f32);
-        let scale = (w / WINDOW_SIZE.0 as f32)
-            .min(h / WINDOW_SIZE.1 as f32)
-            .max(0.01);
+        let profile = stream.profile();
+        let (base_w, base_h) = profile.size();
+        let scale = (w / base_w as f32).min(h / base_h as f32).max(0.01);
         // Give wide displays more room for names and effects. Keep text and
         // symbols proportional and the controls together even at full screen.
-        let column_scale = (w / WINDOW_SIZE.0 as f32).min(1.5 * scale);
+        let column_scale = (w / base_w as f32).min(1.5 * scale);
         Self {
             x: (w - CONTENT * column_scale) * 0.5,
             column_scale,
+            profile,
+            live: stream.live,
+            page: stream.page,
             y: 48. * scale,
-            extra_height: (h / scale - WINDOW_SIZE.1 as f32).max(0.),
+            extra_height: (h / scale - base_h as f32).max(0.),
             row_count: stream.editor_rows(),
             scale,
             effect: stream.edit.effect,
@@ -83,6 +132,25 @@ impl Layout {
         }
     }
 
+    pub fn actions_y(&self) -> f32 {
+        self.profile.size().1 as f32 - 99.
+    }
+
+    fn guide_menu_height(&self) -> f32 {
+        if self.live { 62. } else { 92. }
+    }
+
+    pub fn menu(&self, menu: Menu) -> PanelRect {
+        match menu {
+            Menu::Modes => self.rect(70., 68., CONTENT - 70., 138.),
+            Menu::Guide => {
+                let h = self.guide_menu_height();
+                self.below_list(0., self.actions_y() - h - 4., 236., h)
+            }
+            Menu::Help => self.rect(20., -8., CONTENT - 20., 136.),
+        }
+    }
+
     pub fn button(&self, b: Button) -> PanelRect {
         match b {
             Button::Tab(page) => {
@@ -93,15 +161,39 @@ impl Layout {
                 };
                 self.rect(x, -40., width, 29.)
             }
+            Button::Menu(Menu::Help) => self.rect(386., -39., 28., 25.),
+            Button::Menu(Menu::Modes) => self.rect(70., 36., CONTENT - 70., 30.),
+            Button::Menu(Menu::Guide) => self.below_list(0., self.actions_y(), 161., 31.),
             Button::Mode(mode) => {
                 let i = Mode::ALL.iter().position(|&m| m == mode).unwrap();
-                self.rect(5., 70. + 25. * i as f32, CONTENT - 10., 25.)
+                self.rect(71., 69. + 34. * i as f32, CONTENT - 72., 34.)
             }
-            Button::Guide => self.rect(0., 183., 208., 28.),
-            Button::GuidePage(d) => self.rect(if d < 0 { 209. } else { 236. }, 183., 24., 28.),
-            Button::CopyGuide => self.rect(267., 183., 137., 28.),
-            Button::Preview | Button::Test => self.below_list(90., 397., 140., 30.),
-            Button::Start | Button::Save => self.below_list(237., 397., 167., 30.),
+            Button::Guide | Button::Preview | Button::CopyGuide => {
+                let row = match b {
+                    Button::Guide => 0.,
+                    Button::Preview => 1.,
+                    _ if self.live => 1.,
+                    _ => 2.,
+                };
+                self.below_list(
+                    1.,
+                    self.actions_y() - self.guide_menu_height() - 3. + 30. * row,
+                    234.,
+                    30.,
+                )
+            }
+            Button::GuidePage(d) => {
+                self.below_list(if d < 0 { 343. } else { 375. }, 226., 29., 23.)
+            }
+            Button::Start => self.below_list(186., self.actions_y(), 218., 31.),
+            Button::Test => self.below_list(90., self.actions_y(), 140., 31.),
+            Button::Save => self.below_list(237., self.actions_y(), 167., 31.),
+            Button::Stop if self.page != Page::Activity => {
+                self.below_list(310., self.actions_y(), 94., 31.)
+            }
+            Button::Pause | Button::Resume if self.page != Page::Activity => {
+                self.below_list(207., self.actions_y(), 95., 31.)
+            }
             Button::Stop | Button::Connect | Button::Disconnect => self.rect(302., 0., 102., 27.),
             Button::Pause | Button::Resume => self.rect(211., 0., 85., 27.),
             Button::UseLast => self.rect(302., 30., 102., 23.),
@@ -138,43 +230,45 @@ impl Layout {
 
     pub fn hit(&self, stream: &Streamer, x: f32, y: f32) -> Option<Target> {
         let hit = |b: Button| self.button(b).contains(x, y).then_some(Target::Button(b));
-        for page in [Page::Play, Page::Editor, Page::Activity] {
-            if let Some(t) = hit(Button::Tab(page)) {
-                return Some(t);
-            }
+        // Only an item in the open menu can claim a click within its frame.
+        if let Some(menu) = stream.dashboard.menu
+            && self.menu(menu).contains(x, y)
+        {
+            return menu.items().filter(|&b| stream.visible(b)).find_map(hit);
         }
-        for b in [
-            Button::Connect,
-            Button::Disconnect,
+
+        // Uncovered live controls stay one click away. A click anywhere
+        // else outside a menu dismisses it without starting or testing a rule.
+        let enabled = |b| stream.visible(b).then(|| hit(b)).flatten();
+        if let Some(target) = [
+            Button::Menu(Menu::Help),
+            Button::Tab(Page::Play),
+            Button::Tab(Page::Editor),
+            Button::Tab(Page::Activity),
+            Button::Menu(Menu::Modes),
+            Button::Menu(Menu::Guide),
             Button::Pause,
             Button::Resume,
             Button::Stop,
-            Button::UseLast,
-        ] {
-            if stream.visible(b)
-                && let Some(t) = hit(b)
-            {
-                return Some(t);
-            }
+        ]
+        .into_iter()
+        .find_map(enabled)
+        {
+            return Some(target);
         }
-        match stream.page {
-            Page::Play => {
-                return Mode::ALL
-                    .into_iter()
-                    .map(Button::Mode)
-                    .chain([
-                        Button::Guide,
-                        Button::GuidePage(-1),
-                        Button::GuidePage(1),
-                        Button::CopyGuide,
-                        Button::Preview,
-                        Button::Start,
-                    ])
-                    .filter(|&b| stream.visible(b))
-                    .find_map(hit);
-            }
-            Page::Activity => return None,
-            Page::Editor => {}
+        if stream.dashboard.menu.is_some() {
+            return None;
+        }
+        if let Some(target) = [Button::Connect, Button::Disconnect, Button::UseLast]
+            .into_iter()
+            .find_map(enabled)
+        {
+            return Some(target);
+        }
+        if !stream.editing() {
+            return [Button::GuidePage(-1), Button::GuidePage(1), Button::Start]
+                .into_iter()
+                .find_map(enabled);
         }
         for field in [Field::Gift, Field::Unit, Field::Count] {
             if stream.edit.visible(field) && self.field(field).contains(x, y) {
@@ -204,34 +298,54 @@ impl Layout {
             Button::Test,
             Button::Save,
         ];
-        buttons
-            .into_iter()
-            .find(|&b| self.button(b).contains(x, y) && stream.visible(b))
-            .map(Target::Button)
+        buttons.into_iter().find_map(enabled)
     }
 }
 
 impl Streamer {
+    pub fn profile(&self) -> WindowProfile {
+        match (self.page, self.live) {
+            (Page::Play, true) => WindowProfile::Compact,
+            (Page::Play, false) | (Page::Editor, true) => WindowProfile::Setup,
+            _ => WindowProfile::Details,
+        }
+    }
+
+    pub fn editing(&self) -> bool {
+        self.page == Page::Editor && !self.live
+    }
+
     pub fn editor_rows(&self) -> usize {
         ROWS + self.dashboard.extra_rows
     }
 
     pub fn visible(&self, button: Button) -> bool {
         match button {
+            Button::Menu(Menu::Modes) => self.page == Page::Play && !self.live,
+            Button::Menu(Menu::Guide) => {
+                self.page == Page::Play || (self.live && self.page == Page::Editor)
+            }
             Button::Unit(_) => self.edit.effect == super::Effect::Units,
             Button::Location(_) => self.edit.effect != super::Effect::Credits,
-            Button::Connect => self.page != Page::Editor && !self.connected,
+            Button::Connect => self.page != Page::Editor && !self.live && !self.connected,
             Button::Disconnect => self.page != Page::Editor && self.connected && !self.live,
             Button::Stop => self.live,
             Button::Pause => self.live && !self.paused,
             Button::Resume => self.live && self.paused,
-            Button::UseLast => self.page == Page::Editor && self.last_gift.is_some(),
+            Button::UseLast => self.editing() && self.last_gift.is_some(),
             Button::GuidePage(_) => {
-                !self.live && !self.guide.preview && self.guide.lines.len() > super::Guide::ROWS
+                ((self.live && self.page == Page::Editor)
+                    || (!self.live && self.page == Page::Play && !self.guide.preview))
+                    && self.guide.lines.len() > super::Guide::ROWS
             }
             Button::Preview => !self.live && !self.guide.lines.is_empty(),
             Button::CopyGuide => !self.guide.lines.is_empty(),
-            Button::Start => !self.live && self.connected && self.blocked_reason().is_none(),
+            Button::Start => {
+                self.page == Page::Play
+                    && !self.live
+                    && self.connected
+                    && self.blocked_reason().is_none()
+            }
             Button::Scroll(_) => self.rows.len() > self.editor_rows(),
             _ => true,
         }

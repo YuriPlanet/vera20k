@@ -3,11 +3,7 @@
 use std::sync::Arc;
 
 use crate::app::AppState;
-use crate::app::cheat_panel::{
-    CheatPanelState,
-    streamer::{MIN_SIZE, WINDOW_SIZE},
-    view,
-};
+use crate::app::cheat_panel::{CheatPanelState, streamer::WindowProfile, view};
 use crate::app::renderer_state::RendererState;
 use crate::i18n::tr;
 use crate::render::bit_font::BitFont;
@@ -24,6 +20,8 @@ pub(crate) struct Dashboard {
     surface: ModalSurface,
     depth: wgpu::TextureView,
     size: (u32, u32),
+    profile: WindowProfile,
+    saved_sizes: [Option<LogicalSize<f64>>; 3],
     font: BitFont,
     // The filter caches a size-specific target. Keep the game's cache intact.
     correction: Option<ColorVisionPass>,
@@ -42,10 +40,13 @@ fn dimensions(window: &Window) -> (u32, u32) {
 
 impl Dashboard {
     fn open(state: &AppState, event_loop: &ActiveEventLoop) -> anyhow::Result<Self> {
+        let profile = state.match_state.cheat_panel().dashboard_profile();
+        let (width, height) = profile.size();
+        let (min_width, min_height) = profile.minimum();
         let attrs = WindowAttributes::default()
             .with_title(format!("VERA20K — {} · TikFinity", tr("VERA:ViewerGifts")))
-            .with_inner_size(LogicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1))
-            .with_min_inner_size(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1))
+            .with_inner_size(LogicalSize::new(width, height))
+            .with_min_inner_size(LogicalSize::new(min_width, min_height))
             .with_theme(Some(Theme::Dark))
             .with_visible(false)
             .with_active(false);
@@ -103,6 +104,8 @@ impl Dashboard {
             surface,
             depth,
             size,
+            profile,
+            saved_sizes: [None; 3],
             font,
             correction,
             last_matrix: None,
@@ -112,6 +115,39 @@ impl Dashboard {
             modifiers: ModifiersState::empty(),
             occluded: false,
         })
+    }
+
+    // Remember the size the operator chose on each page. Pause and resume
+    // don't change profiles, so they never disturb a live window.
+    fn sync_profile(&mut self, panel: &mut CheatPanelState) {
+        let next = panel.dashboard_profile();
+        if next == self.profile {
+            return;
+        }
+        let current = self.window.inner_size();
+        if current.width == 0 || current.height == 0 || self.window.is_minimized() == Some(true) {
+            // Wait for restoration before remembering a size or applying the next one.
+            return;
+        }
+        let resize = !self.window.is_maximized() && self.window.fullscreen().is_none();
+        if resize {
+            self.saved_sizes[self.profile as usize] =
+                Some(current.to_logical(self.window.scale_factor()));
+        }
+        self.profile = next;
+        let (min_w, min_h) = next.minimum();
+        self.window
+            .set_min_inner_size(Some(LogicalSize::new(min_w, min_h)));
+        if resize {
+            let (w, h) = next.size();
+            let size =
+                self.saved_sizes[next as usize].unwrap_or(LogicalSize::new(w as f64, h as f64));
+            let _ = self.window.request_inner_size(size);
+        }
+        self.revision = None;
+        panel.dashboard_resized(dimensions(&self.window));
+        self.sync_ime(panel);
+        self.window.request_redraw();
     }
 
     fn encode_color_vision(
@@ -233,6 +269,9 @@ pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) {
             dashboard.window.focus_window();
             dashboard.window.request_redraw();
         }
+    }
+    if let Some(dashboard) = &mut state.streamer_window {
+        dashboard.sync_profile(state.match_state.cheat_panel_mut());
     }
     if let Some(dashboard) = &mut state.streamer_window
         && let Err(err) = dashboard.draw(

@@ -81,16 +81,22 @@ you used.
 2. In **Skirmish → Game Options**, enable **Viewer Gifts** and start an
    offline match. You can keep cheat codes off. For **Audience War**, start
    a fresh skirmish with exactly one enemy computer player.
-3. In the separate **Viewer Gifts** window, choose a mode on **Play**.
-   **Connected** means the game found TikFinity Desktop on local port 21213.
-   **Preview guide** cycles through every rule for free. Stop it early or
-   use the page arrows in standby to browse a long list. **Copy for chat**
-   copies the current list, including the recipient and any waypoint.
-4. Press **Start interactions**. Wait for **Interactions on** before asking
-   viewers to send gifts. Earlier gifts are ignored. Successful live
-   actions show briefly in the game. **Show guide in game** rotates the
-   active rules above the battlefield. **Activity** keeps the last ten
-   attempts, including errors and tests, in the control window.
+3. In **Viewer Gifts → Play**, choose a mode from the **Mode** list.
+   **Connected** means that the game found TikFinity Desktop on local port
+   21213. Open **Viewer guide** to preview the rules for free, show them
+   in the game or copy them for chat. The arrows page through longer lists.
+4. Press **Start interactions**. The window shrinks to show the latest three
+   interactions, plus the round and score in Audience War. Wait for **Live**
+   before inviting gifts. This indicator means the game is accepting events.
+   Check the broadcast itself in TikFinity. Gifts sent before Start or while
+   paused are ignored.
+5. **Pause** keeps the compact view. **Customize** shows the active rules
+   without changing the guide viewers see. **Activity** lists the last ten
+   attempts, including tests and errors. Return to **Play** for the compact
+   view. Stopping or losing the connection returns you to setup. Reconnecting
+   requires another press of **Start interactions**.
+
+Open **?** for capture tips, rate limits and keyboard shortcuts.
 
 In OBS, use **Window Capture** and select **VERA20K**. On macOS use
 **macOS Screen Capture → Window Capture**. Check the preview with the

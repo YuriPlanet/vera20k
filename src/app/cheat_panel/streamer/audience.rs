@@ -66,14 +66,15 @@ impl Audience {
         true
     }
 
+    pub fn round(&self) -> u32 {
+        self.wins[0].saturating_add(self.wins[1]).saturating_add(1)
+    }
+
     pub fn score(&self) -> String {
         tr_fill(
             "VERA:StreamScore",
             &[
-                (
-                    "round",
-                    &(self.wins[0].saturating_add(self.wins[1]).saturating_add(1)),
-                ),
+                ("round", &self.round()),
                 ("a", &self.wins[0]),
                 ("b", &self.wins[1]),
                 ("one", &self.counts[0]),
@@ -240,6 +241,9 @@ impl CheatPanelState {
         s.guide.hidden = continuation.hidden;
         s.dashboard.request_open = continuation.show_window;
         s.live = true;
+        s.page = super::Page::Play;
+        s.recent = 0;
+        s.dashboard.dismiss();
         s.flush(s.game_paused);
         self.data.touch();
     }

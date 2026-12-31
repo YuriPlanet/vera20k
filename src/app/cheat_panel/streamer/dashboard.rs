@@ -1,6 +1,8 @@
 //! Inputs belonging exclusively to the streamer's window. They have no
 //! battlefield coordinates, command bindings or cheat-console hit targets.
-use super::{CheatPanelState, Field, Layout, Page, Target};
+use super::{
+    Button, CheatPanelState, Field, Guide, Layout, Menu, Page, Streamer, Target, WindowProfile,
+};
 use crate::util::time::{Duration, Instant};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
@@ -10,6 +12,8 @@ pub(in crate::app::cheat_panel) struct Input {
     pub request_open: bool,
     pub open: bool,
     pub extra_rows: usize,
+    pub menu: Option<Menu>,
+    pub browse_page: usize,
     // A gift delivery may replace the connection line at any time. Keep
     // responses to the streamer's own actions visible in the status bar.
     pub feedback: Option<(&'static str, Instant)>,
@@ -19,6 +23,13 @@ pub(in crate::app::cheat_panel) struct Input {
 }
 
 impl Input {
+    pub(super) fn dismiss(&mut self) {
+        self.menu = None;
+        self.pressed = None;
+        self.hovered = None;
+        self.field = None;
+    }
+
     pub(super) fn show_feedback(&mut self, key: &'static str) {
         self.feedback = Some((key, Instant::now() + Duration::from_secs(4)));
     }
@@ -28,7 +39,47 @@ impl Input {
     }
 }
 
+impl Streamer {
+    fn resize_editor(&mut self, extra_rows: usize) {
+        let previous = self.first..self.first + self.editor_rows();
+        self.dashboard.extra_rows = extra_rows.min(super::presets::MAX_PRESETS - super::ROWS);
+        if let Some(selected) = self.selected.filter(|i| previous.contains(i)) {
+            self.first = self
+                .first
+                .max((selected + 1).saturating_sub(self.editor_rows()));
+        }
+        self.first = self
+            .first
+            .min(self.rows.len().saturating_sub(self.editor_rows()));
+    }
+
+    pub fn guide_page(&self) -> usize {
+        if self.live && self.page == Page::Editor {
+            self.dashboard
+                .browse_page
+                .min(self.guide.lines.len().saturating_sub(1) / Guide::ROWS)
+        } else {
+            self.guide.index / Guide::ROWS
+        }
+    }
+
+    pub(super) fn page_guide(&mut self, d: i8) {
+        if self.live {
+            // Browsing rules must not change the viewer-facing rotation.
+            let pages = self.guide.lines.len().div_ceil(Guide::ROWS).max(1);
+            self.dashboard.browse_page =
+                (self.guide_page() + if d < 0 { pages - 1 } else { 1 }) % pages;
+        } else {
+            self.guide.change_page(d);
+        }
+    }
+}
+
 impl CheatPanelState {
+    pub fn dashboard_profile(&self) -> WindowProfile {
+        self.data.streamer.profile()
+    }
+
     pub fn request_dashboard(&mut self) {
         if self.gifts_enabled() {
             self.data.streamer.dashboard.request_open = true;
@@ -45,32 +96,29 @@ impl CheatPanelState {
 
     pub fn dashboard_resized(&mut self, size: (u32, u32)) {
         let stream = &mut self.data.streamer;
-        let previous = stream.first..stream.first + stream.editor_rows();
-        let spare = Layout::new(size, stream).extra_height;
-        stream.dashboard.extra_rows =
-            ((spare / 27.) as usize).min(super::presets::MAX_PRESETS - super::ROWS);
-        if let Some(selected) = stream.selected.filter(|i| previous.contains(i)) {
-            stream.first = stream
-                .first
-                .max((selected + 1).saturating_sub(stream.editor_rows()));
+        if stream.profile() == WindowProfile::Details {
+            let spare = Layout::new(size, stream).extra_height;
+            stream.resize_editor((spare / 27.) as usize);
         }
-        stream.scroll(0);
         stream.dashboard.hovered = None;
         stream.dashboard.pressed = None;
         self.data.touch();
     }
 
     pub fn dashboard_closed(&mut self) {
-        if self.data.streamer.dashboard.extra_rows != 0 {
-            self.dashboard_resized(super::WINDOW_SIZE);
+        let stream = &mut self.data.streamer;
+        stream.resize_editor(0);
+        if stream.live {
+            stream.page = Page::Play;
         }
-        self.data.streamer.dashboard = Input::default();
-        self.data.streamer.confirm_delete = false;
+        stream.dashboard = Input::default();
+        stream.confirm_delete = false;
         self.data.touch();
     }
 
     pub fn dashboard_blur(&mut self) {
         let input = &mut self.data.streamer.dashboard;
+        input.menu = None;
         input.pressed = None;
         input.hovered = None;
         self.data.streamer.confirm_delete = false;
@@ -105,6 +153,9 @@ impl CheatPanelState {
     pub fn dashboard_click(&mut self, down: bool) {
         let input = &mut self.data.streamer.dashboard;
         if down {
+            if input.hovered.is_none() {
+                input.menu = None;
+            }
             input.pressed = input.hovered;
             input.field = match input.hovered {
                 Some(Target::Field(field)) => Some(field),
@@ -121,15 +172,13 @@ impl CheatPanelState {
 
     pub fn dashboard_scroll(&mut self, delta: f32) {
         let stream = &mut self.data.streamer;
-        if delta == 0. {
+        if delta == 0. || stream.dashboard.menu.is_some() {
             return;
         }
         let direction = if delta > 0. { -1 } else { 1 };
         match stream.page {
-            Page::Play if stream.visible(super::Button::GuidePage(direction)) => {
-                stream.guide.change_page(direction)
-            }
-            Page::Editor => stream.scroll(direction),
+            _ if stream.visible(Button::GuidePage(direction)) => stream.page_guide(direction),
+            Page::Editor if !stream.live => stream.scroll(direction),
             _ => return,
         }
         stream.dashboard.pressed = None;
@@ -137,13 +186,49 @@ impl CheatPanelState {
     }
 
     pub fn dashboard_ime_rect(&self, size: (u32, u32)) -> Option<super::super::PanelRect> {
-        let field = self.data.streamer.dashboard.field?;
-        Some(Layout::new(size, &self.data.streamer).field(field))
+        let stream = &self.data.streamer;
+        let field = stream.dashboard.field?;
+        (stream.editing() && stream.edit.visible(field))
+            .then(|| Layout::new(size, stream).field(field))
     }
 
-    /// Escape first leaves an editor, then closes only the dashboard.
+    /// Escape dismisses a menu or leaves a field before closing the dashboard.
     pub fn dashboard_key(&mut self, key: &Key, text: Option<&str>) -> bool {
         let stream = &mut self.data.streamer;
+        if let Some(menu) = stream.dashboard.menu {
+            let choices: Vec<_> = menu.items().filter(|&b| stream.visible(b)).collect();
+            let hover = stream.dashboard.hovered;
+            let active = choices
+                .iter()
+                .position(|&b| hover == Some(Target::Button(b)));
+            match key {
+                Key::Named(NamedKey::Escape | NamedKey::Tab) => stream.dashboard.dismiss(),
+                Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
+                    let selected = active
+                        .or_else(|| choices.iter().position(|&b| b == Button::Mode(stream.mode)));
+                    let d = if *key == Key::Named(NamedKey::ArrowUp) {
+                        -1
+                    } else {
+                        1
+                    };
+                    stream.dashboard.hovered = super::cycle(&choices, selected, d)
+                        .copied()
+                        .map(Target::Button);
+                    stream.dashboard.pressed = None;
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                    if let Some(i) = active {
+                        self.data.stream_button(choices[i]);
+                    } else {
+                        stream.dashboard.dismiss();
+                    }
+                }
+                _ => return false,
+            }
+            self.data.touch();
+            return false;
+        }
+        let editing = stream.editing();
         let input = &mut stream.dashboard;
         match key {
             Key::Named(NamedKey::Escape) => {
@@ -151,7 +236,7 @@ impl CheatPanelState {
                     return true;
                 }
             }
-            Key::Named(NamedKey::Tab) if stream.page == Page::Editor => {
+            Key::Named(NamedKey::Tab) if editing => {
                 let mut next = input.field.map_or(Field::Gift, Field::next);
                 while !stream.edit.visible(next) {
                     next = next.next();
@@ -180,7 +265,7 @@ impl CheatPanelState {
         let Some(field) = stream.dashboard.field else {
             return;
         };
-        if stream.page != Page::Editor || !stream.edit.visible(field) {
+        if !stream.editing() || !stream.edit.visible(field) {
             return;
         }
         let digits: usize = if stream.edit.effect == super::Effect::Credits {
