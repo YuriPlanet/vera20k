@@ -925,3 +925,35 @@ fn kicked_spawned_watcher_stops_polling_and_retires_cleanly() {
     assert!(stopping.load(Ordering::Acquire));
     assert!(input.try_recv().is_err());
 }
+
+/// Only a game that played a match of VERA's lobby sends its replay: no
+/// watcher, no launcher's own service and no game without an online match.
+#[test]
+fn only_a_player_of_a_lobby_match_sends_its_replay() {
+    let replay = std::path::Path::new("replays/match.vrep");
+    let shared = |change: fn(&mut LiveService), held: Option<&str>| {
+        let (mut service, input, _output) = control_service(held);
+        change(&mut service);
+        service.share_replay(replay);
+        let request = input.try_recv().ok();
+        assert_eq!(service.sharing_replay(), request.is_some());
+        let sent = matches!(&request, Some(http::Request::ShareReplay { match_id, path, .. })
+            if Some(match_id.as_str()) == held && path == replay);
+        assert_eq!(sent, request.is_some());
+        // The upload is over once its request is gone.
+        drop(request);
+        assert!(!service.sharing_replay());
+        sent
+    };
+    assert!(shared(|_| {}, Some("m")));
+    assert!(!shared(|_| {}, None));
+    assert!(!shared(|service| service.vera_lobby = false, Some("m")));
+    assert!(!shared(|service| service.was_spawned_watch = true, Some("m")));
+    let watch = |service: &mut LiveService| {
+        service.watching = Some(Watching {
+            match_id: "m".into(),
+            start: None,
+        });
+    };
+    assert!(!shared(watch, Some("m")));
+}

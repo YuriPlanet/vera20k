@@ -2130,6 +2130,42 @@ mod tests {
         head.split(' ').nth(1).unwrap_or_default()
     }
 
+    /// The replay goes out as the file is, with the player's bearer, and its
+    /// `sending` ends with the lobby's answer, whatever that is.
+    #[test]
+    fn a_match_replay_is_sent_with_the_players_bearer() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("match.vrep");
+        std::fs::write(&path, b"{\"replay\":1}").unwrap();
+        let (address, lobby) = local_lobby(|_, _| (409, json!({})));
+        let mut client = signed_in_client(0);
+        client.base = format!("http://{address}");
+        let send = |client: &Client| {
+            let sending = Arc::new(());
+            let ended = Arc::downgrade(&sending);
+            share_replay(client, "m-1".into(), path.clone(), sending);
+            let start = std::time::Instant::now();
+            while ended.strong_count() != 0 {
+                assert!(start.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        send(&client);
+        // Neither a watcher nor a signed-out game sends one.
+        client.watching = true;
+        send(&client);
+        (client.watching, client.token) = (false, None);
+        send(&client);
+        let seen = close_lobby(address, lobby);
+        assert_eq!(seen.len(), 1);
+        let (head, body) = &seen[0];
+        assert!(head.starts_with("POST /v1/matches/m-1/replay "));
+        let head = head.to_ascii_lowercase();
+        assert!(head.contains("authorization: bearer "));
+        assert!(head.contains("content-type: application/octet-stream"));
+        assert_eq!(body, &json!({"replay":1}));
+    }
+
     /// Quick Match leaves its room as its match starts. The match the live
     /// service holds still recovers a lost event history afterwards, and a
     /// held bearer's logout still finishes it first.

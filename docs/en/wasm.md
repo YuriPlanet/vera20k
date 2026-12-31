@@ -9,8 +9,10 @@ browser package is single-player. Optional online transport uses the separate
 
 ## Build
 
-Requirements: stable Rust, Python 3.11 or newer, and `wasm-bindgen-cli` at the
-version recorded for `wasm-bindgen` in `Cargo.lock` (currently 0.2.127).
+Requirements: stable Rust, Python 3.11 or newer, `clang` (recordings are compressed
+with zstd, a C library), and `wasm-bindgen-cli` at the version recorded for
+`wasm-bindgen` in `Cargo.lock` (currently 0.2.127). macOS also needs
+`rustup component add llvm-tools`, because its own `ar` cannot index Wasm objects.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -45,6 +47,14 @@ Await it before probing a map with `VeraIce=yes` as well. Other maps can start
 if these files are missing. Serve `pkg/dropship/` as well: the engine fetches the
 [dropship loadout](dropship-loadout.md#modern-style) screen's backdrop from it when a screen
 opens, and shows a plain colour without it. The engine does not set a window icon in the browser build.
+
+`pkg/engine.json` names the package's version, commit and saved-game layout id. A
+recording (`.vrep`) plays only on the version that made it, so a website that offers
+several packages picks one by these: by the commit a release's recording names, else
+by its layout. With the game files mounted as for `start_game`, the host hands the
+recording over with `import_spawn_file(name, bytes)` and plays it with
+`start_replay(canvas, on_status, name)`.
+Ticks of a recording run on the main thread, so the plain package is the one to use.
 
 For the optional online build:
 

@@ -253,6 +253,19 @@ gh workflow run android-release.yml -R "$SHELL_REPO" --ref main -f engine_ref="$
 3. Check `https://vera20k.org/download/android` separately against the published
    shell APK for this version and engine commit. Report missing website support or a
    stale download. Keep deployments and announcements separate unless requested.
+4. Give the website the browser build that plays this version's recordings. Without it
+   <https://vera20k.org/replays> leaves out every online match played on this version.
+   Build it from the stable tag, whose commit the recordings name, and download it:
+
+   ```bash
+   gh workflow run wasm.yml -R "$ENGINE" --ref "$TAG"
+   gh run download "$WASM_RUN" -R "$ENGINE" -n vera20k-wasm -D wasm-dist
+   ```
+
+   Check that `wasm-dist/pkg/engine.json` names this version and commit. Publishing it
+   (`publish-engine.mjs`, described under "Replays" in the website's README) changes the
+   live site, so it needs the same authorization as `downloads`. Then watch one match of
+   this version from that page.
 
 ## After release
 
