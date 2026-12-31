@@ -79,7 +79,7 @@ in den Mehrspieler-Regelskürzel ein.
   Parasiten-, Abtrenn-, Drainer- und Superwaffen-Zielschreibungen) und in beiden
   direkten Zielschreibungen des Angriffslaufs (`0x4DF3D3`, `0x4DF46A`,
   `0x4DF4A5`).
-  `rules/ruleset/config_hash.rs` nimmt Nicht-Standardwerte in das
+  `rules/ruleset/config_hash/later_parts.rs` nimmt Nicht-Standardwerte in das
   Mehrspieler-Kürzel auf; die Snapshot-Historie ergänzt alte Spielstände mit
   Akkumulator 0, Flag false und Ziel-ID `0xFFFFFFFF`.
 

@@ -76,7 +76,7 @@ multiplayer rules digest.
   the represented target setter (including its bare-storage callers:
   paradrop, temporal, parasite, detach, drainer and superweapon target writes)
   and the attack-move bare target writes (`0x4DF3D3`, `0x4DF46A`, `0x4DF4A5`).
-  `rules/ruleset/config_hash.rs` folds non-default values into the
+  `rules/ruleset/config_hash/later_parts.rs` folds non-default values into the
   multiplayer digest, and snapshot history migrates older saves with zeroed
   accumulator/flag and `0xFFFFFFFF` last target id.
 
