@@ -976,9 +976,9 @@ pub(crate) fn plan_with_roster(
             }
         }
     }
-    let pressure = air_pressure(by_owner.values().sum(),by_owner.values().copied().max().unwrap_or(0),local_air);
+    let air_value = air_pressure(by_owner.values().sum(),by_owner.values().copied().max().unwrap_or(0),local_air);
     let urgent_air = local_air >= 1200 && aa_cover_cost * 2 < local_air;
-    let needs_cover = tuning.next_gen && pressure >= 1200 && aa_cover_cost * 2 < pressure
+    let needs_cover = tuning.next_gen && air_value >= 1200 && aa_cover_cost * 2 < air_value
         && (urgent_air || carriers < 2 || carriers * 2 < armor);
 
     let needs_armor = tuning.next_gen
@@ -1056,7 +1056,7 @@ pub(crate) fn plan_with_roster(
             controllers.push(p);
         }
     }
-    let pressure = slots + captures >= 3;
+    let pressure = control_pressure(slots, captures);
     let aa = |p:&Profile| p.hits_air() && p.air_range>0;
     let air_gap = pressure && view.contacts().any(|e| e.kind.building()
         && !e.invulnerable && profiles.get(e.type_id).is_some_and(|p| p.cost>=600 && !p.is_wall)
@@ -1079,17 +1079,18 @@ pub(crate) fn plan_with_roster(
     let mut air_screen_count = 0;
     let mut hunters = 0;
     if reserve_for_counters {
-        for p in super::supply::supplied(sim, view, profiles, |u| u.kind.fights())
-            .filter_map(|id| profiles.get(id))
-        {
-            wing += i64::from(p.sustained_raider());
+        for id in super::supply::supplied(sim, view, profiles, |u| u.kind.fights()) {
+            let Some(p) = profiles.get(id) else { continue };
+            wing += i64::from(p.sustained_raider()
+                && sim.interner().object_type(id, rules).is_some_and(|ty| ty.ammo <= 0));
             hunters += i64::from(drone(p) && p.immune_psionics);
             air_screen_count += i64::from(p.kind == Kind::Vehicle && p.hits_air());
         }
     }
     let wing_goal = if air_gap { (slots * 3).clamp(6, 24) } else { 0 };
     let screen_goal = if needs_cover || local_air >= 1200 {
-        (local_air / 1000).clamp(4, 12)
+        // Build a screen before a large raid reaches the perimeter.
+        (local_air.max(air_value / 2) / 1000).clamp(4, 18)
     } else { 0 };
     // A test opponent's own units (`FavorUnits=`).
     let favored: Vec<InternedId> = tuning
@@ -1592,7 +1593,8 @@ pub(crate) fn plan_with_roster(
             scored.retain(|entry| favored.contains(&entry.2));
         }
         let counter = if reserve_for_counters
-            && matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::Infantry)
+            && (kind == UnitChoiceKind::Unit || (kind == UnitChoiceKind::Infantry
+                && !infantry_waits && !scored.iter().any(|entry| entry.4)))
             && (!needs_cover || air_screen_count > 0 || kind == UnitChoiceKind::Unit)
         {
             // Ties retain the normal score order. Use only legal, affordable
@@ -2111,6 +2113,18 @@ mod tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "raid_land_first_tests.rs"]
 mod raid_land_first_tests;
+
+fn control_pressure(slots: i64, captives: i64) -> bool {
+    slots + captives >= 3
+}
+
+#[test]
+fn control_capacity_counts_multiple_slots_and_current_losses() {
+    assert!(control_pressure(3, 0));
+    assert!(control_pressure(2, 1));
+    assert!(!control_pressure(1, 0));
+    assert!(!control_pressure(0, 0));
+}
 
 // Compare how much of each force is already in service or on order.
 // An immediate air raid gets the first screen. Once it exists a persistent

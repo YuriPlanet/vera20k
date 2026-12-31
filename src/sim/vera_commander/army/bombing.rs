@@ -94,9 +94,15 @@ pub(super) fn raid_opening(
     orders: &mut Orders<'_>,
     fliers: &[&Own],
 ) {
+    // Leave local responders for the home guard. A group already abroad
+    // can finish its sortie without turning back for every local contact.
+    let threatened = view.contacts().any(|e| !e.kind.building()
+        && distance_sq(e.cell, view.base_center) <= 24 * 24
+        && profiles.get(e.type_id).is_some_and(|gun| gun.hits_ground()));
     let ready = |u: &&Own| {
         u.airborne && !u.docked && !u.deploy_transitioning && !u.deployed
             && !orders.held(u.id)
+            && (!threatened || distance_sq(u.cell, view.base_center) > 24 * 24)
             && profiles.get(u.type_id).is_some_and(|p| p.sustained_raider() && u.hp > p.hp / 2)
             && sim.interner().object_type(u.type_id, rules).is_some_and(|ty| ty.ammo <= 0)
     };
@@ -635,7 +641,11 @@ mod tests {
             let mut orders = Orders::new(view.owner, 0, view.frame);
             let units = view.own.iter().take(n).collect::<Vec<_>>();
             raid_opening(&sim, r, view, &ps, &grid, &mut state, &mut orders, &units);
-            units.iter().filter(|u| orders.held(u.id)).count()
+            let held = units.iter().filter(|u| orders.held(u.id)).count();
+            let attacks = orders.groups().iter().flatten().filter(|env|
+                matches!(env.payload, Command::Attack { target_id: 20, .. })).count();
+            assert_eq!(attacks, held);
+            held
         };
         view.seen = vec![goal.clone()];
         assert_eq!(run(&view, 3), 0);
