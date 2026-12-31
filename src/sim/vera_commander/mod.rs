@@ -1235,6 +1235,11 @@ fn think_with_cache(
     army::captured_sites::sell_captures(
         sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
     );
+    if plans_strategy {
+        army::captured_sites::sell_under_fire(
+            sim, rules, &view, profiles, &mut state.army, &mut orders,
+        );
+    }
     let mut groups = orders.into_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
