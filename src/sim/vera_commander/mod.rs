@@ -1237,7 +1237,7 @@ fn think_with_cache(
     );
     if plans_strategy {
         army::captured_sites::sell_under_fire(
-            sim, rules, &view, profiles, &mut state.army, &mut orders,
+            sim, rules, &view, &mut state.army, &mut orders,
         );
     }
     let mut groups = orders.into_groups();
@@ -2799,6 +2799,9 @@ fn think_with_cache(
         });
     }
     evacuation.apply(&mut state.army, &mut groups);
+    if plans_strategy {
+        army::captured_sites::retain_base(sim, rules, &view, &mut groups);
+    }
     (groups, log)
 }
 

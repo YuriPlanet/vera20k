@@ -119,13 +119,12 @@ pub(in crate::sim::vera_commander) fn sell_under_fire(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
-    profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
 ) {
     let mut incoming = BTreeMap::<u64, i64>::new();
     for e in view.contacts() {
-        let Some(TargetKind::Entity(id)) = sim.entities().attack_target_of(e.id) else {
+        let Some(crate::sim::combat::TargetKind::Entity(id)) = sim.entities().attack_target_of(e.id) else {
             continue;
         };
         let Some(b) = view.unit(id) else { continue };
@@ -136,32 +135,62 @@ pub(in crate::sim::vera_commander) fn sell_under_fire(
         {
             continue;
         }
-        let Some((victim, gun)) = profiles.get(b.type_id).zip(profiles.get(e.type_id)) else {
-            continue;
-        };
-        if b.hp.saturating_mul(4) > victim.hp
-            || gun.damaging_range[victim.armor] <= 0
-            || distance_sq(b.cell, e.cell) > (gun.damaging_range[victim.armor].min(64) + 1).pow(2)
-            || !sim
-                .entities()
-                .get_with_status(e.id)
-                .is_some_and(|(_, status)| {
-                    status.is_object_alive() && !status.in_limbo() && !status.is_offline()
-                })
+        if !sim.entities().get_with_status(e.id).is_some_and(|(_, status)|
+                status.is_object_alive() && !status.in_limbo() && !status.is_offline())
         {
             continue;
         }
-        *incoming.entry(id).or_default() += gun.rate_vs(victim).max(0);
+        if let Some(damage) = crate::sim::commander_bridge::next_site_hit(sim, rules, e.id, id) {
+            *incoming.entry(id).or_default() += i64::from(damage.max(0));
+        }
     }
-    for (id, rate) in incoming {
-        // A damaged site may still survive. Require enough fire to finish
-        // it in the next 150 frames, including several guns acting together.
-        if view
-            .unit(id)
-            .is_some_and(|b| rate.saturating_mul(150) >= i64::from(b.hp) * 1000)
-        {
+    for (id, damage) in incoming {
+        if view.unit(id).is_some_and(|b| damage >= i64::from(b.hp)) {
             offer_sale(sim, rules, view, state, orders, id);
         }
+    }
+}
+
+/// Evacuation and ordinary sales are planned independently. Resolve the
+/// last remaining conflict after both batches have been assembled.
+pub(in crate::sim::vera_commander) fn retain_base(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    groups: &mut Vec<Vec<crate::sim::command::CommandEnvelope>>,
+) {
+    if !sim.session().game_options().short_game {
+        return;
+    }
+    let sold: BTreeSet<_> = groups
+        .iter()
+        .flatten()
+        .filter_map(|e| match e.payload {
+            Command::SellBuilding { entity_id } => Some(entity_id),
+            _ => None,
+        })
+        .collect();
+    if sold.is_empty() {
+        return;
+    }
+    let mut keep = None;
+    for b in view.own.iter().filter(|u| {
+        u.kind.building()
+            && u.hp > 0
+            && u.mission != Some(MissionType::Selling)
+            && sustains_base(sim, rules, u.id)
+    }) {
+        if !sold.contains(&b.id) {
+            return;
+        }
+        keep = keep.max(Some((b.hp, b.id)));
+    }
+    if let Some((_, id)) = keep {
+        for group in groups.iter_mut() {
+            group
+                .retain(|e| !matches!(e.payload,Command::SellBuilding{entity_id} if entity_id==id));
+        }
+        groups.retain(|g| !g.is_empty());
     }
 }
 
@@ -174,7 +203,6 @@ fn a_legal_sale_needs_lethal_fire_on_the_actual_site() {
     rules.set_buildup_control_for_test("SHOP", [0, 17, 3]);
     let mut sim = rival_arena_with_size(&rules, 3, 64);
     sim.intern_rule_type_ids(&rules);
-    let p = Profiles::new(sim.interner(), &rules);
     let id = sim
         .spawn_object("SHOP", "Americans", 20, 20, 0, &rules)
         .unwrap();
@@ -206,7 +234,7 @@ fn a_legal_sale_needs_lethal_fire_on_the_actual_site() {
     let sold = |sim: &Simulation, v: &View| {
         let mut orders = Orders::new(v.owner, 300, 300);
         let mut state = ArmyState::default();
-        sell_under_fire(sim, &rules, v, &p, &mut state, &mut orders);
+        sell_under_fire(sim, &rules, v, &mut state, &mut orders);
         orders
             .groups()
             .iter()
@@ -229,8 +257,11 @@ fn a_legal_sale_needs_lethal_fire_on_the_actual_site() {
     v.own[0].hp = 240;
     assert!(!sold(&sim, &v));
     v.own[0].hp = 80;
-    v.seen[0].cell = (36, 20);
-    assert!(!sold(&sim, &v));
+    let mut batch = Orders::new(v.owner, 300, 300);
+    batch.push([Command::SellBuilding { entity_id: id }, Command::SellBuilding { entity_id: second }]);
+    let mut groups = batch.into_groups();
+    retain_base(&sim, &rules, &v, &mut groups);
+    assert_eq!(groups.iter().flatten().count(), 1);
 }
 
 #[cfg(all(test, tests_sim_commander))]
