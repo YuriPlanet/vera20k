@@ -6,12 +6,11 @@
 //! Only use on a background thread. Each socket owns one process's activity.
 
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-#[cfg(unix)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
@@ -20,7 +19,6 @@ const OP_PING: u32 = 3;
 const OP_PONG: u32 = 4;
 
 const MAX_IPC_FRAME_BYTES: usize = 64 * 1024;
-#[cfg(unix)]
 const IO_TIMEOUT: Duration = Duration::from_millis(1500);
 
 fn encode_ipc_frame(opcode: u32, payload: &Value) -> Result<Vec<u8>, String> {
@@ -60,6 +58,30 @@ pub struct IpcSocket(std::os::unix::net::UnixStream);
 
 #[cfg(windows)]
 pub struct IpcSocket(std::fs::File);
+
+// Keep one deadline for the entire reply, including partial frames and pings.
+// The pipe or socket is nonblocking, and only the Discord worker ever waits.
+struct Reply<'a, R> {
+    stream: &'a mut R,
+    deadline: Instant,
+}
+
+impl<R: Read> Read for Reply<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        while Instant::now() < self.deadline {
+            match self.stream.read(buf) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                #[cfg(windows)]
+                Err(e)
+                    if e.raw_os_error()
+                        == Some(windows_sys::Win32::Foundation::ERROR_NO_DATA as i32) => {}
+                result => return result,
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    }
+}
 
 #[cfg(unix)]
 fn candidate_unix_ipc_paths() -> Vec<PathBuf> {
@@ -106,9 +128,8 @@ impl IpcSocket {
         for path in candidate_unix_ipc_paths() {
             if std::fs::metadata(&path).is_ok_and(|m| m.file_type().is_socket() && m.uid() == uid)
                 && let Ok(stream) = std::os::unix::net::UnixStream::connect(&path)
+                && stream.set_nonblocking(true).is_ok()
             {
-                let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
                 return Ok(Self(stream));
             }
         }
@@ -118,6 +139,9 @@ impl IpcSocket {
     #[cfg(windows)]
     pub fn connect_any() -> Result<Self, String> {
         use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use std::ptr::null;
+        use windows_sys::Win32::System::Pipes::{PIPE_NOWAIT, SetNamedPipeHandleState};
         // Do not grant a local pipe server the ability to impersonate the game.
         const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
         for i in 0..10 {
@@ -128,7 +152,14 @@ impl IpcSocket {
                 .security_qos_flags(SECURITY_SQOS_PRESENT)
                 .open(&pipe)
             {
-                return Ok(Self(file));
+                // SAFETY: file owns this open pipe handle, the mode is valid
+                // for the call and the two optional arguments are absent.
+                let ok = unsafe {
+                    SetNamedPipeHandleState(file.as_raw_handle(), &PIPE_NOWAIT, null(), null())
+                };
+                if ok != 0 {
+                    return Ok(Self(file));
+                }
             }
         }
         Err("Discord client is not running locally.".to_string())
@@ -139,9 +170,12 @@ impl IpcSocket {
         self.0
             .write_all(&frame)
             .map_err(|e| format!("Failed writing to Discord IPC: {e}"))?;
-        let _ = self.0.flush();
+        let deadline = Instant::now() + IO_TIMEOUT;
         for _ in 0..4 {
-            let (op, val) = read_ipc_frame(&mut self.0)?;
+            let (op, val) = read_ipc_frame(&mut Reply {
+                stream: &mut self.0,
+                deadline,
+            })?;
             if op == OP_PING {
                 let pong = encode_ipc_frame(OP_PONG, &val)?;
                 self.0
@@ -228,7 +262,7 @@ mod tests {
     #[test]
     fn handshake_ping_publish_and_clear_over_a_local_socket() {
         let (stream, mut conn) = std::os::unix::net::UnixStream::pair().unwrap();
-        stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+        stream.set_nonblocking(true).unwrap();
         conn.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
         let server = std::thread::spawn(move || {
             let (op0, v0) = read_ipc_frame(&mut conn).unwrap();
@@ -267,6 +301,24 @@ mod tests {
 
         client.close_gracefully();
         server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stalled_partial_reply_times_out() {
+        let (mut stream, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        peer.write_all(&[1, 0]).unwrap();
+        let mut reader = Reply {
+            stream: &mut stream,
+            deadline: Instant::now() + Duration::from_millis(30),
+        };
+        let mut header = [0u8; 8];
+        assert_eq!(
+            reader.read_exact(&mut header).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert_eq!(&header[..2], &[1, 0]);
     }
 
     #[cfg(unix)]

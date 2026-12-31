@@ -8,6 +8,7 @@
 use super::{FrontendState, GameScreen, Maps, MatchState, Strings};
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::shell_route::ShellRoute;
+use crate::map::scenario_menu::MapMenuEntry;
 use crate::skirmish_launch::SkirmishLaunchSession;
 use crate::util::discord_ipc::IpcSocket;
 use serde_json::{Value, json};
@@ -95,13 +96,23 @@ fn map_title(raw: &str) -> Option<String> {
         return None;
     }
     let lower = raw.to_ascii_lowercase();
-    if [".map", ".mpr", ".mmx", ".yro", ".yrm", ".ini", ".sed"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
-    {
+    // Some catalog entries append a player range to the file fallback.
+    if lower.split_whitespace().any(|word| {
+        [".map", ".mpr", ".mmx", ".yro", ".yrm", ".ini", ".sed"]
+            .iter()
+            .any(|ext| word.ends_with(ext))
+    }) {
         return None;
     }
     Some(raw[..raw.floor_char_boundary(90)].trim_end().to_owned())
+}
+
+fn offline_map(launch: &SkirmishLaunchSession, catalog: &[MapMenuEntry]) -> Option<String> {
+    let file = launch.selected_map_file.as_deref()?;
+    let map = catalog
+        .iter()
+        .find(|map| map.file_name.eq_ignore_ascii_case(file))?;
+    map_title(&map.display_name)
 }
 
 fn current_map(game: &MatchState, maps: &Maps, strings: &Strings, room: bool) -> Option<String> {
@@ -114,11 +125,23 @@ fn current_map(game: &MatchState, maps: &Maps, strings: &Strings, room: bool) ->
     if room {
         return None;
     }
+    if let Some(launch) = game.startup.offline_launch()
+        && let Some(title) = offline_map(launch, maps.catalog().shell_maps())
+    {
+        return Some(title);
+    }
     let raw = game.map_meta.basic().name.as_deref()?;
     if raw.contains(':') {
         return map_title(&strings.label(raw, ""));
     }
     map_title(raw)
+}
+
+fn observer_seat(launch: &SkirmishLaunchSession) -> bool {
+    launch
+        .humans
+        .get(launch.local_player_index)
+        .is_some_and(|seat| seat.is_observer())
 }
 
 fn describe(
@@ -150,6 +173,13 @@ fn describe(
         GameScreen::MissionResult { .. } => return Activity::page("Match results"),
         GameScreen::InGame => false,
     };
+    let seats = game.session.network_setup().or_else(|| {
+        if room {
+            None
+        } else {
+            game.startup.offline_launch()
+        }
+    });
     let label = if room {
         if game.session.shell_mode() == Some(SessionMode::Lan) {
             "LAN lobby"
@@ -158,7 +188,7 @@ fn describe(
         }
     } else if game.match_diagnostics.is_replay_playback() {
         "Watching a replay"
-    } else if game.is_watching() {
+    } else if game.is_watching() || seats.is_some_and(observer_seat) {
         "Spectating"
     } else if game.session.campaign_room().is_some() {
         "Co-op campaign"
@@ -171,13 +201,6 @@ fn describe(
             SessionMode::Other => "In battle",
         }
     };
-    let seats = game.session.network_setup().or_else(|| {
-        if room {
-            None
-        } else {
-            game.startup.offline_launch()
-        }
-    });
     Activity::match_card(label, current_map(game, maps, strings, room), seats, start)
 }
 
@@ -263,6 +286,19 @@ impl Presence {
     }
 }
 
+// A channel still yields its buffered value after the owner has opted out.
+// Check that the sender is still present after draining any updates that
+// arrived during the handshake, before handing a card to Discord.
+fn ready_to_publish(rx: &Receiver<Activity>, activity: &mut Activity) -> bool {
+    loop {
+        match rx.try_recv() {
+            Ok(next) => *activity = next,
+            Err(mpsc::TryRecvError::Disconnected) => return false,
+            Err(mpsc::TryRecvError::Empty) => return true,
+        }
+    }
+}
+
 fn run(rx: Receiver<Activity>) {
     let Ok(mut activity) = rx.recv() else { return };
     let mut socket: Option<IpcSocket> = None;
@@ -287,10 +323,8 @@ fn run(rx: Receiver<Activity>) {
                 .ok();
         }
         if let Some(ipc) = &mut socket {
-            match rx.try_recv() {
-                Ok(next) => activity = next,
-                Err(mpsc::TryRecvError::Disconnected) => break,
-                Err(mpsc::TryRecvError::Empty) => {}
+            if !ready_to_publish(&rx, &mut activity) {
+                break;
             }
             if ipc.set_activity(activity.payload()).is_err() {
                 socket = None;
@@ -327,6 +361,9 @@ mod tests {
         let mut observer = setup.humans[0].clone();
         observer.set_observer(true);
         setup.humans.push(observer);
+        assert!(!observer_seat(&setup));
+        setup.local_player_index = 1;
+        assert!(observer_seat(&setup));
         let card = Activity::match_card(
             "Skirmish",
             map_title("[8] Oceania"),
@@ -363,6 +400,7 @@ mod tests {
             "SPAWNMAP.INI",
             "name.\u{202e}Map",
             "RandMap.Sed",
+            "custom.MAP (2-4)",
             "MISSING:'Map:NoName'",
         ] {
             assert_eq!(map_title(label), None, "{label:?}");
@@ -373,6 +411,42 @@ mod tests {
         );
         let long = format!("1{}", "海".repeat(90));
         assert_eq!(map_title(&long).unwrap(), format!("1{}", "海".repeat(29)));
+    }
+
+    #[test]
+    fn offline_skirmish_uses_the_catalog_label_even_if_file_case_differs() {
+        let setup = battle_session("EXAMPLE.MAP", &[]);
+        let mut map = MapMenuEntry {
+            file_name: "example.map".into(),
+            display_name: "Island Battle (2-4)".into(),
+            author: None,
+            preview: Default::default(),
+            multiplayer_start_waypoints: vec![],
+            player_capacity: 4,
+            preview_source_bounds: None,
+        };
+        assert_eq!(
+            offline_map(&setup, std::slice::from_ref(&map)).as_deref(),
+            Some("Island Battle (2-4)")
+        );
+        map.display_name = "example.map (2-4)".into();
+        assert_eq!(offline_map(&setup, &[map]), None);
+    }
+
+    #[test]
+    fn opt_out_during_handshake_discards_even_a_buffered_match_update() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut presence = Presence {
+            sender: Some(tx),
+            ..Default::default()
+        };
+        let mut current = Activity::page("Main menu");
+        presence.publish(Activity::page("Loading a game"));
+        assert!(ready_to_publish(&rx, &mut current));
+        assert_eq!(current.details, "Loading a game");
+        presence.publish(Activity::page("Skirmish"));
+        assert!(!presence.should_sample(false, true));
+        assert!(!ready_to_publish(&rx, &mut current));
     }
 
     #[test]
