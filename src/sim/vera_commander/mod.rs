@@ -2192,6 +2192,33 @@ fn think_with_cache(
             sim, rules, &view, profiles, &roster, Some((&towers, &state.memory)),
         )
     };
+    // Move an already approved extra factory ahead of optional technology
+    // while the land production line is busy. The base planner owns limits,
+    // prerequisites and the decision to add a node.
+    let land_capacity = || {
+        if !tuning.next_gen || tuning.turtle || !land_reach || !vehicle_busy
+            || situation.save_for_mcv || situation.wants_mcv || situation.income_inactive
+            || factories.war_factories < 1 || refineries < first_refineries
+        {
+            return None;
+        }
+        // Leave room for the technology that unlocks the counters.
+        if factories.war_factories >= 3 && !view.own.iter().any(|u| {
+            u.kind.building() && rules.build_tech_types.iter()
+                .any(|id| id.eq_ignore_ascii_case(sim.interner().resolve(u.type_id)))
+        }) { return None; }
+        let house = sim.houses().get(&owner)?;
+        let index = wanted_from_roster(sim, rules, &view, Some(&roster), &rules.build_weapons_types)?;
+        let ty = rules.building_type_at(index)?;
+        let planned = house.base_plan().nodes().iter().filter(|n| n.type_or_control == index).count();
+        let cost = sim.cost_of(owner, ty, rules).max(1);
+        let speed = rules.production.multiple_factory.bits();
+        (planned > factories.war_factories as usize && !site_failed(house, index)
+            && !ty.exclude_from_multiple_factory_bonus() && speed > 0 && speed < 1.0f32.to_bits()
+            && money.saturating_sub(construction_reserve) >= cost.saturating_mul(
+                4 * factories.war_factories.clamp(1, 8) as i32))
+            .then_some(index)
+    };
     // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
     let training_capacity = || {
         // Only an actual shortage of profitable conversion recruits
@@ -2386,6 +2413,7 @@ fn think_with_cache(
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             power_plant(false)
                 .or_else(|| field_first().then(refinery).flatten())
+                .or_else(land_capacity)
                 .or_else(extend_navy)
                 .or(mcv_prerequisite)
                 .or_else(oil_post)

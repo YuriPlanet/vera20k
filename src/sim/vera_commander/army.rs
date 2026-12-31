@@ -1563,6 +1563,11 @@ pub(crate) fn think_keeping(
         .map(|&(_, cell, _)| cell)
         .or_else(|| view.rival_start());
     if tuning.next_gen {
+        if tuning.multi_tactics && tuning.kite_air && !tuning.turtle
+            && let Some(grid) = dangers
+        {
+            bombing::raid_opening(sim, rules, view, profiles, grid, state, orders, &fliers);
+        }
         fliers.retain(|unit| !orders.held(unit.id));
     }
     // Slow bombers cannot afford to turn around on each home alarm.

@@ -82,6 +82,71 @@ fn flight(
     )
 }
 
+// Keep a local group of mobile gunners together. A bomber's allowance
+// for a one-way run would strand a gunship that needs time over its target.
+pub(super) fn raid_opening(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    danger: &Dangers,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    fliers: &[&Own],
+) {
+    let ready = |u: &&Own| {
+        u.airborne && !u.docked && !u.deploy_transitioning && !u.deployed
+            && !orders.held(u.id)
+            && profiles.get(u.type_id).is_some_and(|p| p.sustained_raider() && u.hp > p.hp / 2)
+            && sim.interner().object_type(u.type_id, rules).is_some_and(|ty| ty.ammo <= 0)
+    };
+    let available: Vec<_> = fliers.iter().copied().filter(ready).collect();
+    let Some(&lead) = available.iter().find(|lead| {
+        available.iter().filter(|u| u.type_id == lead.type_id
+            && distance_sq(u.cell, lead.cell) <= 12 * 12).nth(3).is_some()
+    }) else { return };
+    let wing: Vec<_> = available.into_iter().filter(|u| u.type_id == lead.type_id
+        && distance_sq(u.cell, lead.cell) <= 12 * 12).collect();
+    let Some(p) = profiles.get(lead.type_id) else { return };
+    let aa: Vec<_> = view.contacts().filter_map(|e| {
+        let gun = profiles.get(e.type_id)?;
+        (gun.hits_air() && gun.rate_vs(p) > 0)
+            .then_some((e.cell, (gun.air_range.clamp(1, 64) + 2).pow(2)))
+    }).collect();
+    let current = sim.entities().attack_target_of(lead.id).and_then(|t| t.object_id());
+    let mut choices: Vec<_> = view.seen.iter().filter_map(|e| {
+        if !legal(profiles, lead, e) || aa.iter().any(|&(at,r)| distance_sq(at,e.cell) <= r) {
+            return None;
+        }
+        let target = profiles.get(e.type_id)?;
+        if p.simple_deployer && p.walking_vs[target.armor] <= 0 { return None; }
+        let value = benefit(target, e.hp, false);
+        let travel = isqrt(distance_sq(lead.cell, e.cell));
+        Some((Some(e.id) != current, Reverse(value / i64::from(12 + travel)), e.id, e))
+    }).collect();
+    choices.sort_by_key(|&(stay, score, id, _)| (stay, score, id));
+    if choices.is_empty() { return; }
+    let fire = danger.fire_at(profiles, p);
+    let frames = 256 * i64::from(route::TILE) / i64::from(p.speed.max(1));
+    for (_, _, _, target) in choices.into_iter().take(6) {
+        let Some(path) = flight(sim, Some(danger), &fire, lead, p, target.cell) else { continue };
+        if path.lost > 200 { continue; }
+        let next = path.next_from(lead.cell, 2).unwrap_or(target.cell);
+        let safe: Vec<_> = wing.iter().copied().filter(|u| {
+            danger.lost_along(&fire, i64::from(u.hp), frames, u.cell, next)
+                .is_some_and(|loss| loss <= 200)
+        }).collect();
+        if safe.len() < 4 { continue; }
+        if next == target.cell {
+            orders.attack(state, &safe, target);
+        } else {
+            orders.move_to(state, &safe, next);
+        }
+        for u in safe { orders.hold(u.id); }
+        break;
+    }
+}
+
 // Price the actual route for a bounded shortlist and always include the
 // current objective. It takes a material gain to divert a released bomber.
 #[allow(clippy::too_many_arguments)]
@@ -532,6 +597,53 @@ mod tests {
         observe(&view, &mut state);
         assert!(state.sortie_progress[&near.id].2 > view.frame);
         assert!(state.bomb_runs.is_empty());
+    }
+
+    #[test]
+    fn airborne_gunners_need_a_cohesive_group_and_an_exposed_target() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+        let r = &retail.rules;
+        let mut sim = rival_arena_with_size(r, 7, 96);
+        sim.intern_rule_type_ids(r);
+        sim.resolve_type_handles(r);
+        let ps = Profiles::new(sim.interner(), r);
+        let key = |s| sim.interner().get(s).unwrap();
+        let mut variant = r.object("SCHP").unwrap().clone();
+        variant.id = "AlternateAirframe".into();
+        assert!(Profile::of(&variant, r).sustained_raider());
+        variant.speed = 0;
+        assert!(!Profile::of(&variant, r).sustained_raider());
+        assert!(!ps.get(key("ZEP")).unwrap().sustained_raider());
+        let wing = (0..4).map(|i| Own {
+            kind: Kind::Air,
+            type_id: key("SCHP"),
+            hp: 300,
+            airborne: true,
+            ..engineer_at(8000 + i, (28, 46 + i as u16))
+        }).collect();
+        let mut view = huts_view(1000, wing, vec![]);
+        view.map_size = (96, 96);
+        let goal = Seen {
+            id: 20, type_id: key("GACNST"), kind: Kind::Building, owner: key("Americans"),
+            hp: 1000, cell: (58, 46), cargo: vec![], invulnerable: false, on_bridge: false,
+        };
+        let run = |view: &View, n| {
+            let mut memory = Memory::default();
+            view.remember(&mut memory);
+            let grid = Dangers::new(view, &memory, &ps, &[]);
+            let mut state = ArmyState::default();
+            let mut orders = Orders::new(view.owner, 0, view.frame);
+            let units = view.own.iter().take(n).collect::<Vec<_>>();
+            raid_opening(&sim, r, view, &ps, &grid, &mut state, &mut orders, &units);
+            units.iter().filter(|u| orders.held(u.id)).count()
+        };
+        view.seen = vec![goal.clone()];
+        assert_eq!(run(&view, 3), 0);
+        assert_eq!(run(&view, 4), 4);
+        view.seen.push(Seen {
+            id: 21, kind: Kind::Defense, type_id: key("NAFLAK"), cell: (55, 46), ..goal
+        });
+        assert_eq!(run(&view, 4), 0);
     }
 
     #[test]

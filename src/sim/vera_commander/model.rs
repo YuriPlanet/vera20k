@@ -1188,6 +1188,14 @@ impl Profile {
         tuning.next_gen && tuning.kite_air && self.mobile_gunship()
     }
 
+    pub(crate) fn sustained_raider(&self) -> bool {
+        self.flies && !self.airport_bound && self.hits_land && !self.only_submerged
+            && self.hits_ground() && self.passengers == 0 && !self.repairs()
+            && !self.drains_buildings && self.speed > 6 && self.ground_range > 3
+            && self.rate_vs_buildings() > 0
+            && (!self.simple_deployer || self.mobile_gunship())
+    }
+
     pub(crate) fn mobile_gunship(&self) -> bool {
         self.simple_deployer
             && self.deployed_range > 0
