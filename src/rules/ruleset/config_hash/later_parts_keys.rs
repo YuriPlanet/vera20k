@@ -91,7 +91,7 @@ pub(super) const ASKED_BEFORE_LATER_PARTS: &[(&str, &str, usize, u64)] = &[
     ("phobos", "ProbeParticleSystem", 2, 0x5ED4E08675B34DBF),
     ("phobos", "ProbeProjectile", 33, 0x296EF42296F23BB4),
     ("phobos", "ProbeRadiation", 16, 0xF65F5D2577BCC597),
-    ("phobos", "ProbeShield", 57, 0xBA297EBB0FB04FEE),
+    ("phobos", "ProbeShield", 56, 0x1773826577C99EE1),
     ("phobos", "ProbeSmudge", 31, 0xCFF5437D21A8C08E),
     ("phobos", "ProbeSuperWeapon", 9, 0xBF3D768C4BE9DF81),
     ("phobos", "ProbeTerrain", 44, 0x57984DFC76FB13AB),
