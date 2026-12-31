@@ -42,6 +42,9 @@ const READY_LIMIT: u32 = 900;
 fn cash_out(arrived: usize, total: usize, capacity: usize, floor: usize, ready_for: u32, can_train: bool) -> bool {
     arrived >= floor && floor > 0 && (
         arrived * 5 >= capacity * 4
+        // A large group is ready even if the clearing could fit many
+        // more units. Continuous production should not postpone it.
+        || (ready_for >= 90 && arrived >= floor.saturating_mul(2) && arrived * 5 >= total * 4)
         || (!can_train && arrived * 10 >= total * 9)
         || (ready_for >= READY_LIMIT / 3 && arrived * 3 >= capacity * 2)
         || ready_for >= READY_LIMIT
@@ -55,6 +58,7 @@ fn arrivals_cannot_extend_a_ready_charge() {
     assert!(cash_out(166, 200, 207, MIN_BATCH, 0, true));
     assert!(!cash_out(138, 205, 207, MIN_BATCH, 299, true));
     assert!(cash_out(138, 206, 207, MIN_BATCH, 300, true));
+    assert!(cash_out(120, 143, 207, MIN_BATCH, 90, true));
     assert!(!cash_out(48, 206, 207, MIN_BATCH, READY_LIMIT - 1, true));
     assert!(cash_out(48, 207, 207, MIN_BATCH, READY_LIMIT, true));
     assert!(!cash_out(47, 207, 207, MIN_BATCH, READY_LIMIT, true));
@@ -129,6 +133,36 @@ impl Area {
             Some((c.0.checked_add_signed(x)?, c.1.checked_add_signed(y)?))
         })
     }
+}
+
+// Recover a formation even when its reservation was lost with the
+// previous grinder. Count the safe interior, including infantry subcells.
+fn occupied_site(area: &Area, positions: impl Iterator<Item = Cell>, home: Cell,
+    floor: usize, valid: impl Fn(Cell) -> bool) -> Option<Cell> {
+    let mut hits = BTreeMap::<Cell, usize>::new();
+    for cell in positions {
+        for &(dx,dy) in &area.places {
+            if let (Some(x), Some(y)) = (cell.0.checked_sub_signed(dx), cell.1.checked_sub_signed(dy))
+                && x.abs_diff(home.0).max(y.abs_diff(home.1)) <= 24
+            {
+                *hits.entry((x,y)).or_default() += 1;
+            }
+        }
+    }
+    let mut ranked: Vec<_> = hits.into_iter().filter(|&(_, n)| n >= floor).collect();
+    ranked.sort_unstable_by_key(|&(at, n)| (std::cmp::Reverse(n), distance_sq(home, at), at));
+    ranked.into_iter().map(|(at, _)| at).find(|&at| valid(at))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_safe_formation_survives_a_lost_reservation() {
+    let area = Area {sweep: vec![], places: vec![(-1,0),(0,0),(1,0)]};
+    let cells = [(11,10),(12,10),(13,10),(12,10),(20,13),(20,13),(21,13)];
+    let pick = |min, blocked| occupied_site(&area, cells.into_iter(), (10,10), min, |at| at != blocked);
+    assert_eq!(pick(3, (10,10)), Some((12,10)));
+    assert_eq!(pick(4, (12,10)), None);
+    assert_eq!(pick(5, (10,10)), None);
 }
 
 fn slots(c: Cell) -> impl Iterator<Item = Cell> {
@@ -509,6 +543,10 @@ pub(crate) fn manage(
             .then_some((index as i32, cost))
         })
         .min_by_key(|r| r.1);
+    // The site search uses a square around the grinder. A marching
+    // recruit at its outer edge can be more than 32 cells away.
+    let rim = area.places.iter().map(|&(x,y)| x.unsigned_abs().max(y.unsigned_abs()))
+        .max().unwrap_or(0);
     let mut group: Vec<_> = view
         .own
         .iter()
@@ -519,9 +557,11 @@ pub(crate) fn manage(
                 && (reserved.contains_key(&u.id)
                     || bio_reactors::idle_at_home(view, state, u, 32)
                     // A factory exit or rally move has no commander order.
-                    || (u.mission == Some(MissionType::Move)
-                        && !state.orders.contains_key(&u.id)
-                        && distance_sq(home, u.cell) <= 32 * 32)
+                    || (matches!(u.mission, Some(MissionType::Move | MissionType::Guard
+                            | MissionType::AreaGuard | MissionType::Stop))
+                        && !state.orders.contains_key(&u.id) && !u.deployed
+                        && (distance_sq(home, u.cell) <= 32 * 32
+                            || home.0.abs_diff(u.cell.0).max(home.1.abs_diff(u.cell.1)) <= 24 + rim))
                     || (matches!(u.mission, Some(MissionType::Move | MissionType::Guard
                             | MissionType::AreaGuard | MissionType::Stop))
                         && prior.is_some_and(|c| area.covers(c, u.cell))))
@@ -536,15 +576,36 @@ pub(crate) fn manage(
         .any(|at| avoid.cell_has_ground_structure(at));
     // Moving bystanders can delay a launch but must not move the camp.
     // Replan only after a threat, lost access or a permanent obstruction.
-    let usable_site = |c| reach_at(sim, MovementZone::Infantry, c)
+    let open_site = |c| reach_at(sim, MovementZone::Infantry, c)
         .is_some_and(|zone| reaches(sim, zone, home, 3))
-        && !threatened(view, profiles, c)
         && clear_foundations(c)
         && !view.own.iter().any(|u| u.kind.building() && area.covers(c,u.cell))
         && !view.allies.iter().any(|u| u.category == crate::map::entities::EntityCategory::Structure && area.covers(c,u.cell))
         && open_cells(area, sim, &avoid, c).take(floor.div_ceil(3)).count() * 3 >= floor;
+    let usable_site = |c| open_site(c) && !threatened(view, profiles, c);
+    let assembled = |c| group.iter().filter(|&&uid| view.unit(uid)
+        .is_some_and(|u| area.covers(c,u.cell))).count();
+    // If a new threat arrives on the release frame, spend the charge
+    // on the assembled group before considering a different camp.
+    let exposed = prior.is_some_and(|c| ready && open_site(c) && threatened(view, profiles, c)
+        && assembled(c) >= floor);
     let valid = |c| usable_site(c) && clear(area, sim, view, &avoid, c, home, &group);
-    let center = prior.filter(|&c| usable_site(c))
+    let center = prior.filter(|&c| exposed || usable_site(c))
+        .or_else(|| prior.and_then(|old| {
+            // A new foundation can clip the rim. Keep the largest
+            // reachable part of the formation at its existing positions.
+            slots(old).filter(|&at| at != old && usable_site(at))
+                .filter_map(|at| {
+                    let n = assembled(at);
+                    (n >= floor).then_some((n, std::cmp::Reverse(distance_sq(at, old)), at))
+                }).max().map(|(_,_,at)| at)
+        }))
+        .or_else(|| {
+            if group.len() < floor { return None; }
+            let bank = local_bank(sim, home);
+            occupied_site(area, group.iter().filter_map(|&id| view.unit(id).map(|u| u.cell)),
+                home, floor, |at| bank.contains(&at) && valid(at))
+        })
         .or_else(|| {
             let bank = local_bank(sim, home);
             (3u16..=24)
@@ -763,7 +824,7 @@ pub(crate) fn manage(
     // the whole group to a new camp to clear one infantry subcell.
     let mut aim = None;
     if ready && group.len() >= floor {
-        let urgent = urgent();
+        let urgent = exposed || urgent();
         let worthwhile = |n| n >= floor && (urgent
             || cash_out(n, group.len(), capacity, floor, ready_for, can_train));
         if unobstructed && worthwhile(arrived) {
@@ -865,6 +926,16 @@ pub(crate) fn manage(
             }
         }
         if cells.contains(&u.cell) {
+            // A soldier crossing the camp can still be following an
+            // old rally or an earlier site. Stop only that outgoing leg.
+            if u.mission == Some(MissionType::Move)
+                && let Some(crate::sim::components::NavTargetRef::Cell {rx,ry}) =
+                    sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                && !cells.contains(&(rx,ry))
+                && !reserved.get(&u.id).is_some_and(|o| o.kind == RESERVE_RECRUIT && o.target == 0)
+            {
+                orders.push([Command::Stop { entity_id: u.id }]);
+            }
             reserve_recruit(u, state, orders, frame);
         } else {
             orders.dedicate(u, Job::Conversion);
@@ -1260,13 +1331,13 @@ RechargeTime=5
         }
         if !burst {
             let mut staging = ArmyState::default();
-            assert!(
-                run(&sim, &mut staging)
-                    .iter()
-                    .flatten()
-                    .any(|e| matches!(e.payload, Command::Move { .. }))
-            );
-            assert_eq!(staging.orders[&plant].kind, STAGE_MUTATION);
+            // Without a reservation, all 27 legal places are already
+            // occupied. Recover the site and spend this charge in place.
+            let first = run(&sim, &mut staging);
+            assert!(first.iter().flatten().all(|e| !matches!(e.payload, Command::Move { .. })));
+            assert!(first.iter().flatten().any(|e| matches!(e.payload, Command::LaunchSuperWeapon { .. })));
+            assert_eq!(staging.orders[&plant].kind, COLLECT_MUTANTS);
+            assert_eq!(staging.orders[&plant].target, cell_key((18,18)));
         }
         if burst {
             // A vulnerable ally on the fringe changes only the aim.

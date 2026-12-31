@@ -212,6 +212,20 @@ pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
         .is_empty()
 }
 
+// The first controller needs one useful load. Additional controllers
+// need enough legal targets for fresh captures after the initial fight.
+fn control_demand(slots: usize, fielded_slots: usize) -> usize {
+    slots.max(3).saturating_add(fielded_slots.saturating_mul(3))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn more_controllers_require_more_capturable_targets() {
+    assert_eq!(control_demand(3, 0), 3);
+    assert_eq!(control_demand(3, 3), 12);
+    assert_eq!(control_demand(4, 6), 22);
+}
+
 // A first specialist can cover a whole group. Ordinary production also
 // weighs a guessed opening force. Only real contacts justify this priority.
 fn specialist_for_group(
@@ -251,7 +265,13 @@ fn specialist_for_group(
     }
     let range = weapon.range_leptons / 256;
     let (kind, needed) = if profile.kind == Kind::Vehicle && warhead.mind_control {
-        (Kind::Vehicle, 3)
+        let slots = |ty: &ObjectType| ty.primary().and_then(|id| rules.weapon(id))
+            .filter(|w| !w.never_use && rules.weapon_warhead(w).is_some_and(|wh| wh.mind_control))
+            .map_or(0, |w| w.damage.max(1) as usize);
+        let installed = view.own.iter().filter(|u| u.kind == Kind::Vehicle)
+            .filter_map(|u| sim.interner().object_type(u.type_id, rules))
+            .map(slots).sum::<usize>();
+        (Kind::Vehicle, control_demand(slots(object), installed))
     } else if profile.kind == Kind::Infantry
         && !warhead.mind_control
         && !warhead.ivan_bomb
@@ -1386,7 +1406,9 @@ pub(crate) fn plan_with_roster(
                     && house.is_some_and(|h| {
                         !crate::sim::commander_bridge::owns_or_ordered(
                             h, sim.production(), object, entry.2,
-                        )
+                        ) || (kind == UnitChoiceKind::Unit
+                            && view.own.iter().any(|u| u.type_id == entry.2)
+                            && !super::supply::pending(sim, view).any(|id| id == entry.2))
                     })
             })
         {
