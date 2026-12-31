@@ -814,8 +814,8 @@ impl NativeRulesProcessOwner {
     pub(crate) fn project_rules(
         &self,
         processed: &ProcessedRulesLayers,
-    ) -> Result<RuleSet, RulesError> {
-        let mut rules = RuleSet::from_processed_rules(processed)?;
+    ) -> Result<Box<RuleSet>, RulesError> {
+        let mut rules = RuleSet::boxed_from_processed_rules(processed)?;
         if let Some(colors) = &self.sources.player_colors {
             rules.apply_player_colors(colors);
         }
@@ -1064,7 +1064,7 @@ impl NativeRulesProcessOwner {
             return Err(RulesError::InvalidSavedState("match income profile does not support Ares storage"));
         }
         self.bind_type_audio_references(&mut rules, processed);
-        Ok(rules)
+        Ok(*rules)
     }
 
     /// Commit the validated saved registry, replacing the outgoing authority.
@@ -1568,25 +1568,38 @@ impl NativeRulesProcessOwner {
         let (post_reset_events, post_reset_super_count) = processed.take_constructor_events();
         self.registry = Some(NativeRulesRegistryOwner::Scenario(Box::new(processed)));
 
-        Ok((
+        let receipt = NativeScenarioRulesReceipt {
+            campaign_countries,
+            pre_reset: NativeRulesPhaseReceipt {
+                events: pre_reset_events,
+                allocated_super_weapon_type_count: pre_reset_super_count,
+            },
+            post_reset: NativeRulesPhaseReceipt {
+                events: post_reset_events,
+                allocated_super_weapon_type_count: post_reset_super_count,
+            },
+        };
+        Ok(self.scenario_load(rules, processed_ini, receipt, after_map_result))
+    }
+
+    /// The finished load, put together outside the frame that lies below the
+    /// deepest calls of the rules projection.
+    fn scenario_load<T>(
+        &self,
+        rules: Box<RuleSet>,
+        processed_ini: IniFile,
+        receipt: NativeScenarioRulesReceipt,
+        after_map_result: Option<T>,
+    ) -> (NativeScenarioRulesLoad, Option<T>) {
+        (
             NativeScenarioRulesLoad {
-                rules,
+                rules: *rules,
                 processed_ini,
                 fixed_art_ini: self.sources.fixed_art.clone(),
-                receipt: NativeScenarioRulesReceipt {
-                    campaign_countries,
-                    pre_reset: NativeRulesPhaseReceipt {
-                        events: pre_reset_events,
-                        allocated_super_weapon_type_count: pre_reset_super_count,
-                    },
-                    post_reset: NativeRulesPhaseReceipt {
-                        events: post_reset_events,
-                        allocated_super_weapon_type_count: post_reset_super_count,
-                    },
-                },
+                receipt,
             },
             after_map_result,
-        ))
+        )
     }
 
     fn read_langrule_for_process(&self) -> NativeLangRuleRead {
