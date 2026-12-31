@@ -479,7 +479,7 @@ fn wide(text: &str) -> Vec<u16> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Close,
-    OpenCrashDir,
+    OpenInfoDir,
     OpenExportDir,
     Export,
     OpenProjectHomepage,
@@ -566,7 +566,6 @@ impl Drop for Fonts {
 
 struct DialogState {
     dpi: u32,
-    crash_dir: PathBuf,
     text: NativeDialogText,
     /// Visible logical height of a fatal dialog's wrapped message; zero for
     /// the fixed crash/hang details layout.
@@ -620,16 +619,16 @@ impl Drop for DialogState {
     }
 }
 
-fn fatal_body_view_h(has_crash_dir: bool) -> f32 {
-    if has_crash_dir {
+fn fatal_body_view_h(has_info_dir: bool) -> f32 {
+    if has_info_dir {
         DETAILS_PANEL_H - FATAL_PAD_Y - FATAL_GAP - FATAL_FOLDER_ROW_H
     } else {
         DETAILS_PANEL_H - 2.0 * FATAL_PAD_Y
     }
 }
 
-fn fatal_scroll_max(content_height: f32, has_crash_dir: bool) -> f32 {
-    (content_height - fatal_body_view_h(has_crash_dir)).max(0.0)
+fn fatal_scroll_max(content_height: f32, has_info_dir: bool) -> f32 {
+    (content_height - fatal_body_view_h(has_info_dir)).max(0.0)
 }
 
 fn scroll_body_offset(current: f32, delta: f32, max: f32) -> f32 {
@@ -647,12 +646,12 @@ impl DialogState {
         self.fonts.as_ref()
     }
 
-    fn has_crash_dir(&self) -> bool {
-        !self.crash_dir.as_os_str().is_empty()
+    fn has_info_dir(&self) -> bool {
+        self.text.has_info_dir()
     }
 
     fn is_fatal(&self) -> bool {
-        matches!(self.text.content, NativeDialogContent::Fatal { .. })
+        self.text.is_fatal()
     }
 
     fn fatal_panel_height(&self) -> f32 {
@@ -688,7 +687,7 @@ impl DialogState {
         match &self.view {
             View::Exported(report) => report.exported_to.display().to_string(),
             View::Crashed | View::Exporting | View::ExportFailed(_) => {
-                self.crash_dir.display().to_string()
+                self.text.info_dir.display().to_string()
             }
         }
     }
@@ -718,14 +717,14 @@ impl DialogState {
                 address_label,
                 thread_label,
                 dump_label,
-                &self.text.dir_label,
+                &self.text.info_dir_label,
             ],
             (
                 View::Crashed | View::Exporting | View::ExportFailed(_),
                 NativeDialogContent::Fatal { .. },
             ) => {
-                if self.has_crash_dir() {
-                    vec![&self.text.dir_label]
+                if self.has_info_dir() {
+                    vec![&self.text.info_dir_label]
                 } else {
                     Vec::new()
                 }
@@ -739,10 +738,10 @@ impl DialogState {
         let items: Vec<(Action, String, f32, bool)> = match &self.view {
             View::Crashed | View::Exporting | View::ExportFailed(_) => {
                 let mut items = vec![(Action::Close, self.text.close.clone(), 78.0, false)];
-                if !self.is_fatal() || self.has_crash_dir() {
+                if !self.is_fatal() || self.has_info_dir() {
                     items.push((
-                        Action::OpenCrashDir,
-                        self.text.open_crash_dir.clone(),
+                        Action::OpenInfoDir,
+                        self.text.open_info_dir.clone(),
                         122.0,
                         false,
                     ));
@@ -800,11 +799,11 @@ impl DialogState {
                 NativeDialogContent::Fatal { .. } => {
                     let sep_y = PANEL_TOP
                         + FATAL_PAD_Y
-                        + fatal_body_view_h(self.has_crash_dir())
+                        + fatal_body_view_h(self.has_info_dir())
                         + FATAL_GAP;
                     (
                         sep_y + (FATAL_FOLDER_ROW_H - 26.0) / 2.0,
-                        self.has_crash_dir(),
+                        self.has_info_dir(),
                     )
                 }
             },
@@ -866,9 +865,9 @@ impl DialogState {
                 }
                 None
             }
-            Action::OpenCrashDir => {
-                Some(DeferredOpen::Folder(self.crash_dir.display().to_string()))
-            }
+            Action::OpenInfoDir => Some(DeferredOpen::Folder(
+                self.text.info_dir.display().to_string(),
+            )),
             Action::OpenExportDir => match &self.view {
                 View::Exported(report) => Some(DeferredOpen::Folder(
                     native_export_folder(report).display().to_string(),
@@ -932,7 +931,7 @@ impl DialogState {
                 let text =
                     crate::i18n::tr_fill("VERA:CrashDialogExportFailedText", &[("error", &error)]);
                 self.view = View::ExportFailed(text);
-                self.focus = if self.is_fatal() && !self.has_crash_dir() {
+                self.focus = if self.is_fatal() && !self.has_info_dir() {
                     1
                 } else {
                     2
@@ -1831,7 +1830,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
                 PANEL_X + FATAL_PAD_X,
                 body_y,
                 fatal_body_width(state.body_scroll_max > 0.0),
-                fatal_body_view_h(state.has_crash_dir()),
+                fatal_body_view_h(state.has_info_dir()),
             );
             unsafe {
                 canvas.set_clip_rect(body_view);
@@ -1853,15 +1852,15 @@ fn draw(canvas: &Canvas, state: &DialogState) {
                 canvas.reset_clip();
             }
             draw_fatal_scrollbar(canvas, state, body_view);
-            if state.has_crash_dir() {
-                let sep_y = body_y + fatal_body_view_h(state.has_crash_dir()) + FATAL_GAP;
+            if state.has_info_dir() {
+                let sep_y = body_y + fatal_body_view_h(state.has_info_dir()) + FATAL_GAP;
                 unsafe {
                     canvas.line(LABEL_X, sep_y, DETAILS_RIGHT, sep_y, COLOR_ROW_SEP, 1.0);
                 }
                 draw_details_label(
                     canvas,
                     fonts,
-                    &state.text.dir_label,
+                    &state.text.info_dir_label,
                     sep_y,
                     FATAL_FOLDER_ROW_H,
                     value_x,
@@ -1869,8 +1868,8 @@ fn draw(canvas: &Canvas, state: &DialogState) {
                 draw_path_block(
                     canvas,
                     fonts,
-                    &state.text.crash_dir_parent,
-                    &state.text.crash_dir_leaf,
+                    &state.text.info_dir_parent,
+                    &state.text.info_dir_leaf,
                     sep_y + 7.0,
                     path_width,
                     value_x,
@@ -1984,12 +1983,19 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             unsafe {
                 canvas.line(LABEL_X, row5, DETAILS_RIGHT, row5, COLOR_ROW_SEP, 1.0);
             }
-            draw_details_label(canvas, fonts, &state.text.dir_label, row5, 46.0, value_x);
+            draw_details_label(
+                canvas,
+                fonts,
+                &state.text.info_dir_label,
+                row5,
+                46.0,
+                value_x,
+            );
             draw_path_block(
                 canvas,
                 fonts,
-                &state.text.crash_dir_parent,
-                &state.text.crash_dir_leaf,
+                &state.text.info_dir_parent,
+                &state.text.info_dir_leaf,
                 row5 + 7.0,
                 path_width,
                 value_x,
@@ -2342,7 +2348,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                     state.focus = project_focus;
                     deferred = state.activate(hwnd, project_focus);
                 }
-                invalidate = !state.crash_dir.as_os_str().is_empty();
+                invalidate = state.has_info_dir();
             }
             // Clipboard and shell calls can re-enter the window procedure; run
             // them only after the DialogState borrow has ended.
@@ -2748,8 +2754,8 @@ unsafe fn show_inner(mut text: NativeDialogText) -> bool {
         }
         return false;
     }
-    let is_fatal = matches!(text.content, NativeDialogContent::Fatal { .. });
-    let has_crash_dir = !text.crash_dir.as_os_str().is_empty();
+    let is_fatal = text.is_fatal();
+    let has_info_dir = text.has_info_dir();
     let mut body_scroll_max = 0.0;
     if is_fatal {
         let mut content_height = match fonts.as_ref() {
@@ -2758,23 +2764,22 @@ unsafe fn show_inner(mut text: NativeDialogText) -> bool {
             }
             None => 0.0,
         };
-        body_scroll_max = fatal_scroll_max(content_height, has_crash_dir);
+        body_scroll_max = fatal_scroll_max(content_height, has_info_dir);
         if body_scroll_max > 0.0
             && let Some(fonts) = fonts.as_ref()
         {
             content_height =
                 measure_fatal_body_logical(hwnd, fonts, &mut text, fatal_body_width(true));
-            body_scroll_max = fatal_scroll_max(content_height, has_crash_dir);
+            body_scroll_max = fatal_scroll_max(content_height, has_info_dir);
         }
     }
     let body_height = if is_fatal {
-        fatal_body_view_h(has_crash_dir)
+        fatal_body_view_h(has_info_dir)
     } else {
         0.0
     };
     let state = Box::new(DialogState {
         dpi,
-        crash_dir: text.crash_dir.clone(),
         text,
         body_height,
         body_scroll: 0.0,
@@ -2800,7 +2805,7 @@ unsafe fn show_inner(mut text: NativeDialogText) -> bool {
         project_hover: false,
         project_pressed: false,
         copied: false,
-        focus: if is_fatal && !has_crash_dir { 1 } else { 2 },
+        focus: if is_fatal && !has_info_dir { 1 } else { 2 },
         keyboard_focus: false,
         tracking_mouse: false,
         layout: None,
@@ -2878,7 +2883,7 @@ mod tests {
     use super::*;
 
     fn make_layout(disabled: [bool; 3]) -> Layout {
-        let actions = [Action::Close, Action::OpenCrashDir, Action::Export];
+        let actions = [Action::Close, Action::OpenInfoDir, Action::Export];
         Layout {
             buttons: actions
                 .into_iter()
@@ -2941,17 +2946,16 @@ mod tests {
         let text = || String::new();
         DialogState {
             dpi: 96,
-            crash_dir: PathBuf::from("crash-dir"),
             text: NativeDialogText {
-                crash_dir: PathBuf::from("crash-dir"),
+                info_dir: PathBuf::from("crash-dir"),
                 heading: text(),
                 subtitle: text(),
-                dir_label: text(),
-                crash_dir_parent: text(),
-                crash_dir_leaf: text(),
+                info_dir_label: text(),
+                info_dir_parent: text(),
+                info_dir_leaf: text(),
                 copy: text(),
                 copied: text(),
-                open_crash_dir: text(),
+                open_info_dir: text(),
                 privacy: text(),
                 export_action: text(),
                 close: text(),

@@ -218,23 +218,35 @@ fn native_crash_message(info: &crate::util::crash::CrashDialogInfo) -> (String, 
     )
 }
 
-/// Everything the native crash window draws in its initial state, read before
-/// the window exists so the window procedure never touches the language table.
+/// Everything a native dialog window draws in its initial state, shared by
+/// the crash, hang and fatal layouts. It is read before the window exists so
+/// the window procedure never touches the language table.
 #[cfg(target_os = "windows")]
 struct NativeDialogText {
-    crash_dir: std::path::PathBuf,
+    info_dir: std::path::PathBuf,
     heading: String,
     subtitle: String,
-    dir_label: String,
-    crash_dir_parent: String,
-    crash_dir_leaf: String,
+    info_dir_label: String,
+    info_dir_parent: String,
+    info_dir_leaf: String,
     copy: String,
     copied: String,
-    open_crash_dir: String,
+    open_info_dir: String,
     privacy: String,
     export_action: String,
     close: String,
     content: NativeDialogContent,
+}
+
+#[cfg(target_os = "windows")]
+impl NativeDialogText {
+    fn has_info_dir(&self) -> bool {
+        !self.info_dir.as_os_str().is_empty()
+    }
+
+    fn is_fatal(&self) -> bool {
+        self.content.is_fatal()
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -256,19 +268,26 @@ enum NativeDialogContent {
 }
 
 #[cfg(target_os = "windows")]
+impl NativeDialogContent {
+    fn is_fatal(&self) -> bool {
+        matches!(self, Self::Fatal { .. })
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn native_crash_text(info: &crate::util::crash::CrashDialogInfo) -> NativeDialogText {
     let (dump_name, dump_size) = native_dump_display(info);
-    let (crash_dir_parent, crash_dir_leaf) = split_path_lines(&info.crash_dir);
+    let (info_dir_parent, info_dir_leaf) = split_path_lines(&info.crash_dir);
     NativeDialogText {
-        crash_dir: info.crash_dir.clone(),
+        info_dir: info.crash_dir.clone(),
         heading: crate::i18n::tr("VERA:CrashDialogHeading"),
         subtitle: crate::i18n::tr("VERA:CrashDialogSubtitle"),
-        dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
-        crash_dir_parent,
-        crash_dir_leaf,
+        info_dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
+        info_dir_parent,
+        info_dir_leaf,
         copy: crate::i18n::tr("VERA:CrashDialogCopy"),
         copied: crate::i18n::tr("VERA:CrashDialogCopied"),
-        open_crash_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
+        open_info_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
         privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
         export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
         close: crate::i18n::tr("VERA:DiagnosticsExportClose"),
@@ -296,17 +315,17 @@ fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeDialogTe
         3 => (crate::i18n::tr("VERA:CrashDialogDumpTooLarge"), None),
         _ => (crate::i18n::tr("VERA:CrashDialogDumpMissing"), None),
     };
-    let (crash_dir_parent, crash_dir_leaf) = split_path_lines(&info.crash_dir);
+    let (info_dir_parent, info_dir_leaf) = split_path_lines(&info.crash_dir);
     NativeDialogText {
-        crash_dir: info.crash_dir.clone(),
+        info_dir: info.crash_dir.clone(),
         heading: crate::i18n::tr("VERA:HangDialogHeading"),
         subtitle: crate::i18n::tr("VERA:HangDialogSubtitle"),
-        dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
-        crash_dir_parent,
-        crash_dir_leaf,
+        info_dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
+        info_dir_parent,
+        info_dir_leaf,
         copy: crate::i18n::tr("VERA:CrashDialogCopy"),
         copied: crate::i18n::tr("VERA:CrashDialogCopied"),
-        open_crash_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
+        open_info_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
         privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
         export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
         close: crate::i18n::tr("VERA:HangDialogWait"),
@@ -328,25 +347,25 @@ fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeDialogTe
 fn native_fatal_text(
     title: &str,
     message: &str,
-    crash_dir: Option<std::path::PathBuf>,
+    info_dir: Option<std::path::PathBuf>,
 ) -> NativeDialogText {
-    let crash_dir = crash_dir.unwrap_or_default();
-    let (crash_dir_parent, crash_dir_leaf) = if crash_dir.as_os_str().is_empty() {
+    let info_dir = info_dir.unwrap_or_default();
+    let (info_dir_parent, info_dir_leaf) = if info_dir.as_os_str().is_empty() {
         (String::new(), String::new())
     } else {
-        split_path_lines(&crash_dir)
+        split_path_lines(&info_dir)
     };
     let (subtitle, body) = split_fatal_message(message);
     NativeDialogText {
-        crash_dir,
+        info_dir,
         heading: title.to_owned(),
         subtitle,
-        dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
-        crash_dir_parent,
-        crash_dir_leaf,
+        info_dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
+        info_dir_parent,
+        info_dir_leaf,
         copy: crate::i18n::tr("VERA:CrashDialogCopy"),
         copied: crate::i18n::tr("VERA:CrashDialogCopied"),
-        open_crash_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
+        open_info_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
         privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
         export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
         close: crate::i18n::tr("VERA:DiagnosticsExportClose"),
@@ -1167,22 +1186,22 @@ mod tests {
         assert_eq!(thread_id, "22856");
         assert_eq!(dump_name, "minidump.dmp");
         assert_eq!(dump_size.as_deref(), Some("1.01 MB"));
-        assert_eq!(text.crash_dir_leaf, "ra2-test");
+        assert_eq!(text.info_dir_leaf, "ra2-test");
         assert!(
-            text.crash_dir_parent.ends_with('\\'),
+            text.info_dir_parent.ends_with('\\'),
             "{}",
-            text.crash_dir_parent
+            text.info_dir_parent
         );
-        assert!(!text.crash_dir_leaf.is_empty());
+        assert!(!text.info_dir_leaf.is_empty());
         for value in [
             error_type_label,
             address_label,
             thread_label,
             dump_label,
-            &text.dir_label,
+            &text.info_dir_label,
             &text.copy,
             &text.copied,
-            &text.open_crash_dir,
+            &text.open_info_dir,
             &text.privacy,
             &text.export_action,
             &text.close,
@@ -1210,14 +1229,14 @@ mod tests {
         assert!(body.contains("panic"), "{body}");
         assert!(body.contains("wgpu error"), "{body}");
         assert!(body.contains("ra2.log"), "{body}");
-        assert_eq!(text.crash_dir, crash_dir);
-        assert_eq!(text.crash_dir_leaf, "ra2-test");
-        assert!(!text.crash_dir_parent.is_empty());
+        assert_eq!(text.info_dir, crash_dir);
+        assert_eq!(text.info_dir_leaf, "ra2-test");
+        assert!(!text.info_dir_parent.is_empty());
         for value in [
-            &text.dir_label,
+            &text.info_dir_label,
             &text.copy,
             &text.copied,
-            &text.open_crash_dir,
+            &text.open_info_dir,
             &text.privacy,
             &text.export_action,
             &text.close,
@@ -1235,9 +1254,9 @@ mod tests {
             panic!("fatal text must use the wrapped message layout");
         };
         assert_eq!(body, "startup failed");
-        assert!(text.crash_dir.as_os_str().is_empty());
-        assert!(text.crash_dir_parent.is_empty());
-        assert!(text.crash_dir_leaf.is_empty());
+        assert!(text.info_dir.as_os_str().is_empty());
+        assert!(text.info_dir_parent.is_empty());
+        assert!(text.info_dir_leaf.is_empty());
         assert_eq!(
             split_fatal_message("first\n\nsecond\n\nthird"),
             ("first".to_owned(), "second\n\nthird".to_owned())
