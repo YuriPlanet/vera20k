@@ -88,6 +88,26 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_multi_weapon,
     },
+    DigestPart {
+        tag: "phobos-mind-control-v1",
+        under: 0xE94A_E689,
+        keys: &[
+            "MindControlRangeLimit",
+            "MindControl.IgnoreSize",
+            "MindControlSize",
+            "MindControlLink.VisibleToHouse",
+            "MultiMindControl.ReleaseVictim",
+            "MindControl.Anim",
+            "Convert.ResetMindControl",
+            "Overload.Count",
+            "Overload.Damage",
+            "Overload.Frames",
+            "Overload.DeathSound",
+            "Overload.ParticleSys",
+            "Overload.ParticleSysCount",
+        ],
+        fold: fold_phobos_mind_control,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -153,6 +173,62 @@ fn fold_phobos_multi_weapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     if !entries.is_empty() {
         entries.hash(hasher);
+    }
+}
+
+/// Phobos mind-control globals, per-type limits, overload rows and warhead
+/// animation. The older mind-control keys also stay in their inline blocks so
+/// their existing tags and saves keep their digests; this part names the full
+/// runtime-read set and folds it whenever Phobos is active and any value is
+/// non-default.
+fn fold_phobos_mind_control(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = (
+        rules.mind_control.mind_control_ignore_size,
+        rules.mind_control.mind_control_link_visible_to_house.bits(),
+        rules.mind_control.multi_mind_control_release_victim,
+        rules.mind_control.convert_reset_mind_control,
+        rules.mind_control.overload_particle_system_count,
+    );
+    let default_globals = (
+        true,
+        crate::rules::phobos_shields::AffectedHouse::ALL.bits(),
+        false,
+        false,
+        5,
+    );
+    let objects = RuleSet::by_upper_id(rules.object_list.iter().filter_map(|object| {
+        let value = (
+            object.mind_control_range_limit,
+            object.mind_control_ignore_size,
+            object.mind_control_size,
+            object
+                .mind_control_link_visible_to_house
+                .map(|house| house.bits()),
+            object.multi_mind_control_release_victim,
+            object.overload_count.as_ref(),
+            object.overload_damage.as_ref(),
+            object.overload_frames.as_ref(),
+            object.overload_death_sound.as_ref(),
+            object.overload_particle_sys.as_ref(),
+            object.overload_particle_sys_count,
+            object.convert_reset_mind_control,
+        );
+        (value
+            != (
+                0, None, 1, None, None, None, None, None, None, None, None, None,
+            ))
+            .then_some((&object.id, value))
+    }));
+    let warheads = RuleSet::by_upper_id(rules.warhead_entries().filter_map(|(name, wh)| {
+        wh.mind_control_anim
+            .as_ref()
+            .map(|anim| (name, anim.to_ascii_uppercase()))
+    }));
+    if globals != default_globals || !objects.is_empty() || !warheads.is_empty() {
+        (globals, objects, warheads).hash(hasher);
     }
 }
 

@@ -35,7 +35,7 @@ impl RuleSet {
         self.source_ini_hash.hash(&mut hasher);
         // OFF must preserve every old digest. The approved profile belongs
         // to the deterministic Rules identity, not the controller's state.
-        if let Some(profile)=self.match_cheat() {
+        if let Some(profile) = self.match_cheat() {
             b"vera-match-cheat-v1".hash(&mut hasher);
             profile.hash(&mut hasher);
         }
@@ -3144,14 +3144,6 @@ impl RuleSet {
                     .multi_mind_control_release_victim
                     .hash(&mut hasher);
             }
-            let overload_globals = (
-                self.mind_control.convert_reset_mind_control,
-                self.mind_control.overload_particle_system_count,
-            );
-            if overload_globals != (false, 5) {
-                b"phobos-mind-control-overload-globals-v1".hash(&mut hasher);
-                overload_globals.hash(&mut hasher);
-            }
             let control_sizes = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 let value = (
                     object.mind_control_range_limit,
@@ -3167,24 +3159,6 @@ impl RuleSet {
             if !control_sizes.is_empty() {
                 b"phobos-mind-control-size-v1".hash(&mut hasher);
                 control_sizes.hash(&mut hasher);
-            }
-            let overload_configs =
-                Self::by_upper_id(self.object_list.iter().filter_map(|object| {
-                    let value = (
-                        object.overload_count.as_ref(),
-                        object.overload_damage.as_ref(),
-                        object.overload_frames.as_ref(),
-                        object.overload_death_sound.as_ref(),
-                        object.overload_particle_sys.as_ref(),
-                        object.overload_particle_sys_count,
-                        object.convert_reset_mind_control,
-                    );
-                    (value != (None, None, None, None, None, None, None))
-                        .then_some((&object.id, value))
-                }));
-            if !overload_configs.is_empty() {
-                b"phobos-mind-control-overload-v1".hash(&mut hasher);
-                overload_configs.hash(&mut hasher);
             }
         }
         let general = &self.general;
