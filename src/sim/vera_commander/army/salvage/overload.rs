@@ -47,6 +47,52 @@ fn viable_shot(
         .then_some((shot.spread_sq, if in_range { damage } else { 0 }))
 }
 
+/// Budget a short trip to the entrance, including diagonal steps.
+/// The effective overload table is indexed by the engine's link count,
+/// which can include passenger size. Its timer fires on the tick after zero.
+#[derive(Clone, Copy)]
+struct Overload {
+    hp: i32,
+    max_hp: i32,
+    damage: i32,
+    countdown: i32,
+    interval: i32,
+}
+
+impl Overload {
+    fn can_wait(self, from: (u16, u16), plant: (u16, u16), speed: i32) -> bool {
+        const MAX_WAIT: i32 = 90;
+        let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+        if step <= 0 || self.hp <= self.max_hp / 2 {
+            return false;
+        }
+        let x = i32::from(from.0.abs_diff(plant.0));
+        let y = i32::from(from.1.abs_diff(plant.1));
+        // Contact at the near edge is enough. Do not require driving
+        // through the building to its centre.
+        let distance = (x.max(y) * 256 + x.min(y) * 106 - 256).max(0);
+        let frames = (distance + step - 1) / step;
+        if frames > MAX_WAIT {
+            return false;
+        }
+        let due = frames.saturating_sub(self.countdown.max(0));
+        let hits = if due <= 0 { 0 } else { 1 + (due - 1) / self.interval.max(1) };
+        self.hp.saturating_sub(hits.saturating_mul(self.damage)) > self.max_hp / 2
+    }
+}
+
+#[test]
+fn refund_deadline_depends_on_speed_health_and_the_next_damage_tick() {
+    let risk = Overload { hp: 400, max_hp: 500, damage: 50, countdown: 20, interval: 61 };
+    assert!(risk.can_wait((5, 5), (11, 5), 8));
+    assert!(!risk.can_wait((5, 5), (11, 5), 4));
+    assert!(!risk.can_wait((5, 5), (15, 5), 8));
+    assert!(!Overload { hp: 250, ..risk }.can_wait((5, 5), (6, 5), 8));
+    assert!(!Overload { hp: 300, ..risk }.can_wait((5, 5), (8, 5), 8));
+    assert!(Overload { hp: 300, countdown: 40, ..risk }.can_wait((5, 5), (8, 5), 8));
+    assert!(!Overload { interval: 10, ..risk }.can_wait((5, 5), (11, 5), 8));
+}
+
 pub(super) fn resolve(
     sim: &Simulation,
     rules: &RuleSet,
@@ -67,7 +113,7 @@ pub(super) fn resolve(
     {
         return active;
     }
-    let mut hot = BTreeSet::new();
+    let mut hot = BTreeMap::new();
     let mut full = BTreeSet::new();
     let mut unlimited = BTreeSet::new();
     for controller in links.values().copied().collect::<BTreeSet<_>>() {
@@ -92,12 +138,17 @@ pub(super) fn resolve(
         }
         unlimited.insert(controller);
         let table = &rules.mind_control;
-        let overloaded = table
-            .overload_row(count)
-            .and_then(|i| table.overload_damage.get(i))
-            .is_some_and(|&damage| damage > 0);
-        if overloaded {
-            hot.insert(controller);
+        if let Some(row) = table.overload_row(count)
+            && let Some(&damage) = table.overload_damage.get(row).filter(|&&d| d > 0)
+            && let Some(unit) = view.unit(controller)
+        {
+            hot.insert(controller, Overload {
+                hp: unit.hp,
+                max_hp: profiles.get(unit.type_id).map_or(unit.hp, |p| p.hp),
+                damage,
+                countdown: manager.overload_countdown(),
+                interval: table.overload_frames.get(row).copied().unwrap_or(0).saturating_add(1),
+            });
         }
     }
     let inexpensive = |u: &Own| {
@@ -123,9 +174,9 @@ pub(super) fn resolve(
                 && super::super::unit_reaches(sim, profiles, u, plant.cell, 2)
         })
     };
-    // A capture can already have a Grinder destination before the
-    // first commander turn. Preserve both the passenger and its trip.
-    // Recheck the live building and path, not just the old order.
+    // A distant refund may take longer than the controller will live.
+    // Finish the last few steps at the entrance, but release remote
+    // assignments for mutual fire as soon as overload damage starts.
     let refunding = |u: &Own| {
         use crate::sim::{components::NavTargetRef, mission::MissionType};
         let Some(e) = sim.entities().get(u.id) else { return false };
@@ -133,6 +184,11 @@ pub(super) fn resolve(
             m.queued().known().or_else(|| m.current().known()));
         let going = mission == Some(MissionType::Eaten) || u.mission == Some(MissionType::Eaten);
         plants.iter().any(|&(plant, grinder)| {
+            if let Some(risk) = hot.get(&links[&u.id])
+                && !profiles.get(u.type_id).is_some_and(|p| risk.can_wait(u.cell, plant.cell, p.speed))
+            {
+                return false;
+            }
             let accepted = going && e.navigation.nav_com() == Some(NavTargetRef::Object {id:plant.id});
             let approaching = state.orders.get(&u.id).is_some_and(|o|
                 o.kind == super::APPROACH_GRINDER && o.target == plant.id
@@ -166,13 +222,14 @@ pub(super) fn resolve(
         .copied()
         .filter(|u| {
             let controller = links[&u.id];
-            hot.contains(&controller) || expendable.contains(&u.id)
+            hot.contains_key(&controller) || expendable.contains(&u.id)
                 || (unlimited.contains(&controller) && state
                     .orders
                     .get(&u.id)
                     .is_some_and(|o| o.kind == INFIGHT && o.target == controller))
         })
         .collect();
+    let mut committed = BTreeMap::<u64, i32>::new();
     if !targets.is_empty() {
         let target_ids: BTreeSet<_> = targets.iter().map(|u| u.id).collect();
         // An object attack on a friendly is dropped. Use the player's
@@ -188,7 +245,6 @@ pub(super) fn resolve(
         // Local fire support must not pull the army across the map.
         // Let captives try first. Do not enlist the rest of the base once
         // the helpers already committed enough damage for a lethal volley.
-        let mut committed = BTreeMap::<u64, i32>::new();
         for actor in captives.iter().copied().chain(
             view.own.iter().filter(|u| !links.contains_key(&u.id))
         ) {
@@ -248,6 +304,7 @@ pub(super) fn resolve(
             *damage = damage.saturating_add(amount);
             if sim.entities().attack_target_of(actor.id)
                 != Some(TargetKind::Cell(target.cell.0, target.cell.1))
+                || actor.mission == Some(crate::sim::mission::MissionType::Eaten)
             {
                 orders.push([Command::ForceAttackCell {
                     attacker_id: actor.id,
@@ -273,6 +330,17 @@ pub(super) fn resolve(
                     },
                 );
             }
+        }
+    }
+    // A target that cannot fire back must not keep driving away
+    // from the ground shot. Leave it on its trip if nobody can fire.
+    for &target in &targets {
+        if committed.contains_key(&target.id) && !firing.contains(&target.id)
+            && hot.contains_key(&links[&target.id])
+            && target.mission == Some(crate::sim::mission::MissionType::Eaten)
+            && !target.docked && !target.invulnerable
+        {
+            orders.push([Command::Stop { entity_id: target.id }]);
         }
     }
     // A damaged captive may scatter between cells. Keep the link for a
