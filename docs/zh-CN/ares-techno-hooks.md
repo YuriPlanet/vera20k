@@ -50,7 +50,7 @@ ReceiveDamage 的报复会打开骑乘攻击者的敞篷运输载具（1004AD10�
 - 治疗分支：单位的分支（1004E5A0、钩子 0x73FDBD）替换 `Simulation::unit_repair_action` 中的原版分支，步兵分支（1004E2E0、钩子 0x51E710）在 `Simulation::infantry_heal_action` 的盟友测试之后替换原版行。启用 Ares 时，只要所选武器的 Verses 够得到，两者都能治疗任何受损盟友（除非按住 ForceMove），并设置 InfantryHeal/UnitRepair；原版步兵只能治疗受损步兵（0x51E73C），位于 SetCursorFromAction 的 0x3C 行之下。点击会发送同样的 Attack（`healer_object_action`，它先询问步兵行再进入分支）。对非盟友阵营的物体（包括地形物体），治疗步兵回答 AttackSupport（0x51E797）：箭头；Foot 的 case 0x3B（0x4D74E0）会让它进入自身的区域守卫。对任何其他盟友则选择（0x51E78B），但运输载具会继续走后面的行，Alt 的 Move 与 Ctrl+Alt 的 GuardArea 仍然有效。对自身时走 0x51E748 的自分支 GuardArea，除非其类型设置 `NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者它是多个选中对象中的工程师——后者会先拒绝 Ctrl 的 Attack（0x51E6B4）。Foot 的 case 0x3B 根据武器 0 的伤害选择任务（0x4D7C93）：武器 0 不能治疗的治疗单位会进入自身 Guard（`attack_support_command`）。在地形物体上，分支的 AttackSupport 取代 Alt 的 Move 与 Ctrl+Alt 的 GuardArea，但不取代 Shift 的 ToggleSelect（`healer_supports_over_terrain`、`healer_terrain_key_order`）。战役中尾部保留 Move Foot 在受掩护盟友上方生成的掩护级（0x51E77F、`heal_arm_keys`）。只有模组才能触达这些，因为没有原版步兵能治疗。在每个构建中，分支都跟随游戏的 Ares 开关（`RuleSet::ares`），其光标也跟随 Ares 光标所有者（`app::input::ares_cursor`）。
 - Init_1 的任何武器槽的捕获管理器和寄生虫以及寄生虫槽钩子（0x629804、0x62A020、0x62A7B1）；炮手时间交换（0x74642C、0x74653C）；悬停部署到陆地（0x513EAA、0x514A21、0x514DFE）；Occupier+VehicleThief 过期（0x4D9A83）。
 - 生成管理器放出的飞机保持母舰开火点的高度，再加生成管理器的 10 lepton（0x414338）。原版的鱼鹰和大黄蜂也适用；按原版 art 数据，两者都从 10 lepton 高处起飞。
-- 原版中休眠：飞行航母的召回单元格（0x6B783B）。
+- 空中载机平台会召回飞机，让它们飞向平台当前所在的格子。平台移动时，返航目的地也随之更新，飞机可以回收、装弹并再次起飞。
 - 演示和音频：损坏火花和烟雾粒子系统列表（0x6FAD49、0x702894）、移动声音（0x4DAA68、0x7101CF）。空袭声音（0x41D5AE、0x41D940）移植到`sim/airstrike.rs`。
 - Temporal hook 的 AttachEffect 动画隐藏。
 
@@ -148,7 +148,7 @@ InfantryElectrocuted=         ; 仅 Find；未设置：ELECTRO，否则 AnimType
 | `629804` | ParasiteClass_UpdateSquiddy | `10049C60` | 残留：寄生武器槽（Init_1寄生部分） |
 | `62A020` | ParasiteClass_Update | `10049C30` | 残留：寄生武器槽（Init_1寄生部分） |
 | `62A7B1` | Parasite_ExitUnit | `10049C90` | 残留：寄生武器槽（Init_1寄生部分） |
-| `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | 残留：飞行载体瞄准其单元格生成 |
+| `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | 已在 `sim/spawn_manager.rs` 中实现 |
 | `6F3283` | TechnoClass_CanScatter_KillDriver | `10049F90` | 早已移植 |
 | `6F407D` | TechnoClass_Init_1 | `1004A530` | 早已移植：颞槽；捕获管理器和任何插槽的寄生虫都是残留的 |
 | `6F4103` | TechnoClass_Init_2 | `1004A870` | 等效：跳过原版经理； Init_1 取代了它们 |
