@@ -79,10 +79,10 @@ impl Scratch {
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 impl Scratch {
     fn new() -> Result<Self> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let folder = PathBuf::from(format!("/vera-replay-{n}"));
+        let folder = (0..u32::MAX)
+            .map(|n| PathBuf::from(format!("/vera-replay-{n}")))
+            .find(|folder| !file_system::exists(folder))
+            .context("no free folder for the recording's map")?;
         file_system::create_dir_all(&folder)?;
         Ok(Self(folder))
     }
