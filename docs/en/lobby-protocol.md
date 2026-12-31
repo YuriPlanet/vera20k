@@ -1051,6 +1051,10 @@ as long. The way back ends when they create or join another room, enter Quick Ma
 out. The `finish` they send when they leave next counts in place of the first one. Any other
 `finish` is final, so a game that fell out of sync brings nobody back.
 
+On a bad connection that first `finish` can arrive after the player is back, and the lobby
+then counts them as gone again. So a game whose `renew_relay` is refused with `unknown_match`
+asks for `GET /v1/match/resume` before its ticket runs out.
+
 The lobby has no other part in it. That a player is there, that the computer plays their
 base and that they are back are orders of the match, which its relays carry like any other.
 
