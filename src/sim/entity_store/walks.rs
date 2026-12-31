@@ -118,6 +118,12 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's bunker links, the default when unwritten.
+    #[inline]
+    pub fn bunker(&self) -> &crate::sim::docking::bunker_link_state::BunkerLinks {
+        self.store.bunker_at(self.slot)
+    }
 }
 
 impl EntityStore {

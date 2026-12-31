@@ -1020,13 +1020,7 @@ pub fn sell_stage_zero(
             sim.handle_returned_slaves(id, rules, frame_effects);
         }
     }
-    if sim
-        .substrate
-        .entities
-        .get(id)
-        .and_then(|building| building.bunker.occupant())
-        .is_some()
-    {
+    if sim.substrate.entities.bunker(id).occupant().is_some() {
         crate::sim::docking::bunker_link::release_sell_destroy(
             sim.playfield_bounds(),
             sim.playfield_size_height(),

@@ -183,8 +183,10 @@ impl Simulation {
                 && self
                     .substrate
                     .entities
-                    .get(id)
-                    .is_some_and(|unit| unit.bunker.link().installed_in().is_some()))
+                    .bunker(id)
+                    .link()
+                    .installed_in()
+                    .is_some())
         });
         if firer.lift().target().is_some() {
             self.release_locomotor(owner, false, rules, registry, effects);

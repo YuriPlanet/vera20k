@@ -609,9 +609,8 @@ fn duration_firepower_folds_the_bunker_type_multiplier() {
         .expect("tank");
     sim.substrate
         .entities
-        .get_mut(tank)
+        .bunker_mut_for_test(tank)
         .unwrap()
-        .bunker
         .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(
             bunker,
         ));

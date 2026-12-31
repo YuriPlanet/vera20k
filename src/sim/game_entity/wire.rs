@@ -148,6 +148,7 @@ impl<'a> GameEntityWireRef<'a> {
         kratos_aircraft_attitude: Option<
             &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
         >,
+        bunker: &'a Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -218,7 +219,7 @@ impl<'a> GameEntityWireRef<'a> {
             crash: &entity.crash,
             sinking: &attachments.sinking,
             passenger_role: &attachments.passenger_role,
-            bunker: &entity.bunker,
+            bunker,
             door: &entity.door,
             behind_anim: attachments.rare_links.behind_anim,
             infantry: &entity.infantry,
@@ -425,6 +426,7 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -539,7 +541,6 @@ impl GameEntityWire {
             unit_delivery_no_base: self.unit_delivery_no_base,
             stealth_ability: self.stealth_ability,
             crash: self.crash,
-            bunker: self.bunker,
             infantry: self.infantry,
             mission_leaf: self.mission_leaf,
             drain: self.drain,
@@ -559,6 +560,7 @@ impl GameEntityWire {
             self.low_bridge_tube_state,
             self.gattling,
             self.kratos_aircraft_attitude,
+            self.bunker,
         )
     }
 }
@@ -583,13 +585,14 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -642,12 +645,13 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -836,5 +840,48 @@ mod tests {
 
         store.clear_kratos_aircraft_attitude(17);
         assert!(store.kratos_aircraft_attitude(17).is_none());
+    }
+
+    #[test]
+    fn bunker_round_trips_through_the_entity_store_column() {
+        use crate::sim::docking::bunker_link_state::{BunkerLink, BunkerLinks};
+        use crate::sim::entity_store::EntityStore;
+        use crate::util::sparse::Sparse;
+
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "MTNK", "Americans", 8, 8));
+        assert_eq!(*store.bunker(17), BunkerLinks::default());
+        assert!(!store.bunker_is_stored(17));
+        assert!(!store.get(17).unwrap().has_attachments());
+
+        // A stored occupant link installed through the test insert
+        // keeps the value and round-trips.
+        let mut links = Sparse::EMPTY;
+        links.admit_occupant(99);
+        let mut fresh = EntityStore::new();
+        fresh.insert_with_bunker_for_test(
+            GameEntity::test_default(17, "MTNK", "Americans", 8, 8),
+            links,
+        );
+        assert_eq!(fresh.bunker(17).occupant(), Some(99));
+        assert!(fresh.bunker_is_stored(17));
+        let bytes = save_codec::serialize(&fresh).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(restored.bunker(17).occupant(), Some(99));
+        assert_eq!(restored.bunker(17).link(), BunkerLink::None);
+        // A bunker-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
+
+        // A stored default still round-trips as the default value.
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "MTNK", "Americans", 8, 8));
+        if let Some(links) = store.bunker_mut_for_test(17) {
+            links.leave_bunker();
+        }
+        assert!(store.bunker_is_stored(17));
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(*restored.bunker(17), BunkerLinks::default());
     }
 }

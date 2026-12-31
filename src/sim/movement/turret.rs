@@ -312,7 +312,11 @@ fn facing_update_with_hot(
                         // target is inside the turret's limit, unless a tank
                         // bunker or its deployment holds the hull.
                         if held.within(hull, tgt) != tgt
-                            && entity.bunker.link().installed_in().is_none()
+                            && entity_store
+                                .bunker(entity.stable_id())
+                                .link()
+                                .installed_in()
+                                .is_none()
                             && !entity.is_fully_deployed()
                             && entity.navigation.nav_com().is_none()
                             && super::motion_query::is_moving(entity) != Some(true)
@@ -386,7 +390,11 @@ fn facing_update_with_hot(
             let dwell_elapsed = i64::from(binary_frame) - last_fire >= dwell;
             // `+0x2E4` — a tank riding a Battle Bunker holds its aim forever,
             // as does a deployed simple deployer (`0x00736B60..0x00736B78`).
-            let bunkered = entity.bunker.link().installed_in().is_some();
+            let bunkered = entity_store
+                .bunker(entity.stable_id())
+                .link()
+                .installed_in()
+                .is_some();
             let deployed_simple_deployer =
                 obj.is_some_and(|obj| obj.is_simple_deployer) && entity.is_fully_deployed();
             // Facing_Update736BA3..736BB9 keeps the last aim while a
@@ -625,9 +633,8 @@ mod tests {
         // short-circuit: leaving any YR sub-gate live would fail here.
         sim.substrate
             .entities
-            .get_mut(id)
+            .bunker_mut_for_test(id)
             .unwrap()
-            .bunker
             .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(1));
         check(&sim, &rules, "bunkered tank");
     }

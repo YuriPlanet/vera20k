@@ -182,7 +182,7 @@ impl<'a> StructureAvoidance<'a> {
                     // defaults to `-1` (all rows impassable), so require `>= 0`.
                     if (bt.unit_repair || bt.bunker)
                         && bt.number_impassable_rows >= 0
-                        && (!bt.bunker || building.bunker.occupant().is_none())
+                        && (!bt.bunker || self.entities.bunker(occ.entity_id).occupant().is_none())
                         && i32::from(x)
                             >= i32::from(building.position.rx())
                                 .saturating_add(bt.number_impassable_rows)

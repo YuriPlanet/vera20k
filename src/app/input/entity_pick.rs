@@ -1766,9 +1766,13 @@ pub fn selection_dynamic_prefix(
         return false;
     }
     let bunker_linked = if building {
-        entity.bunker.occupant().is_some()
+        entities.bunker(entity.stable_id()).occupant().is_some()
     } else {
-        entity.bunker.link().installed_in().is_some()
+        entities
+            .bunker(entity.stable_id())
+            .link()
+            .installed_in()
+            .is_some()
     };
     if bunker_linked {
         return false;
@@ -2564,13 +2568,13 @@ mod tests {
             EntityCategory::Unit,
             &serde_json::json!([4352, 2816, 312]),
         );
-        sim.entity_mut_for_test(1)
+        sim.entities_mut_for_test()
+            .bunker_mut_for_test(1)
             .unwrap()
-            .bunker
             .set_bunker_link_for_test(BunkerLink::Installed(2));
-        sim.entity_mut_for_test(2)
+        sim.entities_mut_for_test()
+            .bunker_mut_for_test(2)
             .unwrap()
-            .bunker
             .set_bunker_occupant_for_test(Some(1));
 
         let pick = |sim: &Simulation, point: (f32, f32)| {
@@ -2629,13 +2633,15 @@ mod tests {
             },
             Some(&retail.rules)
         ));
-        let tank = sim.entities().get(1).unwrap();
-        assert_eq!(tank.bunker.link().installed_in(), Some(2));
+        assert_eq!(
+            sim.entities().bunker(1).link().installed_in(),
+            Some(2)
+        );
         assert_eq!(
             sim.entities().attack_target_of(1),
             Some(crate::sim::combat::TargetKind::Entity(3))
         );
-        assert_eq!(sim.entities().get(2).unwrap().bunker.occupant(), Some(1));
+        assert_eq!(sim.entities().bunker(2).occupant(), Some(1));
     }
 
     #[test]

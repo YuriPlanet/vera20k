@@ -190,9 +190,9 @@ fn a_bunkered_unit_offers_deploy_over_itself() {
         (CursorFeedbackKind::NoDeploy, None)
     );
     for id in [tank, ifv] {
-        sim.entity_mut_for_test(id)
+        sim.entities_mut_for_test()
+            .bunker_mut_for_test(id)
             .unwrap()
-            .bunker
             .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(
                 bunker,
             ));

@@ -929,7 +929,7 @@ pub(crate) fn assign_target_stored(
     if let Some(TargetKind::Entity(id)) = target
         && let Some(object) = entities.get(id)
         && !object.category().is_structure()
-        && let Some(bunker) = object.bunker.link().installed_in()
+        && let Some(bunker) = entities.bunker(id).link().installed_in()
         && let Some(actor) = entities.get(receiver)
         && (actor.temporal().has_link()
             || types.is_some_and(|(rules, interner)| {

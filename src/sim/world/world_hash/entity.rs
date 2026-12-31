@@ -104,6 +104,7 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    bunker: &vera20k_sim_world::sim::docking::bunker_link_state::BunkerLinks,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -862,9 +863,9 @@ pub(super) fn hash_entity(
         .ares
         .ares_initial_payload
         .hash_state(entity.category(), hasher);
-    entity.bunker.occupant().hash(hasher);
+    bunker.occupant().hash(hasher);
     // Reciprocal link + install machine are authoritative lifecycle state.
-    entity.bunker.link().hash(hasher);
+    bunker.link().hash(hasher);
     entity.building.bunker_runtime.hash(hasher);
     if let Some(gate) = entity.building.building_gate {
         1u8.hash(hasher);

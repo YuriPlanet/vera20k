@@ -596,9 +596,9 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
         if gates["bunker"] == true {
             // Typed existing owner state: positive native pointer control,
             // not an assertion of ordinary Infantry bunker installation.
-            sim.entity_mut_for_test(engineer)
+            sim.entities_mut_for_test()
+                .bunker_mut_for_test(engineer)
                 .unwrap()
-                .bunker
                 .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(
                     hover.stable_id,
                 ));

@@ -520,7 +520,8 @@ pub fn what_action_entry(
             .entities()
             .get(actor_id)
             .filter(|entity| entity.category().is_unit())
-            .and_then(|entity| entity.bunker.link().installed_in());
+            .map(|_| sim.entities().bunker(actor_id).link().installed_in())
+            .flatten();
         if let Some(bunker) = bunker.and_then(cursors_of) {
             overrides.set_cursor(bunker.deploy, action::SELF_DEPLOY);
         }

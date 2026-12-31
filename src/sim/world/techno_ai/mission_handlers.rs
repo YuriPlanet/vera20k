@@ -1355,7 +1355,17 @@ fn dispatch_foot_unload(
         (EntityCategory::Unit, Some(MissionType::Unload))
             if !bunker_unload
                 && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    crate::sim::deploy::unit_fires_on_deploy(&sim.interner, entity, rules)
+                    crate::sim::deploy::unit_fires_on_deploy(
+                        &sim.interner,
+                        entity,
+                        rules,
+                        sim.substrate
+                            .entities
+                            .bunker(id)
+                            .link()
+                            .installed_in()
+                            .is_some(),
+                    )
                 }) =>
         {
             let (delay, changed) =
@@ -1984,7 +1994,11 @@ pub(in crate::sim::world) fn steady_due_handler(
             {
                 return None;
             }
-            if entity.bunker.link().installed_in().is_some()
+            if entities
+                .bunker_at(slot)
+                .link()
+                .installed_in()
+                .is_some()
                 || view.slave_managers.get(id).is_some()
                 || (entity.category().is_unit()
                     && (object.harvester || entity.is_harvester(view.miners.get(id))))
@@ -3516,8 +3530,10 @@ pub(super) fn evaluate_foot_area_guard(
     if sim
         .substrate
         .entities
-        .get(id)
-        .is_some_and(|entity| entity.bunker.link().installed_in().is_some())
+        .bunker(id)
+        .link()
+        .installed_in()
+        .is_some()
     {
         let now = sim.session.binary_frame();
         let _ = sim.mission_queue_exact(

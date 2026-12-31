@@ -65,7 +65,6 @@ impl GameEntity {
             unit_delivery_no_base: false,
             stealth_ability: StealthAbility::default(),
             crash: crate::sim::world::crash_state::CrashLatch::default(),
-            bunker: Default::default(),
             infantry: (category.is_infantry())
                 .then(crate::sim::infantry_state::InfantryRuntime::new),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),

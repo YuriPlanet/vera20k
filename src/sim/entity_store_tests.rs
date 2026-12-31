@@ -404,6 +404,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
+                    // This store never installed a bunker link.
+                    &crate::util::sparse::Sparse::EMPTY,
                 ),
             )
         })
@@ -2952,6 +2954,78 @@ fn kratos_aircraft_attitude_clone_is_independent() {
     );
     assert!(store.kratos_aircraft_attitude(2).is_none());
     assert!(clone.kratos_aircraft_attitude(2).is_some());
+}
+
+#[test]
+fn bunker_interleaved_stored_and_unwritten_and_middle_insert() {
+    use crate::sim::docking::bunker_link_state::{BunkerLink, BunkerLinks};
+    use crate::util::sparse::Sparse;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(*store.bunker(1), BunkerLinks::default());
+    assert!(!store.bunker_is_stored(1));
+    assert!(!store.bunker_is_stored(42));
+
+    // A DerefMut write materialises, even at the default.
+    store.bunker_mut_for_test(1).unwrap().leave_bunker();
+    assert!(store.bunker_is_stored(1));
+    assert_eq!(*store.bunker(1), BunkerLinks::default());
+
+    let mut links = Sparse::EMPTY;
+    links.admit_occupant(5);
+    store.insert_with_bunker_for_test(make_entity(3), links);
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.bunker(3).occupant(), Some(5));
+    assert!(store.bunker_is_stored(3));
+    assert_eq!(*store.bunker(5), BunkerLinks::default());
+    assert!(!store.bunker_is_stored(5));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.bunker_at(slot).occupant(), Some(5));
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.bunker().occupant(), Some(5));
+
+    // The unit side installs through the paired hand-out.
+    if let Some((_, sparse)) = store.get_mut_with_bunker(5) {
+        sparse.install_in(3);
+    }
+    assert_eq!(store.bunker(5).link(), BunkerLink::Installed(3));
+}
+
+#[test]
+fn bunker_replace_resets_and_remove_deferred_compaction_keeps_rows() {
+    use crate::util::sparse::Sparse;
+
+    let mut store = store_of([1, 2, 3, 4]);
+    let mut links = Sparse::EMPTY;
+    links.admit_occupant(9);
+    store.insert_with_bunker_for_test(make_entity(2), links);
+    assert_eq!(store.bunker(2).occupant(), Some(9));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(*store.bunker(2), crate::sim::docking::bunker_link_state::BunkerLinks::default());
+    assert!(!store.bunker_is_stored(2));
+
+    let mut links = Sparse::EMPTY;
+    links.admit_occupant(1);
+    store.insert_with_bunker_for_test(make_entity(4), links);
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        *store.bunker(4),
+        crate::sim::docking::bunker_link_state::BunkerLinks::default()
+    );
+    assert!(
+        store.slot_ids().contains(&4),
+        "deferred hole stays in slot_ids"
+    );
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert_eq!(*store.bunker(2), crate::sim::docking::bunker_link_state::BunkerLinks::default());
 }
 
 #[test]

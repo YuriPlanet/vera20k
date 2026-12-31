@@ -2035,7 +2035,11 @@ fn unit_idle_guard_pick(
         && teams.team_for_member(id).is_none()
         && entity.seldom.slave.owner().is_none()
         && slave_managers.get(id).is_none()
-        && entity.bunker.link().installed_in().is_none()
+        && entities
+            .bunker(id)
+            .link()
+            .installed_in()
+            .is_none()
     {
         MissionType::AreaGuard
     } else {

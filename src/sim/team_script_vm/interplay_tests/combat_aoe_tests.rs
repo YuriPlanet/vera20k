@@ -196,11 +196,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             victim
                 .lift_mut()
                 .set_swap_active_for_test(case["swap_active"] == true);
-            if case["bunker"] == true {
-                victim.bunker.set_bunker_link_for_test(
-                    crate::sim::docking::bunker_link::BunkerLink::Installed(1),
-                );
-            }
+            let bunkered = case["bunker"] == true;
             // BeingWarpedOut (`+0x270`) through a Temporal chain's
             // head, WarpingIn (`+0x271`) through the teleport's warp-in.
             if case["warp_out"] == true {
@@ -226,6 +222,14 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         }
         let victim_id = victim.stable_id();
         entities.insert(victim);
+        if bunkered {
+            entities
+                .bunker_mut_for_test(victim_id)
+                .unwrap()
+                .set_bunker_link_for_test(
+                    crate::sim::docking::bunker_link::BunkerLink::Installed(1),
+                );
+        }
         entities.set_animation_for_test(
             victim_id,
             fixture.animation.map(crate::sim::animation::Animation::new),

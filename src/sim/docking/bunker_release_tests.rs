@@ -30,8 +30,8 @@ pub(super) fn record(entities: &EntityStore, building: u64, unit: u64, name: &'s
     TRACE.with(|trace| {
         trace.borrow_mut().push(Boundary {
             name,
-            unit_link: unit.map(|unit| unit.bunker.link()),
-            building_link: entities.get(building).and_then(|b| b.bunker.occupant()),
+            unit_link: unit.map(|entity| entities.bunker(entity.stable_id()).link()),
+            building_link: entities.bunker(building).occupant(),
             powered: unit
                 .and_then(|unit| unit.locomotor.as_ref())
                 .is_some_and(|loco| loco.is_powered()),
@@ -153,7 +153,7 @@ fn sell_release_of_an_odd_bunker_skips_power_and_force_and_queues_move() {
         "Phobos skips Power_On, Force_Track and the owner speed write"
     );
     let unit = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(unit.bunker.link(), BunkerLink::None);
+    assert_eq!(sim.substrate.entities.bunker(1).link(), BunkerLink::None);
     assert!(
         !unit
             .locomotor
@@ -166,13 +166,7 @@ fn sell_release_of_an_odd_bunker_skips_power_and_force_and_queues_move() {
         Some(DriveCoord::cell(9, 11, 0)),
         "EjectBunkeredUnit seeds MapCoords+(-1,+1) and picks the passable cell nearest to that seed"
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(2)
-            .and_then(|building| building.bunker.occupant()),
-        None
-    );
+    assert_eq!(sim.substrate.entities.bunker(2).occupant(), None);
 }
 
 #[cfg(tests_sim_c_g)]
@@ -447,7 +441,7 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
     let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert!(unit_status.in_limbo(), "release must not resurrect/reveal");
     assert_eq!(unit.foot_speed.applied_fraction(), SIM_ONE);
-    assert_eq!(unit.bunker.link(), BunkerLink::None);
+    assert_eq!(sim.substrate.entities.bunker(1).link(), BunkerLink::None);
     assert!(!unit.seldom.radio_contacts.contains(2));
     let drive = unit
         .locomotor
@@ -459,10 +453,7 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
     assert!(!drive.track_valid());
     assert_eq!(drive.track().turn_index(), 0x47);
     assert_eq!(drive.destination(), Some(DriveCoord::cell(7, 8, 417)));
-    assert_eq!(
-        sim.substrate.entities.get(2).unwrap().bunker.occupant(),
-        None
-    );
+    assert_eq!(sim.substrate.entities.bunker(2).occupant(), None);
 }
 
 #[cfg(tests_sim_c_g)]
@@ -554,11 +545,14 @@ fn nonunit_link_does_not_release_or_reset_bunker() {
         }
         assert!(take_trace().is_empty());
         let unit = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(unit.bunker.link(), BunkerLink::Installed(2));
+        assert_eq!(
+            sim.substrate.entities.bunker(1).link(),
+            BunkerLink::Installed(2)
+        );
         assert!(!unit.locomotor.as_ref().unwrap().is_powered());
         assert_eq!(unit.foot_speed.applied_fraction(), SimFixed::lit("0.25"));
         let building = sim.substrate.entities.get(2).unwrap();
-        assert_eq!(building.bunker.occupant(), Some(1));
+        assert_eq!(sim.substrate.entities.bunker(2).occupant(), Some(1));
         assert_eq!(
             building.building.bunker_runtime.unwrap().state(),
             BunkerState::Occupied

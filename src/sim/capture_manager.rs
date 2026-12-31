@@ -411,14 +411,14 @@ impl CaptureVictimFacts {
         target_obj: &ObjectType,
         frame: u32,
         ares: bool,
+        bunkered: bool,
     ) -> Self {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction. A
         // module's `ImmunityFlags` bit 0 replaces gate 3.
         let refused = target.module_immune(MindControl, target_obj.immune_to_psionics)
-            || (target.category().is_unit()
-                && target.bunker.link().installed_in().is_some())
+            || (target.category().is_unit() && bunkered)
             || target.seldom.mind_control.is_mind_controlled()
             || target.seldom.mind_control.house_controller().is_some()
             || crate::sim::superweapon::invulnerability::is_invulnerable(
@@ -917,6 +917,11 @@ pub(crate) fn can_capture(
             target_obj,
             binary_frame,
             rules.ares_form(),
+            entities
+                .bunker(target_id)
+                .link()
+                .installed_in()
+                .is_some(),
         ),
     )
 }

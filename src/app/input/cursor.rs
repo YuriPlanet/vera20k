@@ -3166,9 +3166,9 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             let case = &row["input"];
             let (mut sim, rules, actor) = stationary_attack_fixture();
             if case["installed"].as_bool().unwrap() {
-                sim.entity_mut_for_test(actor)
+                sim.entities_mut_for_test()
+                    .bunker_mut_for_test(actor)
                     .unwrap()
-                    .bunker
                     .set_bunker_link_for_test(BunkerLink::Installed(99));
             }
             // Active rearm never belongs to WhatAction's control/range gate.

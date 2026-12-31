@@ -1290,13 +1290,18 @@ fn specialists_require_real_targets_and_a_usable_primary() {
     assert!(!qualifies("CATCH", &tanks));
     let target = tanks.0.entity_mut_for_test(member).unwrap();
     target.seldom.mind_control.set_controller_for_test(None);
-    target.bunker.install_in(fort);
+    tanks
+        .0
+        .entities_mut_for_test()
+        .bunker_mut_for_test(member)
+        .unwrap()
+        .install_in(fort);
     assert!(!qualifies("CATCH", &tanks));
     tanks
         .0
-        .entity_mut_for_test(member)
+        .entities_mut_for_test()
+        .bunker_mut_for_test(member)
         .unwrap()
-        .bunker
         .leave_bunker();
     assert!(qualifies("CATCH", &tanks));
     tanks.1.seen[0].invulnerable = true;

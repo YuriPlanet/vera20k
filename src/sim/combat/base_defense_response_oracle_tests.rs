@@ -318,9 +318,6 @@ fn native_base_response_live_threat_matches_representable_original_rows() {
         } else {
             EntityCategory::Unit
         });
-        if input["linked_threat"].is_number() {
-            owner.bunker.set_bunker_occupant_for_test(Some(2));
-        }
         if count > 0 {
             for id in (0..count as u64).rev() {
                 owner
@@ -330,6 +327,13 @@ fn native_base_response_live_threat_matches_representable_original_rows() {
             }
         }
         let mut entities = EntityStore::new();
+        if input["linked_threat"].is_number() {
+            let mut links = crate::util::sparse::Sparse::EMPTY;
+            links.set_bunker_occupant_for_test(Some(2));
+            entities.insert_with_bunker_for_test(owner, links);
+        } else {
+            entities.insert(owner);
+        }
         entities.insert(GameEntity::test_default(2, "LINK", "House", 5, 5));
         let object = if input["null_type"].as_bool().unwrap_or(false) {
             None
@@ -337,7 +341,7 @@ fn native_base_response_live_threat_matches_representable_original_rows() {
             rules.object("OWNER")
         };
         assert_eq!(
-            live_threat_posed(&owner, object, &entities, &rules, &test_interner()),
+            live_threat_posed(entities.get(1).unwrap(), object, &entities, &rules, &test_interner()),
             signed(&row["output"]),
             "{input}"
         );

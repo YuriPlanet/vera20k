@@ -616,7 +616,7 @@ fn script_action_61_sends_the_members_a_tank_bunker_takes() {
         sim.entities().mission(first).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
     );
-    assert_eq!(entity(&sim, second).bunker.link(), BunkerLink::None);
+    assert_eq!(sim.entities().bunker(second).link(), BunkerLink::None);
     assert!(entity(&sim, second).seldom.radio_contacts.is_empty());
 }
 

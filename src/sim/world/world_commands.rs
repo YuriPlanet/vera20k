@@ -812,11 +812,7 @@ impl Simulation {
         let ordinary_actor = match cmd.as_ref() {
             // The bunker-eject record is a deploy order on the bunker's
             // occupant, so detach that unit from planning mode.
-            Command::EjectBunker { bunker_id } => self
-                .substrate
-                .entities
-                .get(*bunker_id)
-                .and_then(|bunker| bunker.bunker.occupant()),
+            Command::EjectBunker { bunker_id } => self.substrate.entities.bunker(*bunker_id).occupant(),
             _ => cmd.ordered_object(),
         };
         if !planned && let Some(actor) = ordinary_actor {
@@ -2823,12 +2819,7 @@ impl Simulation {
                 ) {
                     return Err(CommandRefusal::Other);
                 }
-                let Some(unit_id) = self
-                    .substrate
-                    .entities
-                    .get(*bunker_id)
-                    .and_then(|b| b.bunker.occupant())
-                else {
+                let Some(unit_id) = self.substrate.entities.bunker(*bunker_id).occupant() else {
                     return Err(CommandRefusal::Other);
                 };
                 CommandRefusal::Other.unless(crate::sim::deploy::issue_order(

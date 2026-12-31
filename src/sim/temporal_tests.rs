@@ -1096,9 +1096,9 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
         true,
         &rules,
     );
-    assert_eq!(entity(&sim, bunker).bunker.occupant(), Some(tank));
+    assert_eq!(sim.substrate.entities.bunker(bunker).occupant(), Some(tank));
     assert_eq!(
-        entity(&sim, tank).bunker.link(),
+        sim.substrate.entities.bunker(tank).link(),
         crate::sim::docking::bunker_link::BunkerLink::Installed(bunker)
     );
     sim.sound_events.clear_for_test();
@@ -1110,7 +1110,7 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
 
     assert!(erased(&sim, tank), "the bunkered tank is erased");
     let building = entity(&sim, bunker);
-    assert_eq!(building.bunker.occupant(), None);
+    assert_eq!(sim.substrate.entities.bunker(bunker).occupant(), None);
     assert_eq!(
         building
             .building

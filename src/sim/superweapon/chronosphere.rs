@@ -598,7 +598,7 @@ fn arm_chrono_warp(
         return;
     }
     let category = entity.category();
-    if let Some(bunker) = entity.bunker.link().installed_in()
+    if let Some(bunker) = sim.substrate.entities.bunker(id).link().installed_in()
         && sim
             .substrate
             .entities
@@ -1244,11 +1244,7 @@ fn ares_chronoport(
         );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    if let Some(bunker) = sim
-        .substrate
-        .entities
-        .get(id)
-        .and_then(|entity| entity.bunker.link().installed_in())
+    if let Some(bunker) = sim.substrate.entities.bunker(id).link().installed_in()
         && sim
             .substrate
             .entities
@@ -1283,13 +1279,7 @@ fn ares_chronoport(
             bunker,
             rules,
         );
-    } else if category.is_structure()
-        && sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|building| building.bunker.occupant().is_some())
-    {
+    } else if category.is_structure() && sim.substrate.entities.bunker(id).occupant().is_some() {
         // `pBunker->UnloadBunker(); pBunker->EmptyBunker();`
         crate::sim::docking::bunker_link::release_sell_destroy(
             sim.playfield_bounds(),

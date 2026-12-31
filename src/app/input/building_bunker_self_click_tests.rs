@@ -368,7 +368,10 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
         assert!(!object.infantry_absorb && !object.unit_absorb && !object.gap_generator);
         assert!(object.factory_type().is_none());
         let b = sim.entities().get(bunker).unwrap();
-        assert!(b.bunker.occupant().is_none() && b.passenger_role().occupants().is_empty());
+        assert!(
+            sim.entities().bunker(bunker).occupant().is_none()
+                && b.passenger_role().occupants().is_empty()
+        );
         let terrain = sim.resolved_terrain().unwrap();
         for (x, y) in [(30, 85), (31, 85), (32, 85), (31, 86), (32, 86)] {
             let cell = terrain.cell(x, y).unwrap();
@@ -426,7 +429,7 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
         let b = scene.sim().entities().get(bunker).unwrap();
         raised_slots |=
             b.building_art.anim_slots()[10].is_some() && b.building_art.anim_slots()[11].is_some();
-        if b.bunker.occupant() == Some(tank) {
+        if scene.sim().entities().bunker(bunker).occupant() == Some(tank) {
             break;
         }
     }
@@ -442,8 +445,11 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
         let sim = scene.sim();
         let b = sim.entities().get(bunker).unwrap();
         let (t, t_status) = sim.entities().get_with_status(tank).unwrap();
-        assert_eq!(b.bunker.occupant(), Some(tank));
-        assert_eq!(t.bunker.link().installed_in(), Some(bunker));
+        assert_eq!(sim.entities().bunker(bunker).occupant(), Some(tank));
+        assert_eq!(
+            sim.entities().bunker(tank).link().installed_in(),
+            Some(bunker)
+        );
         assert!(
             b.passenger_role().occupants().is_empty(),
             "tank link is not garrison+694"
@@ -609,15 +615,7 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
             .iter()
             .filter(|e| matches!(e, SimSoundEvent::BunkerWallsDown { .. }))
             .count();
-        if scene
-            .sim()
-            .entities()
-            .get(bunker)
-            .unwrap()
-            .bunker
-            .occupant()
-            .is_none()
-        {
+        if scene.sim().entities().bunker(bunker).occupant().is_none() {
             break;
         }
     }
@@ -630,7 +628,10 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
     let (t, t_hot) = sim.entities().get_with_hot(tank).unwrap();
     let t_status = t_hot.status();
     let t_mission = t_hot.mission();
-    assert!(b.bunker.occupant().is_none() && t.bunker.link().installed_in().is_none());
+    assert!(
+        sim.entities().bunker(bunker).occupant().is_none()
+            && sim.entities().bunker(tank).link().installed_in().is_none()
+    );
     assert!(b.building_art.anim_slots()[10].is_none() && b.building_art.anim_slots()[11].is_none());
     assert!(
         t_mission.current().known() == Some(crate::sim::mission::MissionType::Move)

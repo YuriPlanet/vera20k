@@ -774,11 +774,14 @@ fn area_guard_head_returns_a_bunkered_object_to_guard() {
         let mut sim = Simulation::with_seed(0x6A2E);
         let rules = representative_foot_handler_rules();
         let mut unit = entity_of(1, EntityCategory::Unit);
-        unit.bunker
-            .set_bunker_link_for_test(BunkerLink::Installed(99));
         // Queue_Mission's immediate Commence reads the locomotor.
         unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
+        sim.substrate
+            .entities
+            .bunker_mut_for_test(1)
+            .unwrap()
+            .set_bunker_link_for_test(BunkerLink::Installed(99));
         commit_due_mission(
             sim.substrate.entities.mission_mut_for_test(1).unwrap(),
             mission,

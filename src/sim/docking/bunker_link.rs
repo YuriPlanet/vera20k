@@ -183,11 +183,11 @@ pub(crate) fn install_bunker_link(
     {
         return;
     }
-    if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.admit_occupant(unit_id);
+    if let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(building_id) {
+        bunker.admit_occupant(unit_id);
     }
-    if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.install_in(building_id);
+    if let Some((u, bunker)) = substrate.entities.get_mut_with_bunker(unit_id) {
+        bunker.install_in(building_id);
         u.assign_object_group(-1);
     }
     object_deselect(&mut substrate.entities, &mut *lifecycle_outputs, unit_id);
@@ -239,7 +239,7 @@ pub(crate) fn break_bunker_link(
     binary_frame: u32,
     building_id: u64,
 ) -> Option<u64> {
-    let unit_id = substrate.entities.get(building_id)?.bunker.occupant()?;
+    let unit_id = substrate.entities.bunker(building_id).occupant()?;
     // BREAK over the bus (clears any bus-level radio contact both ways).
     crate::sim::radio::transmit_object_message(
         &mut *substrate,
@@ -257,11 +257,11 @@ pub(crate) fn break_bunker_link(
         crate::sim::radio::RadioPayload::default(),
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
-    if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.leave_bunker();
+    if let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(unit_id) {
+        bunker.leave_bunker();
     }
-    if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.release_occupant();
+    if let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(building_id) {
+        bunker.release_occupant();
     }
     Some(unit_id)
 }
@@ -333,7 +333,7 @@ pub(crate) fn unit_unload_bunker(
 ) -> Option<Option<u64>> {
     let unit = entities
         .get(unit_id)
-        .filter(|unit| unit.bunker.link().installed_in().is_some())?;
+        .filter(|_| entities.bunker(unit_id).link().installed_in().is_some())?;
     Some(occupancy.first_building_on_layer(
         unit.position.rx(),
         unit.position.ry(),
@@ -394,12 +394,7 @@ pub(crate) fn release_normal(
         rules,
         &sim.interner,
     );
-    let Some(unit_id) = sim
-        .substrate
-        .entities
-        .get(building_id)
-        .and_then(|building| building.bunker.occupant())
-    else {
+    let Some(unit_id) = sim.substrate.entities.bunker(building_id).occupant() else {
         reset_bunker_idle(&mut sim.substrate, building_id);
         queue_guard(
             &sim.substrate.occupancy,
@@ -418,8 +413,8 @@ pub(crate) fn release_normal(
         return;
     }
     //4596E6 precedes Power_On; the building link survives until459814.
-    if let Some(unit) = sim.substrate.entities.get_mut(unit_id) {
-        unit.bunker.leave_bunker();
+    if let Some((_, bunker)) = sim.substrate.entities.get_mut_with_bunker(unit_id) {
+        bunker.leave_bunker();
     }
     #[cfg(test)]
     release_tests::record(&sim.substrate.entities, building_id, unit_id, "unit-link");
@@ -507,8 +502,8 @@ pub(crate) fn release_normal(
     );
     #[cfg(test)]
     release_tests::record(&sim.substrate.entities, building_id, unit_id, "move");
-    if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.bunker.release_occupant();
+    if let Some((_, bunker)) = sim.substrate.entities.get_mut_with_bunker(building_id) {
+        bunker.release_occupant();
     }
     reset_bunker_idle(&mut sim.substrate, building_id);
     queue_guard(
@@ -600,11 +595,7 @@ pub(crate) fn release_sell_destroy(
     building_id: u64,
     rules: &RuleSet,
 ) {
-    let Some(unit_id) = substrate
-        .entities
-        .get(building_id)
-        .and_then(|building| building.bunker.occupant())
-    else {
+    let Some(unit_id) = substrate.entities.bunker(building_id).occupant() else {
         return;
     };
     if !is_release_unit(&substrate.entities, unit_id) {
@@ -651,13 +642,13 @@ pub(crate) fn release_sell_destroy(
             rules,
         );
     }
-    if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.leave_bunker();
+    if let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(unit_id) {
+        bunker.leave_bunker();
     }
     #[cfg(test)]
     release_tests::record(&substrate.entities, building_id, unit_id, "unit-link");
-    if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.release_occupant();
+    if let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(building_id) {
+        bunker.release_occupant();
     }
     #[cfg(test)]
     release_tests::record(&substrate.entities, building_id, unit_id, "building-link");
@@ -1109,10 +1100,7 @@ pub(crate) fn clear_bunker(
     building_id: u64,
     rules: &RuleSet,
 ) {
-    let occupant = substrate
-        .entities
-        .get(building_id)
-        .and_then(|b| b.bunker.occupant());
+    let occupant = substrate.entities.bunker(building_id).occupant();
     let Some(unit_id) = occupant else {
         clear_building_anim_slot(
             &mut *substrate,
@@ -1189,11 +1177,11 @@ pub(crate) fn clear_bunker(
         building_id,
         rules,
     );
-    if let Some(u) = substrate.entities.get_mut(unit_id) {
-        u.bunker.leave_bunker();
+    if let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(unit_id) {
+        bunker.leave_bunker();
     }
-    if let Some(b) = substrate.entities.get_mut(building_id) {
-        b.bunker.release_occupant();
+    if let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(building_id) {
+        bunker.release_occupant();
     }
     reset_bunker_idle(&mut *substrate, building_id);
     queue_guard(
@@ -1213,20 +1201,20 @@ pub(crate) fn clear_bunker(
 /// Techno PointerExpired707849 clears +2E4; the shared radio owner
 /// separately expires the contact that owns an approach (Radio65AAC0).
 pub fn break_links_on_despawn(substrate: &mut ObjectSubstrate, id: u64) {
-    let Some(e) = substrate.entities.get(id) else {
+    if substrate.entities.get(id).is_none() {
         return;
-    };
-    let occupant = e.bunker.occupant();
-    let host = e.bunker.link().installed_in();
+    }
+    let occupant = substrate.entities.bunker(id).occupant();
+    let host = substrate.entities.bunker(id).link().installed_in();
     if let Some(unit_id) = occupant
-        && let Some(u) = substrate.entities.get_mut(unit_id)
+        && let Some((_, bunker)) = substrate.entities.get_mut_with_bunker(unit_id)
     {
-        u.bunker.leave_bunker();
+        bunker.leave_bunker();
     }
     if let Some(building_id) = host
-        && let Some(b) = substrate.entities.get_mut(building_id)
+        && let Some((b, bunker)) = substrate.entities.get_mut_with_bunker(building_id)
     {
-        b.bunker.release_occupant();
+        bunker.release_occupant();
         if let Some(rt) = b.building.bunker_runtime.as_mut() {
             *rt = BunkerRuntime::idle();
         }
@@ -1748,14 +1736,17 @@ mod tests {
         );
 
         let bunker = sim.substrate.entities.get(2).unwrap();
-        assert_eq!(bunker.bunker.occupant(), Some(1));
+        assert_eq!(sim.substrate.entities.bunker(2).occupant(), Some(1));
         assert_eq!(
             bunker.building.bunker_runtime.unwrap().state(),
             BunkerState::Occupied
         );
 
         let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
-        assert_eq!(unit.bunker.link(), BunkerLink::Installed(2));
+        assert_eq!(
+            sim.substrate.entities.bunker(1).link(),
+            BunkerLink::Installed(2)
+        );
         assert!(
             sim.in_logic_vector(unit.stable_id()),
             "install leaves the unit active"
@@ -1980,12 +1971,9 @@ mod tests {
             2,
         );
         assert_eq!(released, Some(1));
+        assert_eq!(sim.substrate.entities.bunker(2).occupant(), None);
         assert_eq!(
-            sim.substrate.entities.get(2).unwrap().bunker.occupant(),
-            None
-        );
-        assert_eq!(
-            sim.substrate.entities.get(1).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(1).link(),
             BunkerLink::None
         );
     }
@@ -2138,7 +2126,11 @@ mod tests {
             400,
             "the gate nullified, not reduced"
         );
-        assert_eq!(tank.bunker.link(), BunkerLink::None, "ejected alive");
+        assert_eq!(
+            sim.substrate.entities.bunker(1).link(),
+            BunkerLink::None,
+            "ejected alive"
+        );
     }
 
     /// Issue #3687 against the retail flow. Retail NATBNK is `Foundation=2x2`
@@ -2224,7 +2216,7 @@ mod tests {
             "install completed"
         );
         assert_eq!(
-            sim.substrate.entities.get(tank).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(tank).link(),
             BunkerLink::Installed(bunker)
         );
         // The rival-arena drive can leave fixture damage; only the splash's
@@ -2293,7 +2285,7 @@ mod tests {
             "the gate nullified the tank's record"
         );
         assert_eq!(
-            tank_after.bunker.link(),
+            sim.substrate.entities.bunker(tank).link(),
             BunkerLink::None,
             "ejected when the bunker died"
         );
@@ -2387,7 +2379,7 @@ mod tests {
             "the penetrating splash kills the installed tank"
         );
         assert_eq!(
-            tank.bunker.link(),
+            sim.substrate.entities.bunker(1).link(),
             BunkerLink::None,
             "the kill instant cleared the tank's link"
         );
@@ -2397,7 +2389,7 @@ mod tests {
             "the bunker's record read the emptied occupant and took the splash"
         );
         assert_eq!(
-            bunker.bunker.occupant(),
+            sim.substrate.entities.bunker(2).occupant(),
             None,
             "occupant cleared at the kill"
         );
@@ -2488,9 +2480,8 @@ mod tests {
         // An object only approaching its bunker (no +0x2E4) is not redirected.
         sim.substrate
             .entities
-            .get_mut(1)
+            .bunker_mut_for_test(1)
             .unwrap()
-            .bunker
             .set_bunker_link_for_test(BunkerLink::None);
         assert_eq!(stored(&sim, 3, &rules), tank);
     }
@@ -2502,7 +2493,7 @@ mod tests {
         let mut sim = installed_sim();
         sim.uninit(2);
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(1).link(),
             BunkerLink::None
         );
     }
@@ -2574,11 +2565,11 @@ mod tests {
             if fix {
                 assert_eq!(held, None, "on: the bunkered tank is not lifted");
                 assert_eq!(
-                    sim.substrate.entities.get(1).unwrap().bunker.link(),
+                    sim.substrate.entities.bunker(1).link(),
                     BunkerLink::Installed(2)
                 );
                 assert_eq!(
-                    sim.substrate.entities.get(2).unwrap().bunker.occupant(),
+                    sim.substrate.entities.bunker(2).occupant(),
                     Some(1)
                 );
             } else {

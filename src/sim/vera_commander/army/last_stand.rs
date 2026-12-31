@@ -128,10 +128,7 @@ pub(in super::super) fn run(
             continue;
         }
         let bunker = carrier.kind.building()
-            && sim
-                .entities()
-                .get(carrier.id)
-                .is_some_and(|e| e.bunker.occupant().is_some());
+            && sim.entities().bunker(carrier.id).occupant().is_some();
         if !bunker && carrier.passengers == 0 && carrier.cargo.is_empty() {
             continue;
         }

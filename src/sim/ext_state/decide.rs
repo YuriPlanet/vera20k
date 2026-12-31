@@ -360,8 +360,8 @@ pub(crate) fn obeying_actors(
             Command::TogglePrimaryFactory { entity_id } => vec![entity_id],
             // The order is the tank's inside.
             Command::EjectBunker { bunker_id } => entities
-                .get(bunker_id)
-                .and_then(|bunker| bunker.bunker.occupant())
+                .bunker(bunker_id)
+                .occupant()
                 .into_iter()
                 .collect(),
             ref command => command.ordered_object().into_iter().collect(),

@@ -570,9 +570,9 @@ fn an_enslaved_unit_refuses_its_own_orders_and_bunker_ejection() {
             false,
         ),
     );
-    sim.entity_mut_for_test(3)
+    sim.entities_mut_for_test()
+        .bunker_mut_for_test(3)
         .unwrap()
-        .bunker
         .set_bunker_occupant_for_test(Some(enslaved));
 
     let move_order = |entity_id| Command::Move {

@@ -598,7 +598,12 @@ pub fn panel_deployment(
             .map(|_| Deployment::Unload);
     }
     let passengers = entity.passenger_role().passenger_count();
-    let bunker = entity.bunker.link().installed_in().is_some();
+    let bunker = sim
+        .entities()
+        .bunker(id)
+        .link()
+        .installed_in()
+        .is_some();
     if !(object.deployer
         || object.is_simple_deployer
         || object.deploys_into.is_some()
@@ -620,7 +625,12 @@ pub fn panel_deployment(
         Deployment::Unload
     } else if deployer_is_deployed(sim, Some(rules), id) == Some(true) {
         Deployment::Pack
-    } else if crate::sim::deploy::unit_fires_on_deploy(sim.interner(), entity, rules) {
+    } else if crate::sim::deploy::unit_fires_on_deploy(
+        sim.interner(),
+        entity,
+        rules,
+        bunker,
+    ) {
         Deployment::Fire
     } else {
         Deployment::Deploy
@@ -656,7 +666,14 @@ fn deploy_key_command_with(
         EntityCategory::Infantry => Some(Command::ToggleInfantryDeploy { entity_id }),
         // A unit in a tank bunker deploys out of it: its Unload's bunker arm
         // (`0x0073D63B`) runs before the transport arm.
-        EntityCategory::Unit if entity.bunker.link().installed_in().is_some() => {
+        EntityCategory::Unit
+            if sim
+                .entities()
+                .bunker(entity_id)
+                .link()
+                .installed_in()
+                .is_some() =>
+        {
             Some(Command::DeployMcv { entity_id })
         }
         // Unit D emits Event9 without a cargo-count test (`0x00730D15` →
@@ -673,7 +690,16 @@ fn deploy_key_command_with(
                     (super::context_order::is_simple_deploy_unit(entity, object)
                         || object.deploys_into.is_some()
                         || rules.is_some_and(|rules| {
-                            crate::sim::deploy::unit_fires_on_deploy(sim.interner(), entity, rules)
+                            crate::sim::deploy::unit_fires_on_deploy(
+                                sim.interner(),
+                                entity,
+                                rules,
+                                sim.entities()
+                                    .bunker(entity_id)
+                                    .link()
+                                    .installed_in()
+                                    .is_some(),
+                            )
                         }))
                     .then_some(Command::DeployMcv { entity_id })
                 })

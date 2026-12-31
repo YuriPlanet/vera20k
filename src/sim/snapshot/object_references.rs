@@ -910,7 +910,7 @@ fn validate_bunkers(
     entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let entities = &sim.substrate.entities;
-    if let Some(target_id) = entity.bunker.occupant() {
+    if let Some(target_id) = entities.bunker(entity_id).occupant() {
         require_resolved_reference(
             entities.contains(target_id),
             "EntityStore",
@@ -920,7 +920,7 @@ fn validate_bunkers(
             target_id,
         )?;
     }
-    if let BunkerLink::Installed(target_id) = entity.bunker.link() {
+    if let BunkerLink::Installed(target_id) = entities.bunker(entity_id).link() {
         require_resolved_reference(
             entities.contains(target_id),
             "EntityStore",

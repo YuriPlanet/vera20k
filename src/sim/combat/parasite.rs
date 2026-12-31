@@ -195,6 +195,11 @@ pub fn parasite_can_infect(
         victim_core.health(),
         victim_object,
         terrain,
+        entities
+            .bunker(victim_entity.stable_id())
+            .link()
+            .installed_in()
+            .is_some(),
     )
     .admits(naval_owner)
 }

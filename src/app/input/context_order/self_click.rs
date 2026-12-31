@@ -33,6 +33,7 @@ pub(in crate::app::input) fn is_simple_deploy_unit(
 fn self_deploy_is_blocked(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
+    bunkered: bool,
 ) -> bool {
     (entity.category().is_infantry()
         && object.deployer
@@ -43,7 +44,7 @@ fn self_deploy_is_blocked(
         || (entity.category().is_unit()
             && object.passengers > 0
             && !object.is_simple_deployer
-            && entity.bunker.link().installed_in().is_none()
+            && !bunkered
             && !object.no_manual_unload()
             && entity
                 .passenger_role()
@@ -455,13 +456,30 @@ fn self_action(
         return None;
     }
     let obj = sim.interner().object_type(entity.type_ref(), rules);
-    if obj.is_some_and(|object| self_deploy_is_blocked(entity, object)) {
+    if obj.is_some_and(|object| {
+        self_deploy_is_blocked(
+            entity,
+            object,
+            sim.entities()
+                .bunker(target.stable_id)
+                .link()
+                .installed_in()
+                .is_some(),
+        )
+    }) {
         return None;
     }
     // Unit740023/740107: a unit in a tank bunker skips the transport arm
     // and offers Deploy whenever CanDeploySlashUnload admits it; its normal
     // Unload mission releases the installed tank from the bunker.
-    if entity.category().is_unit() && entity.bunker.link().installed_in().is_some() {
+    if entity.category().is_unit()
+        && sim
+            .entities()
+            .bunker(target.stable_id)
+            .link()
+            .installed_in()
+            .is_some()
+    {
         return Some(Command::DeployMcv {
             entity_id: target.stable_id,
         });

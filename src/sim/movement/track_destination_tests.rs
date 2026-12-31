@@ -72,17 +72,22 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
         e.navigation
             .set_nav_com_for_test((input["nav"] != false).then(|| NavTargetRef::cell(11, 10)));
         e.lift_mut().set_swap_active_for_test(input["swap"] == true);
-        if input["bunker"] == true {
-            e.bunker.set_bunker_link_for_test(
-                crate::sim::docking::bunker_link::BunkerLink::Installed(2),
-            );
-        }
+        let bunkered = input["bunker"] == true;
         if input["open_transport"] == true {
             e.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
                 2, true,
             ));
         }
         sim.substrate.entities.insert_with_hot_for_test(e, hot);
+        if bunkered {
+            sim.substrate
+                .entities
+                .bunker_mut_for_test(1)
+                .unwrap()
+                .set_bunker_link_for_test(
+                    crate::sim::docking::bunker_link::BunkerLink::Installed(2),
+                );
+        }
         sim.substrate
             .entities
             .attack_target_mut_for_test(1)

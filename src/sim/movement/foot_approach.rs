@@ -1307,7 +1307,11 @@ pub(crate) fn approach_target_is_noop(
             .is_some_and(|scan| scan.acquired());
     let may_approach = object.can_approach_target
         && actor.drain.target().is_none()
-        && actor.bunker.link().installed_in().is_none()
+        && entities
+            .bunker(id)
+            .link()
+            .installed_in()
+            .is_none()
         && !(actor.passenger_role().in_open_transport() || passive_target);
     if !can_fire
         && (mission == Some(MissionType::Sticky)
@@ -1495,7 +1499,13 @@ impl Simulation {
                 .is_some_and(|scan| scan.acquired());
         let may_approach = object.can_approach_target
             && actor.drain.target().is_none()
-            && actor.bunker.link().installed_in().is_none()
+            && self
+                .substrate
+                .entities
+                .bunker(id)
+                .link()
+                .installed_in()
+                .is_none()
             && !(actor.passenger_role().in_open_transport() || passive_target);
         //4D5716..4D57E4: the drop arms ahead of the search. A Sticky mission,
         // or a mover that may not approach off Attack, a human's Area Guard or
@@ -2820,7 +2830,7 @@ fn build_approach_key(
         weapon_ptr,
         warhead_ptr,
         drain_active: actor.drain.target().is_some(),
-        in_bunker: actor.bunker.link().installed_in().is_some(),
+        in_bunker: entities.bunker(id).link().installed_in().is_some(),
         in_open_transport: actor.passenger_role().in_open_transport(),
         passive_acquired: rules.ares_form()
             && entities.passive_scan(id).is_some_and(|scan| scan.acquired()),
@@ -3002,7 +3012,7 @@ fn plan_foot_approach_readonly(
         rules.ares_form() && entities.passive_scan_at(slot).acquired();
     let may_approach = object.can_approach_target
         && actor.drain.target().is_none()
-        && actor.bunker.link().installed_in().is_none()
+        && entities.bunker_at(slot).link().installed_in().is_none()
         && !(actor.passenger_role().in_open_transport() || passive_target);
     if !can_fire
         && (mission == Some(MissionType::Sticky)

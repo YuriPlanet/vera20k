@@ -129,9 +129,9 @@ fn the_deploy_key_deploys_a_unit_out_of_its_tank_bunker() {
         })
     );
     for id in [tank, transport] {
-        sim.entity_mut_for_test(id)
+        sim.entities_mut_for_test()
+            .bunker_mut_for_test(id)
             .unwrap()
-            .bunker
             .set_bunker_link_for_test(BunkerLink::Installed(99));
     }
     assert_eq!(

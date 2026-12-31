@@ -327,7 +327,14 @@ pub(crate) fn team_can_add(
     if !ra2 && entity.seeking_building_entry() {
         return None;
     }
-    if !ra2 && (entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some()) {
+    if !ra2
+        && (entity.drain.target().is_some()
+            || entities
+                .bunker(entity_id)
+                .link()
+                .installed_in()
+                .is_some())
+    {
         return None;
     }
     if let Some(current) = current_team.and_then(|id| vm.teams.get(&id))

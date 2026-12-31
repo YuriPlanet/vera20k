@@ -736,8 +736,13 @@ impl<'a> FireSubject<'a> {
                                 && entity.drain.draining_me().is_some(),
                             warped_out: target_status.is_warped_out(),
                             chrono_warp_latch,
-                            bunkered: entity.bunker.is_stored()
-                                && entity.bunker.link().installed_in().is_some(),
+                            bunkered: self.entities.bunker_is_stored(entity.stable_id())
+                                && self
+                                    .entities
+                                    .bunker(entity.stable_id())
+                                    .link()
+                                    .installed_in()
+                                    .is_some(),
                             // Computed lazily by `WorldQuery::target_tethered`
                             // (only for `balloon_hover` targets).
                             tethered: false,
@@ -1486,6 +1491,11 @@ impl FireQuery for WorldQuery<'_, '_> {
                     self.target.health,
                     target_obj,
                     subject.terrain(),
+                    subject.entities
+                        .bunker(target.stable_id())
+                        .link()
+                        .installed_in()
+                        .is_some(),
                 )
                 .admits(subject.obj.naval)
             })

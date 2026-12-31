@@ -118,7 +118,13 @@ fn reach_leptons(
     // Both SHL and ADD operate on signed dword bits, including overflow.
     // Steam executable controls: tools/spatial_oracle/walk_cell_range_bunker.json.
     if !attacker.category().is_structure()
-        && attacker.bunker.link().installed_in().is_some()
+        && entities.is_some_and(|store| {
+            store
+                .bunker(attacker.stable_id())
+                .link()
+                .installed_in()
+                .is_some()
+        })
     {
         range_lep = i64::from(
             (range_lep as i32).wrapping_add(
@@ -2088,11 +2094,7 @@ mod tests {
                 EntityCategory::Infantry
             };
             actor.set_category_for_test(category);
-            if input["bunkered"] == true {
-                actor.bunker.set_bunker_link_for_test(
-                    crate::sim::docking::bunker_link::BunkerLink::Installed(3),
-                );
-            }
+            let bunkered = input["bunkered"] == true;
             actor
                 .position
                 .set_sub_x_for_test(SimFixed::from_num(x % 256));
@@ -2104,6 +2106,16 @@ mod tests {
             let actor_on_bridge = input["on_bridge"].as_bool().unwrap_or(false);
             let mut actor_store = Simulation::new();
             actor_store.substrate.entities.insert(actor.clone());
+            if bunkered {
+                actor_store
+                    .substrate
+                    .entities
+                    .bunker_mut_for_test(1)
+                    .unwrap()
+                    .set_bunker_link_for_test(
+                        crate::sim::docking::bunker_link::BunkerLink::Installed(3),
+                    );
+            }
             if let Some(status) = actor_store.substrate.entities.status_mut_for_test(1) {
                 status.lifecycle_mut_for_test().set_cell_marked_for_test(actor_marked);
                 status.set_on_bridge_for_test(actor_on_bridge);

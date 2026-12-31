@@ -4886,17 +4886,15 @@ fn standard_bunker_entry_available_is_own_actor_existential_only() {
     });
     // Occupied bunker refuses; clearing the occupant restores admission.
     sim.entities_mut_for_test()
-        .get_mut(bunker)
+        .bunker_mut_for_test(bunker)
         .expect("bunker")
-        .bunker
         .set_bunker_occupant_for_test(Some(other));
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(actor as i64, prop).unwrap(), (0, Status::Ok));
     });
     sim.entities_mut_for_test()
-        .get_mut(bunker)
+        .bunker_mut_for_test(bunker)
         .expect("bunker")
-        .bunker
         .set_bunker_occupant_for_test(None);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(actor as i64, prop).unwrap(), (1, Status::Ok));
@@ -7011,9 +7009,8 @@ fn standard_bunker_entry_by_selects_exact_own_site_and_is_own_only() {
     });
     // An occupied site refuses pair entry; the other site stays available.
     sim.entities_mut_for_test()
-        .get_mut(site_a)
+        .bunker_mut_for_test(site_a)
         .expect("site a")
-        .bunker
         .set_bunker_occupant_for_test(Some(actor_a));
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (page, status) = host.find(&query_for(actor_a), 64).unwrap();
@@ -7025,9 +7022,8 @@ fn standard_bunker_entry_by_selects_exact_own_site_and_is_own_only() {
         assert_eq!(ids, vec![site_b as i64]);
     });
     sim.entities_mut_for_test()
-        .get_mut(site_a)
+        .bunker_mut_for_test(site_a)
         .expect("site a")
-        .bunker
         .set_bunker_occupant_for_test(None);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (page, status) = host.find(&query_for(actor_a), 64).unwrap();
@@ -7385,9 +7381,8 @@ fn standard_parasite_reach_against_is_visible_parasite_compatibility_pair() {
         .parasite_mut()
         .set_eater_for_test(None);
     sim.entities_mut_for_test()
-        .get_mut(enemy_victim)
+        .bunker_mut_for_test(enemy_victim)
         .expect("visible enemy victim")
-        .bunker
         .set_bunker_link_for_test(
             crate::sim::docking::bunker_link::BunkerLink::Installed(999_999),
         );
@@ -7573,9 +7568,8 @@ fn standard_can_engage_by_and_c4_plantable_by_are_own_visible_pairs() {
         .parasite_mut()
         .set_eater_for_test(None);
     sim.entities_mut_for_test()
-        .get_mut(enemy_mtnk)
+        .bunker_mut_for_test(enemy_mtnk)
         .expect("visible enemy tank")
-        .bunker
         .set_bunker_link_for_test(
             crate::sim::docking::bunker_link::BunkerLink::Installed(999_999),
         );
@@ -7782,9 +7776,8 @@ fn standard_target_destination_deployed_are_own_only_and_new_pairs_visible_safe(
         .parasite_mut()
         .set_eater_for_test(None);
     sim.entities_mut_for_test()
-        .get_mut(enemy_visible)
+        .bunker_mut_for_test(enemy_visible)
         .expect("visible enemy")
-        .bunker
         .set_bunker_link_for_test(
             crate::sim::docking::bunker_link::BunkerLink::Installed(999_999),
         );

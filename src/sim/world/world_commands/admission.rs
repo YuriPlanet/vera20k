@@ -445,10 +445,7 @@ pub(super) fn command_subject_can_receive_order(
         CommandSubject::Actor(actor, _) => !enslaved(actor),
         // EjectBunker acts on the occupant (`issue_order(unit_id, ..)`),
         // not on the bunker that names it in the command.
-        CommandSubject::Bunker(bunker) => !entities
-            .get(bunker)
-            .and_then(|building| building.bunker.occupant())
-            .is_some_and(enslaved),
+        CommandSubject::Bunker(bunker) => !entities.bunker(bunker).occupant().is_some_and(enslaved),
         CommandSubject::Actors(actors, _) => !actors.iter().copied().any(enslaved),
         // The Ares transfer owns the actual moving occupants and their permissions.
         CommandSubject::Trench(_, event) => ares_trench_redirect_admits(
@@ -561,11 +558,9 @@ pub(super) fn network_command_actor_foreign(
             actor_refused(bunker, CommandCapability::Tactical)
                 || granted_source.is_some()
                     && entities
-                        .get(bunker)
-                        .and_then(|building| building.bunker.occupant())
-                        .is_some_and(|occupant| {
-                            actor_refused(occupant, CommandCapability::Tactical)
-                        })
+                        .bunker(bunker)
+                        .occupant()
+                        .is_some_and(|occupant| actor_refused(occupant, CommandCapability::Tactical))
         }
         CommandSubject::Trench(building, _) => actor_refused(building, CommandCapability::Tactical),
     }

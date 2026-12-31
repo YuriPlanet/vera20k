@@ -372,7 +372,14 @@ mod receiver {
                 // 10062357..10062376: a victim whose BunkerLinkedItem
                 // (Techno+0x2E4) is a Building, a tank in a Tank Bunker, is
                 // spared unless the Warhead PenetratesBunker (+0x146).
-                || (victim.bunker.link().installed_in().is_some() && !warhead.penetrates_bunker)
+                || (self
+                    .substrate
+                    .entities
+                    .bunker(target)
+                    .link()
+                    .installed_in()
+                    .is_some()
+                    && !warhead.penetrates_bunker)
                 || status.is_warped_out()
                 || crate::sim::superweapon::invulnerability::is_invulnerable(
                     victim.invulnerability(),

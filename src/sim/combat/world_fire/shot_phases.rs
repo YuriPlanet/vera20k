@@ -200,8 +200,9 @@ pub(super) fn shot_head(
     let bunker = (!snap.category.is_structure())
         .then(|| {
             entities
-                .get_if_object_alive(snap.stable_id)
-                .and_then(|firer| firer.bunker.link().installed_in())
+                .bunker(snap.stable_id)
+                .link()
+                .installed_in()
                 .and_then(|id| entities.get_if_object_alive(id))
                 .and_then(|building| interner.object_type(building.type_ref(), rules))
         })

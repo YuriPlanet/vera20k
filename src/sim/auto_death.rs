@@ -455,7 +455,7 @@ fn vanish_self(
     let coords =
         crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
     let structure_with_bunker = entity.category().is_structure()
-        && entity.bunker.occupant().is_some();
+        && entities.bunker(id).occupant().is_some();
     if let Some(type_name) = crate::sim::anim_class::pick_random_anim_type(
         interner,
         rng,

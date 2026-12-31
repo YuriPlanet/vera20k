@@ -2355,7 +2355,12 @@ pub fn unit_self_deploy_site_refused(
     };
     if object.is_simple_deployer
         || object.passengers <= 0
-        || entity.bunker.link().installed_in().is_some()
+        || substrate
+            .entities
+            .bunker(id)
+            .link()
+            .installed_in()
+            .is_some()
         || status.on_bridge()
     {
         return false;
@@ -2717,7 +2722,9 @@ fn techno_controllable_for(
         }
         return crate::sim::production::undeploy_target(rules, &object.id).is_some();
     }
-    if !player_actor(actor.owner()) || actor.bunker.link().installed_in().is_some() {
+    if !player_actor(actor.owner())
+        || entities.bunker_at(slot).link().installed_in().is_some()
+    {
         return false;
     }
     let status = entities.status_at(slot);

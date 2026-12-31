@@ -220,9 +220,8 @@ fn per_type_bunker_damage_multiplier_replaces_the_global_stage() {
         ));
     sim.substrate
         .entities
-        .get_mut(1)
+        .bunker_mut_for_test(1)
         .unwrap()
-        .bunker
         .set_bunker_link_for_test(BunkerLink::Installed(3));
     let mut snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
@@ -267,9 +266,8 @@ fn bunker_reload_with_multiplier(multiplier: i32) -> i32 {
         ));
     sim.substrate
         .entities
-        .get_mut(1)
+        .bunker_mut_for_test(1)
         .unwrap()
-        .bunker
         .set_bunker_link_for_test(BunkerLink::Installed(3));
     let snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
@@ -402,9 +400,8 @@ fn per_type_occupancy_overrides_require_the_phobos_switch() {
         ));
     sim.substrate
         .entities
-        .get_mut(1)
+        .bunker_mut_for_test(1)
         .unwrap()
-        .bunker
         .set_bunker_link_for_test(BunkerLink::Installed(3));
     let damage = super::fireat_damage_with_bunker(
         &sim.substrate.entities,

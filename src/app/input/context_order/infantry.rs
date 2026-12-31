@@ -102,7 +102,12 @@ pub(super) fn infantry_attack_action_with(
         return Some(
             if target.is_some_and(|target| {
                 target.category().is_unit()
-                    && target.bunker.link().installed_in().is_some()
+                    && sim
+                        .entities()
+                        .bunker(target_id)
+                        .link()
+                        .installed_in()
+                        .is_some()
             }) {
                 InfantryAttackAction::Select
             } else {

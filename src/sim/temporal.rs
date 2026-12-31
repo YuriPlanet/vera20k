@@ -279,7 +279,7 @@ impl Simulation {
                         return;
                     }
                 }
-                match entity.bunker.link().installed_in() {
+                match self.substrate.entities.bunker(id).link().installed_in() {
                     Some(bunker) if entity.category().is_unit() => {
                         // vtable +0x3C8 Assign_Target(bunker) on the firer.
                         let requested = Some(crate::sim::combat::TargetKind::Entity(bunker));
@@ -1347,11 +1347,7 @@ impl Simulation {
         // unit (the detonation's Temporal arm retargets the firer at its
         // bunker, `0x0046946B..0x004694A5`), so this arm sleeps until a
         // caller admits the chain.
-        if let Some(bunker) = self
-            .substrate
-            .entities
-            .get(target)
-            .and_then(|entity| entity.bunker.link().installed_in())
+        if let Some(bunker) = self.substrate.entities.bunker(target).link().installed_in()
             && self
                 .substrate
                 .entities

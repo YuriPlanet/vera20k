@@ -335,12 +335,6 @@ pub struct GameEntity {
     /// Optional controllers, links and rare states, stored apart.
     #[serde(default)]
     attachments: Option<Box<Attachments>>,
-    /// Both ends of the tank-bunker reciprocal link, a [`BunkerLinks`] that
-    /// `docking::bunker_link` owns.
-    ///
-    /// [`BunkerLinks`]: crate::sim::docking::bunker_link::BunkerLinks
-    #[serde(default)]
-    pub bunker: Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>,
     /// The state only a Building has, a [`BuildingPart`] kept out of line
     /// and only once written: by a Building, or by an Ares spotlight carrier.
     #[serde(default)]

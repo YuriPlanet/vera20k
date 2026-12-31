@@ -193,7 +193,12 @@ pub(super) fn candidate_admitted(
         return false;
     }
     if candidate.category().is_unit()
-        && (candidate_object.resource_gatherer || candidate.bunker.link().installed_in().is_some())
+        && (candidate_object.resource_gatherer
+            || entities
+                .bunker(candidate.stable_id())
+                .link()
+                .installed_in()
+                .is_some())
     {
         return false;
     }

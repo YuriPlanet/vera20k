@@ -38,6 +38,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 
 mod berserk;
 mod blocker_changes;
+mod bunker;
 mod classes;
 mod components;
 mod damage_fires;
@@ -196,6 +197,11 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// Both ends of the tank-bunker reciprocal link, slot-aligned
+    /// with `slots.ids()`. An absent row reads as the default;
+    /// `insert` stores `Sparse::EMPTY` and a load transfers the
+    /// wire's value by move.
+    bunker: Vec<Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

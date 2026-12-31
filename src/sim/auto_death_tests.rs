@@ -738,10 +738,7 @@ fn vanish_unloads_a_bunker_without_repositioning_the_unit() {
         .spawn_object("TANK", "Americans", 14, 17, 0, &rules)
         .expect("TANK spawns");
     sim.install_bunker_link_for_test(bunker, unit, &rules);
-    assert_eq!(
-        sim.entities().get(bunker).unwrap().bunker.occupant(),
-        Some(unit)
-    );
+    assert_eq!(sim.entities().bunker(bunker).occupant(), Some(unit));
     let (rx, ry) = {
         let position = sim.entities().get(unit).unwrap().position;
         (position.rx(), position.ry())
@@ -754,7 +751,7 @@ fn vanish_unloads_a_bunker_without_repositioning_the_unit() {
         .get(unit)
         .expect("the installed unit survives");
     assert!(
-        unit_entity.bunker.link().installed_in().is_none(),
+        sim.entities().bunker(unit).link().installed_in().is_none(),
         "the reciprocal bunker link is cleared"
     );
     assert_eq!(

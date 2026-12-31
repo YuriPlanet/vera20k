@@ -1537,9 +1537,8 @@ fn the_nearest_free_own_tank_bunker_takes_the_tank() {
     let occupant = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 2, 2);
     sim.substrate
         .entities
-        .get_mut(occupied)
+        .bunker_mut_for_test(occupied)
         .unwrap()
-        .bunker
         .set_bunker_occupant_for_test(Some(occupant));
     let claimer = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 14, 18);
     assert!(tank_bunker_seek(&mut sim, &rules, claimer));
@@ -1591,7 +1590,7 @@ fn a_refused_foot_or_a_held_tank_bunker_gets_no_order() {
         let mission = sim.substrate.entities.mission(id).unwrap();
         assert!(!tank_bunker_seek(&mut sim, &rules, id));
         assert_eq!(sim.substrate.entities.mission(id).unwrap(), mission);
-        assert_eq!(entity(&sim, id).bunker.link(), BunkerLink::None);
+        assert_eq!(sim.substrate.entities.bunker(id).link(), BunkerLink::None);
         assert!(entity(&sim, id).seldom.radio_contacts.is_empty());
     }
     assert_eq!(install_state(&sim, bunker), (BunkerState::Idle, None));
@@ -1599,9 +1598,8 @@ fn a_refused_foot_or_a_held_tank_bunker_gets_no_order() {
     let occupant = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 2, 2);
     sim.substrate
         .entities
-        .get_mut(bunker)
+        .bunker_mut_for_test(bunker)
         .unwrap()
-        .bunker
         .set_bunker_occupant_for_test(Some(occupant));
     let tank = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 12, 16);
     let mission = sim.substrate.entities.mission(tank).unwrap();
@@ -1611,7 +1609,7 @@ fn a_refused_foot_or_a_held_tank_bunker_gets_no_order() {
     let (foot, foot_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
     assert_eq!(foot_hot.mission(), mission);
     assert_eq!(foot.navigation.nav_com(), None);
-    assert_eq!(foot.bunker.link(), BunkerLink::None);
+    assert_eq!(sim.substrate.entities.bunker(tank).link(), BunkerLink::None);
     assert!(foot.seldom.radio_contacts.is_empty());
 }
 
@@ -1668,7 +1666,7 @@ fn a_tank_bunker_approach_ends_with_either_side() {
         sim.despawn_entity_for_test(gone);
 
         if bunker_goes {
-            assert_eq!(entity(&sim, tank).bunker.link(), BunkerLink::None);
+            assert_eq!(sim.substrate.entities.bunker(tank).link(), BunkerLink::None);
             assert!(entity(&sim, tank).seldom.radio_contacts.is_empty());
         } else {
             assert_eq!(install_state(&sim, bunker), (BunkerState::Idle, None));

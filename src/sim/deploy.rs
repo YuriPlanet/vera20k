@@ -88,9 +88,24 @@ pub(crate) fn issue_order(
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
                 || crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)
                 || crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, e, rules)
-                || unit_fires_on_deploy(&sim.interner, e, rules)
+                || unit_fires_on_deploy(
+                    &sim.interner,
+                    e,
+                    rules,
+                    sim.substrate
+                        .entities
+                        .bunker(id)
+                        .link()
+                        .installed_in()
+                        .is_some(),
+                )
                 || (e.category().is_unit()
-                    && (e.bunker.link().installed_in().is_some()
+                    && (sim.substrate
+                        .entities
+                        .bunker(id)
+                        .link()
+                        .installed_in()
+                        .is_some()
                         || crate::sim::transport_unload::is_vehicle_transport_type(&sim.interner, e, rules))))
     }) {
         return false;
@@ -162,9 +177,10 @@ pub fn unit_fires_on_deploy(
     interner: &StringInterner,
     entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
+    bunkered: bool,
 ) -> bool {
     entity.category().is_unit()
-        && entity.bunker.link().installed_in().is_none()
+        && !bunkered
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -423,7 +439,11 @@ pub fn can_deploy_slash_unload(
             if in_tube {
                 return false;
             }
-            let bunkered = entity.bunker.link().installed_in().is_some();
+            let bunkered = entities
+                .bunker(id)
+                .link()
+                .installed_in()
+                .is_some();
             if object.deploys_into.is_none()
                 && object.passengers == 0
                 && !object.is_simple_deployer

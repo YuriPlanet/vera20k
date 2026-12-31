@@ -109,15 +109,13 @@ fn ares_emp_spares_a_tank_in_a_tank_bunker() {
     let beside = spawn(&mut sim, &rules, "MTNK", "Americans", 16, 12);
     sim.substrate
         .entities
-        .get_mut(bunker)
+        .bunker_mut_for_test(bunker)
         .unwrap()
-        .bunker
         .set_bunker_occupant_for_test(Some(inside));
     sim.substrate
         .entities
-        .get_mut(inside)
+        .bunker_mut_for_test(inside)
         .unwrap()
-        .bunker
         .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(
             bunker,
         ));

@@ -110,7 +110,7 @@ fn retail_bunker_docking_forgets_control_group_through_release_and_saved_view() 
         for output in &frame.lifecycle_outputs {
             input.apply_lifecycle_output(output, Some(owner));
         }
-        if sim.entities().get(tank).unwrap().bunker.link() == BunkerLink::Installed(bunker) {
+        if sim.entities().bunker(tank).link() == BunkerLink::Installed(bunker) {
             break;
         }
         assert_eq!(
@@ -122,7 +122,7 @@ fn retail_bunker_docking_forgets_control_group_through_release_and_saved_view() 
     let sim = &runtime.simulation;
     let rules = &runtime.resources.rules;
     assert_eq!(
-        sim.entities().get(tank).unwrap().bunker.link(),
+        sim.entities().bunker(tank).link(),
         BunkerLink::Installed(bunker)
     );
     // UpdateBunker458E50/459315 clears +214 at installation, before
@@ -160,15 +160,12 @@ fn retail_bunker_docking_forgets_control_group_through_release_and_saved_view() 
         for output in &frame.lifecycle_outputs {
             restored.apply_lifecycle_output(output, Some(owner));
         }
-        if sim.entities().get(tank).unwrap().bunker.link() == BunkerLink::None {
+        if sim.entities().bunker(tank).link() == BunkerLink::None {
             break;
         }
     }
     let sim = &runtime.simulation;
-    assert_eq!(
-        sim.entities().get(tank).unwrap().bunker.link(),
-        BunkerLink::None
-    );
+    assert_eq!(sim.entities().bunker(tank).link(), BunkerLink::None);
     assert_eq!(
         team_walk_members(Some(&sim), &sim.projected_control_groups()[0]),
         [bunker]

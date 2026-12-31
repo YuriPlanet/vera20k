@@ -1895,11 +1895,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
                 Vec::new(),
             ));
         }
-        if actor.bunker {
-            entity
-                .bunker
-                .set_bunker_link_for_test(BunkerLink::Installed(999));
-        }
+        let bunkered = actor.bunker;
         if actor.docked {
             entity.seldom.tether.set_for_test(Some(999));
         }
@@ -1931,6 +1927,12 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
         }
         sim.entities_mut_for_test()
             .insert_with_hot_for_test(entity, hot);
+        if bunkered {
+            sim.entities_mut_for_test()
+                .bunker_mut_for_test(actor.id)
+                .unwrap()
+                .set_bunker_link_for_test(BunkerLink::Installed(999));
+        }
     }
     // Retained layer state is an input, independent of storage ID order and
     // current sort keys. Use its existing persisted representation. Native

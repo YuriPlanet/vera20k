@@ -440,7 +440,7 @@ pub(crate) fn handle_death(
         if category.is_structure() && !status.is_object_alive() {
             continue;
         }
-        let bunker_occupant = entity.bunker.occupant();
+        let bunker_occupant = world.substrate.entities.bunker(dead_id).occupant();
         // The admitted Building wrapper does not re-test Alive after its
         // synchronous contacts:442601 continues through442625..442665.
         if callbacks_enabled(&world.receiver_fixture)

@@ -2865,7 +2865,7 @@ impl<'a> StandardSeatView<'a> {
             return (0, Status::Ok);
         };
         if !object.bunker
-            || site.bunker.occupant().is_some()
+            || sim.entities().bunker(site_id).occupant().is_some()
             || site.building_up(hot.mission())
             || site.building_down(hot.mission())
         {
@@ -3885,7 +3885,7 @@ impl<'a> StandardSeatView<'a> {
                 return false;
             };
             if !object.bunker
-                || site.bunker.occupant().is_some()
+                || sim.entities().bunker(site_id).occupant().is_some()
                 || site.building_up(hot.mission())
                 || site.building_down(hot.mission())
             {
@@ -4478,13 +4478,18 @@ impl<'a> StandardSeatView<'a> {
                 if !sim.entities().is_alive(id) {
                     return (0, Status::Ok);
                 }
-                let paired = entity.bunker.link().installed_in().filter(|&bunker| {
-                    sim.entities().get(bunker).is_some_and(|building| {
-                        building.owner() == house
-                            && sim.entities().is_alive(bunker)
-                            && building.bunker.occupant() == Some(id)
-                    })
-                });
+                let paired = sim
+                    .entities()
+                    .bunker(id)
+                    .link()
+                    .installed_in()
+                    .filter(|&bunker| {
+                        sim.entities().get(bunker).is_some_and(|building| {
+                            building.owner() == house
+                                && sim.entities().is_alive(bunker)
+                                && sim.entities().bunker(bunker).occupant() == Some(id)
+                        })
+                    });
                 (paired.map_or(0, |bunker| bunker as i64), Status::Ok)
             }
             "ObservedWeaponRange" | "ObservedMindControlRange" => {

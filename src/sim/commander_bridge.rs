@@ -630,7 +630,18 @@ pub fn specialist_target_check<'a>(
         if let Some(manager) = controller {
             return can_capture_facts(
                 manager,
-                CaptureVictimFacts::of(target, hot.mission(), ty, frame, rules.ares_form()),
+                CaptureVictimFacts::of(
+                    target,
+                    hot.mission(),
+                    ty,
+                    frame,
+                    rules.ares_form(),
+                    sim.entities()
+                        .bunker(id)
+                        .link()
+                        .installed_in()
+                        .is_some(),
+                ),
             );
         }
         if ty.immune || target.effect_unkillable() || shot <= 0 {

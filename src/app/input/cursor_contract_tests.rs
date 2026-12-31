@@ -384,9 +384,9 @@ fn native_infantry_weapon_suffix_controls_match_shared_action_owner() {
             )
             .unwrap();
         if spec["bunkered"] == true {
-            sim.entity_mut_for_test(target)
+            sim.entities_mut_for_test()
+                .bunker_mut_for_test(target)
                 .unwrap()
-                .bunker
                 .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(
                     99,
                 ));

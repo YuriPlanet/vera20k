@@ -572,10 +572,15 @@ pub(super) fn resolve_receive_damage_with_input(
     // (docking::bunker_link tests pin both outcomes).
     let bunker_blocked = !receiver_flags.ignore_defenses
         && warhead.is_some_and(|warhead| {
-            if target_is_building && target.bunker.occupant().is_some() {
+            if target_is_building && entities.bunker(target.stable_id()).occupant().is_some() {
                 warhead.penetrates_bunker
             } else {
-                target.bunker.link().installed_in().is_some() && !warhead.penetrates_bunker
+                entities
+                    .bunker(target.stable_id())
+                    .link()
+                    .installed_in()
+                    .is_some()
+                    && !warhead.penetrates_bunker
             }
         });
     let active_invulnerability = target.invulnerability().filter(|_| {

@@ -435,10 +435,13 @@ fn native_base_response_threat_uses_the_empty_bunkers_installed_tank() {
         5,
         EntityCategory::Structure,
     );
-    building.bunker.set_bunker_occupant_for_test(Some(2));
     let tank = GameEntity::test_default(2, "TANK", "Owner", 5, 5);
     let mut entities = EntityStore::new();
     entities.insert(building);
+    entities
+        .bunker_mut_for_test(1)
+        .unwrap()
+        .set_bunker_occupant_for_test(Some(2));
     entities.insert(tank);
     assert_eq!(
         live_threat_posed(

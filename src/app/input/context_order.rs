@@ -320,9 +320,9 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         );
         let house = Some(sim.entities().get(stationary).unwrap().owner());
         sim.session_mut_for_test().set_current_house_for_test(house);
-        sim.entity_mut_for_test(stationary)
+        sim.entities_mut_for_test()
+            .bunker_mut_for_test(stationary)
             .unwrap()
-            .bunker
             .set_bunker_link_for_test(BunkerLink::Installed(99));
         sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(
             32,

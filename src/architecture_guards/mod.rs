@@ -1433,6 +1433,60 @@ fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Bunker links live only in the `Columns` column
+/// (`sim/entity_store/bunker.rs`). `GameEntity` no longer carries
+/// the `Sparse<BunkerLinks>` field, and no other production file
+/// defines a bunker-column accessor: readers and writers go
+/// through the store. `walks.rs` `LiveSlot::bunker` is a delegate
+/// to the column, and `docking::bunker_link` is the column's
+/// only production writer, through `get_mut_with_bunker`.
+/// `BuildingPart::bunker_runtime` is a different field and stays
+/// on `GameEntity`.
+#[test]
+fn bunker_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    bunker:")
+                    && !production.contains(".bunker.")
+                    && !production.contains(".bunker)"),
+                "{} still references GameEntity.bunker",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::bunker` is a delegate; the pure
+        // `BunkerLinks` state owner keeps its own methods.
+        if file.rel.as_str() != "sim/entity_store/bunker.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/docking/bunker_link_state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn bunker(",
+                "fn bunker_at(",
+                "fn bunker_sparse_at(",
+                "fn bunker_is_stored(",
+                "fn get_mut_with_bunker(",
+                "fn bunker_mut_for_test(",
+                "fn insert_with_bunker_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();
@@ -4096,6 +4150,14 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              takes one prepare_actor_edit hand-out and clears the column inside the \
              same borrow as the type write and refresh_after_type_store, so a \
              separate clear would double-wake",
+        ),
+        (
+            "sim/entity_store/bunker.rs",
+            "get_mut_with_bunker",
+            "the entity store owns the bunker column; docking::bunker_link takes one \
+              prepare_actor_edit hand-out per side and writes the link inside the \
+              same borrow as the actor field beside it (assign_object_group, \
+              bunker_runtime reset), so a separate get_mut would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),

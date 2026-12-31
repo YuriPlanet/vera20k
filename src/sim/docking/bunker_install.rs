@@ -685,9 +685,9 @@ mod tests {
 
         let building = sim.substrate.entities.get(2).unwrap();
         assert_eq!(rt(&sim.substrate.entities, 2).state(), BunkerState::Idle);
-        assert_eq!(building.bunker.occupant(), None);
+        assert_eq!(sim.substrate.entities.bunker(2).occupant(), None);
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(1).link(),
             BunkerLink::None
         );
         assert_eq!(
@@ -709,11 +709,11 @@ mod tests {
 
         let building = sim.substrate.entities.get(2).unwrap();
         assert_eq!(rt(&sim.substrate.entities, 2).state(), BunkerState::Idle);
-        assert_eq!(building.bunker.occupant(), None);
+        assert_eq!(sim.substrate.entities.bunker(2).occupant(), None);
         assert!(building.building_art.anim_slots()[10].is_none());
         assert!(building.building_art.anim_slots()[11].is_none());
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(1).link(),
             BunkerLink::None
         );
     }
@@ -930,7 +930,7 @@ mod tests {
             "entry under a hovering Rocketeer stalled: {trace:#?}"
         );
         assert_eq!(
-            sim.substrate.entities.get(tank).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(tank).link(),
             BunkerLink::Installed(bunker)
         );
     }
@@ -1072,7 +1072,7 @@ mod tests {
             "entry under a hovering {air_type} stalled: {trace:#?}"
         );
         assert_eq!(
-            sim.substrate.entities.get(tank).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(tank).link(),
             BunkerLink::Installed(bunker)
         );
     }
@@ -1169,7 +1169,7 @@ mod tests {
                 rt(&sim.substrate.entities, bunker).state(),
                 BunkerState::Occupied
             );
-            assert_eq!(building.bunker.occupant(), Some(tank));
+            assert_eq!(sim.substrate.entities.bunker(bunker).occupant(), Some(tank));
             assert!(
                 building.building_art.anim_slots()[10].is_some(),
                 "front wall up"
@@ -1214,7 +1214,7 @@ mod tests {
 
         let building = sim.substrate.entities.get(bunker).unwrap();
         assert_eq!(
-            building.bunker.occupant(),
+            sim.substrate.entities.bunker(bunker).occupant(),
             None,
             "occupant cleared at the kill instant"
         );
@@ -1239,7 +1239,7 @@ mod tests {
             "rear wall closing anim"
         );
         assert_eq!(
-            sim.substrate.entities.get(tank).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(tank).link(),
             BunkerLink::None,
             "the dying unit's link clears before its death frame"
         );
@@ -1560,10 +1560,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(rt(&sim.substrate.entities, 2).state(), BunkerState::WallsUp);
-        assert_eq!(
-            sim.substrate.entities.get(2).unwrap().bunker.occupant(),
-            None
-        );
+        assert_eq!(sim.substrate.entities.bunker(2).occupant(), None);
         assert_eq!(sim.bunker_wall_events.iter().filter(|e| e.up).count(), 1);
 
         // WallsUp -> install.
@@ -1578,12 +1575,9 @@ mod tests {
             rt(&sim.substrate.entities, 2).state(),
             BunkerState::Occupied
         );
+        assert_eq!(sim.substrate.entities.bunker(2).occupant(), Some(1));
         assert_eq!(
-            sim.substrate.entities.get(2).unwrap().bunker.occupant(),
-            Some(1)
-        );
-        assert_eq!(
-            sim.substrate.entities.get(1).unwrap().bunker.link(),
+            sim.substrate.entities.bunker(1).link(),
             BunkerLink::Installed(2)
         );
         assert!(

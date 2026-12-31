@@ -1052,6 +1052,7 @@ impl BlockerFacts {
         mission: crate::sim::mission::MissionCom,
         foot_occupation_enabled: bool,
         frame: u32,
+        bunker_occupied: bool,
     ) -> Self {
         let crush = CrushTarget::from_entity(b, mover_facts, frame);
         let (moving, slot_a4) = crate::sim::movement::motion_query::blocker_motion_and_slot_a4(b);
@@ -1096,7 +1097,7 @@ impl BlockerFacts {
             if b.is_open_gate(mission) {
                 flags |= Self::FLAG_OPEN_GATE;
             }
-            if b.bunker.occupant().is_some() {
+            if bunker_occupied {
                 flags |= Self::FLAG_BUNKER_OCCUPIED;
             }
         }
@@ -1331,6 +1332,7 @@ mod tests {
                 mission,
                 foot_occ,
                 frame,
+                false,
             );
             assert_eq!(kept.category, entity.category());
             assert_eq!(
@@ -1371,11 +1373,7 @@ mod tests {
                 kept.open_gate(),
                 entity.category().is_structure() && entity.is_open_gate(mission)
             );
-            assert_eq!(
-                kept.bunker_occupied(),
-                entity.category().is_structure()
-                    && entity.bunker.occupant().is_some()
-            );
+            assert!(!kept.bunker_occupied());
             assert_eq!(kept.foot_occupation(), foot_occ);
             assert_eq!(
                 kept.occupant_slot_a4(),
@@ -1412,7 +1410,8 @@ mod tests {
                 default_status,
                 default_mission,
                 false,
-                100
+                100,
+                false,
             )
             .moving(),
             None
@@ -1449,6 +1448,7 @@ mod tests {
             default_mission,
             true,
             100,
+            false,
         );
         assert_eq!(rich_facts.moving(), Some(false));
         assert!(rich_facts.nav_com());
@@ -1484,7 +1484,8 @@ mod tests {
                 default_status,
                 default_mission,
                 false,
-                10
+                10,
+                false,
             )
             .moving(),
             Some(true)
@@ -1500,6 +1501,7 @@ mod tests {
             crate::sim::mission::MissionCom::default(),
             true,
             0,
+            false,
         )
     }
 
@@ -1867,6 +1869,7 @@ mod tests {
             crate::sim::mission::MissionCom::default(),
             false,
             10,
+            false,
         );
         assert_eq!(kept.occupant_slot_a4(), live_a4);
     }
@@ -1951,6 +1954,7 @@ mod tests {
                 sim.substrate.entities.mission_at(slot),
                 sim.substrate.entities.foot_occupation_enabled_at(slot),
                 sim.session.binary_frame(),
+                sim.substrate.entities.bunker_at(slot).occupant().is_some(),
             )
         };
         facts.cell(clean_idx, || cell_facts(1), |_| ());

@@ -1032,12 +1032,17 @@ impl Simulation {
         // (`BuildingClass::ClearBunker @ 0x00459470`).
         if context.rules.removed_unit_leaves_bunker()
             && outcome == ConcealOutcome::Concealed
-            && let Some(bunker) = self
+            && self
                 .substrate
                 .entities
                 .get(stable_id)
-                .filter(|entity| entity.category().is_unit())
-                .and_then(|entity| entity.bunker.link().installed_in())
+                .is_some_and(|entity| entity.category().is_unit())
+            && let Some(bunker) = self
+                .substrate
+                .entities
+                .bunker(stable_id)
+                .link()
+                .installed_in()
             && self
                 .substrate
                 .entities

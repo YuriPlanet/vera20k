@@ -94,7 +94,7 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
             .known(),
         Some(MissionType::Repair)
     );
-    assert_eq!(building.bunker.occupant(), None);
+    assert_eq!(sim.substrate.entities.bunker(bunker).occupant(), None);
 
     // The snapshot owns the real contact/NavCom state during approach.
     // Reload it before any arrival, then use ordinary turns to finish.
@@ -153,22 +153,17 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
     // admitted tank must complete the existing movement/install lifecycle.
     for _ in 0..900 {
         advance(&mut sim, &rules);
-        if sim
-            .substrate
-            .entities
-            .get(bunker)
-            .unwrap()
-            .bunker
-            .occupant()
-            == Some(tank)
-        {
+        if sim.substrate.entities.bunker(bunker).occupant() == Some(tank) {
             break;
         }
     }
     let unit = sim.substrate.entities.get(tank).unwrap();
     let building = sim.substrate.entities.get(bunker).unwrap();
-    assert_eq!(building.bunker.occupant(), Some(tank));
-    assert_eq!(unit.bunker.link(), BunkerLink::Installed(bunker));
+    assert_eq!(sim.substrate.entities.bunker(bunker).occupant(), Some(tank));
+    assert_eq!(
+        sim.substrate.entities.bunker(tank).link(),
+        BunkerLink::Installed(bunker)
+    );
     assert_eq!(
         building.building.bunker_runtime.unwrap().state(),
         BunkerState::Occupied,
@@ -298,19 +293,8 @@ fn stock_tank_bunker_stop_releases_the_approach_for_another_tank() {
             break;
         }
     }
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(bunker)
-            .unwrap()
-            .bunker
-            .occupant(),
-        Some(second)
-    );
-    assert_eq!(
-        sim.substrate.entities.get(first).unwrap().bunker.link(),
-        BunkerLink::None
-    );
+    assert_eq!(sim.substrate.entities.bunker(bunker).occupant(), Some(second));
+    assert_eq!(sim.substrate.entities.bunker(first).link(), BunkerLink::None);
 }
 
 /// A Magnetron ordered at a tank that then drives into a Tank Bunker.
@@ -374,7 +358,7 @@ fn magnetron_at_a_tank_that_drives_into_a_bunker(fix: bool) {
     for _ in 0..900 {
         advance(&mut sim, &rules);
         assert!(!held(&sim), "the tank installs before the beam reaches it");
-        if sim.substrate.entities.get(tank).unwrap().bunker.link() == BunkerLink::Installed(bunker)
+        if sim.substrate.entities.bunker(tank).link() == BunkerLink::Installed(bunker)
         {
             installed = true;
             break;
@@ -397,21 +381,16 @@ fn magnetron_at_a_tank_that_drives_into_a_bunker(fix: bool) {
     let unit = sim.substrate.entities.get(tank).unwrap();
     if fix {
         assert!(!lifted, "on: the beam refuses the bunkered tank");
-        assert_eq!(unit.bunker.link(), BunkerLink::Installed(bunker));
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(bunker)
-                .unwrap()
-                .bunker
-                .occupant(),
-            Some(tank)
+            sim.substrate.entities.bunker(tank).link(),
+            BunkerLink::Installed(bunker)
         );
+        assert_eq!(sim.substrate.entities.bunker(bunker).occupant(), Some(tank));
     } else {
         assert!(lifted, "off: the original lifts the tank out of its bunker");
         assert_eq!(unit.lift().source(), Some(magnetron));
         assert_eq!(
-            unit.bunker.link(),
+            sim.substrate.entities.bunker(tank).link(),
             BunkerLink::Installed(bunker),
             "off: the lifted tank keeps its bunker link"
         );
@@ -728,7 +707,7 @@ impl NativeScene {
             "unit_tether":u8::from(unit.seldom.tether.partner().is_some()), "bunker_tether":u8::from(bunker.seldom.tether.partner().is_some()),
             "archive":self.nav(unit.archive_target().map(Into::into)), "pending_entry":self.name(unit.pending_entry()),
             "second_nav":self.nav(second.navigation.nav_com()), "second_contact":self.name(second.seldom.radio_contacts.slot(0)),
-            "unit_bunker":self.name(unit.bunker.link().installed_in()), "bunker_occupant":self.name(bunker.bunker.occupant()),
+            "unit_bunker":self.name(self.sim.substrate.entities.bunker(self.unit).link().installed_in()), "bunker_occupant":self.name(self.sim.substrate.entities.bunker(self.bunker).occupant()),
             "nav_aux":self.nav(unit.navigation.nav_com_aux()), "path":path,
             "rng_indices":[rng.index_a,rng.index_b],
         })
@@ -1015,7 +994,7 @@ fn fix_original_bugs_tank_exit_restores_normal_range_after_interrupted_entry() {
             advance(&mut sim, &rules);
         }
         let unit = sim.substrate.entities.get(tank).unwrap();
-        assert_eq!(unit.bunker.link(), BunkerLink::None);
+        assert_eq!(sim.substrate.entities.bunker(tank).link(), BunkerLink::None);
         let p = &unit.position;
         assert_eq!((p.rx(), p.ry()), (6, 16));
         let expected = if fix { 128 } else { 0 };

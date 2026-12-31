@@ -913,7 +913,11 @@ pub(crate) fn current_firepower_multiplier(
                     .unwrap_or(rules.garrison_rules.occupy_damage_multiplier),
             );
         }
-    } else if let Some(bunker_id) = entity.bunker.link().installed_in() {
+    } else if let Some(bunker_id) = entities
+        .bunker(entity.stable_id())
+        .link()
+        .installed_in()
+    {
         if let Some(bunker) = entities.get(bunker_id)
             && let Some(bunker_object) = interner.object_type(bunker.type_ref(), rules)
         {

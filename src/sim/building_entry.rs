@@ -1161,8 +1161,9 @@ impl Simulation {
             ),
         );
         let best = pick_nearest_admitted(walk, |bunker| {
-            self.substrate.entities.get(bunker).is_some_and(|bunker| {
-                bunker.seldom.radio_contacts.slot(0).is_none() && bunker.bunker.occupant().is_none()
+            self.substrate.entities.get(bunker).is_some_and(|entity| {
+                entity.seldom.radio_contacts.slot(0).is_none()
+                    && self.substrate.entities.bunker(bunker).occupant().is_none()
             })
         });
         let Some(best) = best else {

@@ -228,8 +228,8 @@ fn retail_yuri_armor_team_mans_a_tank_bunker() {
         if installed.is_none() {
             installed = sim
                 .entities()
-                .get(bunker)
-                .and_then(|entity| entity.bunker.occupant())
+                .bunker(bunker)
+                .occupant()
                 .filter(|occupant| members.contains(occupant))
                 .map(|occupant| (frame, occupant));
         }
@@ -293,7 +293,8 @@ fn retail_yuri_armor_team_mans_a_tank_bunker() {
             on_61 = Some((frame, members));
         } else if line.cursor() >= 2 && on_61.is_some() {
             let held = sim.entities().get(free).is_none_or(|bunker| {
-                bunker.bunker.occupant().is_some() || bunker.seldom.radio_contacts.slot(0).is_some()
+                sim.entities().bunker(free).occupant().is_some()
+                    || bunker.seldom.radio_contacts.slot(0).is_some()
             });
             past = Some((frame, members, held));
             break;

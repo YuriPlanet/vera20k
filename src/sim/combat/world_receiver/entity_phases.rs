@@ -380,7 +380,7 @@ pub(super) fn hit_is_malicious(rules: &RuleSet, warhead: Option<&WarheadType>) -
 
 /// The building a dying unit's own bunker link (`+0x2E4`, `0x00737D97`) names.
 pub(super) fn dying_unit_bunker(entities: &EntityStore, unit_id: u64) -> Option<u64> {
-    let bunker = entities.get(unit_id)?.bunker.link().installed_in()?;
+    let bunker = entities.bunker(unit_id).link().installed_in()?;
     entities
         .get(bunker)
         .is_some_and(|building| building.category().is_structure())

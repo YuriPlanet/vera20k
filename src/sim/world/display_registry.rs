@@ -521,13 +521,13 @@ impl DrawView<'_> {
     /// these animations write no depth.
     fn bunker_group(&self, id: u64) -> Option<u64> {
         let building = match self.entities.get(id) {
-            Some(entity) => entity.bunker.link().installed_in()?,
+            Some(_) => self.entities.bunker(id).link().installed_in()?,
             None => {
                 let anim = self.anims.get(id)?;
                 anim.building_slot().or_else(|| anim.damage_fire_slot())?.0
             }
         };
-        self.entities.get(building)?.bunker.occupant()?;
+        self.entities.bunker(building).occupant()?;
         Some(building)
     }
 
@@ -1084,10 +1084,15 @@ mod tests {
             );
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
             entity.position.set_sub_y_for_test(SimFixed::from_num(128));
-            if id == 1 {
-                entity.bunker.set_bunker_occupant_for_test(Some(3));
-            }
+            let occupant = (id == 1).then_some(3);
             sim.substrate.entities.insert_pair((entity, hot));
+            if let Some(occupant) = occupant {
+                sim.substrate
+                    .entities
+                    .bunker_mut_for_test(id)
+                    .unwrap()
+                    .set_bunker_occupant_for_test(Some(occupant));
+            }
         }
         // Installed tank key 8192 = 7680 + 512, between the bunker and wall.
         let (mut tank, hot) = GameEntity::new_at_frame_zero_for_test(
@@ -1106,9 +1111,12 @@ mod tests {
         );
         tank.position.set_sub_x_for_test(SimFixed::from_num(128));
         tank.position.set_sub_y_for_test(SimFixed::from_num(128));
-        tank.bunker
-            .set_bunker_link_for_test(BunkerLink::Installed(1));
         sim.substrate.entities.insert_pair((tank, hot));
+        sim.substrate
+            .entities
+            .bunker_mut_for_test(3)
+            .unwrap()
+            .set_bunker_link_for_test(BunkerLink::Installed(1));
         let mut wall = AnimObject::new_unattached_for_test(
             4,
             4,
@@ -1147,9 +1155,11 @@ mod tests {
             "bunker, tank, wall, then the tower in front"
         );
         let entities = &mut sim.substrate.entities;
-        let bunker = entities.get_mut(1).unwrap();
-        bunker.bunker.set_bunker_occupant_for_test(None);
-        entities.get_mut(3).unwrap().bunker.leave_bunker();
+        entities
+            .bunker_mut_for_test(1)
+            .unwrap()
+            .set_bunker_occupant_for_test(None);
+        entities.bunker_mut_for_test(3).unwrap().leave_bunker();
         assert_eq!(
             sim.ground_draw_order(Some(&rules)),
             [1, 2, 3, 4],

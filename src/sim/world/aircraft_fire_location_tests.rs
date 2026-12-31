@@ -403,8 +403,10 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         entity.set_passenger_role_for_test(PassengerRole::inside_for_test(4, true));
     }
     if input["bunker"].as_bool().unwrap_or(false) {
-        entity
-            .bunker
+        sim.substrate
+            .entities
+            .bunker_mut_for_test(1)
+            .unwrap()
             .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(2));
     }
     let path = entity.navigation.path_runtime_mut();

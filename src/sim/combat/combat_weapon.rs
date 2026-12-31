@@ -373,6 +373,7 @@ impl ParasiteVictimFacts {
         health: super::Health,
         target_obj: &ObjectType,
         terrain: Option<&ResolvedTerrainGrid>,
+        bunkered: bool,
     ) -> Self {
         let on_water_set =
             terrain.is_none_or(|grid| {
@@ -390,7 +391,7 @@ impl ParasiteVictimFacts {
                 && health.current() != 0
                 && target.parasite().eater().is_none()
                 && target_obj.parasiteable
-                && target.bunker.link().installed_in().is_none(),
+                && !bunkered,
             on_water_set,
         }
     }
