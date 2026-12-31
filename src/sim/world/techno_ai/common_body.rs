@@ -515,16 +515,12 @@ fn heal_upgraded_riders(
     host: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(host) else {
+    let Some(slot) = substrate.entities.slot_of(host) else {
         return;
     };
-    let mut riders: Vec<u64> = substrate
-        .entities
-        .passenger_role(host)
-        .occupants()
-        .ids()
-        .to_vec();
-    if let Some(cargo) = substrate.entities.passenger_role(host).cargo() {
+    let role = substrate.entities.passenger_role_at(slot);
+    let mut riders: Vec<u64> = role.occupants().ids().to_vec();
+    if let Some(cargo) = role.cargo() {
         riders.extend_from_slice(cargo.passengers());
     }
     for rider in riders {

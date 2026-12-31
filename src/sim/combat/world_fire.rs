@@ -553,26 +553,28 @@ pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool 
 #[inline]
 pub(crate) fn unit_fire_visit_admitted_entity(
     entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     health: super::Health,
 ) -> bool {
     unit_reaches_fire_update_entity(entity, status, health)
-        && !(entities
-            .passenger_role(entity.stable_id())
-            .is_inside_transport()
-            && !entities
-                .passenger_role(entity.stable_id())
-                .in_open_transport())
+        && !(entities.passenger_role_at(slot).is_inside_transport()
+            && !entities.passenger_role_at(slot).in_open_transport())
 }
 
 /// Whether a Unit's fire visit runs at all: it reaches the firing update
 /// ([`unit_reaches_fire_update`]) and is not shut inside a transport; an
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
-    entities.get_with_core(id).is_some_and(|(entity, core)| {
-        unit_fire_visit_admitted_entity(entities, entity, core.status(), core.health())
-    })
+    let Some(slot) = entities.slot_of(id) else {
+        return false;
+    };
+    let Some(entity) = entities.get_slot(slot) else {
+        return false;
+    };
+    let core = entities.core_at(slot);
+    unit_fire_visit_admitted_entity(entities, slot, entity, core.status(), core.health())
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the

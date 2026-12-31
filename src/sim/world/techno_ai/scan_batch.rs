@@ -326,6 +326,7 @@ impl ScannerKey {
 /// acquire on their own turn with the live state.
 fn independent_scanner(
     entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     entity: &GameEntity,
     obj: &ObjectType,
@@ -333,7 +334,7 @@ fn independent_scanner(
     rules: &RuleSet,
 ) -> bool {
     !obj.distributed_fire
-        && TargetGate::independent(entities, spawn_managers, entity)
+        && TargetGate::independent(entities, slot, spawn_managers, entity)
         && (waves.is_empty() || waves.wave_of(entity.stable_id()).is_none())
         && (!rules.ares()
             || (entity.building.pending_building_fire.remaining_ticks() == 0
@@ -404,7 +405,7 @@ impl ActorView<'_> {
         } = self.world;
         let (answer, stamped) = self.dummy.detached_stamps(|| {
             let obj = entity_object_type(interner, entity, rules)?;
-            if !independent_scanner(entities, spawn_managers, entity, obj, active_wave_links, rules) {
+            if !independent_scanner(entities, slot, spawn_managers, entity, obj, active_wave_links, rules) {
                 return None;
             }
             let (mask, scan_coord) = foresee()?;
@@ -897,7 +898,7 @@ pub(super) fn take_batched_scan(
             let Some(obj) = entity_object_type(interner, scanner, rules) else {
                 break 'holds false;
             };
-            if !independent_scanner(entities, spawn_managers, scanner, obj, active_wave_links, rules)
+            if !independent_scanner(entities, scanner_slot, spawn_managers, scanner, obj, active_wave_links, rules)
                 || ScannerKey::of(&gate, teams, scanner, obj, scanner_slot) != answer.key
             {
                 break 'holds false;
