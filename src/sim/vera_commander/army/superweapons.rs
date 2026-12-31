@@ -537,6 +537,7 @@ fn try_chronosphere(
     let target = if tuning.next_gen {
         [(armor, true), (navy, false)].into_iter()
             .filter_map(|(cluster, water)| removal(sim, rules, view, memory, profiles, cluster?, water))
+            .chain(relocation::aircraft::attack(sim, rules, view, profiles))
             .max_by_key(|&((src, value, _), _, _)| (siege_at(src), emergency_at(src), value))
     } else {
         armor.zip(find_water_3x3(sim, view)).map(|(cluster, dest)| (cluster, dest, "sinks"))
@@ -560,8 +561,10 @@ fn try_chronosphere(
         .filter(|u| !orders.held(u.id) && !out_with_attack(state, u.id))
         .collect();
     let main = if tuning.next_gen { &available[..] } else { main };
-    let estimate = state.warp_plan.map_or(0, |p| p.net);
-    if tuning.next_gen && !enemy_buildings.is_empty() && (kill == 0 || estimate > kill)
+    // A forecast is not a ready squad. Do not spend a live opportunity
+    // waiting for tanks that may still be in production. A formed raid
+    // competes on its actual net return below.
+    if tuning.next_gen && !enemy_buildings.is_empty() && target.is_none()
         && grid::gather(sim, view, profiles, state, orders, main, true)
     {
         return grid::assembling(main, state, orders);
@@ -1152,8 +1155,13 @@ fn find_chrono_landing(
             continue;
         };
         let net = if tuning.next_gen {
+            // Count only cover available for this actual landing. A
+            // missing tank can leave a hostile vehicle inside the shield.
+            let protection = if pair && !exposed_gap(landing, offsets, &blockers) {
+                rules.general.iron_curtain_duration
+            } else { 0 };
             forecast::net_value(profiles, payload, enemy_buildings, &contacts, landing,
-                offsets, squad_value, forecast, !rules.ares())
+                offsets, squad_value, forecast, !rules.ares(), protection)
         } else { 0 };
         let score = destination_score(priority, local_def.value, quality) + net;
         if best.is_none_or(|(s, other_id, ..)| score > s || (score == s && id < other_id)) {
@@ -1251,7 +1259,7 @@ fn warp_values_only_enemies_under_actual_tank_offsets() {
     }
     let live = |offsets: &[(i32, i32)], forecast| forecast::net_value(
         &profiles, &[], &[], &view.contacts().collect::<Vec<_>>(),
-        (20,20), offsets, 0, forecast, true,
+        (20,20), offsets, 0, forecast, true, 0,
     );
     assert_eq!(live(&[(0,0)], true), 0);
     assert_eq!(live(&[(0,0)], false), 900);

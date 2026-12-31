@@ -1,5 +1,6 @@
 //! Chronosphere destinations for enemy disposal and isolated siege ships.
 use super::*;
+pub(super) mod aircraft;
 
 type Square = (u16, u16);
 type Removal = ((Square, i64, usize), Square, &'static str);

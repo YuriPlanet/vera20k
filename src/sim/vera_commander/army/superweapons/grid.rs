@@ -108,9 +108,11 @@ pub(super) fn gather(
             reach_of(sim, profiles, u).is_some_and(|r| square(c).all(|cell| reaches(sim,r,cell,0)))
         })
     };
+    let charging = warp && state.warp_plan.is_some_and(|p| p.net > 0 && p.eta > 1800);
     let rank = |&c: &Cell| {
         (
             !danger(c),
+            charging.then(|| std::cmp::Reverse(distance_sq(c, view.base_center))),
             warp.then(|| tanks.iter().filter(|u| inside(u.cell, c)).count()),
             tanks.iter().filter(|u| distance_sq(c,u.cell)<=10*10).count().min(9),
             tanks.iter().filter(|u| inside(u.cell, c)).count(),
@@ -140,7 +142,8 @@ pub(super) fn gather(
     });
     let Some(center) = center else { return false };
     let hot = danger(center);
-    let start = previous.map_or(view.frame, |o| o.frame);
+    // Early reservations must not consume the final assembly timeout.
+    let start = if charging { view.frame } else { previous.map_or(view.frame, |o| o.frame) };
     let age = view.frame.saturating_sub(start);
     if age
         >= if hot {
@@ -321,6 +324,26 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
             .collect(),
         vec![],
     );
+    // Prioritize a home square during the long charge, even if the
+    // preferred gun stands farther forward. Starting early must not
+    // exhaust the final assembly timer.
+    let mut early = ArmyState::default();
+    early.warp_plan = Some(crate::sim::commander_state::WarpPlan {
+        net: 5000, eta: 4000, ..Default::default()
+    });
+    let base = view.base_center;
+    view.base_center = (26, 26);
+    for frame in [100, 2200] {
+        view.frame = frame;
+        let mut orders = Orders::new(view.owner, frame.into(), frame);
+        assert!(gather(&sim, &view, &profiles, &mut early, &mut orders,
+            &view.army().collect::<Vec<_>>(), true));
+        assert!(early.orders.values().filter(|o|o.kind == WARP)
+            .all(|o| decode_cell_key(o.target) == (26, 26)));
+        assert_eq!(assembling(&view.army().collect::<Vec<_>>(), &early, &orders).len(), 9);
+    }
+    view.frame = 100;
+    view.base_center = base;
     let mut state = ArmyState::default();
     let mut orders = Orders::new(view.owner, 100, 100);
     assert!(gather(

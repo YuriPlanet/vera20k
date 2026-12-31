@@ -400,3 +400,35 @@ fn reservations_expire_and_allow_urgent_launches() {
     assert!(!reserve(&mut start, 920, DROP_WAIT, true));
     assert!(!reserve(&mut start, 1500, DROP_WAIT, true));
 }
+
+// Thinks run in parallel. Two allied commanders can see the very same
+// parked squadron before either source click is committed. Keep both
+// clicks together and let the later house reconsider on its next think.
+pub(in crate::sim::vera_commander) fn claim_removal(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    groups: &mut Vec<Vec<crate::sim::command::CommandEnvelope>>,
+    claims: &mut Vec<(InternedId, Cell)>,
+) {
+    let click = |order: &crate::sim::command::CommandEnvelope| {
+        let Command::LaunchSuperWeapon {sw_type_id, target_rx, target_ry} = order.payload else {
+            return None;
+        };
+        let kind = rules.super_weapon(sim.interner().resolve(sw_type_id))?.kind;
+        matches!(kind, SuperWeaponKind::ChronoSphere | SuperWeaponKind::ChronoWarp)
+            .then_some((kind, (target_rx, target_ry)))
+    };
+    let Some((_, source)) = groups.iter().flatten().filter_map(click)
+        .find(|(kind, _)| *kind == SuperWeaponKind::ChronoSphere) else { return };
+    if claims.iter().any(|&(ally, at)| {
+        inside(at, source) && sim.house_alliances().is_allied(sim.interner(), owner, ally)
+    }) {
+        for group in groups.iter_mut() {
+            group.retain(|order| click(order).is_none());
+        }
+        groups.retain(|group| !group.is_empty());
+    } else {
+        claims.push((owner, source));
+    }
+}

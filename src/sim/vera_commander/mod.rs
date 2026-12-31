@@ -428,7 +428,15 @@ pub fn run_vera_commanders(
 
     // Phase 3 (serial deterministic commit in exact house order).
     let mut spawned = false;
+    let mut removals = Vec::new();
     for mut job in jobs {
+        if !job.state.team.report.as_ref().is_some_and(|r| {
+            r.drop_request.is_some_and(|(at, _)| at == frame)
+        }) {
+            army::superweapons::allied::claim_removal(
+                sim, rules, job.owner, &mut job.groups, &mut removals,
+            );
+        }
         cache.houses.insert(job.owner, job.scratch);
         job.state.next_think = next_think(frame, job.tuning.think_frames, group);
         let wanted = job.state.wanted_building;

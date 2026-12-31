@@ -1024,10 +1024,22 @@ pub(crate) fn plan_with_roster(
     let guards = view.army().filter(local).filter(|u| Some(u.type_id) == warp.cover).count();
     let wanted = if guns >= 4 && guards < 2 && warp.cover.is_some() { warp.cover } else { warp.striker };
     let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
+    let spare = money.saturating_sub(situation.building_reserve);
+    let funded = || {
+        let price = |id| sim.interner().object_type(id, rules)
+            .map(|ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules).max(1));
+        let Some(gun) = warp.striker.and_then(price) else { return false };
+        let cover = warp.cover.and_then(price).unwrap_or(gun);
+        let seats = 9usize.saturating_sub(guns + guards.min(2));
+        let screens = seats.min(2usize.saturating_sub(guards));
+        let bill = gun.saturating_mul((seats - screens) as i32)
+            .saturating_add(cover.saturating_mul(screens as i32));
+        spare >= bill
+    };
     let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle && wanted.is_some()
         && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
         && (!needs_cover || money.saturating_sub(situation.building_reserve)>=12000)
-        && !situation.incoming_siege && !land_raid(view,profiles)
+        && (!situation.incoming_siege || funded()) && !land_raid(view,profiles)
         && situation.approach != Approach::LastStand
         && sim.session().game_options().super_weapons
         && guns+guards.min(2)<9;
@@ -1449,7 +1461,7 @@ pub(crate) fn plan_with_roster(
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }
-            if prep && reinforcement(type_id)>0 && money >= cost {
+            if prep && reinforcement(type_id)>0 {
                 entry.0=entry.0.saturating_mul(reinforcement(type_id));
             }
             // Mobility pays more on short-lived openings. Cheap units can
@@ -1653,6 +1665,18 @@ pub(crate) fn plan_with_roster(
         {
             first_ship = Some(scored.remove(at).1);
         }
+        // Pick the planned vehicle before SaveForBest trims the list.
+        // A dry spell should not silently replace each affordable gun
+        // with another cheap vehicle. The buyer still checks actual funds.
+        if prep && kind == UnitChoiceKind::Unit && mcv.is_none()
+            && let Some(at) = scored.iter().position(|entry| reinforcement(entry.2) > 0)
+            && rules.type_array_at(category, scored[at].1).is_some_and(|ty| {
+                cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+            })
+        {
+            drop_order = Some(scored.remove(at).1);
+        }
         let best = scored.first().map_or(0, |entry| entry.0);
         kind_best[kind_slot(kind)] = best;
         let kept_affordable = scored.iter().any(|entry| {
@@ -1686,15 +1710,6 @@ pub(crate) fn plan_with_roster(
         }
         if saving_for_mcv {
             scored.clear();
-        }
-        if prep && kind == UnitChoiceKind::Unit && !saving_for_mcv {
-            // Reserve an affordable payload before the shared queue compares
-            // scores with warships. A bonus on a discarded list does nothing.
-            drop_order = scored.iter().position(|entry| {
-                reinforcement(entry.2)>0 && rules.type_array_at(category, entry.1).is_some_and(|ty|
-                    cost_of(sim.interner(),sim.houses(),owner,ty,rules)
-                        <= money.saturating_sub(situation.building_reserve))
-            }).map(|at| scored.remove(at).1);
         }
         let mut list: Vec<i32> = mcv
             .into_iter()

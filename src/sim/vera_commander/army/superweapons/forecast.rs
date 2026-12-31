@@ -24,7 +24,7 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
-    orders: &Orders<'_>,
+    orders: &mut Orders<'_>,
     buildings: &[(u64, Cell, InternedId)],
     walkers: &[&'a Own],
 ) -> Vec<&'a Own> {
@@ -87,6 +87,11 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
         .collect();
     reserved.sort_by_key(|u| (Some(u.type_id) == plan.cover, u.id));
     reserved.truncate(9);
+    // During recharge only move the safe home reserve. Waiting until the
+    // main column rejoins this list can pull a gun back to the front.
+    if eta > 1800 && reserved.len() >= 3 {
+        grid::gather(sim, view, profiles, state, orders, &reserved, true);
+    }
     reserved
 }
 
@@ -191,6 +196,7 @@ pub(super) fn net_value(
     cost: i64,
     forecast: bool,
     crush: bool,
+    protection: i32,
 ) -> i64 {
     let mut targets = Vec::new();
     for &(_, at, id) in buildings {
@@ -244,7 +250,13 @@ pub(super) fn net_value(
                 .unwrap_or(0);
         }
     }
-    proceeds(targets, cost, exposure, victims)
+    proceeds(targets, cost, exposed_damage(exposure, protection), victims)
+}
+
+// Only the exposed part of the firing window can cost tanks. The
+// replacement allowance for a stranded squad still applies afterwards.
+fn exposed_damage(exposure: i64, protection: i32) -> i64 {
+    exposure * i64::from(240 - protection.clamp(0, 240)) / 240
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -260,6 +272,9 @@ fn plan_a_new_cycle_then_compare_live_losses_and_collisions() {
     let structures = vec![(4000, 90), (3000, 100), (2000, 180)];
     let net = proceeds(structures.clone(), 10000, 500, 0);
     assert_eq!(net, 4000);
+    assert_eq!(exposed_damage(6000, 120), 3000);
+    assert_eq!(exposed_damage(6000, 0), 6000);
+    assert_eq!(proceeds(structures.clone(), 10000, exposed_damage(6000, 750), 0), 4500);
     assert!(!prefer_raid(1, 0));
     assert!(!prefer_raid(MIN_CLUSTER_VALUE - 1, 0));
     assert!(prefer_raid(MIN_CLUSTER_VALUE, 0));
