@@ -226,6 +226,15 @@ fn more_controllers_require_more_capturable_targets() {
     assert_eq!(control_demand(4, 6), 22);
 }
 
+// A lift disables one hull, regardless of the weapon's nominal damage.
+// Only count a working primary that actually installs an airborne locomotor.
+fn lifts_armor(rules: &RuleSet, unit: &ObjectType) -> bool {
+    unit.primary().and_then(|name| rules.weapon(name)).is_some_and(|w|
+        !w.never_use && !w.suicide && w.range_leptons > 0
+        && rules.weapon_warhead(w).is_some_and(|wh| wh.is_locomotor
+            && wh.locomotor == crate::rules::locomotor_type::LocomotorKind::Jumpjet))
+}
+
 // A first specialist can cover a whole group. Ordinary production also
 // weighs a guessed opening force. Only real contacts justify this priority.
 fn specialist_for_group(
@@ -248,7 +257,7 @@ fn specialist_for_group(
         || weapon.suicide
         || weapon.drain_weapon
         || warhead.bomb_disarm
-        || warhead.is_locomotor
+        || (warhead.is_locomotor && !lifts_armor(rules, object))
         || warhead.temporal
         || weapon.range_leptons <= 0
         || weapon.minimum_range_leptons > weapon.range_leptons
@@ -272,6 +281,13 @@ fn specialist_for_group(
             .filter_map(|u| sim.interner().object_type(u.type_id, rules))
             .map(slots).sum::<usize>();
         (Kind::Vehicle, control_demand(slots(object), installed))
+    } else if profile.kind == Kind::Vehicle && lifts_armor(rules, object) {
+        let installed = view.own.iter().map(|u| u.type_id).chain(super::supply::pending(sim, view))
+            .filter_map(|id| sim.interner().object_type(id, rules))
+            .filter(|ty| lifts_armor(rules, ty)).count();
+        // Prefer one support vehicle for a group of tanks. Leave room
+        // for line units before requesting another.
+        (Kind::Vehicle, 4 + 7 * installed)
     } else if profile.kind == Kind::Infantry
         && !warhead.mind_control
         && !warhead.ivan_bomb
@@ -295,6 +311,8 @@ fn specialist_for_group(
                 && !p.flies
                 && !p.naval
                 && !p.underwater
+                && (!warhead.is_locomotor || (!p.organic && p.ground_range < range
+                    && profile.rate_vs(p) > 0))
                 && (kind != Kind::Infantry || p.ground_range < range)
         })
     };

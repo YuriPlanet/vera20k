@@ -123,13 +123,35 @@ pub(super) fn resolve(
                 && super::super::unit_reaches(sim, profiles, u, plant.cell, 2)
         })
     };
+    // A capture can already have a Grinder destination before the
+    // first commander turn. Preserve both the passenger and its trip.
+    // Recheck the live building and path, not just the old order.
+    let refunding = |u: &Own| {
+        use crate::sim::{components::NavTargetRef, mission::MissionType};
+        let Some(e) = sim.entities().get(u.id) else { return false };
+        let mission = sim.entities().mission(u.id).and_then(|m|
+            m.queued().known().or_else(|| m.current().known()));
+        let going = mission == Some(MissionType::Eaten) || u.mission == Some(MissionType::Eaten);
+        plants.iter().any(|&(plant, grinder)| {
+            let accepted = going && e.navigation.nav_com() == Some(NavTargetRef::Object {id:plant.id});
+            let approaching = state.orders.get(&u.id).is_some_and(|o|
+                o.kind == super::APPROACH_GRINDER && o.target == plant.id
+                    && view.frame.saturating_sub(o.frame) < 150);
+            (accepted || approaching)
+                && (if grinder {
+                    crate::sim::commander_bridge::accepts_salvage(sim, rules, plant.id, u.id)
+                } else { u.category == crate::map::entities::EntityCategory::Infantry })
+                && (sim.zone_grid().is_none()
+                    || super::super::unit_reaches(sim, profiles, u, plant.cell, 2))
+        })
+    };
     let expendable: BTreeSet<_> = links.keys().filter_map(|&id| view.unit(id))
         .filter(|u| inexpensive(u)).map(|u| u.id).collect();
     let captives: Vec<_> = links
         .keys()
         .filter_map(|&id| view.unit(id))
         .filter(|u| {
-            orders.jobs.owner(u.id).is_none()
+            !refunding(u) && orders.jobs.owner(u.id).is_none()
                 && (!u.docked || (expendable.contains(&u.id)
                     && sim.entities().get(u.id).is_some_and(|e| {
                         e.seldom.tether.partner().is_none() && e.seldom.radio_contacts.slot(0)

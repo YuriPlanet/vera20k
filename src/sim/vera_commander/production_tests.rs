@@ -1071,6 +1071,18 @@ fn retail_specialists_yuri_production() {
         .ai_rules(AiProfile::Adaptive)
         .vera_brain_tuning()
         .unwrap();
+    let mut lifter = rules.object("TELE").unwrap().clone();
+    lifter.id = "MobileSupport".into();
+    let can_lift = |ty: &ObjectType, name, count| {
+        let (sim, view) = read(name, count);
+        specialist_for_group(rules, &sim, ty, &model::Profile::of(ty, rules), &view, &profiles)
+    };
+    assert!(can_lift(&lifter, "MTNK", 4));
+    assert!(!can_lift(&lifter, "MTNK", 3));
+    assert!(!can_lift(&lifter, "E1", 12));
+    let mut ordinary = rules.object("MTNK").unwrap().clone();
+    ordinary.id = lifter.id.clone();
+    assert!(!can_lift(&ordinary, "MTNK", 12));
     for (id, opponent, cat) in [
         ("VIRUS", "E1", ObjectCategory::Infantry),
         ("MIND", "MTNK", ObjectCategory::Vehicle),
