@@ -145,6 +145,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's rare-links column value the turn must leave.
+    expected_rare_links: vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     /// The object's drain column value the turn must leave.
     expected_drain: vera20k_sim_world::sim::credit_income_state::Drain,
     /// The state hash's parts with the visit counted, if asked.
@@ -462,6 +464,7 @@ impl Simulation {
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let expected_rocking = self.substrate.entities.rocking(id).copied();
         let expected_gattling = *self.substrate.entities.gattling(id);
+        let expected_rare_links = *self.substrate.entities.rare_links(id);
         let expected_drain = self.substrate.entities.drain(id).clone();
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
@@ -486,6 +489,7 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_gattling,
+            expected_rare_links,
             expected_drain,
             hash,
             scenario_rng: self.scenario_rng.state(),
@@ -537,6 +541,8 @@ pub(super) fn finish_sleep_check(
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
     let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
+    let before_rare_links =
+        crate::util::sparse::Sparse::from_value(check.expected_rare_links);
     let before_drain = crate::util::sparse::Sparse::from_value(check.expected_drain);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
@@ -548,10 +554,13 @@ pub(super) fn finish_sleep_check(
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
         check.expected_kratos_aircraft_attitude.as_ref(),
+        &before_rare_links,
         &before_drain,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
+    let after_rare_links =
+        crate::util::sparse::Sparse::from_value(*store.rare_links_at(slot));
     let after_drain = crate::util::sparse::Sparse::from_value(store.drain_at(slot).clone());
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
@@ -563,6 +572,7 @@ pub(super) fn finish_sleep_check(
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+        &after_rare_links,
         &after_drain,
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
@@ -1055,7 +1065,7 @@ fn infantry_rests(
         && entities.drain_at(slot).is_idle()
         && !entity.veterancy.rank_changed()
         && !entities.rocking_updates_at(slot)
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()
         && !bombed

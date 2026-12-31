@@ -145,9 +145,9 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
-        kratos_aircraft_attitude: Option<
-            &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
-        >,
+        kratos_aircraft_attitude:
+            Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+        rare_links: &'a Sparse<RareEntityLinks>,
         drain: &'a Sparse<crate::sim::credit_income_state::Drain>,
     ) -> Self {
         let status = hot.status();
@@ -193,8 +193,8 @@ impl<'a> GameEntityWireRef<'a> {
             building: &entity.building,
             building_art: &entity.building_art,
             unit_delivery_no_base: entity.unit_delivery_no_base,
-            ares_super_weapon: attachments.rare_links.ares_super_weapon,
-            ares_super_target: attachments.rare_links.ares_super_target,
+            ares_super_weapon: rare_links.ares_super_weapon,
+            ares_super_target: rare_links.ares_super_target,
             damage_fires,
             on_bridge: status.on_bridge_state(),
             animation: hot.animation(),
@@ -221,7 +221,7 @@ impl<'a> GameEntityWireRef<'a> {
             passenger_role: &attachments.passenger_role,
             bunker: &entity.bunker,
             door: &entity.door,
-            behind_anim: attachments.rare_links.behind_anim,
+            behind_anim: rare_links.behind_anim,
             infantry: &entity.infantry,
             rocking,
             mission: hot.mission(),
@@ -426,6 +426,7 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Sparse<RareEntityLinks>,
         Sparse<crate::sim::credit_income_state::Drain>,
     ) {
         let mut locomotor = self.locomotor;
@@ -490,9 +491,10 @@ impl GameEntityWire {
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
         // Loading a store column alone must leave attachments empty.
+        // Rare links now live in the store column, so a rare-links-only
+        // load installs no `Attachments` box.
         let linked = self.emp.is_stored()
             || foot_air.is_some()
-            || rare_links.is_stored()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
             || self.cloak.is_some()
@@ -508,7 +510,6 @@ impl GameEntityWire {
             Box::new(super::Attachments {
                 emp: self.emp,
                 foot_air,
-                rare_links,
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
                 cloak: self.cloak,
@@ -560,6 +561,7 @@ impl GameEntityWire {
             self.low_bridge_tube_state,
             self.gattling,
             self.kratos_aircraft_attitude,
+            rare_links,
             self.drain,
         )
     }
@@ -585,6 +587,8 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                // Rare links then drain: both unwritten here.
+                &Sparse::EMPTY,
                 &Sparse::EMPTY,
             ))
             .unwrap()
@@ -592,7 +596,7 @@ mod tests {
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -602,7 +606,6 @@ mod tests {
         entity.install_cloak(None);
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
-        assert!(entity.behind_anim().is_none());
         assert!(entity.attachments.is_none());
         assert!(round_trip(&entity).attachments.is_none());
 
@@ -645,13 +648,15 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                // Rare links then drain: both unwritten here.
+                &Sparse::EMPTY,
                 &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

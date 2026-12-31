@@ -1114,11 +1114,10 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             &[
                 // The attachment owner and the sim-world writers it serves.
                 ("sim/game_entity/attachments.rs", 10),
-                ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity_state.rs", 7),
+                ("sim/game_entity_state.rs", 4),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
@@ -1433,15 +1432,17 @@ fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
     }
 }
 
-/// Drain lives only in the `Columns` column
-/// (`sim/entity_store/drain.rs`). `GameEntity` no longer carries it,
-/// and no other production file defines a drain-column accessor:
+/// Rare links and drain live only in their `Columns` columns
+/// (`sim/entity_store/rare_links.rs` and `sim/entity_store/drain.rs`).
+/// `Attachments` / `GameEntity` no longer carry them, and no other
+/// production file defines a rare-links or drain-column accessor:
 /// readers and writers go through the store. `walks.rs`
-/// `LiveSlot::drain` is a delegate to the column. The `Drain` state
-/// methods and the `credit_income` owner keep their own signatures;
-/// the store module is their only production caller for the column.
+/// `LiveSlot::rare_links` and `LiveSlot::drain` are delegates to the
+/// columns. The `Drain` state methods and the `credit_income` owner
+/// keep their own signatures; the store module is their only
+/// production caller for the column.
 #[test]
-fn drain_is_owned_only_by_the_entity_store_column() {
+fn rare_links_and_drain_are_owned_only_by_the_entity_store_columns() {
     for file in source_files(src_root()) {
         let Some(production) = file.production.as_deref() else {
             continue;
@@ -1454,13 +1455,38 @@ fn drain_is_owned_only_by_the_entity_store_column() {
                 file.rel
             );
         }
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    rare_links:")
+                    && !production.contains(".rare_links"),
+                "{} still references Attachments.rare_links",
+                file.rel
+            );
+        }
         // This guard's own test name contains the scanned substrings.
-        // `walks.rs` `LiveSlot::drain` is a delegate.
-        if file.rel.as_str() != "sim/entity_store/drain.rs"
+        // `walks.rs` `LiveSlot::rare_links` / `LiveSlot::drain` are
+        // delegates.
+        if file.rel.as_str() != "sim/entity_store/rare_links.rs"
+            && file.rel.as_str() != "sim/entity_store/drain.rs"
             && file.rel.as_str() != "sim/entity_store/walks.rs"
             && file.rel.as_str() != "architecture_guards/mod.rs"
         {
             for accessor in [
+                "fn rare_links(",
+                "fn rare_links_at(",
+                "fn rare_links_sparse_at(",
+                "fn rare_links_is_stored(",
+                "fn set_ares_super_weapon(",
+                "fn attach_ares_super_target(",
+                "fn retain_behind_anim(",
+                "fn take_behind_anim(",
+                "fn expire_behind_anim(",
+                "fn hash_behind_anim(",
+                "fn get_mut_with_rare_links(",
+                "fn get_mut_with_rare_links_and_drain(",
                 "fn drain_at(",
                 "fn drain_sparse_at(",
                 "fn drain_is_stored(",
@@ -4143,6 +4169,23 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              takes one prepare_actor_edit hand-out and clears the column inside the \
              same borrow as the type write and refresh_after_type_store, so a \
              separate clear would double-wake",
+        ),
+        (
+            "sim/entity_store/rare_links.rs",
+            "get_mut_with_rare_links",
+            "the entity store owns the rare-links column; Anim-pointer expiry \
+             takes one prepare_actor_edit hand-out and expires the Behind anim \
+             inside the same borrow as the actor's other retained-Anim clears, \
+             so separate expire_behind_anim / get_mut hand-outs would double-wake",
+        ),
+        (
+            "sim/entity_store/rare_links.rs",
+            "get_mut_with_rare_links_and_drain",
+            "the entity store owns the rare-links and drain columns; Anim-pointer \
+             expiry takes one prepare_actor_edit hand-out and expires the Behind \
+             anim and the drain anim inside the same borrow as the actor's other \
+             retained-Anim clears, so separate get_mut_with_rare_links and \
+             get_mut_with_drain hand-outs would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
