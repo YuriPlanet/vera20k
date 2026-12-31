@@ -3128,8 +3128,7 @@ impl RuleSet {
             &self.general.empulse_warhead,
         )
             .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             if !self.mind_control.mind_control_ignore_size
                 || self.mind_control.mind_control_link_visible_to_house
                     != crate::rules::phobos_shields::AffectedHouse::ALL
@@ -3605,8 +3604,7 @@ impl RuleSet {
                 self.phobos_warhead_anim.hash(&mut hasher);
             }
         }
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             let control_anims =
                 Self::by_upper_id(self.warhead_entries().filter_map(|(name, wh)| {
                     wh.mind_control_anim

@@ -1894,13 +1894,10 @@ pub fn neutral_salvage(
 }
 
 /// A positive limit frees distant victims when Phobos is active.
-pub fn control_limit(_ty: &ObjectType) -> i32 {
-    #[cfg(feature = "phobos")]
-    {
-        _ty.mind_control_range_limit
-    }
-    #[cfg(not(feature = "phobos"))]
-    {
+pub fn control_limit(rules: &RuleSet, ty: &ObjectType) -> i32 {
+    if rules.phobos() {
+        ty.mind_control_range_limit
+    } else {
         0
     }
 }
