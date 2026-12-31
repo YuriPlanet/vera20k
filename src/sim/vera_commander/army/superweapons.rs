@@ -183,6 +183,24 @@ fn find_chrono_warp(
     clippy::too_many_arguments,
     reason = "superweapon evaluation inputs, kept explicit"
 )]
+// Reserve most of the effect for combat. Use actual movement speed
+// and the configured duration, with a small allowance for turning.
+fn close_enough(speed: i32, range: i32, distance: i32, duration: i32) -> bool {
+    if duration <= 0 { return distance <= 36*36; }
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed.max(0));
+    let travel = (i64::from(step) * i64::from(duration) / (256 * 3)).clamp(0,10) as i32;
+    distance <= (range.clamp(1,12) + travel).pow(2)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn curtain_keeps_time_to_fight_after_arrival() {
+    assert!(close_enough(6,6,7*7,750));
+    assert!(!close_enough(6,6,21*21,750));
+    assert!(!close_enough(6,6,10*10,30));
+    assert!(close_enough(10,1,5*5,750));
+}
+
 fn try_iron_curtain(
     sim: &Simulation,
     rules: &RuleSet,
@@ -207,15 +225,30 @@ fn try_iron_curtain(
     if state.mode == Mode::Advance || (assemble && state.mode != Mode::Retreat) {
         // Use a reachable ground objective. A target across a strait
         // cannot justify gathering armor or spending the charge.
+        let host = |e: &Seen| {
+            use crate::sim::combat::combat_weapon::ParasiteVictimFacts;
+            e.kind == Kind::Vehicle && sim.entities().get_with_core(e.id).is_some_and(|(unit, core)| {
+                sim.interner().object_type(unit.type_ref(), rules).is_some_and(|ty|
+                    ParasiteVictimFacts::of(unit, core.status(), core.health(), ty, sim.resolved_terrain())
+                        .admits(false))
+            })
+        };
         let objective = |u: &Own, e: &Seen| {
             !e.invulnerable
                 && (e.kind.building() || e.kind == Kind::Vehicle)
                 && distance_sq(e.cell, u.cell) <= 36 * 36
-                && profiles.get(u.type_id).zip(profiles.get(e.type_id)).is_some_and(|(p, q)| p.rate_vs(q) > 0)
+                && profiles.get(u.type_id).zip(profiles.get(e.type_id)).is_some_and(|(p, q)| p.rate_vs(q) > 0 && (!p.parasite || host(e)))
                 && reach_of(sim, profiles, u).is_none_or(|r| reaches(sim, r, e.cell, 2))
         };
+        // The hunt and rear guard remove parasites from the main column.
+        // Consider those close to a host without redirecting a live chase.
+        let reserve = view.army().filter(|u| assemble && !u.docked
+            && profiles.get(u.type_id).is_some_and(|p| p.parasite && !p.naval)
+            && !main.iter().any(|a| a.id == u.id)
+            && !matches!(u.mission, Some(MissionType::Attack | MissionType::Enter))
+            && !state.trips.iter().any(|trip| trip.passengers.contains(&u.id)));
         let mut candidates = Vec::new();
-        for &u in main {
+        for u in main.iter().copied().chain(reserve) {
             if u.kind != Kind::Vehicle || u.invulnerable || u.docked {
                 continue;
             }
@@ -245,14 +278,18 @@ fn try_iron_curtain(
                         && !p.organic
                         && p.speed > 0
                         && p.hits_land
-                        && p.rate_vs_buildings() > 0
+                        && (p.rate_vs_buildings() > 0 || p.parasite)
                         && !p.repairs()
                         && p.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE
                 })
             {
                 continue;
             }
-            if view.contacts().any(|e| objective(u, e)) {
+            // Keep marching while a freshly applied shield would mostly
+            // expire on the road. Parasites need an actual vehicle victim.
+            if view.contacts().any(|e| objective(u,e) && profiles.get(u.type_id).is_some_and(|p|
+                close_enough(p.speed,p.ground_range,distance_sq(u.cell,e.cell),
+                        rules.general.iron_curtain_duration))) {
                 candidates.push(u);
             }
         }
@@ -314,6 +351,15 @@ fn try_iron_curtain(
                     return;
                 }
             }
+            if assemble && rules.general.iron_curtain_duration > 0 {
+                // A small leading group may not spend the charge before
+                // the rest arrive. Keep fighting if there is no good cast.
+                let support = main.iter().filter(|u| !u.docked && !u.invulnerable
+                    && u.kind == Kind::Vehicle && distance_sq(u.cell,cell)<=12*12
+                    && profiles.get(u.type_id).is_some_and(|p| p.speed>0 && p.hits_land
+                        && !p.flies && !p.naval && !p.repairs() && !p.organic)).take(9).count();
+                if count < 5 || count < support.min(7) { return; }
+            }
             orders.launch_super_weapon(sw_type_id, cell);
             if assemble {
                 let push: Vec<_> =
@@ -326,10 +372,21 @@ fn try_iron_curtain(
                 for u in &push {
                     state.orders.remove(&u.id);
                 }
-                orders.attack_move(state, &push, dest);
+                let mut taken = BTreeSet::new();
+                for u in &push {
+                    if profiles.get(u.type_id).is_some_and(|p| p.parasite)
+                        && let Some(target) = view.contacts().filter(|e| objective(u,e))
+                            .min_by_key(|e| (taken.contains(&e.id), distance_sq(u.cell,e.cell), e.id))
+                    {
+                        taken.insert(target.id);
+                        orders.attack(state, &[*u], target);
+                    } else {
+                        orders.attack_move(state, &[*u], dest);
+                    }
+                }
                 for u in push {
                     if let Some(o) = state.orders.get_mut(&u.id)
-                        && o.kind == ATTACK_MOVE
+                        && matches!(o.kind, ATTACK_MOVE | ATTACK)
                     {
                         o.kind = CURTAIN_CHARGE;
                     }
