@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod island_ore;
 pub(crate) mod evacuation;
+pub(super) mod fields;
 mod transports;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
@@ -1464,6 +1465,9 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
+    }
+    if tuning.next_gen && tuning.deploy_infantry {
+        fields::guard(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);

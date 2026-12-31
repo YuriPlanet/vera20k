@@ -168,9 +168,10 @@ pub(crate) struct Profile {
     pub bridge_blow: i32,
     /// Infantry that deploys to fire another weapon (`Deployer=`,
     /// `DeployFire=`): a GI, a Guardian GI. A Desolator's radiation and a
-    /// psychic wave hurt the house's own infantry too; those deploy as the
-    /// original AI has them deploy.
+    /// psychic wave need separate safety checks before deployment.
     pub deploys: bool,
+    /// Radius of a damaging site created by deploying here.
+    pub field_radius: i32,
     /// For infantry that deploys: its deployed weapon's damage per 1000
     /// frames against a ground object and an aircraft of each armor, and
     /// that weapon's reach in cells; and the same of the weapon it fires on
@@ -366,6 +367,28 @@ pub(crate) fn raid_weapon<'a>(
             && rules.weapon_warhead(w).is_some_and(|wh|
                 wh.verses_f64.iter().any(|&v| v > 0.0)
                     && (w.damage > 0 || wh.mind_control || wh.ivan_bomb)))
+}
+
+// The deployed infantry guard handler always fires slot 1 at the current cell.
+pub(super) const FIELD_SLOT: usize = 1;
+
+pub(super) fn field_radius(object: &ObjectType, rules: &RuleSet, gun: &crate::rules::weapon_type::WeaponType) -> i32 {
+    if object.category != ObjectCategory::Infantry || !object.deployer || !object.deploy_fire
+        || object.undeploy_delay >= 0 || !object.immune_to_radiation
+        || (rules.ares() && !object.techno_combat().roles().is_desolator())
+    {
+        return 0;
+    }
+    let rad = crate::rules::phobos_radiation::effective_radiation(rules, gun.rad_type.as_deref());
+    let min_level = if rules.phobos() && rules.ares() { 1 } else { 3 };
+    if gun.rad_level < min_level || rad.level_factor <= 0.0 || rad.level_max <= 0
+        || (rules.phobos() && !rules.radiation.use_global_rad_application_delay && rad.application_delay <= 0)
+        || rules.warhead(rad.site_warhead).is_none_or(|wh| !wh.verses_f64.iter().any(|&v| v > 0.0))
+    {
+        return 0;
+    }
+    gun.warhead.as_deref().and_then(|id| rules.warhead(id))
+        .map_or(0, |wh| wh.cell_spread_f64 as i32).max(0)
 }
 
 impl Profile {
@@ -657,6 +680,10 @@ impl Profile {
             powered: object.category == ObjectCategory::Building && object.powered,
             overpowerable: object.category == ObjectCategory::Building && object.overpowerable,
             charges_buildings: false,
+            field_radius: if only.is_none() && object.deployer {
+                object.weapon_at(FIELD_SLOT).and_then(|id| rules.weapon(id))
+                    .map_or(0, |gun| field_radius(object, rules, gun))
+            } else { 0 },
             deploys: object.category == ObjectCategory::Infantry
                 && object.deployer
                 && object.deploy_fire

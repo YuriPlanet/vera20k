@@ -1117,6 +1117,7 @@ pub(crate) fn plan_with_roster(
         let mut unlocked = std::collections::BTreeSet::new();
         let mut raiders = std::collections::BTreeSet::new();
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
+        let mut field_guard = None;
         let mut engineer = None;
         let mut spy = None;
         let mut detector = None;
@@ -1223,6 +1224,17 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             if !profile.kind.fights() {
+                continue;
+            }
+            // A coast can be defended from land even with no path to the enemy base.
+            if tuning.next_gen && tuning.deploy_infantry && profile.field_radius > 0
+                && kind == UnitChoiceKind::Infantry && !situation.save_for_mcv
+                && field_guard.is_none() && can_build_obj(object)
+                && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+                && super::army::fields::needed(sim, rules, view, profiles, type_id)
+            {
+                field_guard = Some(index as i32);
                 continue;
             }
             if drone(profile) && drones >= drones_most {
@@ -1624,6 +1636,7 @@ pub(crate) fn plan_with_roster(
             .chain(engineer)
             .chain(spy)
             .chain(detector)
+            .chain(field_guard)
             .chain(repairer)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
