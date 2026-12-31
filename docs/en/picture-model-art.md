@@ -513,9 +513,14 @@ so it sorts, shades and shadows by the same rules:
     are uploaded (`write_texture` per mip level) onto HD pages of 2048
     texels (512 game pixels for 4x art; a larger frame stays at game
     pixels), shelf-packed, one page scale per page. The pages share a
-    budget (1 GiB, `VERA_PICTURE_HD_BUDGET_MB`); when it is full the page
+    budget (512 MiB on desktop, 256 MiB when the desktop GPU draws from
+    shared system memory; 256 MiB on Android and 192 MiB on Horizon;
+    `VERA_PICTURE_HD_BUDGET_MB` overrides it); when it is full the page
     drawn longest ago (not in this or the last frame) is emptied and reused,
-    its frames back on their game-pixel entries until drawn again. Zoomed
+    its frames back on their game-pixel entries until drawn again. An HD
+    page allocation that fails with GPU out-of-memory is caught in an error
+    scope: the stream releases its HD pages and keeps the game-pixel entries
+    for the rest of the run instead of ending the game. Zoomed
     out or at zoom 1 nothing is asked for and the game-pixel entries are
     drawn. The browser build has no threads to decode on: it draws the
     game-pixel pages at every zoom. A capture (`VERA20K_HD_CAPTURE_ZOOM`)

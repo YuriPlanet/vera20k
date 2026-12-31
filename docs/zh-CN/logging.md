@@ -90,7 +90,17 @@ panic 弹窗是否已经实际显示：主线程 panic（或主线程重新抛�
 不超过 32 字节的 ASCII，`detail` 为整数）。`report.txt`、`hang-<n>.txt`、panic
 报告以及原生崩溃行都会附带最多最近 16 条
 `breadcrumb={"age_ms":...,"label":"...","detail":...}` 行；信号与异常处理器只从
-固定缓冲区复制，不分配内存。
+固定缓冲区复制，不分配内存。致命的 wgpu 未捕获错误会追加一条 `gpu/oom` 或
+`gpu/error` 面包屑。
+
+致命的 wgpu 错误在 panic 前会向日志和 panic 消息追加一段有界的
+`gpu_memory_snapshot:` 信息（因此会进入 `panic-*.txt` 和崩溃窗口）：wgpu 错误
+及来源、适配器信息、设备 limits、后端支持时 wgpu 分配器报告的汇总（总分配/保留
+字节、分配与内存块数量以及最大的 8 个分配），以及每个 HD 图片流的页数、字节数、
+预算、常驻/解码中/等待帧数和停止状态。创建 HD 图片页时遇到的显存耗尽会被 wgpu 的
+`OutOfMemory` 错误作用域接住：该流释放全部 HD 页（用 1x1 占位页替换以保持图集页
+索引有效），继续绘制游戏像素图片，记录 `gpu/hd_oom_fallback`，不会结束游戏；致命
+的 wgpu 显存耗尽还会触发当前运行的 OS GPU 事件查询。
 
 卡死没有异常可抓，由 watchdog 单独记录：主循环超过 10 秒无心跳（Loading 阶段超过
 60 秒，或 `sim_expected_long` 的模拟超过 30 秒）且尚未恢复时，watchdog 会在本次

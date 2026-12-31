@@ -393,7 +393,7 @@ impl GpuContext {
         // OpenGL gets the WebGL2 fallback's device, as a windowed start does.
         let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
         let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
-        watch_device_loss(&device);
+        watch_device_loss(&device, &adapter_info);
         // RGBA renders on every backend; the readback hands it over as BGRA
         // (`PendingTextureReadback`).
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -627,7 +627,7 @@ impl GpuContext {
             phase_timer.elapsed()
         );
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        watch_device_loss(&device);
+        watch_device_loss(&device, &adapter_info);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         crate::render::graphics_loss::watch(&device);
 
@@ -1379,7 +1379,8 @@ pub fn lost_device() -> Option<&'static str> {
 /// Before a loss an error still ends the game, as wgpu's default handler
 /// (`default_error_handler`) does.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn watch_device_loss(device: &wgpu::Device) {
+fn watch_device_loss(device: &wgpu::Device, adapter_info: &wgpu::AdapterInfo) {
+    super::gpu_memory::note_adapter(adapter_info);
     device.set_device_lost_callback(move |reason, message| {
         // Mark the loss before logging or starting any background work, so
         // validation errors raised on other threads during the loss are never
@@ -1392,9 +1393,10 @@ fn watch_device_loss(device: &wgpu::Device) {
         vera20k_util::util::diagnostics::request_system_events_for_current_run("GPU device lost");
     });
     let logged = std::sync::atomic::AtomicBool::new(false);
+    let error_device = device.clone();
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
         if lost_device().is_none() {
-            fatal_gpu_error(error);
+            fatal_gpu_error(error, &error_device);
         }
         if !logged.swap(true, std::sync::atomic::Ordering::Relaxed) {
             log::warn!("Ignoring wgpu errors on the lost device, the first: {error}");
@@ -1403,9 +1405,22 @@ fn watch_device_loss(device: &wgpu::Device) {
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn fatal_gpu_error(error: wgpu::Error) -> ! {
+fn fatal_gpu_error(error: wgpu::Error, device: &wgpu::Device) -> ! {
+    let (crumb, detail) = match &error {
+        wgpu::Error::OutOfMemory { .. } => ("gpu/oom", 1),
+        wgpu::Error::Validation { .. } => ("gpu/error", 2),
+        wgpu::Error::Internal { .. } => ("gpu/error", 3),
+    };
+    crate::util::crash::breadcrumb(crumb, detail);
+    if matches!(&error, wgpu::Error::OutOfMemory { .. }) {
+        vera20k_util::util::diagnostics::request_system_events_for_current_run(
+            "wgpu out of memory",
+        );
+    }
+    let report = super::gpu_memory::fatal_report(device, &error);
     log::error!("Handling wgpu errors as fatal by default");
-    panic!("wgpu error: {error}\n");
+    log::error!("{report}");
+    panic!("wgpu error: {error}\n{report}\n");
 }
 
 /// The device and queue `adapter` gives the renderers: the native ones', or

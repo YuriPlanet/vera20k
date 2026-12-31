@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use crate::render::batch::{BatchRenderer, BatchTexture};
+use crate::render::gpu_memory::{self, PictureHdStats};
 use crate::render::picture_atlas::{
     HdSource, HouseColor, PAGE_GAP, PageSprite, PictureFile, PictureFrameId, PictureFrameStream,
     PicturePage, ZOOM_OUT_LEVELS, hd_page_sprite, page_levels, page_scale,
@@ -47,16 +48,23 @@ const FAILED: u8 = 4;
 /// summary.
 const NO_ROOM: u8 = 5;
 
-/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB`. A phone
-/// or tablet screen of about 4 million pixels shows a few pages' worth of
-/// frames at once, and its memory is shared with the whole app, so its pool
-/// is a quarter of the desktop's.
+/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB`. Desktop
+/// keeps half for the HD pages so the rest of the renderer (the sprite,
+/// picture and model pages, render targets and the swapchain) has room on
+/// 4 GiB cards; a shared-memory GPU leaves more to the rest of the process.
+/// A phone or tablet screen of about 4 million pixels shows a few pages'
+/// worth of frames at once, and its memory is shared with the whole app, so
+/// its pool is smaller still.
 #[cfg(not(any(target_os = "android", target_os = "horizon")))]
-const DEFAULT_BUDGET_MB: u64 = 1024;
+const DEFAULT_BUDGET_MB: u64 = 512;
 #[cfg(target_os = "android")]
 const DEFAULT_BUDGET_MB: u64 = 256;
 #[cfg(target_os = "horizon")]
 const DEFAULT_BUDGET_MB: u64 = 192;
+/// A desktop GPU that draws from shared system memory (`shared_memory_graphics`)
+/// gets this smaller HD page budget unless the environment overrides it.
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
+const SHARED_MEMORY_BUDGET_MB: u64 = 256;
 /// An HD page's side in texels (or the device's limit): about 36 MiB with
 /// its mips, index plane and house layer, so a full budget is a few dozen
 /// pages and an eviction frees a small part of it. 512 game pixels for 4x
@@ -121,6 +129,11 @@ pub struct PictureStream {
     worker: Option<Worker>,
     /// The workers could not be started: no HD.
     no_worker: bool,
+    /// An HD page allocation hit GPU out-of-memory: the stream stays on the
+    /// game-pixel entries for the rest of this run.
+    stopped: bool,
+    /// Diagnostic slot in `render::gpu_memory`.
+    memory_slot: Option<usize>,
 }
 
 /// Frames a worker makes instead of reading them from a file
@@ -192,11 +205,39 @@ struct KeyStream {
 
 impl Default for PictureStream {
     fn default() -> Self {
-        let budget = std::env::var("VERA_PICTURE_HD_BUDGET_MB")
+        let budget_mb = std::env::var("VERA_PICTURE_HD_BUDGET_MB")
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_BUDGET_MB);
-        Self::with_limits(budget.saturating_mul(1 << 20), u32::MAX)
+            .unwrap_or_else(default_budget_mb);
+        Self::with_limits(budget_mb.saturating_mul(1 << 20), u32::MAX)
+    }
+}
+
+/// The default HD page budget without `VERA_PICTURE_HD_BUDGET_MB`: desktop
+/// GPUs keep half of the old 1 GiB pool, shared-memory GPUs a quarter.
+fn default_budget_mb() -> u64 {
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
+    {
+        desktop_budget_mb(gpu_memory::shared_memory_adapter())
+    }
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
+    {
+        DEFAULT_BUDGET_MB
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
+fn desktop_budget_mb(shared_memory: bool) -> u64 {
+    if shared_memory {
+        SHARED_MEMORY_BUDGET_MB
+    } else {
+        DEFAULT_BUDGET_MB
+    }
+}
+
+impl Drop for PictureStream {
+    fn drop(&mut self) {
+        gpu_memory::release_stream(self.memory_slot);
     }
 }
 
@@ -221,6 +262,8 @@ impl PictureStream {
             gpu: Vec::new(),
             worker: None,
             no_worker: false,
+            stopped: false,
+            memory_slot: gpu_memory::register_stream(budget),
         }
     }
 
@@ -333,7 +376,7 @@ impl PictureStream {
     /// the next
     /// [`Self::frame`]. None otherwise: the game-pixel entry is drawn.
     pub fn entry(&self, key: &ShpSpriteKey) -> Option<&ShpSpriteEntry> {
-        if !self.active {
+        if !self.active || self.stopped {
             return None;
         }
         let stream = self.keys.get(key)?;
@@ -380,7 +423,8 @@ impl PictureStream {
         zoomed_in: bool,
     ) {
         self.frame += 1;
-        self.active = THREADS && !self.no_worker && zoomed_in && !self.slots.is_empty();
+        self.active =
+            THREADS && !self.no_worker && !self.stopped && zoomed_in && !self.slots.is_empty();
         let demand =
             std::mem::take(&mut *self.demand.lock().unwrap_or_else(PoisonError::into_inner));
         if !self.active {
@@ -423,6 +467,9 @@ impl PictureStream {
                 break;
             };
             uploaded += self.handle(message, device, queue, batch, pages, picture_pages, entries);
+            if self.stopped {
+                break;
+            }
             if capture {
                 self.dispatch(capture);
             }
@@ -629,7 +676,7 @@ impl PictureStream {
         slot: u32,
         tile: HdTile,
     ) {
-        if self.slots[slot as usize].state.load(Ordering::Relaxed) != PENDING {
+        if self.stopped || self.slots[slot as usize].state.load(Ordering::Relaxed) != PENDING {
             return;
         }
         let can_add = u8::try_from(pages.len()).is_ok();
@@ -651,13 +698,29 @@ impl PictureStream {
             return;
         };
         let (side, scale) = (self.pool.pages[page].side, self.pool.pages[page].scale);
+        let created = if matches!(fresh, Fresh::Created | Fresh::Replaced(_)) {
+            match create_hd_page(device, batch, side, self.levels(scale)) {
+                Ok(created) => Some(created),
+                Err(error) => {
+                    if matches!(fresh, Fresh::Created) {
+                        // `place` pushed the page for this allocation; it
+                        // has no atlas texture and must not remain in the pool.
+                        self.pool.pages.pop();
+                    }
+                    self.fallback_after_oom(device, batch, pages, &error, side, scale);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         match fresh {
             Fresh::Kept => {}
             Fresh::Created => {
-                let hd = PictureHdPage::empty(device, side, self.levels(scale));
+                let (hd, texture) = created.expect("created page");
                 self.pool.pages[page].atlas_page = pages.len();
                 picture_pages.insert(pages.len());
-                pages.push(hd.texture(device, batch));
+                pages.push(texture);
                 self.gpu.push(hd);
             }
             Fresh::Cleared(slots) => {
@@ -669,8 +732,8 @@ impl PictureStream {
             }
             Fresh::Replaced(slots) => {
                 self.revert(&slots);
-                let hd = PictureHdPage::empty(device, side, self.levels(scale));
-                pages[self.pool.pages[page].atlas_page] = hd.texture(device, batch);
+                let (hd, texture) = created.expect("replaced page");
+                pages[self.pool.pages[page].atlas_page] = texture;
                 self.gpu[page] = hd;
             }
         }
@@ -685,6 +748,109 @@ impl PictureStream {
         );
         self.slots[slot as usize].room = room;
         self.set_resident(slot, page, at, entries);
+        self.publish_pool();
+    }
+
+    /// Stop HD streaming after an HD page allocation failed with out-of-memory:
+    /// all frames return to their game-pixel entries and every HD page is
+    /// replaced by a tiny placeholder so the atlas page indices stay valid
+    /// while the large textures are released.
+    fn fallback_after_oom(
+        &mut self,
+        device: &wgpu::Device,
+        batch: &BatchRenderer,
+        pages: &mut Vec<BatchTexture>,
+        error: &wgpu::Error,
+        side: u32,
+        scale: u32,
+    ) {
+        let released_pages = self.pool.pages.len();
+        let released_bytes = self.pool.bytes();
+        let budget = self.pool.budget;
+        let retired = self.drop_hd_state_after_oom();
+        if !retired.is_empty() {
+            // Creating the tiny placeholders can fail too on a spent device;
+            // catch it in its own scope so the stream simply stops rather than
+            // taking the game down while retiring pages.
+            let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let placeholder = PictureHdPage::empty(device, 1, 1);
+            let replacements: Vec<BatchTexture> = retired
+                .iter()
+                .map(|_| placeholder.texture(device, batch))
+                .collect();
+            if crate::render::gpu::block_on(scope.pop()).is_none() {
+                for (atlas_page, texture) in retired.iter().zip(replacements) {
+                    if let Some(slot) = pages.get_mut(*atlas_page) {
+                        *slot = texture;
+                    }
+                }
+            } else {
+                log::warn!(
+                    "Picture HD: could not create placeholder pages after out-of-memory; old pages stay bound but unused"
+                );
+            }
+        }
+        log::warn!(
+            "Picture HD: out of GPU memory making a {side}px page at {scale}x; released {released_pages} pages ({released_bytes} bytes) and keep game-pixel pictures: {error:?}"
+        );
+        crate::util::crash::breadcrumb("gpu/hd_oom_fallback", released_pages as u32);
+        gpu_memory::update_stream(
+            self.memory_slot,
+            PictureHdStats {
+                budget,
+                stopped: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Drop every resident HD entry, worker job and GPU page; answer the
+    /// atlas page indices whose textures must be retired. No GPU calls here,
+    /// so the bookkeeping is testable without a device.
+    fn drop_hd_state_after_oom(&mut self) -> Vec<usize> {
+        self.stopped = true;
+        self.active = false;
+        self.wanted.clear();
+        self.no_room.clear();
+        self.demand
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.jobs.clear();
+        self.worker = None;
+        for file in &mut self.files {
+            file.busy = false;
+        }
+        for slot in &mut self.slots {
+            slot.place = None;
+            let state = slot.state.get_mut();
+            if *state != FAILED {
+                *state = IDLE;
+            }
+        }
+        for stream in self.keys.values_mut() {
+            stream.hd = None;
+        }
+        let retired = self
+            .pool
+            .pages
+            .iter()
+            .filter_map(|page| (page.atlas_page != usize::MAX).then_some(page.atlas_page))
+            .collect();
+        self.pool.pages.clear();
+        self.gpu.clear();
+        retired
+    }
+
+    /// Publish the pool's page/byte counters after a page change.
+    fn publish_pool(&self) {
+        gpu_memory::update_stream_pool(
+            self.memory_slot,
+            self.pool.pages.len() as u64,
+            self.pool.bytes(),
+            self.pool.budget,
+            self.stopped,
+        );
     }
 
     /// The resident made frame whose place `slot`'s `tile` takes when no page
@@ -728,7 +894,9 @@ impl PictureStream {
     ) {
         // Reusing an old slot skips page allocation. Protect that page
         // from eviction by other uploads in this frame as well.
-        self.pool.pages[page].used.store(self.frame, Ordering::Relaxed);
+        self.pool.pages[page]
+            .used
+            .store(self.frame, Ordering::Relaxed);
         self.slots[slot as usize]
             .used
             .store(self.frame, Ordering::Relaxed);
@@ -828,6 +996,37 @@ impl PictureStream {
             self.pool.budget >> 20,
             self.wanted.len()
         );
+        gpu_memory::update_stream(
+            self.memory_slot,
+            PictureHdStats {
+                pages: self.pool.pages.len() as u64,
+                bytes: self.pool.bytes(),
+                budget: self.pool.budget,
+                frames_hd: resident as u64,
+                pending: pending as u64,
+                wanted: self.wanted.len() as u64,
+                stopped: self.stopped,
+            },
+        );
+    }
+}
+
+/// Create one HD page and its atlas binding inside a wgpu out-of-memory error
+/// scope. A driver allocation failure is returned instead of reaching the
+/// fatal uncaptured-error handler, so streaming can fall back to game-pixel
+/// pictures for the rest of the run.
+fn create_hd_page(
+    device: &wgpu::Device,
+    batch: &BatchRenderer,
+    side: u32,
+    levels: u32,
+) -> Result<(PictureHdPage, BatchTexture), wgpu::Error> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let page = PictureHdPage::empty(device, side, levels);
+    let texture = page.texture(device, batch);
+    match crate::render::gpu::block_on(scope.pop()) {
+        Some(error) => Err(error),
+        None => Ok((page, texture)),
     }
 }
 
@@ -1471,5 +1670,73 @@ mod tests {
         assert_eq!(stream.pool.pages[page].used(), stream.frame);
         assert_eq!(stream.slots[4].used.load(Ordering::Relaxed), stream.frame);
         assert!(stream.pool.place(4, [12, 8], stream.frame, false).is_none());
+    }
+
+    /// An HD page OOM stops this stream for good: every HD key is back on its
+    /// game-pixel entry, the pool holds no pages, and the atlas is told which
+    /// page indices must be retired.
+    #[test]
+    fn an_out_of_memory_fallback_clears_state_and_returns_page_indices() {
+        let mut stream = PictureStream::default();
+        let file: PictureFile = ("BOOM.png".into(), Some([8, 8]));
+        let bytes =
+            crate::assets::mix_archive::SharedBytes::from(std::sync::Arc::<[u8]>::from(&[0u8][..]));
+        stream.add_file(
+            file.clone(),
+            HdSource {
+                bytes: crate::render::picture_atlas::PictureBytes {
+                    picture: bytes,
+                    mask: None,
+                },
+                canvas: [8, 8],
+                scale: 4,
+            },
+            16384,
+        );
+        let id = PictureFrameId {
+            file: file.0.clone(),
+            size: file.1,
+            frame: 0,
+            deferred: false,
+        };
+        stream.add_frame(&id, [1, 2], [3, 4]);
+        let entry = ShpSpriteEntry {
+            custom_palette: false,
+            uv_origin: [0.5, 0.5],
+            uv_size: [0.1, 0.1],
+            pixel_size: [3.0, 4.0],
+            offset_x: -3.0,
+            offset_y: -2.0,
+            canvas_rect: [-4.0, -4.0, 8.0, 8.0],
+            extended: true,
+            page: 3,
+            source_palette: 0,
+        };
+        stream.add_key(&key(0), &id, &entry);
+        stream.frame = 1;
+        let (page, at, _) = stream.pool.place(4, tile_extent([3, 4]), 1, true).unwrap();
+        stream.pool.pages[page].atlas_page = 7;
+        stream.set_resident(0, page, at, &HashMap::from([(key(0), entry)]));
+        stream.active = true;
+        assert!(stream.entry(&key(0)).is_some());
+        assert!(stream.pool.bytes() > 0);
+
+        let retired = stream.drop_hd_state_after_oom();
+        assert!(stream.stopped);
+        assert!(retired.contains(&7));
+        assert!(stream.pool.pages.is_empty());
+        assert_eq!(stream.pool.bytes(), 0);
+        assert!(stream.keys.values().all(|stream| stream.hd.is_none()));
+        assert!(stream.entry(&key(0)).is_none());
+        assert!(stream.slots.iter().all(|slot| slot.place.is_none()));
+        assert!(stream.jobs.is_empty());
+        assert!(stream.files.iter().all(|file| !file.busy));
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
+    #[test]
+    fn desktop_hd_budget_drops_for_shared_memory_graphics() {
+        assert_eq!(desktop_budget_mb(false), 512);
+        assert_eq!(desktop_budget_mb(true), 256);
     }
 }
