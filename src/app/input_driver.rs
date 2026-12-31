@@ -1547,6 +1547,23 @@ pub(crate) fn pad_command_admitted(
             .is_some_and(|rt| rt.simulation.session().chrono_screen_active())
 }
 
+// A MacBook's Delete key sends Backspace. A plain press on a selected beacon
+// takes priority over starting chat or label editing. Once typing, the editor
+// owns Backspace, including repeats.
+fn mac_beacon_delete(
+    edge: &InGameKeyEdge<'_>,
+    modifiers: winit::keyboard::ModifiersState,
+    editing: bool,
+    beacons: &crate::app::match_runtime::beacons::BeaconManager,
+) -> bool {
+    edge.state.is_pressed()
+        && !edge.repeat
+        && matches!(edge.logical, Key::Named(NamedKey::Backspace))
+        && modifiers.is_empty()
+        && !editing
+        && beacons.selected().is_some()
+}
+
 pub(crate) fn in_game_key_edge(
     state: &mut AppState,
     edge: InGameKeyEdge<'_>,
@@ -1672,8 +1689,14 @@ pub(crate) fn in_game_key_edge(
         log::info!(target: "copilot", "emergency OFF — manual control");
         return;
     }
-    // Native chat owns its edit keys before game-local chords or hotkeys.
-    if chat_key_edge(state, &edge) {
+    let delete_beacon = cfg!(target_os = "macos")
+        && mac_beacon_delete(
+            &edge,
+            state.match_state.input.hotkey_modifiers(),
+            state.match_state.messages.editing(),
+            state.match_state.match_presentation.beacons(),
+        );
+    if !delete_beacon && chat_key_edge(state, &edge) {
         if !edge.state.is_pressed() {
             state.match_state.input.release_held_key(edge.physical);
             if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
@@ -1781,11 +1804,15 @@ pub(crate) fn in_game_key_edge(
         return;
     }
     let binding_key = hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location);
-    let mut resolution = state.match_state.input.hotkey_bindings().resolve_event(
-        binding_key,
-        edge.location,
-        state.match_state.input.hotkey_modifiers(),
-    );
+    let mut resolution = if delete_beacon {
+        hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::Delete)
+    } else {
+        state.match_state.input.hotkey_bindings().resolve_event(
+            binding_key,
+            edge.location,
+            state.match_state.input.hotkey_modifiers(),
+        )
+    };
     // EncodeAndEnqueue54F200 admits Escape while A8ED9C is set and refuses
     // other buffered keys. ProcessCommand55DF80 then falls back to Options
     // for the Escape base key even if its ordinary binding cannot execute.
@@ -3489,6 +3516,46 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn mac_delete_requires_a_selected_beacon_and_leaves_text_edits_alone() {
+        use crate::app::match_runtime::beacons::BeaconManager;
+        use crate::app::types::InGameKeyEdge;
+        use winit::event::ElementState;
+        use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey};
+
+        let key = Key::Named(NamedKey::Backspace);
+        let mut edge = InGameKeyEdge {
+            physical: KeyCode::Backspace,
+            logical: &key,
+            unmodified: &key,
+            location: KeyLocation::Standard,
+            state: ElementState::Pressed,
+            repeat: false,
+            text: None,
+        };
+        let plain = ModifiersState::empty();
+        let mut beacons = BeaconManager::default();
+        let slot = beacons.store(0, [128, 128, 0], None).unwrap();
+        assert!(!super::mac_beacon_delete(&edge, plain, false, &beacons));
+        beacons.set_selected(0, slot);
+        assert!(super::mac_beacon_delete(&edge, plain, false, &beacons));
+        assert!(!super::mac_beacon_delete(&edge, plain, true, &beacons));
+        assert!(!super::mac_beacon_delete(
+            &edge,
+            ModifiersState::CONTROL,
+            false,
+            &beacons
+        ));
+        edge.repeat = true;
+        assert!(!super::mac_beacon_delete(&edge, plain, false, &beacons));
+        edge.repeat = false;
+        edge.state = ElementState::Released;
+        assert!(!super::mac_beacon_delete(&edge, plain, false, &beacons));
+        edge.state = ElementState::Pressed;
+        edge.logical = &Key::Named(NamedKey::Enter);
+        assert!(!super::mac_beacon_delete(&edge, plain, false, &beacons));
     }
 
     #[test]
