@@ -104,6 +104,7 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    drain: &vera20k_sim_world::sim::credit_income_state::Drain,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -146,8 +147,8 @@ pub(super) fn hash_entity(
         b"ares-produce-cash-upgrades-v1".hash(hasher);
         entity.seldom.ares.cash_upgrade_timers.hash(hasher);
     }
-    entity.drain.target().hash(hasher);
-    entity.drain.draining_me().hash(hasher);
+    drain.target().hash(hasher);
+    drain.draining_me().hash(hasher);
     // ParasiteClass (Foot+69C) of dogs and drones, the victim's
     // Foot+694/+698 links, and Foot+6A0 once it has been armed.
     // `limbo_reselect` (+432) is deliberately absent: it is set

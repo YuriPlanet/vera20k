@@ -605,11 +605,12 @@ pub(super) fn foot_target_weapon<'r>(
         rules,
         actor,
         object,
-        &combat::combat_weapon::attacker_facts_with_gattling_stage(
+        &combat::combat_weapon::attacker_facts_with_drain_target_active(
             actor,
             entities.mission(actor.stable_id()).unwrap_or_default(),
             object,
             entities.gattling(actor.stable_id()).stage(),
+            entities.drain(actor.stable_id()).target().is_some(),
         ),
         Some(&target),
         entities,
@@ -1306,7 +1307,7 @@ pub(crate) fn approach_target_is_noop(
             .passive_scan(id)
             .is_some_and(|scan| scan.acquired());
     let may_approach = object.can_approach_target
-        && actor.drain.target().is_none()
+        && entities.drain(id).target().is_none()
         && actor.bunker.link().installed_in().is_none()
         && !(actor.passenger_role().in_open_transport() || passive_target);
     if !can_fire
@@ -1494,7 +1495,7 @@ impl Simulation {
                 .passive_scan(id)
                 .is_some_and(|scan| scan.acquired());
         let may_approach = object.can_approach_target
-            && actor.drain.target().is_none()
+            && self.substrate.entities.drain(id).target().is_none()
             && actor.bunker.link().installed_in().is_none()
             && !(actor.passenger_role().in_open_transport() || passive_target);
         //4D5716..4D57E4: the drop arms ahead of the search. A Sticky mission,
@@ -2819,7 +2820,7 @@ fn build_approach_key(
         weapon_range,
         weapon_ptr,
         warhead_ptr,
-        drain_active: actor.drain.target().is_some(),
+        drain_active: entities.drain(id).target().is_some(),
         in_bunker: actor.bunker.link().installed_in().is_some(),
         in_open_transport: actor.passenger_role().in_open_transport(),
         passive_acquired: rules.ares_form()
@@ -3001,7 +3002,7 @@ fn plan_foot_approach_readonly(
     let passive_target =
         rules.ares_form() && entities.passive_scan_at(slot).acquired();
     let may_approach = object.can_approach_target
-        && actor.drain.target().is_none()
+        && entities.drain_at(slot).target().is_none()
         && actor.bunker.link().installed_in().is_none()
         && !(actor.passenger_role().in_open_transport() || passive_target);
     if !can_fire

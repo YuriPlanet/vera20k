@@ -281,11 +281,12 @@ fn attack_voice_request<'a>(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts_with_gattling_stage(
+        &combat_weapon::attacker_facts_with_drain_target_active(
             entity,
             entities.mission_at(slot),
             object,
             entities.gattling_at(slot).stage(),
+            entities.drain_at(slot).target().is_some(),
         ),
         target.as_ref(),
         entities,

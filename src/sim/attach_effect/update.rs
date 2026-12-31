@@ -199,9 +199,10 @@ fn phobos_discard_facts(
                 rules,
                 entity,
                 object,
-                &crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+                &crate::sim::combat::combat_weapon::attacker_facts_with_drain_target_active(
                     entity, hot.mission(), object,
                     entities.gattling(id).stage(),
+                    entities.drain(id).target().is_some(),
                 ),
                 Some(&target),
                 entities,
@@ -256,7 +257,7 @@ fn phobos_discard_facts(
         undeploying: selling && entity.archive_target().is_some(),
         // `TechnoClass+0x1D0 DrainingMe`, the Floating Disc victim side
         // owned by [`crate::sim::credit_income::Drain`].
-        draining: entity.drain.draining_me().is_some(),
+        draining: entities.drain(id).draining_me().is_some(),
         ammo: entity.ammo().map_or(0, |ammo| ammo.current()),
         health,
         strength,

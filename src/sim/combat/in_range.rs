@@ -1698,11 +1698,12 @@ fn can_fire_at_target_in_query_kept(
         rules,
         attacker,
         attacker_obj,
-        &combat_weapon::attacker_facts_with_gattling_stage(
+        &combat_weapon::attacker_facts_with_drain_target_active(
             attacker,
             entities.mission_at(attacker_slot),
             attacker_obj,
             entities.gattling_at(attacker_slot).stage(),
+            entities.drain_at(attacker_slot).target().is_some(),
         ),
         selection_target,
         entities,

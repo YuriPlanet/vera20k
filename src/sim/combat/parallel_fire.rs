@@ -1711,11 +1711,12 @@ impl<'a> Shot<'a> {
             view.rules,
             entity,
             obj,
-            &combat_weapon::attacker_facts_with_gattling_stage(
+            &combat_weapon::attacker_facts_with_drain_target_active(
                 entity,
                 mission,
                 obj,
                 world.entities.gattling_at(slot).stage(),
+                world.entities.drain_at(slot).target().is_some(),
             ),
             Some(&target),
             victim.actor_type(),

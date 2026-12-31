@@ -404,6 +404,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
+                    // This store never installed drain.
+                    &crate::util::sparse::Sparse::EMPTY,
                 ),
             )
         })
@@ -3355,4 +3357,120 @@ fn phobos_air_query_reads_the_whole_square_once() {
     assert_eq!(near_origin, [0, 20]);
     let far_corner: Vec<u16> = phobos_air_query_bucket_order((19, 19), 1, 21, 21).collect();
     assert_eq!(far_corner, [378, 379, 398, 399]);
+}
+
+#[test]
+fn drain_insert_starts_empty_middle_insert_keeps_alignment_and_remove_resets() {
+    use crate::sim::credit_income_state::Drain;
+
+    let mut store = store_of([1, 5]);
+    assert_eq!(store.drain(1), &Drain::default());
+    assert!(!store.drain_is_stored(1));
+    assert_eq!(store.drain(42), &Drain::default());
+    assert!(!store.drain_is_stored(42));
+
+    store.drain_mut(1).unwrap().drain(5);
+    assert!(store.drain_is_stored(1));
+    assert_eq!(store.drain(1).target(), Some(5));
+
+    store.insert(make_entity(3));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    store.drain_mut(3).unwrap().drained_by(1);
+    assert_eq!(store.drain(1).target(), Some(5));
+    assert_eq!(store.drain(3).draining_me(), Some(1));
+    assert_eq!(store.drain(5), &Drain::default());
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.drain_at(slot), store.drain(3));
+    let live = store.live_slot(slot.index()).unwrap();
+    assert_eq!(live.drain(), store.drain(3));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(1));
+    assert_eq!(store.drain(1), &Drain::default());
+    assert!(!store.drain_is_stored(1));
+    assert_eq!(store.drain(3).draining_me(), Some(1));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(3).is_some());
+    assert_eq!(store.drain(3), &Drain::default());
+    assert!(!store.drain_is_stored(3), "hole reset before compaction");
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 5]);
+    store.insert(make_entity(3));
+    assert!(!store.drain_is_stored(3));
+}
+
+#[test]
+fn drain_reads_wake_nothing_and_hand_outs_wake_once_each() {
+    let mut store = store_of([1, 2]);
+    let hand_outs = store.hand_outs();
+    let _ = store.drain(1);
+    let _ = store.drain_at(store.slot_of(1).unwrap());
+    let _ = store.drain_is_stored(1);
+    let _ = store.drain(42);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+
+    store.drain_mut(1).unwrap().drain(2);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    store.drain_mut(2).unwrap().drained_by(1);
+    assert_eq!(store.hand_outs(), hand_outs + 2);
+    assert!(store.drain_mut(42).is_none());
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+
+    store.clear_drain(42);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent clear does nothing");
+    store.clear_drain(1);
+    assert_eq!(store.hand_outs(), hand_outs + 3, "clear wakes once");
+    assert!(!store.drain_is_stored(1));
+    assert_eq!(store.drain(2).draining_me(), Some(1));
+}
+
+#[test]
+fn drain_deref_mut_materialises_and_clear_frees_storage() {
+    let mut store = store_of([1]);
+    assert!(!store.drain_is_stored(1));
+    // A no-op end_drain through DerefMut stores the default row.
+    store.drain_mut(1).unwrap().end_drain();
+    assert!(store.drain_is_stored(1));
+    assert_eq!(store.drain(1).target(), None);
+    store.clear_drain(1);
+    assert!(!store.drain_is_stored(1));
+
+    // A mismatched anim expiry also materialises.
+    store.drain_mut(1).unwrap().expire_anim(99);
+    assert!(store.drain_is_stored(1));
+    store.drain_mut(1).unwrap().attach_anim(7);
+    assert_eq!(store.drain(1).anim(), Some(7));
+    store.drain_mut(1).unwrap().expire_anim(7);
+    assert_eq!(store.drain(1).anim(), None);
+}
+
+#[test]
+fn drain_round_trips_through_serialize_without_attachments() {
+    let mut store = store_of([1, 2, 3]);
+    store.drain_mut(1).unwrap().drain(2);
+    store.drain_mut(2).unwrap().drained_by(1);
+    store.drain_mut(1).unwrap().attach_anim(42);
+    let saved = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&saved).unwrap();
+    assert_eq!(restored.drain(1).target(), Some(2));
+    assert_eq!(restored.drain(1).anim(), Some(42));
+    assert_eq!(restored.drain(2).draining_me(), Some(1));
+    assert!(restored.drain_is_stored(1));
+    assert!(!restored.drain_is_stored(3));
+    assert!(restored.get(1).unwrap().attachments.is_none());
+}
+
+#[test]
+fn drain_test_setters_store_through_the_column() {
+    let mut store = store_of([1, 2]);
+    store.set_drain_target_for_test(1, Some(2));
+    store.set_drain_draining_me_for_test(2, Some(1));
+    assert_eq!(store.drain(1).target(), Some(2));
+    assert_eq!(store.drain(2).draining_me(), Some(1));
+    assert!(store.drain_is_stored(1));
+    assert!(store.drain_is_stored(2));
+    store.set_drain_target_for_test(42, Some(1));
+    assert!(!store.contains(42));
 }

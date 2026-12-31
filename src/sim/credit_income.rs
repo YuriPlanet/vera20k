@@ -601,19 +601,18 @@ pub(crate) fn install_drain_link(
     }
     // Ares TechnoClass_Drain_PrismForward (10016B90, hook 0x70FD9A): a
     // building not yet drained by this drainer leaves its Prism network.
+    let victim_draining_me = substrate.entities.drain(victim_id).draining_me();
     if ares
-        && substrate
-            .entities
-            .get(victim_id)
-            .is_some_and(|victim| victim.drain.draining_me() != Some(drainer_id))
+        && substrate.entities.contains(victim_id)
+        && victim_draining_me != Some(drainer_id)
     {
         substrate.ares_prism_remove_from_network(victim_id, true);
     }
-    if let Some(victim) = substrate.entities.get_mut(victim_id) {
-        victim.drain.drained_by(drainer_id);
+    if let Some(victim) = substrate.entities.drain_mut(victim_id) {
+        victim.drained_by(drainer_id);
     }
-    if let Some(drainer) = substrate.entities.get_mut(drainer_id) {
-        drainer.drain.drain(victim_id);
+    if let Some(drainer) = substrate.entities.drain_mut(drainer_id) {
+        drainer.drain(victim_id);
     }
     if let Some(owner) = substrate
         .entities
@@ -701,8 +700,8 @@ pub(crate) fn attach_drain_anim(
         houses,
     ) {
         Ok(anim_id) => {
-            if let Some(drainer) = substrate.entities.get_mut(drainer_id) {
-                drainer.drain.attach_anim(anim_id);
+            if let Some(drainer) = substrate.entities.drain_mut(drainer_id) {
+                drainer.attach_anim(anim_id);
             }
         }
         Err(error) => log::debug!("drain anim [{anim_name}] did not construct: {error}"),
@@ -740,8 +739,8 @@ fn remove_drain_anim(
 ) {
     if let Some(anim) = substrate
         .entities
-        .get_mut(drainer_id)
-        .and_then(|drainer| drainer.drain.take_anim())
+        .drain_mut(drainer_id)
+        .and_then(|drainer| drainer.take_anim())
     {
         destroy_anim_with_context(
             object_placement_scope_depth,
@@ -832,22 +831,23 @@ pub(crate) fn stop_drain(
         drainer_id,
         rules,
     );
-    let Some(victim_id) = substrate
-        .entities
-        .get(drainer_id)
-        .and_then(|entity| entity.drain.target())
-    else {
+    let Some(victim_id) = substrate.entities.drain(drainer_id).target() else {
         return;
     };
-    if let Some(victim) = substrate.entities.get_mut(victim_id)
-        && victim.drain.draining_me() == Some(drainer_id)
+    let victim_owner = substrate
+        .entities
+        .get(victim_id)
+        .map(|victim| victim.owner());
+    if let Some(victim) = substrate.entities.drain_mut(victim_id)
+        && victim.draining_me() == Some(drainer_id)
     {
-        victim.drain.end_drained();
-        let owner = victim.owner();
-        Simulation::invalidate_house_power(houses, &mut *power_states, owner, false); //70FE93 /6FA217
+        victim.end_drained();
+        if let Some(owner) = victim_owner {
+            Simulation::invalidate_house_power(houses, &mut *power_states, owner, false); //70FE93 /6FA217
+        }
     }
-    if let Some(drainer) = substrate.entities.get_mut(drainer_id) {
-        drainer.drain.end_drain();
+    if let Some(drainer) = substrate.entities.drain_mut(drainer_id) {
+        drainer.end_drain();
     }
 }
 
@@ -920,13 +920,11 @@ pub(crate) fn clear_drain_links_on_expiry(
     expired_id: u64,
     rules: &RuleSet,
 ) {
-    let Some((drain_target, draining_me)) = substrate
-        .entities
-        .get(expired_id)
-        .map(|entity| (entity.drain.target(), entity.drain.draining_me()))
-    else {
+    if !substrate.entities.contains(expired_id) {
         return;
-    };
+    }
+    let drain_target = substrate.entities.drain(expired_id).target();
+    let draining_me = substrate.entities.drain(expired_id).draining_me();
     if drain_target.is_some() {
         remove_drain_anim(
             object_placement_scope_depth,
@@ -956,19 +954,23 @@ pub(crate) fn clear_drain_links_on_expiry(
             rules,
         );
     }
-    if let Some(victim_id) = drain_target
-        && let Some(victim) = substrate.entities.get_mut(victim_id)
-        && victim.drain.draining_me() == Some(expired_id)
-    {
-        victim.drain.end_drained();
-        let owner = victim.owner();
-        Simulation::invalidate_house_power(houses, &mut *power_states, owner, false); //7020AA /70789F
+    if let Some(victim_id) = drain_target {
+        let victim_owner = substrate
+            .entities
+            .get(victim_id)
+            .map(|victim| victim.owner());
+        if let Some(victim) = substrate.entities.drain_mut(victim_id)
+            && victim.draining_me() == Some(expired_id)
+        {
+            victim.end_drained();
+            if let Some(owner) = victim_owner {
+                Simulation::invalidate_house_power(houses, &mut *power_states, owner, false); //7020AA /70789F
+            }
+        }
     }
     if let Some(drainer_id) = draining_me
-        && substrate
-            .entities
-            .get(drainer_id)
-            .is_some_and(|drainer| drainer.drain.target() == Some(expired_id))
+        && substrate.entities.contains(drainer_id)
+        && substrate.entities.drain(drainer_id).target() == Some(expired_id)
     {
         remove_drain_anim(
             object_placement_scope_depth,
@@ -997,8 +999,8 @@ pub(crate) fn clear_drain_links_on_expiry(
             drainer_id,
             rules,
         );
-        if let Some(drainer) = substrate.entities.get_mut(drainer_id) {
-            drainer.drain.end_drain();
+        if let Some(drainer) = substrate.entities.drain_mut(drainer_id) {
+            drainer.end_drain();
         }
         let owner = substrate
             .entities
@@ -1008,9 +1010,7 @@ pub(crate) fn clear_drain_links_on_expiry(
             Simulation::invalidate_house_power(houses, &mut *power_states, owner, false);
         } //7020FB /70791D
     }
-    if let Some(entity) = substrate.entities.get_mut(expired_id) {
-        entity.drain = Default::default();
-    }
+    substrate.entities.clear_drain(expired_id);
 }
 
 /// The two drain blocks of the common `TechnoClass::AI_Update` body, in
@@ -1064,8 +1064,8 @@ pub(crate) fn drain_common_step(
         return;
     };
     let owner = entity.owner();
-    let draining_me = entity.drain.draining_me();
-    let drain_target = entity.drain.target();
+    let draining_me = substrate.entities.drain(stable_id).draining_me();
+    let drain_target = substrate.entities.drain(stable_id).target();
     let type_ref = entity.type_ref();
 
     if let Some(drainer_id) = draining_me
@@ -1166,16 +1166,13 @@ pub(crate) fn drain_unit_ai_step(
     stable_id: u64,
     rules: &RuleSet,
 ) {
-    let Some((target, anim, rx, ry)) = substrate.entities.get(stable_id).map(|entity| {
-        (
-            entity.drain.target(),
-            entity.drain.anim(),
-            entity.position.rx(),
-            entity.position.ry(),
-        )
-    }) else {
+    let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
+    let target = substrate.entities.drain(stable_id).target();
+    let anim = substrate.entities.drain(stable_id).anim();
+    let rx = entity.position.rx();
+    let ry = entity.position.ry();
     if let Some(target) = target
         && (session.binary_frame() as i32).wrapping_rem(16) == 2
         && substrate
@@ -1213,10 +1210,8 @@ pub(crate) fn drain_unit_ai_step(
         );
     }
     if anim.is_some()
-        && substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.drain.target().is_none())
+        && substrate.entities.contains(stable_id)
+        && substrate.entities.drain(stable_id).target().is_none()
     {
         stop_drain(
             object_placement_scope_depth,
@@ -1345,12 +1340,7 @@ mod tests {
         interner: &StringInterner,
         disk: u64,
     ) -> crate::sim::anim_class::AnimId {
-        let id = entities
-            .get(disk)
-            .unwrap()
-            .drain
-            .anim()
-            .expect("drain anim");
+        let id = entities.drain(disk).anim().expect("drain anim");
         let anim = anims.get(id).expect("live drain anim");
         assert_eq!(interner.resolve(anim.type_id()), "DISKRAY");
         assert_eq!(anim.owner_entity(), Some(disk));
@@ -1545,7 +1535,7 @@ mod tests {
         let mut linked_at = None;
         for tick in 2..=120u32 {
             run_ticks(&mut sim, &rules, 1);
-            if sim.substrate.entities.get(disk).unwrap().drain.target() == Some(refinery) {
+            if sim.substrate.entities.drain(disk).target() == Some(refinery) {
                 linked_at = Some(tick);
                 break;
             }
@@ -1572,12 +1562,7 @@ mod tests {
                 .acquired()
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(refinery)
-                .unwrap()
-                .drain
-                .draining_me(),
+            sim.substrate.entities.drain(refinery).draining_me(),
             Some(disk)
         );
         // Install_Drain_Link's AnimClass (`0x0070FDC2..0x0070FE14`).
@@ -1599,8 +1584,12 @@ mod tests {
             Some(MissionType::Guard),
             "the no-target Attack exit commits Guard"
         );
-        assert_eq!(disc.drain.target(), Some(refinery));
-        assert_eq!(disc.drain.anim(), Some(anim), "the ray loops while linked");
+        assert_eq!(sim.substrate.entities.drain(disk).target(), Some(refinery));
+        assert_eq!(
+            sim.substrate.entities.drain(disk).anim(),
+            Some(anim),
+            "the ray loops while linked"
+        );
         assert!(!anim_uninited(&sim, anim));
         assert!(
             credits(&sim.houses, americans) < 5_000,
@@ -1671,14 +1660,11 @@ mod tests {
         assert_eq!(result.executed_commands, 1);
         for _ in 0..120 {
             run_ticks(&mut sim, &rules, 1);
-            if sim.entities().get(disk).unwrap().drain.target() == Some(plant) {
+            if sim.entities().drain(disk).target() == Some(plant) {
                 break;
             }
         }
-        assert_eq!(
-            sim.entities().get(disk).unwrap().drain.target(),
-            Some(plant)
-        );
+        assert_eq!(sim.entities().drain(disk).target(), Some(plant));
         let ray = assert_drain_anim(
             &sim.substrate.entities,
             &sim.substrate.anims,
@@ -1736,7 +1722,7 @@ mod tests {
             16,
         );
         run_ticks(&mut sim, &rules, 16);
-        assert_eq!(sim.entities().get(disk).unwrap().drain.target(), None);
+        assert_eq!(sim.entities().drain(disk).target(), None);
         assert!(
             anim_uninited(&sim, ray),
             "leaving the building removes the ray"
@@ -1807,7 +1793,7 @@ mod tests {
             disc_status.is_warped_out(),
             "the fixture keeps the disc warped"
         );
-        assert_eq!(disc.drain.anim(), None);
+        assert_eq!(sim.entities().drain(disk).anim(), None);
         assert!(anim_uninited(&sim, stray));
     }
 
@@ -1841,15 +1827,7 @@ mod tests {
             plant,
             rules.ares_form()
         ));
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(plant)
-                .unwrap()
-                .drain
-                .draining_me(),
-            None
-        );
+        assert_eq!(sim.substrate.entities.drain(plant).draining_me(), None);
 
         move_disc(
             &mut sim.substrate.occupancy,
@@ -1896,10 +1874,7 @@ mod tests {
             disk,
         );
         run_ticks(&mut sim, &rules, 40);
-        assert_eq!(
-            sim.substrate.entities.get(disk).unwrap().drain.target(),
-            Some(plant)
-        );
+        assert_eq!(sim.substrate.entities.drain(disk).target(), Some(plant));
         assert!(!anim_uninited(&sim, anim), "the ray loops while linked");
 
         // Stop_Drain (`0x0070FE50`) un-inits the ray first.
@@ -1911,20 +1886,9 @@ mod tests {
             21,
         );
         run_ticks(&mut sim, &rules, 17);
-        assert_eq!(
-            sim.substrate.entities.get(disk).unwrap().drain.target(),
-            None
-        );
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(plant)
-                .unwrap()
-                .drain
-                .draining_me(),
-            None
-        );
-        assert_eq!(sim.entities().get(disk).unwrap().drain.anim(), None);
+        assert_eq!(sim.substrate.entities.drain(disk).target(), None);
+        assert_eq!(sim.substrate.entities.drain(plant).draining_me(), None);
+        assert_eq!(sim.entities().drain(disk).anim(), None);
         assert!(anim_uninited(&sim, anim));
 
         // `0x007361E9`: a ray left without a DrainTarget goes on the next
@@ -1987,7 +1951,7 @@ mod tests {
             disk,
             &rules,
         );
-        assert_eq!(sim.entities().get(disk).unwrap().drain.anim(), None);
+        assert_eq!(sim.entities().drain(disk).anim(), None);
         assert!(anim_uninited(&sim, stray));
 
         // The victim's expiry drops both halves and the drainer's ray.
@@ -2036,8 +2000,8 @@ mod tests {
             disk,
         );
         sim.uninit_with_rules(plant, &rules);
-        assert_eq!(sim.entities().get(disk).unwrap().drain.target(), None);
-        assert_eq!(sim.entities().get(disk).unwrap().drain.anim(), None);
+        assert_eq!(sim.entities().drain(disk).target(), None);
+        assert_eq!(sim.entities().drain(disk).anim(), None);
         assert!(anim_uninited(&sim, anim));
 
         // So does the drainer's.
@@ -2082,15 +2046,7 @@ mod tests {
             disk,
         );
         sim.uninit_with_rules(disk, &rules);
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(plant)
-                .unwrap()
-                .drain
-                .draining_me(),
-            None
-        );
+        assert_eq!(sim.substrate.entities.drain(plant).draining_me(), None);
         assert!(anim_uninited(&sim, anim));
     }
 

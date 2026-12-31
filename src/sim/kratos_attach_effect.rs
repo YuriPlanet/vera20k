@@ -6036,10 +6036,12 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let facts = combat_weapon::attacker_facts(
+        let facts = combat_weapon::attacker_facts_with_drain_target_active(
             attacker,
             self.substrate.entities.mission_at(slot),
             attacker_obj,
+            0,
+            self.substrate.entities.drain_at(slot).target().is_some(),
         );
         let target_kind = crate::sim::combat::TargetKind::Entity(target_id);
         let Some(weapon_index) = combat_weapon::select_weapon_index_against_in_query(

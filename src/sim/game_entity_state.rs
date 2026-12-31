@@ -351,9 +351,6 @@ pub struct GameEntity {
     /// and kept only once written, which only a Building does.
     #[serde(default)]
     pub building_art: Sparse<crate::sim::building_art_state::BuildingArt>,
-    /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
-    #[serde(default)]
-    pub drain: Sparse<crate::sim::credit_income_state::Drain>,
     /// Rebuilt from the module store, absent on unmodified actors.
     #[serde(skip)]
     module_modifiers: Option<Box<crate::sim::ext_state::modifiers_state::ModifierTerms>>,
@@ -2480,9 +2477,13 @@ impl GameEntity {
     /// Retail gamemd.exe TechnoClass::Detach710410, then
     /// ObjectClass::DetachParachute5F6DA0: owner+60 clears only matching
     /// retained Anim identities, before the child's owner reference clears.
-    pub fn attached_anim_expired(&mut self, animation: u64) {
+    pub fn attached_anim_expired(
+        &mut self,
+        drain: &mut crate::util::sparse::Sparse<crate::sim::credit_income_state::Drain>,
+        animation: u64,
+    ) {
         self.expire_behind_anim(animation);
-        self.drain.expire_anim(animation);
+        drain.expire_anim(animation);
         if let Some(control) = self.seldom.mind_control.stored_mut() {
             control.anim_pointer_expired(animation);
         }

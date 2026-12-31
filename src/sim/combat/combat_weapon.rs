@@ -1617,8 +1617,11 @@ pub fn is_ally_by_object(
 
 /// Read the attacker facts from live entity state.
 ///
-/// `drain_target_active` reads the live drain link (`TechnoClass+0x1CC`,
-/// [`Drain`](crate::sim::credit_income_state::Drain)).
+/// `drain_target_active` is `false` here (fixture semantics): the
+/// live drain link (`TechnoClass+0x1CC`,
+/// [`Drain`](crate::sim::credit_income_state::Drain)) lives in the
+/// entity-store drain column, so production callers with a store
+/// use [`attacker_facts_with_drain_target_active`] instead.
 ///
 /// RESIDUAL (GSI-08.02, row 122) — inputs whose native state VERA does not
 /// yet represent are pinned at their constructor value:
@@ -1676,6 +1679,66 @@ pub fn attacker_facts_with_effective_mission_and_gattling_stage(
     obj: &ObjectType,
     gattling_stage: i32,
 ) -> AttackerFacts {
+    attacker_facts_with_effective_mission_and_gattling_and_drain(
+        entity,
+        effective_mission,
+        obj,
+        gattling_stage,
+        false,
+    )
+}
+
+/// Build [`AttackerFacts`] with the attacker's gattling stage and the
+/// live drain-link fact, read by the caller from the entity-store
+/// drain column (`EntityStore::drain`) before the call: like the
+/// gattling stage, `attacker_facts` takes only a `&GameEntity`, which
+/// no longer owns the column. Callers without a store keep the
+/// stage-0 [`attacker_facts`] form, whose `drain_target_active`
+/// stays `false`.
+#[inline]
+pub fn attacker_facts_with_drain_target_active(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    obj: &ObjectType,
+    gattling_stage: i32,
+    drain_target_active: bool,
+) -> AttackerFacts {
+    attacker_facts_with_effective_mission_and_gattling_and_drain(
+        entity,
+        mission.effective(),
+        obj,
+        gattling_stage,
+        drain_target_active,
+    )
+}
+
+/// [`attacker_facts_with_drain_target_active`] for a caller that
+/// already carries the effective mission selector.
+#[inline]
+pub fn attacker_facts_with_effective_mission_and_drain_target_active(
+    entity: &GameEntity,
+    effective_mission: crate::sim::mission::MissionId,
+    obj: &ObjectType,
+    gattling_stage: i32,
+    drain_target_active: bool,
+) -> AttackerFacts {
+    attacker_facts_with_effective_mission_and_gattling_and_drain(
+        entity,
+        effective_mission,
+        obj,
+        gattling_stage,
+        drain_target_active,
+    )
+}
+
+#[inline]
+fn attacker_facts_with_effective_mission_and_gattling_and_drain(
+    entity: &GameEntity,
+    effective_mission: crate::sim::mission::MissionId,
+    obj: &ObjectType,
+    gattling_stage: i32,
+    drain_target_active: bool,
+) -> AttackerFacts {
     let kind = TechnoKind::from_category(entity.category());
     let deploy_fire_active = match kind {
         // Deployed infantry sequences 27..=30; deployed vehicles use the Unit
@@ -1711,7 +1774,7 @@ pub fn attacker_facts_with_effective_mission_and_gattling_stage(
         } else {
             false
         },
-        drain_target_active: entity.drain.is_stored() && entity.drain.target().is_some(),
+        drain_target_active,
         mission_is_unload: effective_mission.known() == Some(MissionType::Unload),
         is_overpowered_building: entity.building.is_stored()
             && entity.building.tesla_charge.is_overpowered(),
@@ -2859,5 +2922,29 @@ mod tests {
         assert_eq!(select(&Terrain(None), Some(&tree)), None);
         assert_eq!(select(&Terrain(Some(99)), None), Some(0));
         assert_eq!(select(&Terrain(Some(99)), Some(&tree)), Some(1));
+    }
+
+    #[test]
+    fn drain_target_active_comes_from_the_caller_fact() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\n",
+        ))
+        .unwrap();
+        let obj = rules.object("TANK").unwrap();
+        let entity = GameEntity::test_default(1, "TANK", "Americans", 0, 0);
+        let mission = crate::sim::mission::MissionCom::default();
+        assert!(!attacker_facts(&entity, mission, obj).drain_target_active);
+        assert!(
+            !attacker_facts_with_gattling_stage(&entity, mission, obj, 0)
+                .drain_target_active
+        );
+        assert!(
+            attacker_facts_with_drain_target_active(&entity, mission, obj, 0, true)
+                .drain_target_active
+        );
+        assert!(
+            !attacker_facts_with_drain_target_active(&entity, mission, obj, 0, false)
+                .drain_target_active
+        );
     }
 }

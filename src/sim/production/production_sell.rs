@@ -844,7 +844,7 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
         object.firestorm_wall
     };
     entity.category().is_structure()
-        && entity.drain.draining_me().is_none()
+        && sim.substrate.entities.drain(id).draining_me().is_none()
         && !object.unsellable
         && (buildup_sale || wall_sale)
 }

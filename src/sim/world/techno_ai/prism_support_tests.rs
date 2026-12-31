@@ -324,9 +324,6 @@ impl Fixture {
                 dispatch_timer: MissionDispatchTimer::from_raw(FRAME, 0),
             });
         }
-        if state["drained"] == true {
-            entity.drain.set_draining_me_for_test(Some(u64::MAX));
-        }
         if let Some(count) = state["count"].as_i64() {
             entity
                 .building
@@ -385,6 +382,12 @@ impl Fixture {
                 .rearm_timer_mut_for_test(id)
                 .unwrap()
                 .set_for_test(CdTimer::started(start, rearm[1].as_i64().unwrap() as i32));
+        }
+        if state["drained"] == true {
+            self.sim
+                .substrate
+                .entities
+                .set_drain_draining_me_for_test(id, Some(u64::MAX));
         }
     }
 

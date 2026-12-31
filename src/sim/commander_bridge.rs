@@ -1885,11 +1885,12 @@ pub fn friendly_shot<'a>(
     } else {
         0
     };
-    let facts = combat_weapon::attacker_facts_with_gattling_stage(
+    let facts = combat_weapon::attacker_facts_with_drain_target_active(
         actor,
         entities.mission(id).unwrap_or_default(),
         ty,
         stage,
+        entities.drain(id).target().is_some(),
     );
     let Some((_, Some(selected))) = combat_weapon::select_weapon_against(
         rules,

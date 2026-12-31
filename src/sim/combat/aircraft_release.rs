@@ -60,11 +60,12 @@ fn select_shot_against<'r>(
         rules,
         entity,
         obj,
-        &combat_weapon::attacker_facts_with_gattling_stage(
+        &combat_weapon::attacker_facts_with_drain_target_active(
             entity,
             entities.mission_at(slot),
             obj,
             entities.gattling_at(slot).stage(),
+            entities.drain_at(slot).target().is_some(),
         ),
         target.as_ref(),
         entities,
@@ -252,11 +253,12 @@ fn strike_answers(
             subject.rules,
             subject.firer,
             subject.obj,
-            &combat_weapon::attacker_facts_with_gattling_stage(
+            &combat_weapon::attacker_facts_with_drain_target_active(
                 subject.firer,
                 subject.entities.mission_at(slot),
                 subject.obj,
                 subject.entities.gattling_at(slot).stage(),
+                subject.entities.drain_at(slot).target().is_some(),
             ),
             subject.target.as_ref(),
             subject.entities,

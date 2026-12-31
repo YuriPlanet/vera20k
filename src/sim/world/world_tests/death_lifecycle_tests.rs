@@ -834,8 +834,10 @@ fn drain_links_clear_on_detach_all() {
     let mut drainer = GameEntity::test_default(10, "DRAINER", "YuriCountry", 4, 4);
     drainer.set_owner_for_test(drainer_owner);
     drainer.set_type_ref_for_test(sim.interner.intern("DRAINER"));
-    drainer.drain.set_target_for_test(Some(20));
     sim.substrate.entities.insert(drainer);
+    sim.substrate
+        .entities
+        .set_drain_target_for_test(10, Some(20));
     let _ = sim.reveal(10);
 
     let mut plant = GameEntity::test_default_of_category(
@@ -848,19 +850,21 @@ fn drain_links_clear_on_detach_all() {
     );
     plant.set_owner_for_test(target_owner);
     plant.set_type_ref_for_test(sim.interner.intern("POWERPLANT"));
-    plant.drain.set_draining_me_for_test(Some(10));
     sim.substrate.entities.insert(plant);
+    sim.substrate
+        .entities
+        .set_drain_draining_me_for_test(20, Some(10));
     let _ = sim.reveal(20);
 
     sim.detach_all_pointer_expired(10, &rules, &mut crate::sim::world::FrameEffects::default());
 
     assert_eq!(
-        sim.substrate.entities.get(10).unwrap().drain.target(),
+        sim.substrate.entities.drain(10).target(),
         None,
         "cloaking/limbo detach clears the drainer's drain target"
     );
     assert_eq!(
-        sim.substrate.entities.get(20).unwrap().drain.draining_me(),
+        sim.substrate.entities.drain(20).draining_me(),
         None,
         "cloaking/limbo detach clears the building's drainer link"
     );
@@ -1617,8 +1621,10 @@ fn victim_side_detach_all_clears_drainers_link_and_power() {
     let mut drainer = GameEntity::test_default(10, "DRAINER", "YuriCountry", 4, 4);
     drainer.set_owner_for_test(drainer_owner);
     drainer.set_type_ref_for_test(sim.interner.intern("DRAINER"));
-    drainer.drain.set_target_for_test(Some(20));
     sim.substrate.entities.insert(drainer);
+    sim.substrate
+        .entities
+        .set_drain_target_for_test(10, Some(20));
     let _ = sim.reveal(10);
 
     let mut plant = GameEntity::test_default_of_category(
@@ -1631,20 +1637,22 @@ fn victim_side_detach_all_clears_drainers_link_and_power() {
     );
     plant.set_owner_for_test(target_owner);
     plant.set_type_ref_for_test(sim.interner.intern("POWERPLANT"));
-    plant.drain.set_draining_me_for_test(Some(10));
     sim.substrate.entities.insert(plant);
+    sim.substrate
+        .entities
+        .set_drain_draining_me_for_test(20, Some(10));
     let _ = sim.reveal(20);
 
     // Detaching the drained victim building must also clear the drainer's link.
     sim.detach_all_pointer_expired(20, &rules, &mut crate::sim::world::FrameEffects::default());
 
     assert_eq!(
-        sim.substrate.entities.get(10).unwrap().drain.target(),
+        sim.substrate.entities.drain(10).target(),
         None,
         "victim-side detach must clear the drainer's active drain target"
     );
     assert_eq!(
-        sim.substrate.entities.get(20).unwrap().drain.draining_me(),
+        sim.substrate.entities.drain(20).draining_me(),
         None,
         "victim-side detach must clear the building's drainer link"
     );

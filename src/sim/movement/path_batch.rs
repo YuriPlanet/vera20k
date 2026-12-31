@@ -2027,9 +2027,10 @@ fn foot_search_key(
             combat_weapon::what_weapon_should_i_use(
                 rules,
                 entry,
-                &combat_weapon::attacker_facts_with_gattling_stage(
+                &combat_weapon::attacker_facts_with_drain_target_active(
                     actor, hot.mission(), entry,
                     entities.gattling(actor.stable_id()).stage(),
+                    entities.drain(actor.stable_id()).target().is_some(),
                 ),
                 Some(&combat_weapon::TargetFacts::Terrain),
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),

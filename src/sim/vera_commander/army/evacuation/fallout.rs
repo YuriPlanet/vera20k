@@ -56,9 +56,7 @@ impl<'a> Field<'a> {
     // A walker's per-cell stop only applies when chasing a mobile victim.
     // The longest weapon in its profile may be unusable against that victim.
     fn stop_range(&self, id: u64, target: TargetKind) -> Option<i32> {
-        use crate::sim::combat::combat_weapon::{
-            attacker_facts_with_gattling_stage, select_weapon_against,
-        };
+        use crate::sim::combat::combat_weapon::select_weapon_against;
         let TargetKind::Entity(victim) = target else {
             return None;
         };
@@ -70,11 +68,12 @@ impl<'a> Field<'a> {
             return None;
         }
         let kind = sim.interner().object_type(unit.type_ref(), self.rules)?;
-        let facts = attacker_facts_with_gattling_stage(
+        let facts = crate::sim::combat::combat_weapon::attacker_facts_with_drain_target_active(
             unit,
             hot.mission(),
             kind,
             actors.gattling(id).stage(),
+            actors.drain(id).target().is_some(),
         );
         let (_, selected) = select_weapon_against(
             self.rules,

@@ -168,7 +168,7 @@ pub(super) fn rests(
         && !entity.needs_warp_ai(entities.status_at(slot))
         && !entities.unit_death_counter_at(slot).running()
         // Both drain steps.
-        && entity.drain.is_idle()
+        && entities.drain_at(slot).is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
         && entity
             .invulnerability()

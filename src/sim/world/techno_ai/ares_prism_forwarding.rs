@@ -735,7 +735,7 @@ fn validate_support_tower(
     if reloading
         || slave == target
         || entity.building.pending_building_fire.remaining_ticks() >= 1
-        || entity.drain.draining_me().is_some()
+        || entities.drain(slave).draining_me().is_some()
         || status.is_warped_out()
         || busy
         || !ares_is_powered(entity_store, interner, houses, slave, rules)

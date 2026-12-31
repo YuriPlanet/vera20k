@@ -513,11 +513,8 @@ impl<'a> FireSubject<'a> {
                 None,
             )
         };
-        let (draining_me, drain_target) = if firer.drain.is_stored() {
-            (firer.drain.draining_me().is_some(), firer.drain.target())
-        } else {
-            (false, None)
-        };
+        let drain = self.entities.drain_at(firer_slot);
+        let (draining_me, drain_target) = (drain.draining_me().is_some(), drain.target());
         let warping_in = firer.locomotor.as_ref().is_some_and(|loco| {
             loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                 || loco.is_overridden()
@@ -732,8 +729,11 @@ impl<'a> FireSubject<'a> {
                             z: 0,
                             mission: resolved.mission.current().raw(),
                             iron_curtained,
-                            draining_me: entity.drain.is_stored()
-                                && entity.drain.draining_me().is_some(),
+                            draining_me: self
+                                .entities
+                                .drain(entity.stable_id())
+                                .draining_me()
+                                .is_some(),
                             warped_out: target_status.is_warped_out(),
                             chrono_warp_latch,
                             bunkered: entity.bunker.is_stored()
@@ -1657,10 +1657,12 @@ impl FireQuery for WorldQuery<'_, '_> {
             let slot = combat_weapon::what_weapon_should_i_use(
                 subject.rules,
                 obj,
-                &combat_weapon::attacker_facts_with_effective_mission(
+                &combat_weapon::attacker_facts_with_effective_mission_and_drain_target_active(
                     firer,
                     self.firer_effective_mission,
                     obj,
+                    0,
+                    entities.drain(firer.stable_id()).target().is_some(),
                 ),
                 None,
                 |slot| {

@@ -41,6 +41,7 @@ mod blocker_changes;
 mod classes;
 mod components;
 mod damage_fires;
+mod drain;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
 mod gattling;
@@ -196,6 +197,11 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// Floating Disc drain link pair and drain anim, slot-aligned
+    /// with `slots.ids()`. An absent row reads as the default;
+    /// `insert` stores `Sparse::EMPTY` and a load transfers the
+    /// wire's value by move.
+    drain: Vec<Sparse<crate::sim::credit_income_state::Drain>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

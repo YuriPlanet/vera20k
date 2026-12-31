@@ -148,6 +148,7 @@ impl<'a> GameEntityWireRef<'a> {
         kratos_aircraft_attitude: Option<
             &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
         >,
+        drain: &'a Sparse<crate::sim::credit_income_state::Drain>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -227,7 +228,7 @@ impl<'a> GameEntityWireRef<'a> {
             passive_scan: hot.passive_scan(),
             mission_leaf: &entity.mission_leaf,
             produce_cash: hot.produce_cash(),
-            drain: &entity.drain,
+            drain,
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
@@ -425,6 +426,7 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Sparse<crate::sim::credit_income_state::Drain>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -542,7 +544,6 @@ impl GameEntityWire {
             bunker: self.bunker,
             infantry: self.infantry,
             mission_leaf: self.mission_leaf,
-            drain: self.drain,
             names_unread: NamesUnread::default(),
             _kratos_aircraft_attitude: Default::default(),
             seldom: self.seldom.0,
@@ -559,6 +560,7 @@ impl GameEntityWire {
             self.low_bridge_tube_state,
             self.gattling,
             self.kratos_aircraft_attitude,
+            self.drain,
         )
     }
 }
@@ -583,13 +585,14 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -642,12 +645,13 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

@@ -922,7 +922,7 @@ fn recalculate_power_for_owner(
             produced = produced.wrapping_add(output);
             //508D1E calls70FEC0 (DrainingMe != null), then repeats the
             // live GetPowerOutput getter and tests its signed result >0.
-            if let Some(drainer) = entity.drain.draining_me()
+            if let Some(drainer) = entities.drain(id).draining_me()
                 && output > 0
             {
                 // Ares 3.0 10024690 (hook 0x508D32): when the plant or its
@@ -1307,12 +1307,13 @@ mod tests {
         }
         assert_eq!(corpus["assessment_rows"].as_array().unwrap().len(), 32);
         for row in corpus["assessment_rows"].as_array().unwrap() {
-            let mut entity = generator.clone();
-            entity
-                .drain
-                .set_draining_me_for_test(row["draining"].as_bool().unwrap().then_some(99));
+            let entity = generator.clone();
             let mut entities = EntityStore::default();
             let id = entities.insert(entity);
+            entities.set_drain_draining_me_for_test(
+                id,
+                row["draining"].as_bool().unwrap().then_some(99),
+            );
             entities
                 .health_mut_for_test(id)
                 .unwrap()
@@ -1338,11 +1339,7 @@ mod tests {
                 "{row}"
             );
             // The next real assessment clears the retained flag on detach.
-            entities
-                .get_mut(1)
-                .unwrap()
-                .drain
-                .set_draining_me_for_test(None);
+            entities.set_drain_draining_me_for_test(1, None);
             tick_power_states(&mut states, &mut entities, &rules, &interner, 0);
             assert!(!states[&owner].has_drained_power_source);
         }

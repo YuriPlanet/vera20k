@@ -118,6 +118,13 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's drain state. Never wakes, allocates or touches
+    /// the logs.
+    #[inline]
+    pub fn drain(&self) -> &crate::sim::credit_income_state::Drain {
+        self.store.drain_at(self.slot)
+    }
 }
 
 impl EntityStore {

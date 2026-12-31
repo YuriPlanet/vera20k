@@ -121,9 +121,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::combat_weapon::{
-    AttackerFacts, attacker_facts_with_gattling_stage, is_ally_by_object, weapon_range,
-};
+use crate::sim::combat::combat_weapon::{AttackerFacts, is_ally_by_object, weapon_range};
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::greatest_threat::{RetargetAfterStop, ScanWorld, ThreatScanOutcome};
 use crate::sim::combat::{ScanMission, TargetKind};
@@ -288,11 +286,12 @@ impl ScannerKey {
         let position = &entity.position;
         let house = houses.get(&entity.owner());
         let entity_mission = entities.mission_at(slot);
-        let facts = attacker_facts_with_gattling_stage(
+        let facts = crate::sim::combat::combat_weapon::attacker_facts_with_drain_target_active(
             entity,
             entity_mission,
             obj,
             entities.gattling_at(slot).stage(),
+            entities.drain_at(slot).target().is_some(),
         );
         Self {
             owner: entity.owner(),

@@ -31,6 +31,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
                 store.kratos_aircraft_attitude(id),
+                store.drain(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -1008,6 +1009,27 @@ mod mission_authority_hash_tests {
             )),
             "type_ref reaches the fold"
         );
+    }
+
+    #[test]
+    fn drain_target_and_draining_me_fold_but_anim_does_not() {
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 5));
+        let base = sim.state_hash();
+        sim.substrate.entities.set_drain_target_for_test(1, Some(20));
+        assert_ne!(sim.state_hash(), base, "drain target folds");
+        sim.substrate
+            .entities
+            .set_drain_draining_me_for_test(1, Some(30));
+        let linked = sim.state_hash();
+        sim.substrate
+            .entities
+            .drain_mut(1)
+            .unwrap()
+            .attach_anim(99);
+        assert_eq!(sim.state_hash(), linked, "drain anim is not hashed");
     }
 
     fn hash_mission(fixture: MissionTestFixture) -> u64 {

@@ -630,7 +630,7 @@ impl Resting<'_> {
             || status.is_dying()
             || entities.active_tube_at(slot).is_some()
             || status.is_offline()
-            || !entity.drain.is_idle()
+            || !entities.drain_at(slot).is_idle()
             || entity.needs_warp_ai(status)
             || entities.berserk_is_active_at(slot)
             || entity.veterancy.rank_changed()

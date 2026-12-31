@@ -1992,11 +1992,12 @@ fn full_foot_entry_inner<'a>(
                 let selected = combat_weapon::what_weapon_should_i_use(
                     live.rules,
                     obj,
-                    &combat_weapon::attacker_facts_with_gattling_stage(
+                    &combat_weapon::attacker_facts_with_drain_target_active(
                         e,
                         *mover.mission_com,
                         obj,
                         live.entities.gattling(e.stable_id()).stage(),
+                        live.entities.drain(e.stable_id()).target().is_some(),
                     ),
                     Some(&combat_weapon::TargetFacts::Terrain),
                     |index| {

@@ -894,11 +894,12 @@ pub(super) fn select_weapon(
         rules,
         firer,
         obj,
-        &combat_weapon::attacker_facts_with_gattling_stage(
+        &combat_weapon::attacker_facts_with_drain_target_active(
             firer,
             entities.mission_at(slot),
             obj,
             entities.gattling_at(slot).stage(),
+            entities.drain_at(slot).target().is_some(),
         ),
         target.as_ref(),
         entities,

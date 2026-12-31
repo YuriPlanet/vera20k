@@ -143,11 +143,12 @@ pub(super) fn select_weapon<'r>(
                     rules,
                     firer,
                     obj,
-                    &combat_weapon::attacker_facts_with_gattling_stage(
+                    &combat_weapon::attacker_facts_with_drain_target_active(
                         firer,
                         firer_mission,
                         obj,
                         entities.gattling_at(firer_slot).stage(),
+                        entities.drain_at(firer_slot).target().is_some(),
                     ),
                     Some(&snap.target),
                     entities,
@@ -197,11 +198,12 @@ pub(super) fn select_weapon<'r>(
                 rules,
                 firer,
                 obj,
-                &combat_weapon::attacker_facts_with_gattling_stage(
+                &combat_weapon::attacker_facts_with_drain_target_active(
                     firer,
                     firer_mission,
                     obj,
                     entities.gattling_at(firer_slot).stage(),
+                    entities.drain_at(firer_slot).target().is_some(),
                 ),
                 Some(&snap.target),
                 entities,
@@ -715,11 +717,12 @@ pub(super) fn recheck_infantry_after_action<'r>(
                     rules,
                     actor,
                     obj,
-                    &combat_weapon::attacker_facts_with_gattling_stage(
+                    &combat_weapon::attacker_facts_with_drain_target_active(
                         actor,
                         owners.entities.mission_at(slot),
                         obj,
                         owners.entities.gattling_at(slot).stage(),
+                        owners.entities.drain_at(slot).target().is_some(),
                     ),
                     target.as_ref(),
                     owners.entities,
@@ -751,11 +754,12 @@ pub(super) fn recheck_infantry_after_action<'r>(
             rules,
             actor,
             obj,
-            &combat_weapon::attacker_facts_with_gattling_stage(
+            &combat_weapon::attacker_facts_with_drain_target_active(
                 actor,
                 owners.entities.mission_at(slot),
                 obj,
                 owners.entities.gattling_at(slot).stage(),
+                owners.entities.drain_at(slot).target().is_some(),
             ),
             target.as_ref(),
             owners.entities,

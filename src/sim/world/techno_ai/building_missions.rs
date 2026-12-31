@@ -2767,7 +2767,7 @@ fn prism_supporter(
             && candidate.type_ref() == master.type_ref()
             && candidate_hot.rearm_timer().remaining(now) == 0
             && candidate.building.pending_building_fire.remaining_ticks() == 0
-            && candidate.drain.draining_me().is_none()
+            && entities.drain(candidate_id).draining_me().is_none()
             && candidate_hot.mission().effective() != attack
             && candidate_id != id
             && !(rules.prism_support_skips_unfinished_tower()

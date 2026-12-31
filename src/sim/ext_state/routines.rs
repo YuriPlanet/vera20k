@@ -842,9 +842,10 @@ fn weapon_reach_against(
         rules,
         attacker,
         attacker_obj,
-        &combat_weapon::attacker_facts_with_gattling_stage(
+        &combat_weapon::attacker_facts_with_drain_target_active(
             attacker, mission, attacker_obj,
             entities.gattling(attacker_id).stage(),
+            entities.drain(attacker_id).target().is_some(),
         ),
         Some(&TargetKind::Entity(target_id)),
         entities,

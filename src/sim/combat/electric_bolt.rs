@@ -184,11 +184,12 @@ pub(crate) fn fired(
         rules,
         source,
         object,
-        &super::combat_weapon::attacker_facts_with_gattling_stage(
+        &super::combat_weapon::attacker_facts_with_drain_target_active(
             source,
             substrate.entities.mission_at(slot),
             object,
             substrate.entities.gattling_at(slot).stage(),
+            substrate.entities.drain_at(slot).target().is_some(),
         ),
         Some(&target),
         &substrate.entities,

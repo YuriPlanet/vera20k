@@ -33,10 +33,7 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use super::TargetKind;
-use super::combat_weapon::{
-    attacker_facts_with_gattling_stage, is_ally_by_object, techno_target_facts,
-    what_weapon_should_i_use,
-};
+use super::combat_weapon::{is_ally_by_object, techno_target_facts, what_weapon_should_i_use};
 use super::threat_range::{self, ScanMission};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -215,11 +212,12 @@ pub(crate) fn retaliation_weapon_index(
     what_weapon_should_i_use(
         rules,
         victim_type,
-        &attacker_facts_with_gattling_stage(
+        &super::combat_weapon::attacker_facts_with_drain_target_active(
             victim,
             entities.mission(victim.stable_id()).unwrap_or_default(),
             victim_type,
             entities.gattling(victim.stable_id()).stage(),
+            entities.drain(victim.stable_id()).target().is_some(),
         ),
         Some(&source_as_target),
         |index| {
@@ -336,7 +334,8 @@ pub(crate) fn should_retaliate(
     }
     // `0x00708807..0x0070881F`: draining (`+0x1CC`) for a house that is not
     // human (`House+0x1EC`).
-    if victim.drain.target().is_some() && !house.is_some_and(|house| house.is_human()) {
+    if entities.drain_at(victim_slot).target().is_some()
+        && !house.is_some_and(|house| house.is_human())
         return false;
     }
     // `0x0070882F` a full CaptureManager (being controlled is no gate);

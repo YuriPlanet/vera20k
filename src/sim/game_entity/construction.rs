@@ -69,7 +69,6 @@ impl GameEntity {
             infantry: (category.is_infantry())
                 .then(crate::sim::infantry_state::InfantryRuntime::new),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
-            drain: Sparse::default(),
             module_modifiers: None,
             door: crate::sim::door::DoorClass::at_frame(construction_frame),
             names_unread: NamesUnread::default(),
