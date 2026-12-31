@@ -5,6 +5,25 @@ use super::*;
 mod rest;
 pub(super) use rest::heals;
 
+fn committed_bomber(p: &Profile) -> bool {
+    p.flies && !p.airport_bound && p.passengers == 0 && p.speed <= 6
+        && p.ground_range <= 3 && p.rate_vs_buildings() > 0
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn only_slow_close_range_bombers_forgo_the_healing_detour() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules=&retail.rules;
+    let mut bomber = Profile::of(rules.object("ZEP").unwrap(),rules);
+    assert!(committed_bomber(&bomber));
+    bomber.speed=12;
+    assert!(!committed_bomber(&bomber));
+    bomber.speed=4;
+    bomber.ground_range=10;
+    assert!(!committed_bomber(&bomber));
+}
+
 // An expired order may be reassessed, but a damaged ship must still
 // clear the fire boundary or wait for a reachable busy berth.
 fn keep_withdrawing(age: u32, naval: bool, in_danger: bool, waiting: bool) -> bool {
@@ -519,6 +538,9 @@ pub(super) fn pull_back(
             .is_none_or(|ty| ty.spawned || ty.missile_spawn) { return None; }
         // Organic excludes neither naval entry nor innate healing. Keep
         // ordinary infantry and non-naval organic units out of repair bays.
+        // A slow airborne bomber cannot disengage from anti-air fire
+        // to regenerate. Preserve its run, including the staging leg.
+        if committed_bomber(p) { return None; }
         if !u.docked && p.speed > 0 && rest::heals(sim, rules, u.id) {
             healers.insert(u.id);
         } else if p.flies || (p.organic && !p.naval)
