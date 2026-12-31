@@ -1536,7 +1536,7 @@ fn scatter_unload_neighbors(
             adjacent,
             layer,
             Some(source),
-            crate::sim::movement::ScatterFlags::new(true, true),
+            crate::sim::movement::CellScatter::Insist,
             rules,
         );
     }
