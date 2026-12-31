@@ -67,6 +67,7 @@ pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
 mod bio_reactors;
+pub(super) mod mutation;
 pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
