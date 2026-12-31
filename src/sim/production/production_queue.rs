@@ -224,7 +224,8 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
 /// of its type `Strength`. Only Phobos games and InfantryClass targets apply
 /// it; the percentage draw precedes the exit's later RNG users.
 fn apply_phobos_cloned_initial_strength(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    scenario_rng: &mut SimRng,
     rules: &RuleSet,
     producer_type: &ObjectType,
     product_type: &ObjectType,
@@ -245,7 +246,7 @@ fn apply_phobos_cloned_initial_strength(
         // draws inclusively, then divides the integer by 100.0.
         let min = (range.low * 100.0) as i32;
         let max = (range.high * 100.0) as i32;
-        f64::from(sim.scenario_rng.next_range_i32_inclusive(min, max)) / 100.0
+        f64::from(scenario_rng.next_range_i32_inclusive(min, max)) / 100.0
     };
     let health = product_type.strength;
     // Phobos: Math::clamp(static_cast<int>(health * percentage), 1, health).
@@ -253,10 +254,10 @@ fn apply_phobos_cloned_initial_strength(
     // instead of invoking native UB on custom values.
     let scaled = (f64::from(health) * percentage) as i32;
     let strength = clamp_initial_strength(scaled, health);
-    if let Some((_, health)) = sim.substrate.entities.get_mut_with_health(stable_id) {
+    if let Some((_, health)) = entities.get_mut_with_health(stable_id) {
         health.set(strength);
     }
-    if let Some(estimated) = sim.substrate.entities.estimated_health_mut(stable_id) {
+    if let Some(estimated) = entities.estimated_health_mut(stable_id) {
         estimated.reset(strength);
     }
 }
@@ -701,7 +702,14 @@ fn exit_produced_object_inner(
     // Phobos `BuildingClass_ExitObject_InitialClonedHealth` (`0x443C81`,
     // `Ext/Building/Hooks.cpp:87..104`): runs at this point of the exit,
     // before the Factory/AI accounting that follows.
-    apply_phobos_cloned_initial_strength(sim, rules, producer_type, product_type, stable_id);
+    apply_phobos_cloned_initial_strength(
+        &mut sim.substrate.entities,
+        &mut sim.scenario_rng,
+        rules,
+        producer_type,
+        product_type,
+        stable_id,
+    );
     // NPSE 2.0 Exit_Object C33940..C33998 reads the producer's Naval,
     // unlike capped starts and abandonment, which read the product's type.
     let Some(kind) = UnitChoiceKind::of(product_type.category, producer_type.naval, rules.npatch())

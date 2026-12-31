@@ -1079,11 +1079,8 @@ impl IniSection {
             if values == 0 {
                 return current;
             }
-            PartialDoublePair {
-                low: fields[0],
-                high: fields[1],
-                values,
-            }
+            let [low, high] = fields;
+            PartialDoublePair { low, high, values }
         })
     }
 
@@ -2346,32 +2343,30 @@ impl PartialDoublePair {
 /// token; stops at the first token that does not convert or whose
 /// `sscanf_s("%[^,]")` token reaches 128 bytes (its temporary buffer is 0x80).
 fn scan_partial_double_fields(value: &str, out: &mut [f64; 2]) -> u8 {
-    let mut rest = value.as_bytes();
+    let mut rest = value;
     for (index, slot) in out.iter_mut().enumerate() {
-        while rest.first().is_some_and(|byte| is_crt_space(*byte)) {
-            rest = &rest[1..];
-        }
+        rest = rest.trim_start_matches(|c: char| c.is_ascii() && is_crt_space(c as u8));
         let token_end = rest
+            .as_bytes()
             .iter()
             .position(|byte| *byte == b',')
             .unwrap_or(rest.len());
         if token_end == 0 || token_end >= 128 {
             return index as u8;
         }
-        let mut token = &rest[..token_end];
-        while token.last().is_some_and(|byte| is_crt_space(*byte)) {
-            token = &token[..token.len() - 1];
-        }
-        let parsed = std::str::from_utf8(token)
-            .ok()
-            .and_then(parse_phobos_double);
-        let Some(parsed) = parsed else {
+        let Some(token) = rest.get(..token_end) else {
+            return index as u8;
+        };
+        let token = token.trim_end_matches(|c: char| c.is_ascii() && is_crt_space(c as u8));
+        let Some(parsed) = parse_phobos_double(token) else {
             return index as u8;
         };
         *slot = parsed;
-        rest = rest[token_end..]
-            .strip_prefix(b",")
-            .unwrap_or(&rest[token_end..]);
+        rest = rest
+            .get(token_end..)
+            .unwrap_or("")
+            .strip_prefix(',')
+            .unwrap_or_else(|| rest.get(token_end..).unwrap_or(""));
     }
     out.len() as u8
 }
