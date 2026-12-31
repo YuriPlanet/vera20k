@@ -3278,6 +3278,7 @@ impl Simulation {
                 stable_id,
                 rules,
             );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // Foot4DAECA clears the transient draw lift after piggyback callbacks,
             // before the warp-in/pending-entry predicate and ParasiteAI.
             sim.substrate.entities.clear_ion_blast_lift(stable_id);

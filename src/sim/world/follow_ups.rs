@@ -21,6 +21,7 @@ use crate::sim::ares_firestorm::ares_immolation_anim;
 use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::modifiers::set_body_rot;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
@@ -690,6 +691,9 @@ pub(crate) enum CallFollowUp {
     /// [`Simulation::release_locomotor`]) Foot's destination admission made
     /// on `id`, which still holds its target, as its last act.
     ReleaseLift { id: u64 },
+    /// Phobos (hook `0x0054DAC4`): the lift of `id` has ended, so its body
+    /// turns at its type's `ROT=` again, through a module `ROTMultiplier`.
+    TypeBodyRot { id: u64 },
     /// The Target setter (vt+0x3C8, [`Simulation::assign_target_represented`])
     /// its callee made on `id` as its last act or before the notes after it,
     /// after the setter's read-only preflight answered the callee
@@ -1181,6 +1185,7 @@ impl CallFollowUp {
             | Self::OpenToppedLogic { id }
             | Self::BuildingStuff { id, .. }
             | Self::ReleaseLift { id }
+            | Self::TypeBodyRot { id }
             | Self::NavQueuePop { id }
             | Self::NavListRotate { id, .. }
             | Self::StopDriver { id }
@@ -2029,6 +2034,17 @@ impl Simulation {
                         enabled,
                         rules,
                     );
+                }
+                CallFollowUp::TypeBodyRot { id } => {
+                    let rot = self
+                        .substrate
+                        .entities
+                        .get(id)
+                        .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                        .map(|object| object.turret_rot);
+                    if let Some(rot) = rot {
+                        set_body_rot(&mut self.substrate.entities, &mut self.ext_modules, id, rot);
+                    }
                 }
                 CallFollowUp::ReleaseLift { id } => {
                     self.release_locomotor(
