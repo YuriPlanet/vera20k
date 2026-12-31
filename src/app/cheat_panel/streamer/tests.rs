@@ -155,8 +155,15 @@ fn viewer_gifts_window_owns_all_gift_controls_and_leaves_the_wrench_independent(
         || vec!["Soviet".into()],
         |n| n <= 1,
     );
-    for size in [(400, 476), (444, 528), (624, 640), (910, 1420)] {
-        let ui = Layout::new(size);
+    for size in [
+        MIN_SIZE,
+        WINDOW_SIZE,
+        (555, 678),
+        (624, 640),
+        (888, 1084),
+        (910, 1420),
+    ] {
+        let ui = Layout::new(size, &panel.data.streamer);
         let click = |panel: &mut CheatPanelState, b| {
             let rect = ui.button(b);
             let (x, y) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
@@ -195,7 +202,7 @@ fn dashboard_focus_and_pause_do_not_drop_the_feed_or_leak_held_clicks() {
     panel.data.streamer = example();
     panel.data.streamer.connected = true;
     let size = (488, 550);
-    let pause = Layout::new(size).button(Button::Pause);
+    let pause = Layout::new(size, &panel.data.streamer).button(Button::Pause);
     panel.dashboard_opened();
     assert!(panel.needs_gift_editor());
     panel.dashboard_pointer(size, pause.x + 4., pause.y + 4.);
@@ -792,4 +799,158 @@ fn viewer_gifts_can_inspect_every_custom_page_and_cancel_the_preview() {
     panel.data.stream_button(Button::Preview);
     assert!(!panel.data.streamer.guide_visible());
     assert!(!panel.has_pending_actions());
+}
+
+#[test]
+fn viewer_gifts_controls_match_the_visible_editor_at_each_size() {
+    use winit::window::CursorIcon;
+    for size in [
+        MIN_SIZE,
+        WINDOW_SIZE,
+        (555, 678),
+        (888, 1084),
+        (640, 540),
+        (910, 1420),
+    ] {
+        let mut panel = streamer_match();
+        panel.dashboard_resized(size);
+        panel.data.stream_button(Button::Tab(Page::Editor));
+        let click = |panel: &mut CheatPanelState, button| {
+            let ui = Layout::new(size, &panel.data.streamer);
+            let r = ui.button(button);
+            assert!(
+                r.x >= 0. && r.y >= 0. && r.right() <= size.0 as f32 && r.bottom() <= size.1 as f32
+            );
+            panel.dashboard_pointer(size, r.x + r.w * 0.5, r.y + r.h * 0.5);
+            assert_eq!(panel.dashboard_cursor(), CursorIcon::Pointer);
+            assert_eq!(
+                panel.data.streamer.dashboard.hovered,
+                Some(Target::Button(button))
+            );
+            panel.dashboard_click(true);
+            panel.dashboard_click(false);
+        };
+        click(&mut panel, Button::Row(0));
+        let ui = Layout::new(size, &panel.data.streamer);
+        let extra = panel.data.streamer.rows[0].clone();
+        panel.data.streamer.rows.resize(ui.row_count, extra.clone());
+        let last = Button::Row(ui.row_count - 1);
+        let row = ui.button(last);
+        let (x, y) = (row.right() - 3., row.y + row.h * 0.5);
+        assert_eq!(
+            ui.hit(&panel.data.streamer, x, y),
+            Some(Target::Button(last))
+        );
+        panel.data.streamer.rows.push(extra);
+        let ui = Layout::new(size, &panel.data.streamer);
+        assert_eq!(
+            ui.hit(&panel.data.streamer, x, y),
+            Some(Target::Button(Button::Scroll(1)))
+        );
+        click(&mut panel, Button::Scroll(1));
+        assert_eq!(panel.data.streamer.first, 1);
+        click(&mut panel, Button::Row(ui.row_count));
+        assert_eq!(panel.data.streamer.selected, Some(ui.row_count));
+        for effect in [
+            Effect::Units,
+            Effect::Credits,
+            Effect::IronCurtain,
+            Effect::Nuke,
+            Effect::Storm,
+        ] {
+            let stream = &panel.data.streamer;
+            let ui = Layout::new(size, stream);
+            assert_eq!(stream.edit.effect, effect);
+            let gift = ui.field(Field::Gift);
+            let neighbor = match effect {
+                Effect::Units => ui.button(Button::Unit(-1)).x,
+                Effect::Credits => ui.field(Field::Count).x,
+                _ => ui.button(Button::Save).right(),
+            };
+            assert!(
+                gift.right() <= neighbor + 0.01
+                    && ((neighbor - gift.right()) / ui.column_scale) < 11.
+            );
+            let player = ui.button(Button::Player(1));
+            assert_eq!(
+                stream.visible(Button::Location(1)),
+                effect != Effect::Credits
+            );
+            if effect == Effect::Credits {
+                assert!((player.right() - ui.button(Button::Save).right()).abs() < 0.01);
+            } else {
+                assert!(player.right() < ui.button(Button::Location(-1)).x);
+            }
+            panel.dashboard_pointer(size, gift.right() - 2., gift.y + gift.h * 0.5);
+            assert_eq!(panel.dashboard_cursor(), CursorIcon::Text);
+            panel.dashboard_click(true);
+            panel.dashboard_click(false);
+            assert_eq!(panel.dashboard_ime_rect(size), Some(gift));
+            click(&mut panel, Button::Effect(1));
+            assert_eq!(panel.dashboard_ime_rect(size), None);
+        }
+        panel.dashboard_blur();
+        assert_eq!(panel.dashboard_cursor(), CursorIcon::Default);
+        panel.dashboard_resized(WINDOW_SIZE);
+        let stream = &panel.data.streamer;
+        assert_eq!(stream.first + ROWS - 1, stream.selected.unwrap());
+        assert_eq!(stream.editor_rows(), ROWS);
+    }
+}
+
+#[test]
+fn viewer_gifts_play_controls_follow_connection_and_live_status() {
+    let mut panel = streamer_match();
+    let size = WINDOW_SIZE;
+    let target = |panel: &CheatPanelState, button| {
+        let stream = &panel.data.streamer;
+        let ui = Layout::new(size, stream);
+        let rect = ui.button(button);
+        ui.hit(stream, rect.x + rect.w / 2., rect.y + rect.h / 2.)
+    };
+    panel.data.streamer.connected = false;
+    assert_eq!(target(&panel, Button::Start), None);
+    assert_eq!(
+        target(&panel, Button::Connect),
+        Some(Target::Button(Button::Connect))
+    );
+    panel.poll_streamer(false, 0, 0);
+    for mode in Mode::ALL {
+        assert_eq!(
+            target(&panel, Button::Mode(mode)),
+            Some(Target::Button(Button::Mode(mode)))
+        );
+    }
+    for button in [
+        Button::Disconnect,
+        Button::Preview,
+        Button::Guide,
+        Button::CopyGuide,
+        Button::Start,
+    ] {
+        assert_eq!(target(&panel, button), Some(Target::Button(button)));
+    }
+    panel.data.stream_button(Button::Start);
+    acknowledge_start(&mut panel);
+    assert_eq!(target(&panel, Button::Start), None);
+    assert_eq!(target(&panel, Button::Preview), None);
+    assert_eq!(
+        target(&panel, Button::Stop),
+        Some(Target::Button(Button::Stop))
+    );
+    assert_eq!(
+        target(&panel, Button::Pause),
+        Some(Target::Button(Button::Pause))
+    );
+    panel.data.stream_button(Button::Pause);
+    assert_eq!(
+        target(&panel, Button::Resume),
+        Some(Target::Button(Button::Resume))
+    );
+    panel.data.stream_button(Button::Tab(Page::Activity));
+    assert_eq!(target(&panel, Button::Guide), None);
+    assert_eq!(
+        target(&panel, Button::Stop),
+        Some(Target::Button(Button::Stop))
+    );
 }

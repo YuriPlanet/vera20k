@@ -5,29 +5,32 @@ use std::sync::Arc;
 use crate::app::AppState;
 use crate::app::cheat_panel::{
     CheatPanelState,
-    view::{self, CheatPanelView},
+    streamer::{MIN_SIZE, WINDOW_SIZE},
+    view,
 };
 use crate::app::renderer_state::RendererState;
 use crate::i18n::tr;
+use crate::render::bit_font::BitFont;
 use crate::render::color_vision::{ColorVisionPass, Mat3};
 use crate::render::gpu::{GpuContext, ModalSurface};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{Theme, Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
 
 pub(crate) struct Dashboard {
     window: Arc<Window>,
     surface: ModalSurface,
     depth: wgpu::TextureView,
     size: (u32, u32),
-    view: CheatPanelView,
+    font: BitFont,
     // The filter caches a size-specific target. Keep the game's cache intact.
     correction: Option<ColorVisionPass>,
     last_matrix: Option<Mat3>,
     revision: Option<u64>,
     cursor: (f32, f32),
+    cursor_icon: CursorIcon,
     modifiers: ModifiersState,
     occluded: bool,
 }
@@ -41,8 +44,8 @@ impl Dashboard {
     fn open(state: &AppState, event_loop: &ActiveEventLoop) -> anyhow::Result<Self> {
         let attrs = WindowAttributes::default()
             .with_title(format!("VERA20K — {} · TikFinity", tr("VERA:ViewerGifts")))
-            .with_inner_size(LogicalSize::new(444., 528.))
-            .with_min_inner_size(LogicalSize::new(400., 476.))
+            .with_inner_size(LogicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1))
+            .with_min_inner_size(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1))
             .with_theme(Some(Theme::Dark))
             .with_visible(false)
             .with_active(false);
@@ -89,17 +92,23 @@ impl Dashboard {
                 }
             };
         let depth = gpu.create_depth_texture_of((size.0.max(1), size.1.max(1)));
+        // The controls have their own vector font and atlas. Opening or
+        // resizing them never switches the battlefield's typeface or layout cache.
+        let mut font =
+            BitFont::without_fnt(gpu.device(), gpu.queue(), &state.renderer.batch_renderer);
+        font.set_noto(true);
         window.set_visible(true);
         Ok(Self {
             window,
             surface,
             depth,
             size,
-            view: CheatPanelView::new(),
+            font,
             correction,
             last_matrix: None,
             revision: None,
             cursor: (-1., -1.),
+            cursor_icon: CursorIcon::Default,
             modifiers: ModifiersState::empty(),
             occluded: false,
         })
@@ -127,6 +136,11 @@ impl Dashboard {
         {
             return Ok(());
         }
+        let icon = panel.dashboard_cursor();
+        if icon != self.cursor_icon {
+            self.window.set_cursor(icon);
+            self.cursor_icon = icon;
+        }
         let size = dimensions(&self.window);
         if size.0 == 0 || size.1 == 0 {
             return Ok(());
@@ -143,7 +157,9 @@ impl Dashboard {
         };
         let target = frame.texture.create_view(&Default::default());
         let mut encoder = gpu.device().create_command_encoder(&Default::default());
-        let draws = view::dashboard_draws(&mut self.view, panel, renderer, size);
+        self.font
+            .begin_frame(gpu.device(), &renderer.batch_renderer);
+        let draws = view::dashboard_draws(&self.font, panel, renderer.status_screen_fill(), size);
         crate::app::frontend::shell_pass::encode_sprite_pass_at(
             gpu,
             &renderer.batch_renderer,
@@ -210,7 +226,9 @@ pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) {
             }
         }
         if let Some(dashboard) = &state.streamer_window {
-            state.match_state.cheat_panel_mut().dashboard_opened();
+            let panel = state.match_state.cheat_panel_mut();
+            panel.dashboard_opened();
+            panel.dashboard_resized(dimensions(&dashboard.window));
             dashboard.window.set_minimized(false);
             dashboard.window.focus_window();
             dashboard.window.request_redraw();
@@ -280,10 +298,12 @@ pub(crate) fn handle_event(state: &mut AppState, id: WindowId, event: WindowEven
             dashboard.modifiers = ModifiersState::empty();
             focus(state, active);
         }
-        WindowEvent::RedrawRequested
-        | WindowEvent::Resized(_)
-        | WindowEvent::ScaleFactorChanged { .. } => {
+        WindowEvent::RedrawRequested => dashboard.revision = None,
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             dashboard.revision = None;
+            panel.dashboard_resized(size);
+            panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
+            dashboard.sync_ime(panel);
         }
         WindowEvent::Occluded(occluded) => {
             dashboard.occluded = occluded;

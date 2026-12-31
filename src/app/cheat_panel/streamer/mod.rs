@@ -17,7 +17,8 @@ use super::{
 use crate::app::os_clipboard::OsClipboard;
 use crate::i18n::{tr, tr_fill};
 use crate::util::time::{Duration, Instant};
-pub(super) use layout::{Layout, Target};
+pub(super) use layout::{CONTENT, Layout, Target};
+pub use layout::{MIN_SIZE, WINDOW_SIZE};
 use presets::Preset;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -316,8 +317,8 @@ impl Streamer {
                 self.first = self
                     .first
                     .min(i)
-                    .max((i + 1).saturating_sub(ROWS))
-                    .min(self.rows.len().saturating_sub(ROWS));
+                    .max((i + 1).saturating_sub(self.editor_rows()))
+                    .min(self.rows.len().saturating_sub(self.editor_rows()));
                 Edit::from_preset(&self.rows[i])
             }
             None => Edit {
@@ -331,7 +332,7 @@ impl Streamer {
         self.first = self
             .first
             .saturating_add_signed(delta as isize)
-            .min(self.rows.len().saturating_sub(ROWS));
+            .min(self.rows.len().saturating_sub(self.editor_rows()));
     }
 
     fn draft(

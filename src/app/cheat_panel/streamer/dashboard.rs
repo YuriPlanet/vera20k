@@ -2,11 +2,13 @@
 //! battlefield coordinates, command bindings or cheat-console hit targets.
 use super::{CheatPanelState, Field, Layout, Page, Target};
 use winit::keyboard::{Key, NamedKey};
+use winit::window::CursorIcon;
 
 #[derive(Default)]
 pub(in crate::app::cheat_panel) struct Input {
     pub request_open: bool,
     pub open: bool,
+    pub extra_rows: usize,
     pub field: Option<Field>,
     pub hovered: Option<Target>,
     pub pressed: Option<Target>,
@@ -27,7 +29,27 @@ impl CheatPanelState {
         self.data.streamer.dashboard.open = true;
     }
 
+    pub fn dashboard_resized(&mut self, size: (u32, u32)) {
+        let stream = &mut self.data.streamer;
+        let previous = stream.first..stream.first + stream.editor_rows();
+        let spare = Layout::new(size, stream).extra_height;
+        stream.dashboard.extra_rows =
+            ((spare / 27.) as usize).min(super::presets::MAX_PRESETS - super::ROWS);
+        if let Some(selected) = stream.selected.filter(|i| previous.contains(i)) {
+            stream.first = stream
+                .first
+                .max((selected + 1).saturating_sub(stream.editor_rows()));
+        }
+        stream.scroll(0);
+        stream.dashboard.hovered = None;
+        stream.dashboard.pressed = None;
+        self.data.touch();
+    }
+
     pub fn dashboard_closed(&mut self) {
+        if self.data.streamer.dashboard.extra_rows != 0 {
+            self.dashboard_resized(super::WINDOW_SIZE);
+        }
         self.data.streamer.dashboard = Input::default();
         self.data.streamer.confirm_delete = false;
         self.data.touch();
@@ -51,10 +73,18 @@ impl CheatPanelState {
 
     pub fn dashboard_pointer(&mut self, size: (u32, u32), x: f32, y: f32) {
         let stream = &mut self.data.streamer;
-        let hover = Layout::new(size).hit(stream, x, y);
+        let hover = Layout::new(size, stream).hit(stream, x, y);
         if stream.dashboard.hovered != hover {
             stream.dashboard.hovered = hover;
             self.data.touch();
+        }
+    }
+
+    pub fn dashboard_cursor(&self) -> CursorIcon {
+        match self.data.streamer.dashboard.hovered {
+            Some(Target::Field(_)) => CursorIcon::Text,
+            Some(Target::Button(_)) => CursorIcon::Pointer,
+            None => CursorIcon::Default,
         }
     }
 
@@ -94,7 +124,7 @@ impl CheatPanelState {
 
     pub fn dashboard_ime_rect(&self, size: (u32, u32)) -> Option<super::super::PanelRect> {
         let field = self.data.streamer.dashboard.field?;
-        Some(Layout::new(size).field(field))
+        Some(Layout::new(size, &self.data.streamer).field(field))
     }
 
     /// Escape first leaves an editor, then closes only the dashboard.
