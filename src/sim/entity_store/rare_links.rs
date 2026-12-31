@@ -32,7 +32,7 @@ impl RareEntityLinks {
     /// Folded only while a Behind anim is held, so objects without one
     /// keep their hash. Position-preserved at the former
     /// `GameEntity::hash_behind_anim` fold.
-    pub(crate) fn hash_behind_anim(&self, hasher: &mut impl Hasher) {
+    pub fn hash_behind_anim(&self, hasher: &mut impl Hasher) {
         if let Some(anim) = self.behind_anim {
             b"behind-anim".hash(hasher);
             anim.hash(hasher);

@@ -2318,7 +2318,7 @@ fn behind_indicator_type<'r>(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &GameEntity,
-    rare_links: &crate::sim::game_entity_state::RareEntityLinks,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     rules: &'r RuleSet,
 ) -> Option<&'r str> {
     if rare_links.behind_anim.is_some()

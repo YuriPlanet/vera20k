@@ -247,11 +247,11 @@ impl Clone for NamesUnread {
 
 /// Rare attached superweapon and Behind-indicator links kept out of line so
 /// common units carry a single nullable pointer instead of ~40 bytes.
-#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RareEntityLinks {
-    pub(crate) ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
-    pub(crate) ares_super_target: Option<(u16, u16)>,
-    pub(crate) behind_anim: Option<crate::sim::anim_class::AnimId>,
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RareEntityLinks {
+    pub ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
+    pub ares_super_target: Option<(u16, u16)>,
+    pub behind_anim: Option<crate::sim::anim_class::AnimId>,
 }
 
 const DEFAULT_RARE_ENTITY_LINKS: RareEntityLinks = RareEntityLinks {

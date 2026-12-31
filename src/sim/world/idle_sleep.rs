@@ -537,6 +537,8 @@ pub(super) fn finish_sleep_check(
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
     let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
+    let before_rare_links =
+        crate::util::sparse::Sparse::from_value(check.expected_rare_links);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
@@ -547,10 +549,12 @@ pub(super) fn finish_sleep_check(
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
         check.expected_kratos_aircraft_attitude.as_ref(),
-        &crate::util::sparse::Sparse::from_value(check.expected_rare_links),
+        &before_rare_links,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
+    let after_rare_links =
+        crate::util::sparse::Sparse::from_value(*store.rare_links_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -561,7 +565,7 @@ pub(super) fn finish_sleep_check(
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
-        &crate::util::sparse::Sparse::from_value(*store.rare_links_at(slot)),
+        &after_rare_links,
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
