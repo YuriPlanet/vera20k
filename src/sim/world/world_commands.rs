@@ -304,7 +304,10 @@ impl Simulation {
             && self
                 .interner
                 .key_id(owner.into())
-                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+                .is_some_and(|owner| {
+                    super::owner_is_human(&self.session, &self.houses, owner)
+                        && self.houses.get(&owner).is_some_and(|house| !house.bot_seat())
+                })
     }
 
     fn cameo_at_factory<'k>(
@@ -2539,7 +2542,7 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                CommandRefusal::Other.unless(production::toggle_repair(
+                let toggled = production::toggle_repair(
                     &mut self.substrate,
                     &self.interner,
                     &self.session,
@@ -2548,7 +2551,13 @@ impl Simulation {
                     rules,
                     *entity_id,
                     production::RepairControl::Toggle,
-                ))
+                    production::RepairToggleSource::Command,
+                );
+                // Unify with every automatic/engineer/capture/selling switch:
+                // the low-level writer records only real 0<->1 transitions;
+                // drain them here into the exact `RepairToggled` event.
+                self.drain_repair_toggles(rules, frame_effects);
+                CommandRefusal::Other.unless(toggled)
             }
             Command::UnloadPassengers { transport_id } => {
                 if !command_entity_allowed(

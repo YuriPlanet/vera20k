@@ -86,6 +86,56 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
+/// Exact origin of a repair-byte 0<->1 switch, carried in `RepairToggled.other`
+/// so automatic/engineer/capture/selling/debug switches can never be
+/// mistaken for an explicit `ToggleRepair` command (`Command = 0`, the
+/// original wire shape). SDK/Bot legacy command matching accepts only 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepairToggleSource {
+    Command = 0,
+    Automatic = 1,
+    Engineer = 2,
+    Capture = 3,
+    Selling = 4,
+    DebugTrainer = 5,
+}
+
+/// One building's repair byte changing, with the owner and type it had then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RepairToggle {
+    pub(crate) building: u64,
+    pub(crate) owner: InternedId,
+    pub(crate) type_ref: InternedId,
+    /// The byte's new value; it held the other one before.
+    pub(crate) on: bool,
+    pub(crate) source: RepairToggleSource,
+}
+
+/// VERA-only repair switches the low-level repair writers made, in order,
+/// each waiting to be raised as one `RepairToggled` module event. The world
+/// caller drains them right after the call that made them
+/// (`Simulation::drain_repair_toggles`); never saved, hashed or compared.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RepairToggles {
+    waiting: Vec<RepairToggle>,
+}
+
+impl RepairToggles {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// Note a repair byte that has just changed.
+    pub(crate) fn record(&mut self, toggle: RepairToggle) {
+        self.waiting.push(toggle);
+    }
+
+    /// Take every waiting switch, oldest first.
+    pub(crate) fn take(&mut self) -> Vec<RepairToggle> {
+        std::mem::take(&mut self.waiting)
+    }
+}
+
 /// ToggleRepair's control argument. No caller passes any other value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepairControl {
@@ -97,6 +147,38 @@ pub enum RepairControl {
     Start,
 }
 
+/// Set one building's repair byte and record an exact 0<->1 transition for
+/// `RepairToggled` emission. Returns whether the byte changed. Used by
+/// automatic stop sites (repair step) that do not go through `toggle_repair`.
+pub(crate) fn set_repairing(
+    substrate: &mut ObjectSubstrate,
+    id: u64,
+    on: bool,
+    source: RepairToggleSource,
+) -> bool {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return false;
+    };
+    let previous = entity.building.repairing.is_on();
+    if previous == on {
+        return false;
+    }
+    if on {
+        entity.building.repairing.start();
+    } else {
+        entity.building.repairing.stop();
+    }
+    let owner = entity.owner();
+    let type_ref = entity.type_ref();
+    substrate.repair_toggles.record(RepairToggle {
+        building: id,
+        owner,
+        type_ref,
+        on,
+        source,
+    });
+    true
+}
 /// `BuildingClass::ToggleRepair @ 0x00446FF0`. After the control changes the
 /// repair byte: a repair switched on at exactly Strength (`CMP/JNZ`,
 /// `0x0044705B`) plays `[AudioVisual] ScoldSound=`; one switched on at any
@@ -115,6 +197,7 @@ pub(crate) fn toggle_repair(
     rules: &RuleSet,
     id: u64,
     control: RepairControl,
+    source: RepairToggleSource,
 ) -> bool {
     let Some((strength, owner_is_player)) = substrate.entities.get(id).and_then(|entity| {
         interner
@@ -134,22 +217,36 @@ pub(crate) fn toggle_repair(
     if !entity.category().is_structure() {
         return false;
     }
+    let previous = entity.building.repairing.is_on();
     match control {
         RepairControl::Toggle => entity.building.repairing.toggle(),
-        RepairControl::Stop if !entity.building.repairing.is_on() => return true,
+        RepairControl::Stop if !previous => return true,
         RepairControl::Stop => entity.building.repairing.stop(),
-        RepairControl::Start if entity.building.repairing.is_on() => return true,
+        RepairControl::Start if previous => return true,
         RepairControl::Start => entity.building.repairing.start(),
     }
+    let on = entity.building.repairing.is_on();
+    let at_strength = health.current() == strength;
     let owner = entity.owner();
     // The building being repaired is already resolved here; carry its type
     // out so the EVA line can name it without a second lookup.
     let type_id = entity.type_ref();
     let position = entity.position;
-    let sound = if entity.building.repairing.is_on() && health.current() == strength {
+    // Record every real 0<->1 switch with the owner/type at this write; the
+    // command/world boundary drains it into one exact `RepairToggled` event.
+    if on != previous {
+        substrate.repair_toggles.record(RepairToggle {
+            building: id,
+            owner,
+            type_ref: type_id,
+            on,
+            source,
+        });
+    }
+    let sound = if on && at_strength {
         rules.general.scold_sound.as_deref()
     } else {
-        if entity.building.repairing.is_on() {
+        if on {
             // ToggleRepair447082..447091: House50B6F0 admits Building
             // vt+148 Flash(7), before EVA/GenericClick. Reuse the shared
             // disguise/countdown owner, not a separate repair flash timer.
@@ -236,6 +333,7 @@ pub(crate) fn engineer_repair(
         rules,
         id,
         RepairControl::Stop,
+        RepairToggleSource::Engineer,
     );
     refresh_building_damage_state(
         object_placement_scope_depth,
@@ -578,9 +676,9 @@ pub(crate) fn update_repair_and_power(
 
 /// [`update_repair_and_power`] as its world caller makes it, with the sale
 /// and repair step it left applied right after.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Simulation {
-    pub(crate) fn update_repair_and_power(
+    pub fn update_repair_and_power(
         &mut self,
         rules: &RuleSet,
         id: u64,
@@ -616,6 +714,7 @@ impl Simulation {
             registry,
         );
         self.apply_call_follow_ups(rules, effects);
+        self.drain_repair_toggles(rules, effects);
     }
 }
 
@@ -736,6 +835,7 @@ fn auto_repair_start(
         rules,
         id,
         RepairControl::Start,
+        RepairToggleSource::Automatic,
     );
     if controlled {
         return;
@@ -812,9 +912,7 @@ pub(crate) fn repair_step(
     // 0x007120EC): the repair is switched off, where paying each period for
     // no health would drain the house.
     if rules.general.repair_step == 0 {
-        if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.building.repairing.stop();
-        }
+        set_repairing(substrate, id, false, RepairToggleSource::Automatic);
         return;
     }
     let (strength, cost) = (object.strength, repair_step_cost(rules, object));
@@ -828,21 +926,25 @@ pub(crate) fn repair_step(
             && houses
                 .get(&owner)
                 .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
-        if !keeps_repairing && let Some(entity) = substrate.entities.get_mut(id) {
-            entity.building.repairing.stop();
+        if !keeps_repairing {
+            set_repairing(substrate, id, false, RepairToggleSource::Automatic);
         }
         return;
     }
     spend_money(&mut *houses, owner, cost);
     let step = rules.general.repair_step;
-    let Some((entity, health)) = substrate.entities.get_mut_with_health(id) else {
+    let full = if let Some((_, health)) = substrate.entities.get_mut_with_health(id) {
+        health.heal(step);
+        let full = health.current() >= strength;
+        if full {
+            health.set(strength);
+        }
+        full
+    } else {
         return;
     };
-    health.heal(step);
-    let full = health.current() >= strength;
     if full {
-        health.set(strength);
-        entity.building.repairing.stop();
+        set_repairing(substrate, id, false, RepairToggleSource::Automatic);
     }
     if let Some(est) = substrate.entities.estimated_health_mut(id) {
         est.add_repair(step);

@@ -387,7 +387,7 @@ impl Simulation {
             terrain.bind_deck_edge_rule(rules.phobos());
         }
         self.apply_debug_tools(rules);
-        self.apply_debug_tools_tick(rules);
+        self.apply_debug_tools_tick(rules, effects);
         self.begin_dropship_phase();
         if self.deliver_dropship_loadouts(rules, overlay_registry, effects) {
             self.mission_spawned_entities = true;

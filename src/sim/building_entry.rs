@@ -422,7 +422,7 @@ impl Simulation {
         let balance_before = grinder_owner
             .and_then(|owner| self.houses.get(&owner))
             .map(|house| house.economy().available_money());
-        let _ = credit_grinder_refund(
+        let refund = credit_grinder_refund(
             &self.substrate.entities,
             &self.interner,
             &self.session,
@@ -431,6 +431,7 @@ impl Simulation {
             building_id,
             rules,
         );
+        raise_grinder_refund_event(self, rules, context.effects(), id, building_id, refund, 0);
         if unit {
             //73A0BC..73A13C explicitly pops two cargo levels through Foot's
             //RemoveFirstPassenger (including RemoveGunner), child before parent.
@@ -442,7 +443,7 @@ impl Simulation {
                 .get(id)
                 .and_then(|v| v.parasite().eater())
             {
-                let _ = credit_grinder_refund(
+                let refund = credit_grinder_refund(
                     &self.substrate.entities,
                     &self.interner,
                     &self.session,
@@ -451,6 +452,7 @@ impl Simulation {
                     building_id,
                     rules,
                 );
+                raise_grinder_refund_event(self, rules, context.effects(), eater, building_id, refund, 2);
                 parasite_force_release(
                     &mut self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
@@ -695,6 +697,61 @@ fn credit_grinder_refund(
     0
 }
 
+/// Raise the exact GrinderRefund execution receipt at the native refund
+/// credit site (`credit_grinder_refund` returned `refund`). A zero refund
+/// performs no wallet change and raises no event; failed entry never reaches
+/// this helper. `source` is 0 main victim, 1 cargo, 2 parasite.
+fn raise_grinder_refund_event(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    victim: u64,
+    building: u64,
+    refund: i32,
+    source: i64,
+) {
+    if refund == 0 {
+        return;
+    }
+    let Some(owner) = sim.entities().get(building).map(GameEntity::owner) else {
+        return;
+    };
+    let Some(house) = sim
+        .houses()
+        .index_of(owner)
+        .and_then(|index| u32::try_from(index).ok())
+    else {
+        return;
+    };
+    let Some(name) = sim
+        .entities()
+        .get(victim)
+        .and_then(|entity| sim.interner.try_resolve(entity.type_ref()))
+    else {
+        return;
+    };
+    let Some(handle) = rules.type_handle(name) else {
+        return;
+    };
+    let Ok(type_id) = i32::try_from(handle.0) else {
+        return;
+    };
+    sim.raise_module_event(
+        rules,
+        effects,
+        crate::sim::ext_modules::ModuleEvent {
+            house: Some(house),
+            value: i64::from(refund),
+            value2: source,
+            id: type_id,
+            ..crate::sim::ext_modules::ModuleEvent::new(
+                vera20k_wasm_ext_abi::triggers::EVENT_GRINDER_REFUND,
+                victim,
+            )
+        },
+    );
+}
+
 impl Simulation {
     fn grind_cargo(
         &mut self,
@@ -722,7 +779,7 @@ impl Simulation {
                     if include_nested {
                         sim.grind_cargo(passenger, building, false, rules, registry, effects);
                     }
-                    let _ = credit_grinder_refund(
+                    let refund = credit_grinder_refund(
                         &sim.substrate.entities,
                         &sim.interner,
                         &sim.session,
@@ -731,6 +788,7 @@ impl Simulation {
                         building,
                         rules,
                     );
+                    raise_grinder_refund_event(sim, rules, effects, passenger, building, refund, 1);
                     sim.uninit_with_context(
                         passenger,
                         crate::sim::world::UninitContext::new(rules).with_effects(effects),
