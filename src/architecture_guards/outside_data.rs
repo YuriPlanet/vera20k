@@ -662,8 +662,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "rules/ini_value.rs",
         "index",
-        18,
-        "slices at boundaries the scanners found in the same token",
+        17,
+        "slices at boundaries the scanners found in the same token; the Phobos double pair scanner takes its tokens through slice accessors",
     ),
     (
         "sim/command.rs",

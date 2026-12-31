@@ -839,8 +839,12 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
 - **Extracted external client folders:** Drop the folder containing
   `Resources/ClientDefinitions.ini` and the game archives directly into `Mods/` and select it:
   - Uses the client's `MPMapsPath` catalog for offline Skirmish maps and modes. (Missing or
-    unreadable catalogs leave those maps unavailable; client-only forced options, random maps,
-    and multiplayer through the client catalog are not used.)
+    unreadable catalogs leave those maps unavailable. Random maps and multiplayer through the
+    client catalog are not supported.)
+  - Honors mode-level `ForceNoTeams` and forced-off checkboxes for `BuildOffAlly` and
+    `AlliesAllowed` in teamless modes. Other forced options remain unsupported. When
+    `[FreeForAll]` shares the `standard` filter and its override is missing, VERA uses the
+    client's teamless `Free for All` entry and its eligible maps if available.
   - Reads static filename rewrites from eligible DLL patch tables (or uses explicit names from
     `mod.ini`).
   - Automatically activates VERA20k's Ares reader when `ares.dll` and `ares.dll.inj` are

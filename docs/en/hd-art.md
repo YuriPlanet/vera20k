@@ -2,8 +2,8 @@
 
 A VERA-only switch for the battlefield, the sidebar and the interface. With HD
 art on and an HD art pack installed, the battlefield draws buildings, infantry,
-effects, the map's tiles, overlays, trees and voxel units from 2x art (upscaled
-by AI, for example), from 100% zoom up and sharpest at 200%, and the sidebar
+effects, the map's tiles, overlays, trees and voxel units from 2x or 4x art
+(upscaled by AI, for example), from 100% zoom up, and the sidebar
 draws its cameos and frame from HD pictures. A pack can also lay the map's
 ground from seamless materials, zoomed out too
 ([Ground materials](#ground-materials)). The menus, the loading screens, the
@@ -109,7 +109,8 @@ HD art shows wherever the 1x frame draws, also under
 units, effects and fog edges. Not on the WebGL2 fallback.
 
 The art lives in a pack folder ([Install an HD art pack](#install-an-hd-art-pack)). It holds `reference.pal` and one `<hash>.png` per
-frame, exactly 2x the frame's stored rectangle, alpha for coverage. The hash
+frame, either 2x or 4x the frame's stored rectangle, alpha for coverage. The
+engine detects 2x and 4x per file, so a pack can mix both freely. The hash
 is FNV-1a 64 over the frame's width and height (u16 little-endian) and its
 palette indices, so a frame finds its art whatever type, theater or mod draws
 it. `VERA20K_HD_DUMP=<folder>` writes `<hash>.idx` (u16 width, u16 height,
@@ -138,11 +139,15 @@ debris, muzzle flashes, SHP projectiles and particles). A frame drawn while
 HD art draws is asked for (`hd_art::ShpHd`); desktop reader threads
 (`render::hd_loader`) open and decode its picture and put the frame together
 (`render::hd_outline`), and once it is back it goes on an HD page of the
-sprite atlas (at most five, 4096x4096 for 2048x2048 1x pixels): a palette
-index for each 2x texel, and the art stored against the pack's reference
+sprite atlas (at most five 2x pages of 4096x4096 for 2048x2048 1x pixels, plus
+at most four lazy 4x pages of 4096x4096 for 1024x1024 1x pixels allocated only
+when 4x files are loaded): a palette
+index for each HD texel, and the art stored against the pack's reference
 palette at that index, so the draw moves it to the frame's real palette row
 (theater colours by difference, house colour by brightness along the house
-ramp). Where house colour meets another, each texel takes the side its
+ramp). On 2x frames the outline is derived from the 1x silhouette; on 4x frames
+the picture keeps its own alpha coverage and assigns house indices cleanly
+along team-coloured areas without leaking emissive indices. Where house colour meets another, each texel takes the side its
 picture shows. The frame draws 1x until then, and from that page afterwards.
 Once the pages are full, frames that nothing has drawn for ten seconds give
 up their room (`render::hd_shelves`) and are read again when they are drawn
@@ -167,7 +172,9 @@ pixel the frame covers.
   darkens whole the pixels it covers half of and fades out past
   them; that edge stores no depth either, and shows only where no whole shadow
   lies (`terrain_depth.wgsl` `fs_depth_shadow_edge`). So do the shadows of trees
-  and other object pictures.
+  and other object pictures; pure black overlay shadow stencils (rocks, walls,
+  crates and bridges on `BridgeAtlas`) also gain smooth 2x outlines
+  automatically without pack art.
 - The shadows of voxel units are stencils, smoothed as they are drawn
   (`sprite_voxel_shader.wgsl` `shadow_cover`): the 1x one, or above 100% zoom
   the double-resolution one ([HD voxels](#hd-voxels)). Under a unit drawn as a
@@ -274,16 +281,20 @@ for, with the file name it looked for. Not in the browser build.
 
 `render::hd_terrain` does for the ground what the HD art does for
 buildings. With a pack, the tile atlas and the overlay atlas each make a
-copy of their page at twice the resolution in the same layout
+copy of their page at 2x resolution in the same layout
 (`hd_terrain::RgbaTwin`), begun the first frame HD art draws: the pack's
 picture where it has one, else the 1x picture doubled, with the 1x picture's
-coverage. The page draws 1x until every picture is on the copy. From then on,
+coverage. If any tile of the map has a 4x picture in `terrain` and `4x` fits
+within the GPU's texture size limit, the tile atlas twin lazily promotes itself
+to 4x (with 4x, 2x and 1x mip levels) while continuing to accept 2x tiles in
+the same atlas; otherwise it stays 2x (downsampling any 4x tile cleanly to 2x).
+The page draws 1x until every picture is on the copy. From then on,
 while HD art draws, the tile and overlay draws read the copy in place of their
 page; cell lighting, shadows and Z stay the draw's own. A copy past the GPU's texture limit is left out, and its page stays 1x.
 A ground tile keeps its 1x outline at every zoom: the copy gives only the
 colour, so tiles that meet at a corner leave no hole between them.
 
-The pictures are in the pack's `terrain` folder: `<hash>.png`, exactly 2x
+The pictures are in the pack's `terrain` folder: `<hash>.png`, either 2x or 4x
 the tile's rectangle, the hash being FNV-1a 64 over the tile's width and
 height (u16 little-endian) and the RGBA the engine colours it with.
 `VERA20K_HD_DUMP_TERRAIN=<folder>` makes a map load
@@ -350,7 +361,8 @@ browser build.
 
 ## Object pictures
 
-A pack's `objects/<hash>.png`, named and sized as in `terrain`, goes before
+A pack's `objects/<hash>.png`, named as in `terrain` and sized at either 2x or
+4x the sprite's rectangle, goes before
 the picture there. On overlays, trees and other terrain objects, craters and
 high bridges it brings its own outline: its alpha cuts it out, with soft
 edges, where a `terrain` picture is cut out as the 1x one is. A new tree
@@ -361,6 +373,12 @@ next, its own shadow, the tree behind or the next span, and leave a line of
 bare ground. With an `objects` folder these pictures and the tiles' also draw
 zoomed out, as far as the ground materials do, from up to four smaller levels
 averaged as light, like the original pages' own.
+
+Objects and high-bridge bodies whose file in `objects` is 4x pack into a
+compact dedicated 4x page (`hd_terrain::OverlayHd4x`) with 1x source indices
+and linear-light mipmaps, scanned and allocated lazily only when HD art is on
+and 4x files exist for the map. Packs without 4x object files, and matches with
+HD art off, allocate no 4x page and perform no header reads.
 
 High bridges have pictures only this way; `VERA20K_HD_DUMP_TERRAIN` writes
 theirs too (`bridge` and `bridge_shadow` in `manifest.tsv`).

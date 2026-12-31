@@ -559,6 +559,11 @@ fn emit_resolved_order_voice(
             target_ry,
             ..
         } => Some(TargetKind::Cell(*target_rx, *target_ry)),
+        Command::MegaMission {
+            mission: crate::sim::mission::MissionType::Eaten,
+            destination: Some(destination),
+            ..
+        } => Some(*destination),
         _ => None,
     };
     emit_entity_order_voice(
@@ -604,6 +609,7 @@ fn emit_entity_order_voice(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     speaker_id,
+                    target,
                     input.selection_voice_enabled(),
                 )
         {

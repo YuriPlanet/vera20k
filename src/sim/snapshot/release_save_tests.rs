@@ -245,6 +245,42 @@ fn each_layout_named_save_resumes_and_saves_again() {
     assert!(failed.is_empty(), "these frozen saves failed: {failed:?}");
 }
 
+#[test]
+fn an_older_layout_save_loads_directly_without_manual_conversion() {
+    crate::test_fixture::on_game_stack(|| {
+        let name = "8FD1415D";
+        let original = frozen_saves::decoded(name);
+        let header = GameSnapshot::read_metadata(&original).unwrap();
+        assert!(!header.is_compatible(), "{name} is an older layout");
+        assert!(
+            SaveRepository::can_load_older(&header),
+            "{name} must be loadable without Convert"
+        );
+        let directory = TestDirectory::new("direct-older-layout-load");
+        let mut assets = theater_assets(&directory);
+        let owner = fixture_owner();
+        let main = MainRng::new(1);
+        let mut prepared = assets
+            .prepare_saved_load(|assets| {
+                StagedPlayerSave::load_for_player(&original, SimDrivers::NONE)?.prepare_world(
+                    None,
+                    &main,
+                    &owner,
+                    &TileVariantSelectorCache::default(),
+                    assets,
+                )
+            })
+            .unwrap_or_else(|error| panic!("loading {name} directly: {error}"));
+        prepared.simulation.run_commanders_idle_for_test();
+        assert_eq!(prepared.simulation.session().map_name(), "compat.map");
+        assert_eq!(
+            GameSnapshot::read_metadata(&original).unwrap().layout,
+            header.layout,
+            "the in-memory upgrade leaves the source bytes untouched"
+        );
+    });
+}
+
 /// Writes the frozen save of the layout this build writes when no frozen save
 /// holds it: the frozen save of the newest layout in the save history,
 /// converted to this one and named for it, with its line in `SHA256SUMS`.
@@ -512,7 +548,10 @@ fn old_and_new_silo_saves_load_and_match_fresh_replay_rules() {
         )
         .unwrap();
         owner
-            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &IniFile::empty())
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
             .unwrap();
         let processed = owner.saved_scenario_rules().unwrap();
         let original =
@@ -533,11 +572,20 @@ fn old_and_new_silo_saves_load_and_match_fresh_replay_rules() {
                 rules.general.nuke_take_off.clear();
             }
             bind_rules_asset_closure(
-                &mut rules, &[], &[], &assets, "tem", "TEMPERATE", TerrainAssetLoadPhase::Fresh,
+                &mut rules,
+                &[],
+                &[],
+                &assets,
+                "tem",
+                "TEMPERATE",
+                TerrainAssetLoadPhase::Fresh,
             )
             .unwrap();
             rules.general.nuke_take_off = name;
-            assert_eq!(rules.art().scheduler_anim_types().contains("COMPATGLOW"), bound);
+            assert_eq!(
+                rules.art().scheduler_anim_types().contains("COMPATGLOW"),
+                bound
+            );
             let hash = rules.simulation_config_hash();
             // Verify the incoming digest before the load updates image
             // history. The resumed world must then agree with replay.
@@ -592,11 +640,18 @@ fn old_and_new_silo_saves_load_and_match_fresh_replay_rules() {
                 assert_eq!(resumed_old, expected);
                 assert_eq!(resumed, expected);
                 assert_ne!(hash, old);
-                // A save that lists the launch art cannot use the old digest.
-                assert!(matches!(
-                    load(old),
-                    Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { .. }))
-                ));
+                // An ordinary single-player load keeps the retained processed
+                // rules even when the recorded digest differs.
+                let loaded_old = load(old).expect("ordinary load accepts a different digest");
+                assert_eq!(loaded_old.resources.rules.simulation_config_hash(), resumed);
+                assert!(
+                    loaded_old
+                        .resources
+                        .rules
+                        .art()
+                        .scheduler_anim_types()
+                        .contains("COMPATGLOW")
+                );
             }
             older = Some((hash, resumed));
         }
@@ -702,8 +757,18 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
             1
         );
         assert_ne!(old_hash, current.simulation_config_hash());
-        assert!(
-            matches!(load(old_hash ^ 1), Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { found, .. })) if found == (old_hash ^ 1))
+        let loaded_with_other_digest = load(old_hash ^ 1).expect(
+            "an ordinary single-player save loads its retained rules even when the current rules digest differs",
+        );
+        assert_eq!(
+            loaded_with_other_digest
+                .resources
+                .rules
+                .art()
+                .anim_runtime_config("COMPATGLOW")
+                .unwrap()
+                .end,
+            1
         );
         crate::util::ra2_launch::clear_override();
     });
@@ -1000,8 +1065,7 @@ fn resume_player_file(
             // The manager-store writer drops the six entity caches and appends
             // its table block; those bytes are peeled off before the body
             // comparison so every other historical byte is still audited.
-            let original_body =
-                &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
+            let original_body = GameSnapshot::read_stored_header(&original).unwrap().1;
             let converted_body =
                 &converted[crate::util::save_codec::serialize(&converted_header)
                     .unwrap()

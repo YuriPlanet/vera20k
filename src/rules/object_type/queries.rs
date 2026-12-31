@@ -1231,6 +1231,56 @@ impl ObjectType {
             .unwrap_or(false)
     }
 
+    /// Whether this type takes the Phobos no-queue passenger entry path.
+    /// Buildings use `[General] NoQueueUpToEnter.Buildings` (inheriting
+    /// `NoQueueUpToEnter`) before the type override; every other techno type
+    /// inherits `[General] NoQueueUpToEnter` directly. Ares tunnels are not
+    /// consulted here: the feature leaves tunnel buildings on their stock
+    /// path.
+    pub fn phobos_no_queue_up_to_enter(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_enter_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_enter)
+        } else {
+            general.phobos_no_queue_up_to_enter
+        };
+        self.phobos_no_queue_up_to_enter.unwrap_or(fallback)
+    }
+
+    /// Whether this type takes the Phobos no-queue unloading path. The
+    /// building fallback is `NoQueueUpToUnload.Buildings`, which inherits
+    /// `NoQueueUpToUnload`.
+    pub fn phobos_no_queue_up_to_unload(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_unload_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_unload)
+        } else {
+            general.phobos_no_queue_up_to_unload
+        };
+        self.phobos_no_queue_up_to_unload.unwrap_or(fallback)
+    }
+
+    /// Phobos `NoQueueUpToEnter.BoardDistance`: the transport's square
+    /// lepton boarding radius, inheriting `[General]`'s default 384.
+    pub fn phobos_no_queue_board_distance(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if rules.phobos() {
+            self.phobos_no_queue_up_to_enter_board_distance
+                .unwrap_or(rules.general.phobos_no_queue_up_to_enter_board_distance)
+        } else {
+            384
+        }
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {

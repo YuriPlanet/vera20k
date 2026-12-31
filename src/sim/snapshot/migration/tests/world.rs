@@ -194,16 +194,23 @@ fn old_tunnel_cursor_may_wait_at_the_exit_but_not_pass_it() {
 
 #[test]
 fn named_conversion_keeps_bytes_after_the_snapshot() {
-    let mut source =
-        crate::test_fixture::bytes("tools/save_compatibility/fixtures/main-5c39b4800.sav").to_vec();
-    // This writer kept the managers in the envelope, so its own bytes end with
-    // the snapshot.
-    let tail = b"state the runtime resets when a player loads";
-    source.extend_from_slice(tail);
-    let converted = migrate_named(source, "converted").unwrap();
-    let (_, remainder) =
-        save_codec::deserialize_with_remainder::<GameSnapshot>(&converted).unwrap();
-    assert_eq!(remainder, tail);
+    crate::test_fixture::on_game_stack(|| {
+        let mut source =
+            crate::test_fixture::bytes("tools/save_compatibility/fixtures/main-5c39b4800.sav")
+                .to_vec();
+        // This writer kept the managers in the envelope, so its own bytes end with
+        // the snapshot.
+        let tail = b"state the runtime resets when a player loads";
+        source.extend_from_slice(tail);
+        let converted = migrate_named(source, "converted").unwrap();
+        let header = GameSnapshot::read_metadata(&converted).unwrap();
+        assert_eq!(header.layout, CURRENT);
+        assert_eq!(header.description, "converted");
+        assert_eq!(header.build_version, crate::util::version::GAME_VERSION);
+        let (_, remainder) =
+            save_codec::deserialize_with_remainder::<GameSnapshot>(&converted).unwrap();
+        assert_eq!(remainder, tail);
+    });
 }
 
 #[test]
@@ -483,14 +490,16 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
-        // two zeroed parasite rules scalars, and the one-byte `None` tags for
+        // six-byte unreached Phobos InitialStrength pass state on that type,
+        // the two zeroed parasite rules scalars, and the one-byte `None` tags for
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus the
-        // empty Kratos AE type catalog's `Some` tag and constructor value. Its
-        // one House has no computer in a player's place, no player gave a sign,
-        // and Computer Takeover is off.
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), the empty
+        // Kratos AE type catalog's `Some` tag and constructor value, the
+        // empty build-version string added to the snapshot header, and a House
+        // with no computer in a player's place, no player sign and Computer
+        // Takeover off.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -500,6 +509,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 12
                 + PARASITE_DEFAULT_READ.len()
                 + JUMPJET_DEFAULT_READ.len()
+                + PHOBOS_INITIAL_STRENGTH_DEFAULT_READ.len()
                 + 2
                 + 2 * NONE_OPTION.len()
                 + save_codec::serialize(&loadouts).unwrap().len()
@@ -507,6 +517,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + NONE_OPTION.len()
                 + 3 * EMPTY_MAP.len()
+                + 8
                 + KRATOS_AE_CATALOG_DEFAULT.len()
                 + NONE_OPTION.len()
                 + EMPTY_MAP.len()
@@ -1130,57 +1141,61 @@ fn previous_factory_completion_bytes_migrate_without_a_factory_error() {
 
 #[test]
 fn migration_leaves_unsupported_and_invalid_snapshots_byte_exact() {
-    let wrong_layout = V0_3_8_AND_0_3_9 ^ 1;
-    let mut bytes = save_codec::serialize(&GameSnapshotPreamble {
-        product_magic: SNAPSHOT_PRODUCT_MAGIC,
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-        layout: wrong_layout,
-    })
-    .unwrap();
-    let original = bytes.clone();
-    let error = migrate(&mut bytes).unwrap_err();
-    assert_eq!(bytes, original);
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != CURRENT {
-        assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
-        return;
-    }
-    assert!(matches!(error, MigrationError::UnsupportedSource(layout) if layout == wrong_layout));
+    crate::test_fixture::on_game_stack(|| {
+        let wrong_layout = V0_3_8_AND_0_3_9 ^ 1;
+        let mut bytes = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout: wrong_layout,
+        })
+        .unwrap();
+        let original = bytes.clone();
+        let error = migrate(&mut bytes).unwrap_err();
+        assert_eq!(bytes, original);
+        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != CURRENT {
+            assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
+            return;
+        }
+        assert!(
+            matches!(error, MigrationError::UnsupportedSource(layout) if layout == wrong_layout)
+        );
 
-    // The empty world as the v0.3.8 writer wrote it, without the fields
-    // that writer lacked.
-    let current = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "migration", 0);
-    let snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
-    let mut bytes =
-        save_codec::serialize_previous(&snapshot, &previous_layout(V0_3_8_AND_0_3_9).unwrap())
-            .unwrap();
-    let old_preamble = save_codec::serialize(&GameSnapshotPreamble {
-        product_magic: SNAPSHOT_PRODUCT_MAGIC,
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-        layout: V0_3_8_AND_0_3_9,
-    })
-    .unwrap();
-    bytes[..old_preamble.len()].copy_from_slice(&old_preamble);
-    let before = bytes.clone();
-    assert!(supports(&GameSnapshot::read_metadata(&before).unwrap()));
-    let error = migrate(&mut bytes).err();
-    assert!(
-        matches!(
-            error,
-            Some(MigrationError::HeaderOrState(
-                SnapshotError::MissingScenarioResources
-            ))
-        ),
-        "{error:?}"
-    );
-    assert_eq!(bytes, before);
+        // The empty world as the v0.3.8 writer wrote it, without the fields
+        // that writer lacked.
+        let current = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "migration", 0);
+        let snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+        let mut bytes =
+            save_codec::serialize_previous(&snapshot, &previous_layout(V0_3_8_AND_0_3_9).unwrap())
+                .unwrap();
+        let old_preamble = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout: V0_3_8_AND_0_3_9,
+        })
+        .unwrap();
+        bytes[..old_preamble.len()].copy_from_slice(&old_preamble);
+        let before = bytes.clone();
+        assert!(supports(&GameSnapshot::read_metadata(&before).unwrap()));
+        let error = migrate(&mut bytes).err();
+        assert!(
+            matches!(
+                error,
+                Some(MigrationError::HeaderOrState(
+                    SnapshotError::MissingScenarioResources
+                ))
+            ),
+            "{error:?}"
+        );
+        assert_eq!(bytes, before);
 
-    bytes.push(0);
-    let before = bytes.clone();
-    assert!(matches!(
-        migrate(&mut bytes),
-        Err(MigrationError::TrailingBytes)
-    ));
-    assert_eq!(bytes, before);
+        bytes.push(0);
+        let before = bytes.clone();
+        assert!(matches!(
+            migrate(&mut bytes),
+            Err(MigrationError::TrailingBytes)
+        ));
+        assert_eq!(bytes, before);
+    });
 }
 
 #[test]
@@ -1444,8 +1459,8 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 2,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option and the cloak generator field add their wire bytes"
+        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 2 + 1,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option, the cloak generator field and the rearm re-cloak flag add their wire bytes"
     );
 
     let mut missing = Vec::new();

@@ -43,6 +43,7 @@ mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod foot_air;
 mod gattling;
 mod ground_motion;
 mod hot_status;
@@ -208,6 +209,11 @@ struct Columns {
     /// is a real saved/hash state, distinct from `None`. `insert` installs
     /// `None` and a load transfers the wire's value by move.
     invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
+    /// Foot air tracking, slot-aligned with `slots.ids()`. `None` until a
+    /// producer's first write materialises a `Box`; the unstored row reads
+    /// as `FootAirState::new(stable_id)`. `insert` installs `None` and a
+    /// load transfers the wire's value by move.
+    foot_air: Vec<Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

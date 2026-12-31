@@ -20,7 +20,7 @@ lang: zh-CN
 ## 残留
 
 - **R1，Ares 战役菜单配置。** 触发条件：uimd.ini `[UISettings]` 的 `CampaignList`、`CampaignListSize`、`ShowSummary`、`ShowDebugCampaigns`、`Campaign1` 到 `Campaign4` 及其 `.Image`、`.Palette`、`.Subline`、`.Tooltip`，以及规则里的战役键 `DebugOnly`、`HoverSound`、`Summary`。影响：最多四个徽章，各有自己的美术、说明与战役（Ares 默认是盟军与苏军，与引擎一致，点击区宽度为五分之四）；或改为列出全部战役的列表，带摘要、悬停音与“开始”按钮。为何未做：需要 uimd.ini `[UISettings]` 读取器、战役扩展、支持四个徽章的外壳状态（`CampaignSide` 目前只有两个固定变体，横跨七个文件，包含截图诊断）以及一个列表页；这些都还不存在。
-- **R2，不限玩家颜色。** 触发条件：uimd.ini `[Colors]` 的 `Count` 大于 8（最多 16）、`Slot%d.ColorScheme`、`.Tooltip`、`.DisplayColor` 与 `Observer.*` 键。影响：大厅提供 `Count` 种按方案名选择的颜色，随机色从 `Count` 中抽取，观战者取第 `Count` 号，`SessionClass` 按名称把颜色槽映射到 `[Colors]` 方案。为何未做：没有 uimd.ini 读取器，且引擎自己的列表编号与 Ares 不同。VERA 的大厅从规则的 `[SkirmishColors]` 列出最多三十种颜色（[大厅玩家颜色](skirmish-colors.md)）：前八个保留优先级 0..=7，观战者保留 8，其余取 9..=30；只要前八个里还有空位，随机色就落在其中。Ares 把槽位编号为 0..`Count`-1，观战者取 `Count`，并从全部槽位中抽随机色。没有 uimd.ini `[Colors]` 段时，Ares 的默认值等于引擎的前八种颜色，下面每一行颜色行为都成立。
+- **R2，玩家颜色。** VERA 从[模组的颜色列表](skirmish-colors.md)读取 `SlotN.ColorScheme` 和 `SlotN.DisplayColor`。自定义提示和 `Observer.*` 尚未实现。VERA 将编号 8 留给观战者，只要前八种颜色还有空位，就从中随机选色。Ares 将 `Count` 留给观战者，并从全部玩家颜色中随机选色。
 
 ## 处置
 

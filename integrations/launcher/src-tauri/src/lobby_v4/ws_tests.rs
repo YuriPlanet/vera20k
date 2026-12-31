@@ -50,7 +50,7 @@ pub(super) fn lobby_reading(
 
 /// Reads a request, which has to name the launcher, to its end and gives a command's operation or
 /// any other request's first line, in lower case, and its body.
-fn read_request(socket: &TcpStream) -> (String, Value) {
+pub(super) fn read_request(socket: &TcpStream) -> (String, Value) {
     let mut request = BufReader::new(socket);
     let (mut first, mut length, mut named) = (String::new(), 0, false);
     loop {

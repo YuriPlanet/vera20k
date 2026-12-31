@@ -938,9 +938,8 @@ impl AoECollector {
                     terrain_inserted = true;
                 }
                 if self.skips_airborne
-                    && entities
-                        .get(occupant.entity_id)
-                        .is_some_and(|entity| entity.air_tracker_cell() != NATIVE_NULL_CELL)
+                    && entities.get(occupant.entity_id).is_some()
+                    && entities.air_tracker_cell(occupant.entity_id) != NATIVE_NULL_CELL
                 {
                     continue;
                 }

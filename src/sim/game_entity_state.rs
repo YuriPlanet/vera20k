@@ -433,11 +433,6 @@ pub struct Attachments {
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
     emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
-    /// Foot's independent tracker Cell, slot-notification Cell and retained
-    /// airborne-vector membership. Only the shared Foot air owner writes them.
-    /// `None` represents `FootAirState::new(self.stable_id)`.
-    #[serde(default)]
-    foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
     /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
     /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
     /// [`PassengerRole`] that `sim::passenger` owns.
@@ -1086,6 +1081,12 @@ pub struct Seldom {
     /// [`Self::shield`] is absent meanwhile.
     #[serde(default)]
     pub saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+    /// Phobos `TechnoExt::CanCloakDuringRearm` (`Ext/Techno/Body.h:49`):
+    /// whether the weapon that started the current rearm timer has
+    /// `DecloakToFire=no`. Written by `GameEntity::rearm_after_fire` and read
+    /// by `CanAutoCloak`'s rearm gate while Phobos plays.
+    #[serde(default)]
+    can_cloak_during_rearm: bool,
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt
@@ -1312,6 +1313,12 @@ impl GameEntity {
 
     pub fn passenger_deletion_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
         &mut self.seldom.passenger_deletion_timer
+    }
+
+    /// Phobos `TechnoExt::CanCloakDuringRearm`, set by the weapon that last
+    /// started this object's rearm timer (`0x6FCFE0`, `rearm_after_fire`).
+    pub fn can_cloak_during_rearm(&self) -> bool {
+        self.seldom.can_cloak_during_rearm
     }
 
     /// Infantry+6D9: building survivor identity, not Type.Nominal.
@@ -3117,8 +3124,6 @@ mod ext_state_modifiers_entity;
 mod game_entity_attach_effect_entity;
 #[path = "game_entity/emp_entity.rs"]
 mod game_entity_emp_entity;
-#[path = "game_entity/foot_air_entity.rs"]
-mod game_entity_foot_air_entity;
 #[path = "game_entity/pip_fill_entity.rs"]
 mod game_entity_pip_fill_entity;
 #[path = "infantry_entity.rs"]
