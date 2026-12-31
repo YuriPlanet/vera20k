@@ -531,6 +531,12 @@ pub enum LifecycleOutput {
         owner: InternedId,
         match_decided: bool,
     },
+    /// VERA: `owner`'s House changes hands, and `now` plays it
+    /// ([`crate::sim::stand_in`]). The app tells everyone.
+    HouseHandedOver {
+        owner: InternedId,
+        now: crate::sim::stand_in::PlayedBy,
+    },
     /// HouseBegin4FA41C clears the category prediction gate before builder
     /// admission, including a refused Begin. The strip's request survives.
     /// Source: tools/sidebar_oracle/pending_production.md.

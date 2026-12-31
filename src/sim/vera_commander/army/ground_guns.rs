@@ -266,7 +266,7 @@ pub(super) fn direct(
                 });
             }
             danger = (riders > 0 && d <= riders.saturating_pow(2))
-                || (active && tactics::in_firing_position(sim, rules, e.id, unit.id));
+                || (active && tactics::can_fire_now(sim, rules, e.id, unit.id));
             if danger {
                 let key = (d, e.cell);
                 if incoming.is_none_or(|old| key < old) {
@@ -285,7 +285,7 @@ pub(super) fn direct(
         let emplacement = e.kind.building() && (occupied || p.ground_range > 0);
         fixed |= emplacement;
         let err = sim.selected_weapon_fire_error(rules, unit.id, TargetKind::Entity(e.id), true);
-        let in_position = tactics::in_firing_position(sim, rules, unit.id, e.id);
+        let in_position = tactics::can_fire_now(sim, rules, unit.id, e.id);
         if !in_position {
             if emplacement
                 && d <= range.saturating_pow(2)

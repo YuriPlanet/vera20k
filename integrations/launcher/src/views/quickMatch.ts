@@ -108,6 +108,15 @@ function quickMatchSeason(): number | null {
 
 function formatQmSearchingHeading(pool: number | null): string {
   const t = tr().quickMatch;
+  if (state.online.qm.paired) {
+    return L(
+      'Match found. Opening the room…',
+      '匹配成功，正在打开房间…',
+      'Match gefunden. Raum wird geöffnet…',
+      'พบแมตช์แล้ว กำลังเปิดห้อง…',
+      'Đã tìm thấy trận. Đang mở phòng…'
+    );
+  }
   const activeSeason = isLiveOnline() ? quickMatchSeason() : null;
   if (activeSeason != null) {
     return pool != null
@@ -129,6 +138,14 @@ function formatQmSearchingHeading(pool: number | null): string {
   return t.searching(pool);
 }
 
+/** Under the heading: how wide the search looks, or the players of the match it has found. */
+function formatQmPhase(): string {
+  const { paired } = state.online.qm;
+  return paired
+    ? `${paired.host.name} vs ${paired.guest.name}`
+    : formatQmSearchWindowLabel(state.qm.elapsed, state.lang);
+}
+
 function formatQmQueueCountText(pool: number | null): string {
   return pool != null ? tr().quickMatch.searchingCount(pool) : '—';
 }
@@ -145,7 +162,7 @@ export function patchQuickMatchLiveDom(): boolean {
   }
   const phaseEl = document.getElementById('qm-window-phase');
   if (phaseEl) {
-    phaseEl.textContent = formatQmSearchWindowLabel(state.qm.elapsed, state.lang);
+    phaseEl.textContent = formatQmPhase();
   }
   const fillEl = document.getElementById('qm-progress-fill') as HTMLElement | null;
   if (fillEl) {
@@ -414,7 +431,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
   const activeQm = ctx.isQuickMatchQueued();
   const col = PLAYER_COLORS[qm.colorIdx] || PLAYER_COLORS[2];
   const timerStr = formatElapsedMmSs(qm.elapsed);
-  const phaseStr = formatQmSearchWindowLabel(qm.elapsed, state.lang);
+  const phaseStr = formatQmPhase();
   const pct = Math.min(100, 26 + qm.elapsed * 1.2);
   const activeSeason = quickMatchSeason();
   const seasonBadgeText = isLiveOnline()

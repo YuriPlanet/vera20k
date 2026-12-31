@@ -492,6 +492,118 @@ fn offline_profile_checks_the_saved_digest_before_rebuilding_terrain() {
 }
 
 #[test]
+fn old_and_new_silo_saves_load_and_match_fresh_replay_rules() {
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+    use crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase;
+    use crate::sim::snapshot::player_restore::rules_after_loads;
+
+    crate::test_fixture::on_game_stack(|| {
+        let directory = TestDirectory::new("silo-launch-save");
+        let mut assets = theater_assets(&directory);
+        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+            IniFile::from_str(
+                "[General]\nNukeTakeOff=COMPATGLOW\n[Animations]\n0=FIRST\n1=ELECTRO\n2=COMPATGLOW\n\
+                 [VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=4\n",
+            ),
+            None,
+            IniFile::from_str("[COMPATGLOW]\n"),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        owner
+            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &IniFile::empty())
+            .unwrap();
+        let processed = owner.saved_scenario_rules().unwrap();
+        let original =
+            crate::sim::snapshot::migration::migrate_named(fixture("v0.4.0"), "fixture").unwrap();
+        let mut snapshot = GameSnapshot::load_with_resources(&original).unwrap();
+        let view = snapshot.take_local_view().unwrap();
+        let donor = snapshot.take_scenario_resources().unwrap();
+        let sim = snapshot.into_simulation_for_test();
+        let mut older = None;
+        for bound in [false, true] {
+            let mut rules = owner.project_saved_scenario_rules(processed).unwrap();
+            bind_rules_art_metadata(&mut rules, owner.fixed_art(), &assets, "tem", "TEMPERATE");
+            // The previous writer knew the launch animation's name but
+            // never requested it when binding the scenario's artwork.
+            let name = rules.general.nuke_take_off.clone();
+            assert_eq!(name, "COMPATGLOW");
+            if !bound {
+                rules.general.nuke_take_off.clear();
+            }
+            bind_rules_asset_closure(
+                &mut rules, &[], &[], &assets, "tem", "TEMPERATE", TerrainAssetLoadPhase::Fresh,
+            )
+            .unwrap();
+            rules.general.nuke_take_off = name;
+            assert_eq!(rules.art().scheduler_anim_types().contains("COMPATGLOW"), bound);
+            let hash = rules.simulation_config_hash();
+            // Verify the incoming digest before the load updates image
+            // history. The resumed world must then agree with replay.
+            let incoming = rules_after_loads(&owner, &rules, 0, &assets, "TEMPERATE").unwrap();
+            assert_eq!(incoming.simulation_config_hash(), hash);
+            // Playback starts from the fresh scenario, even when the
+            // recording began by resuming a save from an older build.
+            let playback = bound.then(|| {
+                rules_after_loads(&owner, &rules, 1, &assets, "TEMPERATE")
+                    .unwrap()
+                    .simulation_config_hash()
+            });
+            let resources = SimResources::new(rules);
+            let saved = SavedScenarioResourcesRef::capture(
+                &resources,
+                processed,
+                owner.fixed_art().content_hash(),
+                donor.terrain().clone(),
+                donor.map().clone(),
+            );
+            let mut load = |digest| {
+                let bytes = GameSnapshot::save_validated_with_presentation(
+                    &sim,
+                    donor.map().map_hash(),
+                    digest,
+                    "Silo launch",
+                    123,
+                    &[],
+                    &[],
+                    None,
+                    None,
+                    Some(&view),
+                    Some(&saved),
+                )
+                .unwrap();
+                assets.prepare_saved_load(|assets| {
+                    StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
+                        None,
+                        &MainRng::new(1),
+                        &owner,
+                        &TileVariantSelectorCache::default(),
+                        assets,
+                    )
+                })
+            };
+            let loaded = load(hash).unwrap();
+            let restored = &loaded.resources.rules;
+            assert!(restored.art().scheduler_anim_types().contains("COMPATGLOW"));
+            let resumed = restored.simulation_config_hash();
+            if let Some((old, resumed_old)) = older {
+                let expected = playback.unwrap();
+                assert_eq!(resumed_old, expected);
+                assert_eq!(resumed, expected);
+                assert_ne!(hash, old);
+                // A save that lists the launch art cannot use the old digest.
+                assert!(matches!(
+                    load(old),
+                    Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { .. }))
+                ));
+            }
+            older = Some((hash, resumed));
+        }
+    });
+}
+
+#[test]
 fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
     crate::test_fixture::on_game_stack(|| {
         // The pre-fix RA2 writer used the same empty construction receipt as YR.
@@ -919,11 +1031,16 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // The Kratos AttachEffect fields default to an empty per-entity
+            // state and an empty rules catalog (`Some(catalog)`).
+            let ae_state_default = crate::sim::snapshot::migration::KRATOS_AE_STATE_DEFAULT;
+            let ae_catalog_default = crate::sim::snapshot::migration::KRATOS_AE_CATALOG_DEFAULT;
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
-            // the stock `MissingCameo=XXICON.SHP` name or the third `[Colors]`
-            // entry `TimerBlinkColorScheme=5`.
+            // the stock `MissingCameo=XXICON.SHP` name, the third `[Colors]`
+            // entry `TimerBlinkColorScheme=5`, or the Kratos AttachEffect
+            // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`).
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
@@ -935,6 +1052,8 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == ae_state_default
+                        || fill == ae_catalog_default
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

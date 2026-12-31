@@ -63,6 +63,9 @@ pub struct ExternalLaunchProgress {
     /// A watcher's launch (docs/en/spawn.md "Watching"): no source and no
     /// result of its own.
     pub watch: bool,
+    /// The launcher offers a player who quits the way back to the match
+    /// (docs/en/spawn.md "Coming back").
+    pub leave_keeps_place: bool,
     /// First and latest frame service with the match on screen.
     pub match_started: Option<Instant>,
     pub match_last: Option<Instant>,
@@ -204,6 +207,8 @@ pub struct ExternalLaunch {
     /// VERA: when `result` was decided, for the online lobby's `finish`
     /// (`ended_ago`), which the score screen holds back.
     result_at: Option<Instant>,
+    /// The player left the match for now, and can come back to it.
+    place_kept: bool,
     /// Frames, duration and opponent departure for the launch report.
     progress: ExternalLaunchProgress,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -226,11 +231,12 @@ impl ExternalLaunch {
 
     /// Only the player process with the agreed timing can make a launch
     /// recoverable. A watcher or a game started outside the launcher cannot.
+    /// True when the launcher also offers the way back to a player who quits.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub fn confirm_rejoin(&mut self, match_id: &str, pings: &[i32]) {
+    pub fn confirm_rejoin(&mut self, match_id: &str, pings: &[i32]) -> bool {
         use crate::util::match_rejoin::{DIRECTORY_ENV, LiveMatch};
         if self.progress.watch || self.progress.match_id.as_deref() != Some(match_id) {
-            return;
+            return false;
         }
         if let Some(dir) = std::env::var_os(DIRECTORY_ENV) {
             self.rejoin = LiveMatch::confirm(dir.into(), match_id, pings).ok();
@@ -238,6 +244,22 @@ impl ExternalLaunch {
                 log::warn!("Could not enable match recovery after a launcher restart");
             }
         }
+        self.rejoin.is_some() && self.progress.leave_keeps_place
+    }
+
+    /// The player leaves the match for now: the launcher's record of it stays
+    /// for the way back, whatever result follows.
+    pub fn keep_place(&mut self) {
+        self.place_kept = true;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            self.rejoin = None;
+        }
+    }
+
+    /// Whether the player left the match for now, and can come back to it.
+    pub fn place_kept(&self) -> bool {
+        self.place_kept
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -309,6 +331,7 @@ impl ExternalLaunch {
         self.result = None;
         self.winners = None;
         self.result_at = None;
+        self.place_kept = false;
     }
 
     /// The local result of an external launch's or online lobby match's
@@ -464,6 +487,33 @@ mod tests {
         );
         launch.record_result(|| Some((ExternalMatchResult::Won, None)));
         assert_eq!(launch.result(), Some(ExternalMatchResult::Won));
+    }
+
+    /// The launcher's record of a match goes with the match that ends for its
+    /// player, and stays for one they can come back to.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn a_player_who_leaves_for_now_keeps_the_launchers_record() {
+        use crate::util::match_rejoin::{LiveMatch, candidate, prepare};
+        use std::time::SystemTime;
+        for keeps in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            prepare(dir.path(), "m", "launch").unwrap();
+            let mut launch = ExternalLaunch {
+                rejoin: Some(LiveMatch::confirm(dir.path().into(), "m", &[20, 30]).unwrap()),
+                ..Default::default()
+            };
+            if keeps {
+                launch.keep_place();
+            }
+            launch.record_result(|| Some((ExternalMatchResult::Quit, None)));
+            drop(launch.rejoin.take());
+            assert_eq!(launch.place_kept(), keeps);
+            let record = candidate::<String>(dir.path(), SystemTime::now());
+            assert_eq!(record.is_some(), keeps);
+            launch.clear_result();
+            assert!(!launch.place_kept(), "a new match");
+        }
     }
 
     #[test]

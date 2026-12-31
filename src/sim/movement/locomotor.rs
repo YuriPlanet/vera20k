@@ -680,6 +680,30 @@ impl LocomotorState {
         }
     }
 
+    /// Kratos `StandEffect::UpdateStateTechno` (`StandEffect.cpp:525`):
+    /// writes Walk's Is_Really_Moving_Now (+0x36) without touching its
+    /// destination or paid head.
+    #[inline]
+    pub fn write_walk_animation_moving(&mut self, moving: bool) {
+        if let (LocomotorKind::Walk, LocomotorRuntimePayload::Walk(state)) =
+            (self.kind, &mut self.runtime_payload)
+        {
+            state.write_animation_moving(moving);
+        }
+    }
+
+    /// Kratos `StandEffect::UpdateStateTechno` (`StandEffect.cpp:531`):
+    /// writes Mech's IsMoving (+0x34) without touching its destination or
+    /// paid head.
+    #[inline]
+    pub fn write_mech_moving(&mut self, moving: bool) {
+        if let (LocomotorKind::Mech, LocomotorRuntimePayload::Walk(state)) =
+            (self.kind, &mut self.runtime_payload)
+        {
+            state.write_moving(moving);
+        }
+    }
+
     pub fn mech_move_to(&mut self, coord: crate::sim::components::DriveCoord) {
         if let (LocomotorKind::Mech, LocomotorRuntimePayload::Walk(state)) =
             (self.kind, &mut self.runtime_payload)

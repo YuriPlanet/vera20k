@@ -130,7 +130,7 @@ sparar dina inställningar i `VERA.INI`, med VERA:s egna alternativ i avsnittet 
 - **Moddar:** under **Options → Mods** installerar **Add Mod** en modd som du har laddat ner, eller startar en egen med **Make Your Own**. Varje modd får en egen mapp i `Mods`.
 - **Kartor:** lägg `.map`-, `.mpr`- eller `.yrm`-filer i `Maps` för att spela dem i Skirmish. Kartor som du laddar ner online sparas där också.
 - **Musik:** lägg WAV- eller AUD-filer i `musics` och lägg till en `music.ini` där med `enable=yes` under `[Music]`. Då spelas dina låtar i matcher tillsammans med spelets musik; med `ExclusiveMode=yes` spelas bara dina.
-- **HD-grafik:** ett [HD-grafikpaket](../en/hd-art.md) installeras och väljs som en modd. Slå sedan på **HD art** under **Options**.
+- **HD-grafik:** ett [HD-grafikpaket](../en/hd-art.md) installeras och väljs som en modd. Grafiken syns direkt; du kan stänga av **HD art** under **Options**.
 - **Språk:** en fil `vera20k.<language>.ini` lägger till ett språk eller ändrar spelets texter. Se [översättningsguiden](../../src/i18n/README.md).
 
 Lobbyinställningar, moddar och kartor kan ändra reglerna för en match. Via sina INI-filer kan

@@ -74,18 +74,24 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Extended aircraft missions](phobos-extended-aircraft-missions.md) (waypoints, water destinations, Guard/AreaGuard/Attack Move, loop patrol, FastScramble and the `ExtendedAircraftMissions.*` keys)
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
 - [Beacon placement](phobos-beacon-placement.md)
+- A unit that leaves the map alive, such as a ship a Giant Squid grabs or a plane that lands on its carrier, is only out of sight (hook `0x5F530B`): units of its own house, and units whose house has sensors there, keep it as their target
 - [Custom water wakes](phobos-custom-wake.md)
+- Ramp tilt: vehicles lie flatter on the four straight ramps (21 degrees instead of 29), as they already do on the ordinary corner ramps. Their muzzles, and gas, debris and shells bouncing off such a ramp, follow the same angle
 - [Voxel debris limits and VoxelAnim water behaviour](phobos-voxel-debris.md)
 - [Ground units scattering under air attack](phobos-firing-force-scatter.md)
+- Infantry in a building weigh their targets by `OccupyWeaponRange=` alone, not by the range of their gun, so they prefer a nearer target (hook `0x70CF6F`). How far they can fire stays the same
 - [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser Z adjust](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
+- Shipyard aim: shots and attack lines at a building go to the point its `TargetCoordOffset=` names (the three Shipyards in the retail rules) instead of its centre
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
+- Jumpjet tilt: a landed Jumpjet vehicle leans with the slope it stands on and rocks when a blast shakes it. The points its shots start from follow. A shot-down one still rolls and pitches only with `TiltCrashJumpjet=yes`
 - [Warhead Jumpjet overrides](phobos-jumpjet-overrides.md)
 - [Keeping targets while moving](phobos-keep-target-on-move.md)
 - [Warhead animations](phobos-warhead-animation.md)
 - [Warhead trigger conditions](phobos-warhead-trigger-conditions.md) (health thresholds, veterancy, neutral targets and `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
+- A unit that is already falling or sinking keeps doing so in the frame a direct radiation hit takes its last Health (hook `0x4D7431`)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animated terrain and destruction effects](phobos-terrain-animation.md) (`IsAnimated` for non-spawners, `AnimationLength`, `DestroyAnim` and `DestroySound`)
@@ -109,6 +115,9 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Placement preview](phobos-placement-preview.md) (building artwork and grid translucency while placing)
 - [Custom insignia](phobos-custom-insignia.md) (`[InsigniaTypes]`, per-type shapes and frames, turret/passenger variants and draw offsets)
 - [Falling damage](phobos-falling-damage.md) (`FallingDownDamage` for bridge falls, with land/water and EMP variants)
+- Blasts around bridges: area damage and the rocking it causes reach units on and under a high bridge alike, within the blast radius. The original only reaches the side the shot exploded on
+- Blasts and low flyers: a unit that is taking off or landing is hurt once by a blast above the ground. The original can hurt it twice, as an aircraft and as a unit in its cell
+- Torpedoes at the shore: a `Level=yes` shot that leaves the water bursts one step later than in the original, slightly further onto the land (hook `0x468C86`)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Per-type drop pods](phobos-drop-pod.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)
@@ -120,6 +129,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [DestroyAnim pick](phobos-destroy-anim-random.md) (`DestroyAnim.Random` chooses a destroyed vehicle's death animation by facing or by one Scenario draw)
 - [Repair step cost](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` shares a repair step's cost over the fractional `Strength / RepairStep` count)
 - [Ready-to-next-mission moving check](phobos-ready-to-next-mission-moving-check.md) (`ReadyToNextMission.MovingCheck` lets a moving unit take its next mission)
+- [Stop order](phobos-stop-order.md) (Stop ends an attack-move, a guarded post and a deploy weapon's fire, and aircraft and Jumpjets no longer hesitate)
 - [Building burst, waypoints and cloning power](phobos-building-firing-waypoints.md) (`IsAnimDelayedBurst`, `BuildingWaypoints` and `Cloning.Powered`)
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md) (queue buildings and start the next after placement)
@@ -140,13 +150,16 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Chronosphere teleport and movement](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, building sparkle positions, pre/post delays, per-type warp animation lists and Teleport delay keys)
 - [Custom barracks exit cell](phobos-barracks-exit-cell.md) (a BuildingType's `BarracksExitCell` replaces the stock preferred-cell offsets and applies `ExitCoord` to the selected dock)
 - [Building radio-link owner sync](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` globally and per BuildingType controls whether a building takes its docked and linked units when it changes owner)
+- [Orders of a captive](phobos-captive-orders.md) (a mind-controlled unit goes on with its attack-move)
 - [Customize whether an aircraft is a cargo plane](phobos-is-a-loaner.md) (an AircraftType's `IsALoaner` replaces the stock UnLimbo determination)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` clears and kills a blacked-out spawner's children; `MissileSpawnAttackCell` aims a launched missile at the target's cell)
+- V3 Rocket Launchers, Dreadnoughts, Boomers and Aircraft Carriers beside a high bridge: ordered to attack from there, they move to a cell clear of the bridge and fire. The original leaves them standing
 - [Global default values for some vanilla/Ares keys](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` and `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` back up the per-type keys)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`SubterraneanHeight` and `SubterraneanSpeed` globally and per TechnoType)
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` keeps a fired weapon out of the native recoil arm; the recoil keys themselves are native)
 - [Iron Curtain and Force Shield organics, tint and deploy carry](phobos-invulnerability.md) (`IronCurtain.*` and `ForceShield.*` on `[CombatDamage]`, `[AudioVisual]` and TechnoTypes)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
+- Trigger action 506: a map trigger launches a superweapon at a waypoint, for a house that need not have been given it. Its parameters are the superweapon's number, the house (`-1` a random player, `-2` the neutral house, `-3` a random human player) and the waypoint
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` for crawling and non-crawling prone infantry)
 - [Land-only secondary-fire sequences](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` keeps `SecondaryFire`/`SecondaryProne` off the water)
 - [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` for every building type)
@@ -166,12 +179,16 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Crush tilt and slowdown](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` and `SkipCrushSlowdown`)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
+- Submarines, Dolphins and Giant Squids dive again while they attack: a weapon with `DecloakToFire=no` neither keeps its firer in sight while it reloads nor while its target is in range. The Boomer does so with its torpedoes. A shell in flight still counts for a firer that cloaks meanwhile
 - [Local-only screen shake](phobos-local-screen-shake.md) (`ShakeIsLocal` per warhead and globally)
 - [Warhead debris animations and limits](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` and `DebrisMinimums` per warhead, with the global `Debris.Conventional`)
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
 - [Warhead Jumpjet overrides](phobos-jumpjet-overrides.md) (nine nullable `Jumpjet*` keys per warhead, applied by Magnetron-style Jumpjet lifts)
+- A vehicle a Magnetron lifts stops unloading, and is off its cell and its bridge from the moment of the lift until the first frame of its flight (hook `0x710352`). That frame puts it back on the cell, below the bridge if it stood on one, and it leaves the cell as it rises, as without Phobos
+- An infantryman refused at the door of a transport or a `Tunnel=` building walks away from his next frame on (hook `0x51D45B`). In the original he starts at once, which can leave him standing at the door and the cell he was sent to marked as occupied. A soldier with a Jumpjet or a teleporter stays at the door either way
 - [Parasite grapple and particle overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` and `Parasite.CullingTarget`, globally and per warhead)
 - [Temporal damage and Psychedelic stacking](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` and `Psychedelic.StackingMode`, globally and per warhead)
+- [Chrono Legionnaires in a Battle Fortress](phobos-temporal-psychedelic.md) (`OpenToppedWarpDistance=` runs to the edge of a building instead of its centre and ignores height)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` catalog, warhead and TechnoType attach lists, stat multipliers, tint, discard conditions, expire/revenge/reflect weapons and the weapon-side gates)
 - [Critical hits](phobos-critical-hit.md) (per-warhead `Crit.*` chance, extra damage, second warhead and animations, `ImmuneToCrit`, rank abilities)
@@ -193,6 +210,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)
 - [Delayed automatic attacks on mind-controlled units](phobos-mind-control-threat-delay.md) (`[General]` and per-warhead `MindControl.ThreatDelay`)
 - [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- Anti-air fire on bridges: a unit on a high bridge can shoot at aircraft over the same bridge. The original refuses the shot
 - [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 - [Fire child animations and debris water impact](phobos-anim-fire-and-water.md) (`Scorch=`/`Flamer=` `SmallFire*`/`LargeFire*` keys, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent`, plus `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` and `ExtraShadow`)
 - [Animation weapons, damage and attachment](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos `Damage.*` keys, `AttachedAnimPosition=` and `Layer.UseObjectLayer=`)
@@ -200,6 +218,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Animation palettes and lighting](phobos-anim-palette.md) (`AltPalette` owner/default scheme, `NO_REMAP` and fog layer, cell-drawer precedence, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, building slots and `TheaterPalette=`)
 - [Tiled animation spacing and alignment](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` and the Tiled `CustomPalette=` palette hook)
 - [Cloaked attachment translucency and keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, `Translucency`/`Translucency.Cloaked` keyframes, deferred `Absolute=` resolution, building-slot frames and interpolation)
+- [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
 
 ## Reference only
 

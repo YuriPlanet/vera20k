@@ -32,6 +32,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
             expected: snapshot_layout(),
             found: source,
         })?;
+
     let (mut snapshot, rest): (GameSnapshot, _) =
         crate::sim::game_entity::read_early_columns(|| {
             save_codec::deserialize_previous_with_removals(

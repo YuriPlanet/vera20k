@@ -100,8 +100,10 @@ impl RulesPassProcessor {
                     self.phobos_insignia_types = catalog;
                 }
                 // Ares TechnoTypeExt reads its insignia keys on the same pass
-                // (Ares.dll 0x1003E355..0x1003E380, 0x1003E6D5).
-                if ares_way {
+                // (Ares.dll 0x1003E355..0x1003E380, 0x1003E6D5). The state is
+                // only used by Ares' own rank leaf, so the reads run in both
+                // modes: Ares's leaf sees them when other keys turn Ares on.
+                {
                     let _ares = crate::rules::ares_switch::ares_reads();
                     read_member(&mut self.families, family, index)
                         .ares_insignia

@@ -64,7 +64,7 @@
 //! A new `Push` replaces the object's push; a refused step, a `Teleport`,
 //! a `Convert` or the object leaving ends it. A push is kept per object in
 //! `ModuleMotions` (saved and hashed while one runs) and waits while the
-//! object is not a mover here (in a transport, warping, a step in flight).
+//! object is not a mover here (in a transport, warping, falling, a step in flight).
 //!
 //! `SetFacing` (100045, code 1045): `value` the body facing 0..255; the
 //! locomotor's Do_Turn as above, for any object with a locomotor
@@ -276,7 +276,9 @@ impl Simulation {
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(None);
         };
-        if !module_mover(entity, status) || step_in_flight(entity) {
+        // Scatter runs a falling soldier's locomotor too. A module moves him
+        // only once he has landed, and a push waits for that.
+        if !module_mover(entity, status) || entity.is_falling_down() || step_in_flight(entity) {
             return Ok(None);
         }
         let moving = crate::sim::movement::motion_query::is_moving(entity) == Some(true);

@@ -559,6 +559,12 @@ fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     let first = decide(&sim, true, 0);
     assert!(first.naval_first);
     assert_eq!(first.naval[0], index(&rules, ObjectCategory::Vehicle, "SHELLER"));
+    let mut building = sim.clone();
+    let ship = sim.interner().get("SHELLER").unwrap();
+    building.production_mut_for_test().factories_mut().test_enqueue_kernel(
+        owner, crate::sim::production::ProductionCategory::Ship, ship, 1, 2000,
+    );
+    assert!(!decide(&building, true, 0).naval_first);
     sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
     assert!(!decide(&sim, true, 0).naval_first);
 }
@@ -655,6 +661,15 @@ fn renamed_chargers_are_planned_and_sent_only_to_chargeable_buildings() {
     assert_eq!(priority(&sim, 5000), None);
     let first = spawn(&mut sim, "ARC", 17, 10);
     assert_eq!(priority(&sim, 0), Some(arc));
+    let mut queued = sim.clone();
+    let orders = queued.production_mut_for_test().factories_mut();
+    let infantry = crate::sim::production::ProductionCategory::Infantry;
+    orders.test_enqueue_kernel(owner, infantry, sim.interner().get("SHK").unwrap(), 1, 20);
+    assert_eq!(priority(&queued, 0), Some(arc));
+    queued.production_mut_for_test().factories_mut().test_enqueue_kernel(
+        owner, infantry, sim.interner().get("HEAVY").unwrap(), 2, 800,
+    );
+    assert_eq!(priority(&queued, 0), None);
     let second = spawn(&mut sim, "HEAVY", 18, 10);
     assert_eq!(priority(&sim, 0), None);
     let passenger = spawn(&mut sim, "ARC", 16, 10);
@@ -827,7 +842,7 @@ fn gunships_and_flying_infantry_share_one_recruitment_bonus() {
 fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
     let (rules, mut sim, owner) = arena_with(
         12000,
-        "[InfantryTypes]\n1=MECH\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+        "[InfantryTypes]\n1=MECH\n2=ALT\n[ALT]\nEngineer=yes\nSize=1\nStrength=90\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
          [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=FREIGHT\n[FREIGHT]\nStrength=300\nCost=500\nSpeed=7\nPassengers=4\nSizeLimit=3\nNaval=yes\nMovementZone=Amphibious\nOwner=Russians\nTechLevel=1\nPrerequisite=GAYARD\n\
          [SMALL]\nStrength=300\nCost=300\nSpeed=8\nPassengers=2\nSizeLimit=1\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
          [ROOMY]\nStrength=300\nCost=700\nSpeed=8\nPassengers=3\nSizeLimit=3\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n",
@@ -884,6 +899,35 @@ fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
         after.infantry.first(),
         Some(&index(&rules, ObjectCategory::Infantry, "MECH"))
     );
+    let mut emerging = sim.clone();
+    let unit = emerging
+        .spawn_object("MECH", "Russians", 6, 9, 0, &rules)
+        .unwrap();
+    let producer = View::read(&emerging, &rules, &profiles, owner, false, false)
+        .unwrap()
+        .own
+        .iter()
+        .find(|u| u.type_id == sim.interner().get("GAPILE").unwrap())
+        .unwrap()
+        .id;
+    emerging
+        .entity_mut_for_test(unit)
+        .unwrap()
+        .set_tether_for_test(Some(producer));
+    assert!(!request(&emerging).0.wants_engineer);
+    let passenger = sim.interner().get("ALT").unwrap();
+    assert!(
+        sim.production_mut_for_test()
+            .factories_mut()
+            .test_enqueue_kernel(
+                owner,
+                crate::sim::production::ProductionCategory::Infantry,
+                passenger,
+                1,
+                500
+            )
+    );
+    assert!(!request(&sim).0.wants_engineer);
 }
 
 #[test]
@@ -1027,6 +1071,18 @@ fn retail_specialists_yuri_production() {
         .ai_rules(AiProfile::Adaptive)
         .vera_brain_tuning()
         .unwrap();
+    let mut lifter = rules.object("TELE").unwrap().clone();
+    lifter.id = "MobileSupport".into();
+    let can_lift = |ty: &ObjectType, name, count| {
+        let (sim, view) = read(name, count);
+        specialist_for_group(rules, &sim, ty, &model::Profile::of(ty, rules), &view, &profiles)
+    };
+    assert!(can_lift(&lifter, "MTNK", 4));
+    assert!(!can_lift(&lifter, "MTNK", 3));
+    assert!(!can_lift(&lifter, "E1", 12));
+    let mut ordinary = rules.object("MTNK").unwrap().clone();
+    ordinary.id = lifter.id.clone();
+    assert!(!can_lift(&ordinary, "MTNK", 12));
     for (id, opponent, cat) in [
         ("VIRUS", "E1", ObjectCategory::Infantry),
         ("MIND", "MTNK", ObjectCategory::Vehicle),
@@ -1280,6 +1336,133 @@ fn specialists_require_real_targets_and_a_usable_primary() {
 }
 
 #[test]
+fn spy_lab_rewards_need_a_real_unlock_and_budget_room_for_each_copy() {
+    use crate::sim::commander_bridge::{fixtures::steal_lab, raider_room};
+    let (rules, mut sim, owner) = arena_with(
+        18000,
+        "[InfantryTypes]\n1=RAIDER\n2=AGENT\n3=ORDINARY\n\
+         [RAIDER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [AGENT]\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\nStrength=125\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\n\
+         [ORDINARY]\nStrength=125\nPrimary=Rifle\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [BuildingTypes]\n3=CLONE\n4=LAB\n[CLONE]\nCloning=yes\nStrength=500\n[LAB]\nAIBasePlanningSide=0\nStrength=600\n",
+    );
+    sim.spawn_object("GAPILE", "Russians", 10, 12, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let room = |s: &Simulation, name: &str| {
+        raider_room(
+            &rules,
+            &s.houses()[&owner],
+            s.entities(),
+            s.interner(),
+            s.production(),
+            rules.object(name).unwrap(),
+        )
+    };
+    let id = index(&rules, ObjectCategory::Infantry, "RAIDER");
+    let list = |s: &Simulation, land_reach| {
+        let view = View::read(s, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, s);
+        let situation = Situation {
+            land_reach,
+            stranded_army: 1,
+            enemy: enemy(s, &profiles, "E1", 12),
+            ..Default::default()
+        };
+        plan(
+            s,
+            &rules,
+            &view,
+            &profiles,
+            &factories,
+            &situation,
+            &BrainTuning {
+                next_gen: true,
+                ..Default::default()
+            },
+        )
+        .0
+        .infantry
+    };
+    assert!(!list(&sim, true).contains(&id));
+    steal_lab(
+        sim.houses_mut_for_test().get_mut(&owner).unwrap(),
+        rules.object("LAB").unwrap(),
+    );
+    assert_eq!(list(&sim, true).first(), Some(&id));
+    let mut island = sim.clone();
+    island.spawn_object("GOOD", "Russians", 15, 14, 0, &rules).unwrap();
+    assert_eq!(list(&island, false).first(), Some(&id));
+    let mut cloned = sim.clone();
+    cloned
+        .spawn_object("CLONE", "Russians", 18, 18, 0, &rules)
+        .unwrap();
+    assert!(room(&cloned, "RAIDER"));
+    let mut twice = cloned.clone();
+    twice
+        .spawn_object("CLONE", "Russians", 22, 18, 0, &rules)
+        .unwrap();
+    assert!(
+        room(&twice, "RAIDER"),
+        "a second vat still allows the first raider"
+    );
+    twice
+        .spawn_object("RAIDER", "Russians", 10, 17, 0, &rules)
+        .unwrap();
+    assert!(!room(&twice, "RAIDER"));
+    cloned
+        .spawn_object("RAIDER", "Russians", 10, 17, 0, &rules)
+        .unwrap();
+    assert!(!room(&cloned, "RAIDER"));
+    for x in [13, 15] {
+        assert!(room(&sim, "RAIDER"));
+        for (y, name) in [(13, "RAIDER"), (15, "ORDINARY"), (17, "AGENT")] {
+            sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+        }
+    }
+    assert!(!room(&sim, "RAIDER"));
+    assert!(!list(&sim, true).contains(&id));
+    assert!(room(&sim, "ORDINARY") && room(&sim, "AGENT"));
+}
+
+#[test]
+fn spy_bonuses_need_the_same_usable_weapon_and_a_trainable_vehicle() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    for name in ["MGTK", "SREF"] {
+        let mut ty = rules.object(name).unwrap().clone();
+        let p = Profile::of(&ty, rules);
+        assert_eq!(trained_vehicle(100, &ty, &p), 200, "{name}");
+        ty.trainable = false;
+        assert_eq!(trained_vehicle(100, &ty, &p), 100);
+    }
+    let mut unit = rules.object("CCOMAND").unwrap().clone();
+    let aa = rules
+        .type_array_ids(ObjectCategory::Building)
+        .iter()
+        .filter_map(|id| rules.object(id)?.primary())
+        .find(|&name| {
+            rules.weapon(name).is_some_and(|w| {
+                w.damage > 0
+                    && w.projectile
+                        .as_deref()
+                        .and_then(|name| rules.projectile(name))
+                        .is_some_and(|p| p.aa && !p.ag)
+            })
+        })
+        .unwrap();
+    unit.weapon_list[0] = Some(aa.to_owned());
+    unit.weapon_list[1] = rules.object("CIVAN").unwrap().primary().map(str::to_owned);
+    let gun = super::super::model::raid_weapon(&unit, rules).unwrap();
+    assert!(rules.weapon_warhead(gun).unwrap().ivan_bomb);
+    unit.land_targeting = 1;
+    assert!(super::super::model::raid_weapon(&unit, rules).is_none());
+}
+
+#[test]
 fn specialist_uses_ares_enemy_and_relative_damage_rules() {
     let qualifies = |settings: &str, ares: bool| {
         let (mut rules, mut sim, owner) = {
@@ -1322,4 +1505,333 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         "RelativeDamage=yes\nRelativeDamage.Infantry=100",
         true
     ));
+}
+
+#[test]
+fn spare_carriers_lose_priority_until_ground_armor_catches_up() {
+    assert_eq!(balance_armor(1, 0, true, false), 100);
+    assert!(balance_armor(8, 4, true, false) < 100);
+    assert!(balance_armor(8, 4, false, true) > 100);
+    assert_eq!(balance_armor(8, 4, false, false), 100);
+}
+
+#[test]
+fn armor_mix_follows_the_effective_vehicle_capabilities() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return };
+    let rules = &data.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 23, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let mut support = profiles.get(id("FV")).unwrap().clone();
+    assert!(gun_carrier(&support));
+    support.hits_air = false;
+    assert!(!gun_carrier(&support));
+    let profile = profiles.get(id("MGTK")).unwrap();
+    let mut unit = sim.interner().object_type(id("MGTK"), rules).unwrap().clone();
+    unit.id = "AmbushCopy".into();
+    assert!(ambush_vehicle(profile, &unit));
+    unit.disguise_when_still = false;
+    assert!(!ambush_vehicle(profile, &unit));
+    assert!(line_vehicle(profiles.get(id("MTNK")).unwrap()));
+}
+
+#[test]
+fn nearby_wings_count_together_but_distant_rivals_do_not() {
+    assert_eq!(air_pressure(8000,8000,0),8000);
+    assert_eq!(air_pressure(8000,2000,0),3200);
+    assert_eq!(air_pressure(8000,2000,6000),6000);
+}
+
+#[test]
+fn two_siege_signals_keep_the_stronger_weight_once() {
+    for (defenses, expected) in [(3500, 200), (5000, 220)] {
+        let weighted = siege_weight(defenses, 10);
+        assert_eq!(siege_opportunity(weighted, weighted), expected);
+    }
+    assert_eq!(siege_opportunity(150, 100), 300);
+    assert_eq!(siege_opportunity(270, 135), 400);
+    assert_eq!(siege_opportunity(330, 220), 330);
+    assert_eq!(siege_weight(5000, 32), 150);
+}
+
+#[test]
+fn an_ambush_is_a_close_option_only_against_a_vulnerable_shorter_gun() {
+    let (rules, sim, _) = arena_with(
+        5000,
+        "[VehicleTypes]\n6=HiddenGun\n[HiddenGun]\nStrength=200\nSpeed=5\n\
+         Primary=BigGun\nDisguiseWhenStill=yes\n",
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let p = profiles.get(id("HiddenGun")).unwrap();
+    let mut ty = rules.object("HiddenGun").unwrap().clone();
+    assert!(ambush_vehicle(p, &ty));
+    ty.disguise_when_still = false;
+    assert!(!ambush_vehicle(p, &ty));
+    let short = profiles.get(id("CHEAP")).unwrap();
+    assert!(ambush_target(p, short));
+    assert!(!ambush_target(p, profiles.get(id("GOOD")).unwrap()));
+    let mut ineffective = p.clone();
+    ineffective.vs_ground[short.armor] = 0;
+    ineffective.vs_plain[short.armor] = 0;
+    assert!(!ambush_target(&ineffective, short));
+    assert_eq!(ambush_choice(0, 101), 0);
+    assert_eq!(ambush_choice(1, 101), 91);
+    assert_eq!(ambush_choice(122, 101), 122);
+}
+
+#[test]
+fn an_ambusher_cannot_borrow_range_from_an_ineffective_rifle() {
+    let (rules, sim, _) = arena_with(
+        5000,
+        "[VehicleTypes]\n6=SplitGun\n[SplitGun]\nStrength=200\nSpeed=5\n\
+         Primary=PeaGun\nSecondary=LongRifle\nDisguiseWhenStill=yes\n\
+         [LongRifle]\nDamage=50\nROF=30\nRange=9\nWarhead=SA\nProjectile=SHELL\n",
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let get = |name| profiles.get(sim.interner().get(name).unwrap()).unwrap();
+    let gun = get("SplitGun");
+    let tank = get("GOOD");
+    assert_eq!(gun.ground_range, 9);
+    assert_eq!(gun.damaging_range[tank.armor], 4);
+    assert!(gun.rate_vs(tank) > 0);
+    assert!(!ambush_target(gun, tank));
+}
+
+#[test]
+fn a_spy_can_request_a_compatible_lift_across_water_before_one_exists() {
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n[InfantryTypes]\n1=RIDER\n2=MECHANIC\n3=SMALLER\n[SMALLER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=1\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n[RIDER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=2\nStrength=100\nSpeed=4\nCost=1000\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [MECHANIC]\nEngineer=yes\nSize=1\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [GAWEAP]\nSpyable=yes\nCapturable=yes\n\
+         [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=VAN\n\
+         [VAN]\nStrength=200\nCost=300\nSpeed=8\nPassengers=1\nSizeLimit=2\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
+         [SMALL]\nStrength=300\nCost=300\nSpeed=8\nPassengers=2\nSizeLimit=1\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
+         [ROOMY]\nStrength=300\nCost=700\nSpeed=8\nPassengers=3\nSizeLimit=3\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n",
+    );
+    for (x, name) in [(5, "GAPILE"), (10, "GAWEAP"), (12, "SMALL")] {
+        sim.spawn_object(name, "Russians", x, 7, 0, &rules).unwrap();
+    }
+    sim.spawn_object("GAWEAP", "Americans", 26, 15, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let request = |sim: &Simulation, spy| {
+        let mut view = View::read(sim, &rules, &profiles, owner, true, true).unwrap();
+        view.base_center = (6, 7);
+        view.map_size = (32, 32);
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let roster = PlayerBuildRoster::of(sim, &rules, owner);
+        let id = crate::sim::vera_commander::army::insertion::request_carrier(
+            sim,
+            &rules,
+            &view,
+            &profiles,
+            &Default::default(),
+            &roster,
+            spy,
+        )?;
+        let situation = Situation {
+            raid_carrier: Some(id),
+            ..Default::default()
+        };
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: true,
+            ..Default::default()
+        };
+        let result = plan(
+            sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        )
+        .0;
+        assert_eq!(
+            result.unit.first(),
+            Some(&index(
+                &rules,
+                ObjectCategory::Vehicle,
+                sim.interner().resolve(id)
+            ))
+        );
+        Some(sim.interner().resolve(id).to_string())
+    };
+    assert_eq!(request(&sim, true), None);
+    assert_eq!(request(&sim, false).as_deref(), Some("VAN"));
+    sim.spawn_object("VAN", "Russians", 9, 9, 0, &rules).unwrap();
+    let guard = sim.spawn_object("CHEAP","Americans",15,10,0,&rules).unwrap();
+    assert_eq!(request(&sim,true).as_deref(),Some("ROOMY"));
+    sim.despawn_entity_for_test(guard);
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32, (0..32).map(|y| (16, y)));
+    assert_eq!(request(&sim, false), None);
+    assert_eq!(request(&sim, true).as_deref(), Some("ROOMY"));
+    sim.spawn_object("ROOMY", "Russians", 12, 9, 0, &rules)
+        .unwrap();
+    assert_eq!(request(&sim, true), None);
+}
+
+#[test]
+fn spy_prefers_training_then_the_lab_that_unlocks_a_buildable_raider() {
+    use super::super::army::rewards::{follow_up, score};
+    let (rules, mut sim, owner) = arena_with(18000,
+        "[SKY]\nAA=yes\nAG=no\n[AirGun]\nDamage=80\nROF=5\nRange=6\nProjectile=SKY\nWarhead=SA\n[GAPILE]\nOwner=Russians\n[AI]\nBuildTech=ALPHA,BETA,GAMMA\n\
+         [BuildingTypes]\n3=ALPHA\n4=BETA\n5=GAMMA\n\
+         [ALPHA]\nAIBasePlanningSide=0\n[BETA]\nAIBasePlanningSide=1\n[GAMMA]\nAIBasePlanningSide=2\n\
+         [InfantryTypes]\n1=RAIDER\n2=WALKER\n3=FOREIGN\n4=DISABLED\n\
+         [RAIDER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=AirGun\nSecondary=Rifle\nRequiresStolenSovietTech=yes\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [WALKER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [FOREIGN]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans\nRequiredHouses=Americans\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n\
+         [DISABLED]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=-1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n");
+    let rival = sim.interner().get("Americans").unwrap();
+    let rank = |s: &Simulation, name: &str, d| {
+        score(s, &rules, owner, rival, rules.object(name).unwrap(), false, d)
+    };
+    assert_eq!(rank(&sim,"BETA",0), None);
+    sim.spawn_object("GAPILE","Russians",10,12,0,&rules).unwrap();
+    let raid = rank(&sim,"BETA",0).unwrap();
+    assert!(rank(&sim,"GAWEAP",100).unwrap() > raid);
+    assert!(rank(&sim,"GAPILE",100).unwrap() > raid);
+    assert!(rank(&sim,"BETA",100).unwrap() > rank(&sim,"ALPHA",1).unwrap());
+    assert_eq!(rank(&sim,"GAMMA",1),None);
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.grant_veteran_infantry();
+    house.grant_veteran_units();
+    assert_eq!(rank(&sim,"GAPILE",1),None);
+    assert_eq!(rank(&sim,"GAWEAP",1),None);
+    assert!(follow_up(&sim,&rules,owner,rules.object("BETA").unwrap()));
+    assert_eq!(rank(&sim,"BETA",0),Some(raid));
+}
+
+#[test]
+fn spy_retail_lab_rewards_follow_the_unlocked_weapon() {
+    use super::super::army::rewards::score;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx") else {return};
+    let rules = &retail.rules;
+    let mut sim = rival_arena(rules, 42);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let victim = sim.interner().get("Russians").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive,rules,0,0);
+    sim.spawn_object("GAPILE","Americans",8,8,0,rules).unwrap();
+    let rank = |id: &str| score(&sim,rules,owner,victim,rules.object(id).unwrap(),false,25);
+    let raid = rank("GATECH").unwrap();
+    assert!(rank("GAPILE").unwrap()>raid && rank("GAWEAP").unwrap()>raid);
+    assert!(raid>rank("YATECH").unwrap());
+    assert!(rank("YATECH").unwrap()>rank("NATECH").unwrap());
+}
+
+#[test]
+fn unit_supply_counts_the_queue_and_factory_exit_but_not_an_occupied_vehicle() {
+    use super::super::supply;
+    use crate::sim::production::ProductionCategory;
+    let (rules, mut sim, owner) = arena_with(12000, "");
+    let factory = sim
+        .spawn_object("GAWEAP", "Russians", 8, 7, 0, &rules)
+        .unwrap();
+    let bay = sim
+        .spawn_object("GAYARD", "Russians", 13, 7, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("GOOD", "Russians", 9, 10, 0, &rules)
+        .unwrap();
+    let tank_type = sim.interner().get("GOOD").unwrap();
+    let other = sim.interner().get("CHEAP").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let count = |sim: &Simulation| {
+        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let total = supply::supplied(sim, &view, &profiles, |_| true)
+            .filter(|&id| id == tank_type)
+            .count();
+        let leaving = supply::leaving(sim, &view, &profiles, view.unit(tank).unwrap());
+        (total, leaving)
+    };
+    assert_eq!(count(&sim), (1, false));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(Some(factory));
+    assert_eq!(count(&sim), (1, true));
+    let queues = sim.production_mut_for_test().factories_mut();
+    queues.test_enqueue_kernel(owner, ProductionCategory::Vehicle, other, 1, 500);
+    queues.test_enqueue_kernel(owner, ProductionCategory::Vehicle, tank_type, 2, 600);
+    assert_eq!(count(&sim), (2, true));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(Some(bay));
+    assert_eq!(count(&sim), (1, false));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(None);
+    assert_eq!(count(&sim), (2, false));
+}
+
+#[test]
+fn a_ship_at_a_repair_berth_is_not_a_new_recruit() {
+    use super::super::supply;
+    let (rules, mut sim, owner) = arena_with(12000, "");
+    let yard = sim
+        .spawn_object("GAYARD", "Russians", 13, 7, 0, &rules)
+        .unwrap();
+    let ship = sim
+        .spawn_object("BOAT", "Russians", 13, 11, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    for contact in [None, Some(yard), None] {
+        sim.entity_mut_for_test(ship)
+            .unwrap()
+            .set_tether_for_test(contact);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let u = view.unit(ship).unwrap();
+        assert!(!supply::leaving(&sim, &view, &profiles, u));
+        assert_eq!(
+            supply::for_demand(&sim, &view, &profiles, u),
+            contact.is_none()
+        );
+    }
+}
+
+#[test]
+fn a_flying_vehicle_waits_for_factory_release_and_only_ferries_cover_ferry_orders() {
+    use super::super::supply;
+    use crate::sim::production::ProductionCategory;
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[VehicleTypes]\n6=FREIGHT\n7=AIRLIFT\n\
+         [FREIGHT]\nStrength=300\nSpeed=7\nPassengers=6\nSizeLimit=3\nNaval=yes\nMovementZone=Amphibious\n\
+         [AIRLIFT]\nStrength=300\nSpeed=8\nJumpJet=yes\nPassengers=5\nSizeLimit=2\n",
+    );
+    let factory = sim
+        .spawn_object("GAWEAP", "Russians", 8, 7, 0, &rules)
+        .unwrap();
+    let aircraft = sim
+        .spawn_object("AIRLIFT", "Russians", 10, 11, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let read = |sim: &Simulation| View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+    sim.entity_mut_for_test(aircraft)
+        .unwrap()
+        .set_tether_for_test(Some(factory));
+    let view = read(&sim);
+    let u = view.unit(aircraft).unwrap();
+    assert!(profiles.get(u.type_id).unwrap().flies);
+    assert!(u.docked && supply::leaving(&sim, &view, &profiles, u));
+    sim.entity_mut_for_test(aircraft)
+        .unwrap()
+        .set_tether_for_test(None);
+    assert!(!read(&sim).unit(aircraft).unwrap().docked);
+    let ship = sim.interner().get("BOAT").unwrap();
+    let ferry = sim.interner().get("FREIGHT").unwrap();
+    let orders = sim.production_mut_for_test().factories_mut();
+    orders.test_enqueue_kernel(owner, ProductionCategory::Ship, ship, 1, 500);
+    orders.test_enqueue_kernel(owner, ProductionCategory::Ship, ferry, 2, 700);
+    orders.test_enqueue_kernel(owner, ProductionCategory::Vehicle, u.type_id, 3, 700);
+    let view = read(&sim);
+    assert_eq!(
+        supply::pending_ferries(&sim, &view, &profiles).collect::<Vec<_>>(),
+        vec![ferry]
+    );
+    assert!(!view.own.iter().any(|u| u.type_id == ferry));
 }

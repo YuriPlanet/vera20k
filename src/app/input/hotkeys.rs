@@ -220,9 +220,9 @@ pub enum HotkeyCommand {
     /// neutral unchanged) to tell players apart in large melee matches. Pure
     /// presentation; works in a match only.
     RelationColors,
-    /// VERA: turn HD art (`render::hd_switch`, `[VERA] HdArt=`) on or off at once,
-    /// the same setting as the Options list, and save it. Page Up by default.
-    /// Pure presentation; match only.
+    /// VERA: turn HD art (`render::hd_switch`, `[VERA] HdArtWithPack=`) on or
+    /// off at once, the same setting as the Options list, and save it. Page Up
+    /// by default. Pure presentation; match only.
     ToggleHdArt,
     /// VERA: toggle "team colours" — recolour every house by its launch team,
     /// so one team shares one colour on the map and the radar. Alt+T by

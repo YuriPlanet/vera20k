@@ -842,6 +842,11 @@ struct Filling {
 
 /// Draw `shape` through `camera` from the level pictures of animation bank
 /// `bank`, as a unit facing step `step`; `level(step)` is the level camera.
+/// `reach` is how many neighbouring headings on each side may fill sides that
+/// `step` does not show; `shift_weight` scales the level painting's screen
+/// shift (`1.0` for ground slopes, `cos(pitch)` for pitched bodies so shallow
+/// pitches meet the level picture seamlessly while vertical ones centre).
+#[allow(clippy::too_many_arguments)]
 fn draw(
     shape: &Shape,
     level: &Level,
@@ -849,6 +854,8 @@ fn draw(
     step: usize,
     camera: Mat3,
     level_camera: &dyn Fn(usize) -> Mat3,
+    reach: usize,
+    shift_weight: f32,
     area: Area,
 ) -> Option<Drawn> {
     let scale = level.scale as f32;
@@ -859,7 +866,12 @@ fn draw(
             .as_ref()
     };
     let own = frame_of(step)?;
-    let shift = own.view(shape, level_camera(step), scale).shift;
+    let shift = if shift_weight > 0.0 {
+        let [sx, sy] = own.view(shape, level_camera(step), scale).shift;
+        [sx * shift_weight, sy * shift_weight]
+    } else {
+        [0.0; 2]
+    };
     let seen = raster(shape, camera, scale, shift, area);
     let points = even(&seen, area);
     let hit: Vec<bool> = seen.depth.iter().map(|&depth| depth != NONE).collect();
@@ -898,12 +910,17 @@ fn draw(
         taken: vec![u8::MAX; area.len()],
     };
     let mut offers: Vec<Offer> = Vec::new();
-    let order = std::iter::once(step).chain((1..=REACH).flat_map(|away| {
-        [
-            (step + away) % HEADINGS,
-            (step + HEADINGS - away) % HEADINGS,
-        ]
-    }));
+    let half = HEADINGS / 2;
+    let pairs = reach.min(half - 1);
+    let opposite = (reach >= half).then_some((step + half) % HEADINGS);
+    let order = std::iter::once(step)
+        .chain((1..=pairs).flat_map(|away| {
+            [
+                (step + away) % HEADINGS,
+                (step + HEADINGS - away) % HEADINGS,
+            ]
+        }))
+        .chain(opposite);
     for (rank, view_step) in order.enumerate() {
         // A hundredth of the unit left over is filled from around it.
         if rank > 0 && filling.left() * 100 < count {
@@ -1183,18 +1200,26 @@ fn finish(
     }
     let soft = channels(&color, 0.9);
     let clear: Vec<bool> = solid.iter().map(|&solid| !solid).collect();
+    let solid_count = solid.iter().filter(|&&s| s).count();
+    let (filter_reach, filter_need) = if solid_count < 1600 {
+        (1usize, 4u32)
+    } else {
+        (2usize, 12u32)
+    };
+    let min_house_part = (solid_count / 60).clamp(10, 45);
     let deep: Vec<f32> = nearest(&clear, area).0.into_iter().map(f32::sqrt).collect();
     let marked: Vec<bool> = (0..area.len())
         .map(|at| {
-            // Five by five, more than half.
+            // Five by five (three by three on slender models like missiles), more than half.
             let (x, y) = (at % area.width, at / area.width);
             let mut count = 0;
-            for near_y in y.saturating_sub(2)..(y + 3).min(area.height) {
-                for near_x in x.saturating_sub(2)..(x + 3).min(area.width) {
+            for near_y in y.saturating_sub(filter_reach)..(y + filter_reach + 1).min(area.height) {
+                for near_x in x.saturating_sub(filter_reach)..(x + filter_reach + 1).min(area.width)
+                {
                     count += u32::from(house[near_y * area.width + near_x] > 0.5);
                 }
             }
-            count > 12
+            count > filter_need
         })
         .collect();
     let (part, sizes) = parts(&marked, area);
@@ -1218,7 +1243,8 @@ fn finish(
         };
         let [r, g, b] = value.map(|value| (value * light + 0.5).clamp(0.0, 255.0) as u8);
         drawn.color[at] = [r, g, b, 255];
-        drawn.house[at] = part[at] != 0 && sizes[part[at] as usize - 1] > 45 && deep[at] > 1.5;
+        drawn.house[at] =
+            part[at] != 0 && sizes[part[at] as usize - 1] > min_house_part && deep[at] > 1.5;
     }
     drawn
 }
@@ -1262,8 +1288,19 @@ impl LevelCache {
     }
 }
 
-/// One model on one slope: its tilted pictures, made a heading at a time in
-/// the frame order of its level ones.
+/// How a model's tilt rotates it relative to its heading.
+#[derive(Clone, Copy, Debug)]
+pub enum TiltOrientation {
+    /// Ground slope in world space, applied before heading (`view * slope * facing`).
+    World(Mat3),
+    /// Body pitch in radians in model space, applied after heading
+    /// (`view * facing * from_rotation_y(-pitch)`, matching
+    /// `RocketLocomotionClass::Draw_Matrix`). Positive raises the nose.
+    Body(f32),
+}
+
+/// One model in one tilt (ground slope or body pitch): its tilted pictures,
+/// made a heading at a time in the frame order of its level ones.
 pub struct TiltedFrames {
     /// The model's name among the decoded ones, and its level pictures.
     pub model: u64,
@@ -1271,15 +1308,18 @@ pub struct TiltedFrames {
     pub levels: Arc<LevelCache>,
     /// Its surface at each animation bank.
     pub shapes: Arc<Vec<Shape>>,
-    /// The slope, in world space.
-    pub slope: Mat3,
+    /// The tilt rotation, in world space (slope) or body space (pitch).
+    pub orientation: TiltOrientation,
 }
 
-/// The camera of a unit at heading step `step` standing on `slope`.
-fn camera(slope: Mat3, step: usize) -> Mat3 {
-    Mat3::from_mat4(super::vxl_raster::voxel_camera_view())
-        * slope
-        * Mat3::from_mat4(crate::util::voxel_pose::voxel_body_facing(step as u8))
+/// The camera of a unit at heading step `step` in `orientation`.
+fn camera(orientation: TiltOrientation, step: usize) -> Mat3 {
+    let view = Mat3::from_mat4(super::vxl_raster::voxel_camera_view());
+    let facing = Mat3::from_mat4(crate::util::voxel_pose::voxel_body_facing(step as u8));
+    match orientation {
+        TiltOrientation::World(slope) => view * slope * facing,
+        TiltOrientation::Body(pitch) => view * facing * Mat3::from_rotation_y(-pitch),
+    }
 }
 
 impl TiltedFrames {
@@ -1302,7 +1342,7 @@ impl TiltedFrames {
         const MARGIN: f32 = 2.5;
         let [left, top, right, bottom] = self
             .shape(frame)?
-            .bounds(camera(self.slope, Self::step(frame)))?;
+            .bounds(camera(self.orientation, Self::step(frame)))?;
         let [width, height] = self.canvas().map(|side| side as f32);
         if width == 0.0 || height == 0.0 {
             return None;
@@ -1357,13 +1397,19 @@ impl MadeFrames for TiltedFrames {
             width: (size[0] * scale) as usize,
             height: (size[1] * scale) as usize,
         };
+        let (reach, shift_weight) = match self.orientation {
+            TiltOrientation::World(_) => (REACH, 1.0),
+            TiltOrientation::Body(pitch) => (HEADINGS / 2, pitch.cos().max(0.0)),
+        };
         let drawn = draw(
             shape,
             level,
             frame / HEADINGS,
             Self::step(frame),
-            camera(self.slope, Self::step(frame)),
-            &|step| camera(Mat3::IDENTITY, step),
+            camera(self.orientation, Self::step(frame)),
+            &|step| camera(TiltOrientation::World(Mat3::IDENTITY), step),
+            reach,
+            shift_weight,
             area,
         )?;
         let side = (canvas * scale) as usize;

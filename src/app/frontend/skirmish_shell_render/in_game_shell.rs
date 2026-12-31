@@ -146,6 +146,9 @@ pub struct InGamePaint<'a> {
     pub art: Vec<SpriteInstance>,
     pub controls: Vec<SpriteInstance>,
     pub texts: Vec<crate::render::shell_text::ShellTextDraw>,
+    /// An open drop-down list, over all of these. Its page takes it out and
+    /// hands it to [`render_shell_frame`].
+    pub overlay: ShellFrameOverlay,
 }
 
 impl<'a> InGamePaint<'a> {
@@ -199,6 +202,7 @@ impl<'a> InGamePaint<'a> {
             ),
             controls: Vec::new(),
             texts: Vec::new(),
+            overlay: ShellFrameOverlay::default(),
         }
     }
 
@@ -308,6 +312,8 @@ impl<'a> InGamePaint<'a> {
         }
         // The type-2 buttons' art under the rest, onto this shell's lanes.
         paint.drain_lane(Material::Side, &mut self.art);
+        paint.drain_lane(Material::Popup, &mut self.overlay.controls);
+        self.overlay.texts.append(&mut paint.popup_texts);
         self.controls = paint.take_lane(Material::Controls);
         self.texts = std::mem::take(&mut paint.texts);
     }
@@ -512,7 +518,26 @@ pub fn background_instances(
         shell,
     )
     .is_some();
-    shell_art_instances(atlas, shell.layout, shell.width, shell.height, pictured)
+    shell_art_instances(
+        atlas,
+        shell.layout,
+        shell.width,
+        shell.height,
+        pictured,
+        match_presentation.sidebar_layout_spec().six_tabs,
+    )
+}
+
+fn select_middle_entry(
+    stock_middle: Option<SidebarChromeEntry>,
+    six_tabs_middle: Option<SidebarChromeEntry>,
+    six_tabs: bool,
+) -> Option<SidebarChromeEntry> {
+    if six_tabs {
+        six_tabs_middle.or(stock_middle)
+    } else {
+        stock_middle
+    }
 }
 
 fn shell_art_instances(
@@ -521,6 +546,7 @@ fn shell_art_instances(
     width: i32,
     height: i32,
     pictured: bool,
+    six_tabs: bool,
 ) -> Vec<SpriteInstance> {
     let mut out = Vec::new();
     let screen = RectPx::new(0, 0, width, height);
@@ -540,7 +566,13 @@ fn shell_art_instances(
         (SidebarPart::Radar, layout.radar),
         (SidebarPart::Middle, layout.side1),
     ] {
-        if let Some(entry) = atlas.art(part, ArtKey::Art, 0) {
+        let stock = atlas.art(part, ArtKey::Art, 0);
+        let entry = if part == SidebarPart::Middle {
+            select_middle_entry(stock, atlas.six_tabs_middle(), six_tabs)
+        } else {
+            stock
+        };
+        if let Some(entry) = entry {
             push_art(&mut out, entry, rect, screen);
         }
     }
@@ -719,6 +751,13 @@ pub fn render_shell_frame(
     );
     let window_raster = Some(renderer.bit_font.raster())
         .filter(|raster| *raster != crate::render::bit_font::TextRaster::NATIVE);
+    // VERA's HD art has more pixels than the menu's own: it goes straight to
+    // the window's, with no surface to copy up. (With an Options zoom the
+    // frame is not the window, and the surface stays.)
+    let hd_raster = (matches!(art, ShellFrameArt::Sidebar)
+        && crate::render::hd_switch::interface()
+        && renderer.match_zoom_pass(screen_state).is_none())
+    .then(|| renderer.bit_font.raster());
     let sidebar_frame = matches!(art, ShellFrameArt::Sidebar).then(|| {
         crate::app::presentation::sidebar_surface::sidebar_frame_in(
             platform,
@@ -731,7 +770,7 @@ pub fn render_shell_frame(
     });
     let (shell_width, shell_height) =
         sidebar_frame.map_or((width, height), |frame| frame.layout_size());
-    if let Some(frame) = sidebar_frame {
+    if let Some(frame) = sidebar_frame.filter(|_| hd_raster.is_none()) {
         // Frame-sized, so the shell and the cursor share the frame's camera:
         // the shell fills the top-left corner at its own size.
         let gpu = &renderer.gpu;
@@ -774,28 +813,29 @@ pub fn render_shell_frame(
         .collect(),
         ShellFrameCursor::Hidden => Vec::new(),
     };
+    let InGameShellFrame {
+        art: mut instances,
+        controls,
+        texts,
+        label,
+    } = frame;
     let background_texture = match art {
-        ShellFrameArt::Sidebar => Some(
-            &crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
+        ShellFrameArt::Sidebar => {
+            let atlas = crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
                 sim_runtime,
                 match_presentation,
                 rules,
             )
-            .expect("active side art")
-            .texture,
-        ),
+            .expect("active side art");
+            let hd = hd_raster.and_then(|_| atlas.retarget_to_hd_shell(&mut instances));
+            Some(hd.unwrap_or(&atlas.texture))
+        }
         ShellFrameArt::Launcher => {
             Some(&shell_art.skirmish_chrome().expect("launcher art").texture)
         }
         ShellFrameArt::Retained | ShellFrameArt::Clear => None,
     };
     let control_atlas = shell_art.skirmish_chrome();
-    let InGameShellFrame {
-        art: instances,
-        controls,
-        texts,
-        label,
-    } = frame;
     let batch = &renderer.batch_renderer;
     let gpu = &renderer.gpu;
     // The frame dispatcher records this instead of the battlefield, so this
@@ -866,16 +906,27 @@ pub fn render_shell_frame(
                 rules,
                 &shell,
             )?;
-            let quads = picture.framed(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
+            let mut quads = picture.framed(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
+            if let Some(raster) = hd_raster {
+                quads.iter_mut().for_each(|quad| *quad = raster.quad(*quad));
+            }
             Some((picture, batch.create_instance_buffer(gpu, &quads)?))
         });
     let wide_background = in_game.or(wide_score).or(wide_background);
-    let background_buffer = batch.create_instance_buffer(gpu, &instances);
-    let control_buffer = batch.create_instance_buffer(gpu, &controls);
+    let placed = |instances: Vec<SpriteInstance>| -> Vec<SpriteInstance> {
+        match hd_raster {
+            Some(raster) => instances
+                .into_iter()
+                .map(|quad| raster.quad(quad))
+                .collect(),
+            None => instances,
+        }
+    };
+    let background_buffer = batch.create_instance_buffer(gpu, &placed(instances));
+    let control_buffer = batch.create_instance_buffer(gpu, &placed(controls));
     let preview_buffer = overlay
         .preview
-        .as_ref()
-        .and_then(|instance| batch.create_instance_buffer(gpu, &[*instance]));
+        .and_then(|instance| batch.create_instance_buffer(gpu, &placed(vec![instance])));
     let text_buffers: Vec<_> = texts
         .iter()
         .map(|d| batch.create_instance_buffer(gpu, &d.instances))
@@ -906,7 +957,9 @@ pub fn render_shell_frame(
         .and_then(|s| s.frames.first())
         .map(|f| &f.texture);
     let source = renderer.shell_surface_presenter.source_render_view();
-    let shell_surface = sidebar_frame.and(renderer.in_game_shell_surface.as_ref());
+    let shell_surface = sidebar_frame
+        .filter(|_| hd_raster.is_none())
+        .and(renderer.in_game_shell_surface.as_ref());
     let (color, depth) = match shell_surface {
         Some(surface) => (surface.color_view(), surface.depth_view()),
         None => (&source, renderer.depth_target.surface_view()),
@@ -1132,5 +1185,61 @@ mod tests {
         for (uv, expected) in sprite.uv_size.into_iter().zip(entry.uv_size) {
             assert!((uv - expected).abs() < 1e-6, "{uv} != {expected}");
         }
+    }
+
+    #[test]
+    fn in_game_shell_middle_follows_six_tab_mode_with_stock_fallback() {
+        let stock = SidebarChromeEntry {
+            uv_origin: [0.0, 0.0],
+            uv_size: [0.5, 0.25],
+            pixel_size: [168.0, 69.0],
+        };
+        let six = SidebarChromeEntry {
+            uv_origin: [0.5, 0.25],
+            uv_size: [0.5, 0.25],
+            pixel_size: [168.0, 69.0],
+        };
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), true)
+                .unwrap()
+                .uv_origin,
+            six.uv_origin
+        );
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), false)
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
+        assert_eq!(
+            select_middle_entry(Some(stock), None, true)
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
+
+        // 2x2 tab grids and negative Tabs+Buildings origins disable 6-tab mode
+        // so pause/modal shells consistently fall back to stock `side1.shp`.
+        let mut grid_2x2 = crate::ui::sidebar::SidebarChromeLayoutSpec::stock();
+        grid_2x2.part_places[SidebarPart::Buildings as usize] = [0.0, 0.0];
+        grid_2x2.part_places[SidebarPart::Defenses as usize] = [32.0, 0.0];
+        grid_2x2.part_places[SidebarPart::Infantry as usize] = [0.0, 28.0];
+        grid_2x2.part_places[SidebarPart::Vehicles as usize] = [32.0, 28.0];
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), grid_2x2.has_horizontal_tabs())
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
+
+        let mut neg_tabs = crate::ui::sidebar::SidebarChromeLayoutSpec::stock();
+        neg_tabs.part_places[SidebarPart::Tabs as usize] = [-4.0, 39.0];
+        neg_tabs.part_places[SidebarPart::Buildings as usize] = [0.0, 0.0];
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), neg_tabs.has_horizontal_tabs())
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
     }
 }

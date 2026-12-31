@@ -264,6 +264,7 @@ fn image_override_takes_a_type_of_the_objects_category() {
         name: None,
         orders: &mut Vec::new(),
         rules_ini: None,
+        read_batch: None,
     };
     let prop = property_id("ImageOverride").expect("a property");
     let kind = |name: &str| {

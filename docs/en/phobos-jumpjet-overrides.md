@@ -57,12 +57,23 @@ JumpjetDeviation=                   ; integer leptons, inherits the target type
   target's Jumpjet block; fields that are unset keep the target type's values.
   The hook covers all nine fields, including `NoWobbles` and `Deviation`
   (`src/Ext/Unit/Hooks.Jumpjet.cpp`).
+- A Magnetron drops its victim as soon as its target changes: a new target,
+  Stop or a lost target.
 - `JumpjetHeight` is in leptons. A value below the cell height (208 leptons)
   is clamped to 208 by Jumpjet flight linking, including this override.
+- A `Crashable=yes` vehicle, such as a landed Night Hawk or Siege Chopper,
+  that is destroyed while a Magnetron holds it crashes and is removed. Without
+  Phobos its hull lands with no health and stays on the map.
 - The override applies only when the installed locomotor is actually Jumpjet;
   other locomotor kinds ignore the Jumpjet keys.
+- A hover vehicle that a Magnetron sets down hovers if it is active at that
+  moment. A Robot Tank whose Robot Control Center was lost or restored during
+  the lift no longer keeps the state it had before.
 - While Phobos is off, the override is cleared and the target type's ordinary
   Jumpjet values apply.
+- With Phobos on, a vehicle that is lifted while it turns finishes the turn at
+  `JumpjetTurnRate` (hook `0x0054AE44`). Once it is down, its own `ROT` applies
+  again (`0x0054DAC4`). Without Phobos it turns at `ROT` throughout.
 
 ## Where VERA20K owns it
 

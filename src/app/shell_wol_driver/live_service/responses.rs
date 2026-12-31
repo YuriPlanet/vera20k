@@ -261,6 +261,7 @@ fn sign_in(
             attempt,
             generated_guest,
             player_id,
+            session_id,
             nickname,
             motd,
             sign_in_token,
@@ -268,8 +269,10 @@ fn sign_in(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            computer_takeover,
             chat_box,
             start_prompt,
+            match_exit,
         } if attempt == service.auth_attempt()
             && frontend
                 .wol
@@ -291,6 +294,10 @@ fn sign_in(
                 remember_online_name(game_config, settings, &nickname);
             }
             service.set_player_id(player_id);
+            service.set_session_id(session_id);
+            if match_exit {
+                service.tell_exits(crate::util::match_exit::left_behind(service.lobby()));
+            }
             frontend.wol_account.set_nickname(nickname);
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
@@ -302,6 +309,7 @@ fn sign_in(
                 campaign_rooms,
                 official_rulesets,
                 auto_ready_option,
+                computer_takeover,
                 chat_box,
                 start_prompt,
             })))]
@@ -566,6 +574,11 @@ fn room(
                 "leave" => service.leave_completed(id),
                 "logout" => service.logout_completed(id),
                 "relay_ready" | "latency_ready" => service.report_completed(id),
+                "match_exit" => {
+                    if let Some(match_id) = service.exit_told(id) {
+                        crate::util::match_exit::told(&match_id);
+                    }
+                }
                 _ => {}
             }
             Vec::new()
@@ -610,6 +623,11 @@ fn room(
             }
             "logout" => {
                 service.logout_failed(id, Instant::now());
+                Vec::new()
+            }
+            // The note stays: a later session tells it again.
+            "match_exit" => {
+                service.exit_refused(id);
                 Vec::new()
             }
             // VERA: asked from the match's chat box. A guest cannot be added.

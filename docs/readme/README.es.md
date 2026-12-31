@@ -133,7 +133,7 @@ en `VERA.INI`, con las opciones propias de VERA en la sección `[VERA]`.
 - **Mods:** en **Options → Mods**, **Add Mod** instala un mod que hayas descargado o, con **Make Your Own**, empieza uno propio. Cada mod tiene su propia carpeta en `Mods`.
 - **Mapas:** pon archivos `.map`, `.mpr` o `.yrm` en `Maps` para jugarlos en escaramuza. Los mapas que descargues en línea también se guardan allí.
 - **Música:** pon archivos WAV o AUD en `musics` y añade allí un `music.ini` con `enable=yes` en `[Music]`. Tus canciones sonarán en las partidas junto a la música del juego; con `ExclusiveMode=yes` solo suenan las tuyas.
-- **Gráficos HD:** un [paquete de gráficos HD](../en/hd-art.md) se instala y se elige como un mod. Después activa **HD art** en **Options**.
+- **Gráficos HD:** un [paquete de gráficos HD](../en/hd-art.md) se instala y se elige como un mod. Sus gráficos se ven de inmediato; puedes desactivar **HD art** en **Options**.
 - **Idiomas:** un archivo `vera20k.<language>.ini` añade un idioma o cambia los textos del juego. Consulta [cómo traducir](../../src/i18n/README.md).
 
 Los ajustes de la sala, los mods y los mapas pueden cambiar las reglas de una partida. Los mods y

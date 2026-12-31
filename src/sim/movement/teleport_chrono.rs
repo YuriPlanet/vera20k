@@ -154,7 +154,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         ) || crate::sim::superweapon::invulnerability::is_invulnerable(
-            actor.invulnerability(),
+            self.substrate.entities.invulnerability(id).as_ref(),
             self.session.binary_frame(),
         ) || actor.chrono_warp_latch()
             || status.is_warped_out()
@@ -612,6 +612,10 @@ impl Simulation {
                     // `0x00719AEE`/`0x00719AF7`: the drop and warp credits go.
                     entity.seldom.drop_credit.forget();
                     entity.set_archive_target(None);
+                }
+                // VERA-only: the move it was on ends here as well.
+                if let Some(batch) = self.path_batch.as_mut() {
+                    batch.cancel_arrival(id);
                 }
                 self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
@@ -1362,7 +1366,7 @@ fn ares_chrono_make_room(
                 Some(other),
                 entity.category().is_infantry(),
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    entities.invulnerability(other).as_ref(),
                     frame,
                 ) || !crushable,
                 foot(entity.category()),
@@ -1417,8 +1421,10 @@ fn chrono_telefrag(
     let Some((entity, status)) = entities.get_with_status(other) else {
         return;
     };
-    let iron_curtained =
-        crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame);
+    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
+        entities.invulnerability(other).as_ref(),
+        frame,
+    );
     if !iron_curtained && entity.category().is_infantry() && owner_infantry {
         let at = super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
         if at == coord {
@@ -1600,9 +1606,9 @@ impl Simulation {
                 // (10037BC0, hook 0x7187DA) skips the warper itself.
                 if let CellObjectMember::Entity(other) = member
                     && !(rules.ares() && other == id)
-                    && self.substrate.entities.get(other).is_some_and(|entity| {
+                    && self.substrate.entities.get(other).is_some_and(|_| {
                         crate::sim::superweapon::invulnerability::is_invulnerable(
-                            entity.invulnerability(),
+                            self.substrate.entities.invulnerability(other).as_ref(),
                             frame,
                         )
                     })

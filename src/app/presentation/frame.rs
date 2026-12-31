@@ -217,6 +217,11 @@ pub(crate) struct ObjectDetails {
     construction_control: [i32; 3],
     shield: Option<Shield>,
     attach_effects: crate::sim::attach_effect::AttachEffectList,
+    /// The active Kratos `Paintball`, which recolours or brightens its
+    /// sprite or voxel.
+    pub(crate) paintball: Option<crate::sim::kratos_attach_effect::KratosAePaintballLook>,
+    /// Set for a Kratos Stand.
+    pub(crate) stand: Option<StandDrawFacts>,
 }
 
 impl crate::util::sparse::SparseDefault for ObjectDetails {
@@ -285,6 +290,12 @@ impl ObjectDetails {
         if !attached.is_empty() {
             details.attach_effects = attached.clone();
         }
+        if let Some(look) = entity.kratos_ae_stats().paintball {
+            details.paintball = Some(look);
+        }
+        if let Some(stand) = StandDrawFacts::of(entity) {
+            details.stand = Some(stand);
+        }
         let tether = crate::app::presentation::instances::tether_draw(entity, sim.entities());
         if tether != TetherDraw::default() {
             details.tether_draw = tether;
@@ -300,8 +311,8 @@ impl ObjectDetails {
                 docked: manager.count_docked_spawns(),
             });
         }
-        if let Some(state) = entity.invulnerability() {
-            details.invulnerability = Some(*state);
+        if let Some(state) = sim.entities().invulnerability(entity.stable_id()) {
+            details.invulnerability = Some(state);
         }
         let airstrike_tint = hot.airstrike_tint();
         if airstrike_tint != Default::default() {
@@ -511,6 +522,31 @@ impl Motion {
     }
 }
 
+/// What drawing reads of a Kratos Stand's link to its master.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StandDrawFacts {
+    /// The object whose draw depth replaces the Stand's own, unless the
+    /// Stand is a train car.
+    pub(crate) master: u64,
+    pub(crate) z_offset: i32,
+    pub(crate) is_train: bool,
+    /// An SHP vehicle Stand draws its walk while this is set, even when its
+    /// own locomotor stands still.
+    pub(crate) moving: bool,
+}
+
+impl StandDrawFacts {
+    fn of(entity: &GameEntity) -> Option<Self> {
+        let link = entity.kratos_attach_effects().stand_link.as_ref()?;
+        Some(Self {
+            master: link.master,
+            z_offset: link.data.z_offset,
+            is_train: link.data.is_train,
+            moving: link.stand_is_moving,
+        })
+    }
+}
+
 /// What placing an object reads of the world beside the object.
 #[derive(Clone, Debug)]
 pub(crate) struct Place {
@@ -703,8 +739,7 @@ impl Place {
                 status.on_bridge(),
                 at.cells.as_ref(),
             ),
-            on_drop_pod: entity.category().is_infantry()
-                && entity.ares_drop_pod().is_some(),
+            on_drop_pod: entity.category().is_infantry() && entity.ares_drop_pod().is_some(),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
                 sim.entities(),
@@ -728,8 +763,7 @@ impl Place {
             ),
             jumpjet_target_facing: attack_target
                 .filter(|_| {
-                    entity.category().is_infantry()
-                        && locomotor == Some(LocomotorKind::Jumpjet)
+                    entity.category().is_infantry() && locomotor == Some(LocomotorKind::Jumpjet)
                 })
                 .and_then(|target| {
                     crate::sim::movement::turret::facing_toward_target(
@@ -855,10 +889,25 @@ impl ObjectRecord {
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
             at.options.high_terrain_lift,
-            at.rules.kratos(),
+            if at.rules.kratos() {
+                at.sim.entities().kratos_aircraft_pitch(entity.stable_id())
+            } else {
+                0.0
+            },
             at.sim.entities().voxel_recoil(entity.stable_id()),
             at.sim.entities().rocking_angles_native(entity.stable_id()),
         );
+        if at.rules.phobos()
+            && entity.is_voxel()
+            && let Some(stance) = crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                at.cells.as_ref(),
+                primary_facing,
+                at.binary_frame,
+            )
+        {
+            pose.stand_jumpjet(stance);
+        }
         let answers = Answers::of(
             entity,
             status,
@@ -898,7 +947,7 @@ impl ObjectRecord {
                 )
             });
         if let Some(ty) = object.filter(|ty| ty.flight_weapons.is_some()) {
-            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty);
+            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty, at.rules);
         }
         let mut seen = Seen::of(entity, at, object);
         let details =
@@ -959,7 +1008,9 @@ impl ObjectRecord {
             building_art: entity.building_art.clone(),
             animation: hot.animation(),
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
+                // A miner can keep its harvest flag while stopped on the way to the next ore cell.
                 harvesting_at_rest: miner.harvesting()
+                    && crate::sim::movement::motion_query::is_moving(entity) == Some(false)
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
                         hot.body_facing(),
@@ -969,7 +1020,8 @@ impl ObjectRecord {
                             at.sim.houses(),
                         ),
                         at.binary_frame.wrapping_sub(1),
-                    ),
+                    )
+                    && crate::sim::miner::on_harvest_field(at.sim, at.rules, entity),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
             warped: entity.temporal().is_warped(),
@@ -1345,7 +1397,7 @@ pub(crate) struct Miner {
 }
 
 impl Miner {
-    /// The ore-gathering overlay reads Is_Moving_Now at the display frame (0x0073D114).
+    /// The miner is at rest on its resource layer in this frame.
     pub(crate) fn is_harvesting_at_rest(self) -> bool {
         self.harvesting_at_rest
     }
@@ -1902,6 +1954,72 @@ impl ObjectRecord {
             crate::rules::ruleset::RuleSet::empty_for_test(),
             berserk,
         )
+    }
+
+    /// [`Self::of_test_in_with_hot`] with `invulnerability` installed in
+    /// the store column (insert-first, then `set_invulnerability_for_test`)
+    /// before presentation capture freezes it.
+    pub(crate) fn of_test_in_with_hot_and_invulnerability(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            assert!(store.set_invulnerability_for_test(id, invulnerability));
+        })
+    }
+
+    /// [`Self::of_test_in`] with `invulnerability` installed in the store
+    /// column before presentation capture.
+    pub(crate) fn of_test_in_with_invulnerability(
+        entity: &GameEntity,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::of_test_in_with_hot_and_invulnerability(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            terrain,
+            rules,
+            invulnerability,
+        )
+    }
+
+    /// [`Self::of_test`] with `invulnerability` installed in the store
+    /// column before presentation capture.
+    pub(crate) fn of_test_with_invulnerability(
+        entity: &GameEntity,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::of_test_in_with_invulnerability(
+            entity,
+            None,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            invulnerability,
+        )
+    }
+
+    /// [`Self::of_test_in_with_hot_and_berserk`] with `invulnerability`
+    /// installed in the store column as well.
+    pub(crate) fn of_test_in_with_hot_and_berserk_and_invulnerability(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        berserk: bool,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            let state = crate::sim::combat::BerserkState::for_test(berserk, 0);
+            assert!(store.set_berserk_for_test(id, state));
+            assert!(store.set_invulnerability_for_test(id, invulnerability));
+        })
     }
 
     /// [`Self::of_test_in`] with an explicit [`crate::sim::entity_store::HotRow`]

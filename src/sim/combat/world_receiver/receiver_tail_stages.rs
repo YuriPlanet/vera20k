@@ -98,16 +98,14 @@ pub(super) struct AngerPostMortemCtx<'a> {
 }
 
 /// Techno `0x701E68`: apply the deferred immediate live-owner House anger
-/// update after DamageText and Phobos reflect, then PostMortem's restore.
-/// Returns false when PostMortem exits the receiver.
-pub(super) fn anger_and_postmortem(
+/// update after DamageText and Phobos reflect.
+pub(super) fn apply_house_threat_update(
     ctx: &mut AngerPostMortemCtx<'_>,
     death: &mut DeathEffects,
     health: &mut ReceiverHealthCommit,
     target_id: u64,
-    current_tick: u64,
     rules: &RuleSet,
-) -> bool {
+) {
     let house_threat_delta = crate::sim::combat::receiver_health::apply_house_threat(
         &mut *ctx.houses,
         ctx.house_alliances,
@@ -126,6 +124,19 @@ pub(super) fn anger_and_postmortem(
             .receiver_stage_trace
             .push(crate::sim::combat::ReceiverStageTrace::HouseThreat { target_id, delta });
     }
+}
+
+/// PostMortem's restore after House anger and Kratos hit/death callbacks.
+/// Returns false when PostMortem exits the receiver.
+pub(super) fn restore_postmortem(
+    ctx: &mut AngerPostMortemCtx<'_>,
+    death: &mut DeathEffects,
+    health: &mut ReceiverHealthCommit,
+    target_id: u64,
+    current_tick: u64,
+) -> bool {
+    let _ = &mut *ctx.houses;
+    let _ = &mut *ctx.entities;
     if let Some(duration_frames) = health.postmortem_candidate {
         entity_phases::restore_post_mortem(
             &mut *ctx.entities,

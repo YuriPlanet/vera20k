@@ -381,16 +381,16 @@ impl EntityStore {
         let flashed = self.flashing_at(slot).flashed();
         if entity.building_art.tint_sample_is_current(
             flashed,
-            entity.invulnerability(),
+            self.invulnerability_at(slot).as_ref(),
             &airstrike_tint,
             airstrike_active,
         ) {
             return;
         }
         let idx = slot.index();
+        let invulnerability = self.invulnerability_at(slot);
         self.cols.rest.wake(idx);
         if let Some(entity) = self.cols.entities[idx].as_mut() {
-            let invulnerability = entity.invulnerability().copied();
             entity.building_art.capture_tint_sample(
                 frame,
                 flashed,

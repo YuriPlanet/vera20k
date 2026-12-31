@@ -168,7 +168,8 @@ fn starting_repair_wakes_the_building_with_its_visit_count() {
         &asleep.houses,
         &rules,
         1,
-        RepairControl::Start
+        RepairControl::Start,
+        crate::sim::production::RepairToggleSource::Command,
     ));
     assert!(toggle_repair(
         &mut awake.substrate,
@@ -178,7 +179,8 @@ fn starting_repair_wakes_the_building_with_its_visit_count() {
         &awake.houses,
         &rules,
         1,
-        RepairControl::Start
+        RepairControl::Start,
+        crate::sim::production::RepairToggleSource::Command,
     ));
     assert_eq!(
         idle_sleep_counts(&asleep.substrate.entities, &asleep.idle_sleep).0,
