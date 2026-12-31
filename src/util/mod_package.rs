@@ -1156,7 +1156,7 @@ mod native {
             }
             if crate::util::case_insensitive_path::find(mods, &folder).is_none() {
                 let incoming = plan.prepare(mods, &AtomicBool::new(false))?;
-                rename_new(incoming.staged.path(), &mods.join(folder))?;
+                publish_directory(&incoming.staged, &mods.join(folder))?;
                 let _ = incoming.staged.keep();
             }
             crate::util::file_system::write_new(receipt, b"")
@@ -1189,9 +1189,8 @@ mod native {
                     if crate::util::case_insensitive_path::find(mods_dir, &folder).is_some() {
                         continue;
                     }
-                    // Exclusive rename also protects a folder another program
-                    // may have made between our lookup and publication.
-                    match move_into_place(self.staged.path(), &mods_dir.join(&folder)) {
+                    // Another program may have claimed the name since our lookup.
+                    match move_into_place(&self.staged, &mods_dir.join(&folder)) {
                         Ok(()) => {
                             let _ = self.staged.keep();
                             if let Some(archive) = self.download {
@@ -1211,10 +1210,41 @@ mod native {
             }
         }
 
-        /// [`rename_new`] for a folder of new files. Windows moves none while a
-        /// program has one of its files open, as a virus scanner does with new
-        /// files for a moment. The game's window waits too, so a second at most.
-        fn move_into_place(from: &Path, to: &Path) -> io::Result<()> {
+        /// Publish a complete folder under a new name while holding the import lock.
+        fn publish_directory(staged: &TempDir, to: &Path) -> io::Result<()> {
+            let result = rename_new(staged.path(), to);
+            #[cfg(target_os = "linux")]
+            let result = result.or_else(|error| reserve_and_rename(staged, to, error));
+            result
+        }
+
+        #[cfg(any(target_os = "linux", all(test, tests_util, unix)))]
+        fn reserve_and_rename(staged: &TempDir, to: &Path, error: io::Error) -> io::Result<()> {
+            use std::os::unix::fs::DirBuilderExt;
+
+            // eCryptfs rejects RENAME_NOREPLACE with EINVAL. Only retry errors
+            // indicating the flag or syscall may be unsupported.
+            if !matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::EOPNOTSUPP | libc::ENOSYS)
+            ) {
+                return Err(error);
+            }
+
+            // mkdir refuses any existing name, even an empty folder. A plain
+            // rename can replace our empty reservation with the whole tree,
+            // but cannot overwrite a file, link or nonempty directory.
+            fs::DirBuilder::new().mode(0o700).create(to)?;
+            fs::rename(staged.path(), to).inspect_err(|_| {
+                // Never remove files someone placed in the reservation.
+                let _ = fs::remove_dir(to);
+            })
+        }
+
+        /// Windows moves no folder while a program has one of its files open,
+        /// as a virus scanner does with new files for a moment. The game's
+        /// window waits too, so a second at most.
+        fn move_into_place(staged: &TempDir, to: &Path) -> io::Result<()> {
             const ACCESS_DENIED: i32 = 5;
             const SHARING_VIOLATION: i32 = 32;
             const WAITS: u32 = 10;
@@ -1223,14 +1253,14 @@ mod native {
                 cfg!(windows) && matches!(code, Some(ACCESS_DENIED | SHARING_VIOLATION))
             };
             for _ in 0..WAITS {
-                match rename_new(from, to) {
+                match publish_directory(staged, to) {
                     Err(error) if in_use(&error) => {
                         std::thread::sleep(Duration::from_millis(100));
                     }
                     done => return done,
                 }
             }
-            rename_new(from, to)
+            publish_directory(staged, to)
         }
 
         /// Delete what an install or a deletion left in `mods_dir` when the
@@ -1387,7 +1417,7 @@ mod native {
                     return Ok(0);
                 }
                 if let Some(name) = &self.package_layer {
-                    rename_new(self.staged.path(), &self.target.join(name))?;
+                    publish_directory(&self.staged, &self.target.join(name))?;
                 } else {
                     replace_directory(&self.staged, &self.target)?;
                 }
@@ -1496,6 +1526,72 @@ mod native {
                 Ok(())
             } else {
                 Err(io::Error::last_os_error())
+            }
+        }
+
+        #[cfg(all(test, tests_util, unix))]
+        mod directory_tests {
+            use super::*;
+
+            #[test]
+            fn unsupported_exclusive_rename_moves_the_whole_staged_mod() {
+                for code in [libc::EINVAL, libc::EOPNOTSUPP, libc::ENOSYS] {
+                    let mods = tempfile::tempdir().unwrap();
+                    let target = mods.path().join("Example");
+                    let staged = staging_directory(STAGING).tempdir_in(mods.path()).unwrap();
+                    fs::create_dir(staged.path().join("maps")).unwrap();
+                    fs::write(staged.path().join("maps/first.map"), b"map").unwrap();
+                    reserve_and_rename(&staged, &target, io::Error::from_raw_os_error(code))
+                        .unwrap();
+                    assert!(!staged.path().exists());
+                    assert_eq!(fs::read(target.join("maps/first.map")).unwrap(), b"map");
+                }
+            }
+
+            #[test]
+            fn reservation_preserves_even_empty_folders_and_dangling_links() {
+                let mods = tempfile::tempdir().unwrap();
+                let staged = staging_directory(STAGING).tempdir_in(mods.path()).unwrap();
+                fs::write(staged.path().join("rules.ini"), b"new").unwrap();
+                let empty = mods.path().join("Empty");
+                let installed = mods.path().join("Installed");
+                let link = mods.path().join("Link");
+                let file = mods.path().join("File");
+                fs::create_dir(&empty).unwrap();
+                fs::create_dir(&installed).unwrap();
+                fs::write(installed.join("rules.ini"), b"mine").unwrap();
+                std::os::unix::fs::symlink("missing", &link).unwrap();
+                fs::write(&file, b"keep").unwrap();
+                for target in [&empty, &installed, &link, &file] {
+                    let error = io::Error::from_raw_os_error(libc::EINVAL);
+                    let refusal = reserve_and_rename(&staged, target, error).unwrap_err();
+                    assert_eq!(refusal.kind(), io::ErrorKind::AlreadyExists);
+                }
+                assert_eq!(fs::read_dir(empty).unwrap().count(), 0);
+                assert_eq!(fs::read(installed.join("rules.ini")).unwrap(), b"mine");
+                assert_eq!(fs::read_link(link).unwrap(), Path::new("missing"));
+                assert_eq!(fs::read(file).unwrap(), b"keep");
+                assert_eq!(fs::read(staged.path().join("rules.ini")).unwrap(), b"new");
+            }
+
+            #[test]
+            fn ordinary_errors_do_not_fall_back_and_failed_moves_drop_the_reservation() {
+                let mods = tempfile::tempdir().unwrap();
+                let staged = staging_directory(STAGING).tempdir_in(mods.path()).unwrap();
+                let target = mods.path().join("Example");
+                for code in [libc::EACCES, libc::EEXIST, libc::EIO] {
+                    let error = io::Error::from_raw_os_error(code);
+                    let refusal = reserve_and_rename(&staged, &target, error).unwrap_err();
+                    assert_eq!(refusal.raw_os_error(), Some(code));
+                    assert!(!target.exists());
+                }
+
+                // A directory cannot be moved inside itself, even on plain rename.
+                let nested = staged.path().join("child");
+                let error = io::Error::from_raw_os_error(libc::EINVAL);
+                assert!(reserve_and_rename(&staged, &nested, error).is_err());
+                assert!(!nested.exists());
+                assert!(staged.path().is_dir());
             }
         }
     }
