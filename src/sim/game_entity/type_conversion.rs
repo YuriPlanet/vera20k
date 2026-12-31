@@ -205,6 +205,19 @@ impl Simulation {
         {
             self.auto_death_objects.remove(id);
         }
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:252-257`):
+        // drop the reloader registration when a reloader's new type turns
+        // `ReloadInTransport` off.
+        let old_reloader = source.ammo > 0
+            && source
+                .reload_in_transport()
+                .unwrap_or(rules.phobos_globals.reload_in_transport);
+        let new_reloader = destination
+            .reload_in_transport()
+            .unwrap_or(rules.phobos_globals.reload_in_transport);
+        if rules.phobos() && old_reloader && !new_reloader {
+            self.transport_reloaders.remove(id);
+        }
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:223-225`): the
         // passenger-deletion countdown stops when the new type configures a
         // PassengerDeletion with `Rate <= 0`. A type with no config at all
