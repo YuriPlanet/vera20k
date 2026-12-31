@@ -253,6 +253,7 @@ pub(crate) mod house_strategy;
 pub mod house_tracking;
 pub mod houses;
 pub mod self_heal; // Phobos GainedSelfHeal shared house counts
+pub mod stand_in; // VERA: the computer plays a player's House in their place
 
 // --- Trigger runtime (map trigger evaluation during gameplay) ---
 pub mod teams; // what the world may ask of its teams

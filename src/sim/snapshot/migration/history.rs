@@ -1445,6 +1445,27 @@ const HISTORY: &[Writer] = &[
         after: &[0xA909_67F2, 0xC0F5_D3D6],
         adds: &[],
     },
+    // VERA's Computer Takeover: whether a match has it, who a computer stands
+    // in for, when each player last gave a sign that they are here, and the
+    // orders that hand a House over and give that sign. An older save has it
+    // off, nobody stands in, and no sign was given.
+    Writer {
+        layout: 0xE94A_E689,
+        after: &[0xC0F5_D3D6],
+        adds: &[
+            Fields("HouseState", &["stand_in"]),
+            Fields("ScenarioSession", &["player_signs"]),
+            Fields("GameOptions", &["computer_takeover"]),
+            Variant("Command", "HandOver"),
+            Variant("Command", "Presence"),
+        ],
+    },
+    // Preserve the commander state and the player takeover settings together.
+    Writer {
+        layout: 0x8CBD_B462,
+        after: &[0xC3E3_F5C1, 0xE94A_E689],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

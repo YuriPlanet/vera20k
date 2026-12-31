@@ -306,7 +306,7 @@ pub(in crate::sim::vera_commander) fn cover_landings(
                         && landed(u.chrono_warp_latch(), u.chrono_warp().map(|w| w.state()))
                         && inside(center, (u.position.rx(), u.position.ry()))
                         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-                            u.invulnerability(),
+                            sim.entities().invulnerability(id).as_ref(),
                             sim.session().binary_frame(),
                         )
                 })

@@ -106,23 +106,17 @@ pub fn represented_assign_target_admitted_for_test(
     )
 }
 
-/// [`crate::sim::superweapon::invulnerability::techno_iron_curtain`].
+/// [`EntityStore::techno_iron_curtain`].
 pub fn techno_iron_curtain_for_test(
-    entity: &mut GameEntity,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
     object: Option<&crate::rules::object_type::ObjectType>,
     current_frame: u32,
     duration_frames: i32,
     kind: InvulnKind,
     ares: bool,
 ) {
-    crate::sim::superweapon::invulnerability::techno_iron_curtain(
-        entity,
-        object,
-        current_frame,
-        duration_frames,
-        kind,
-        ares,
-    )
+    entities.techno_iron_curtain(id, object, current_frame, duration_frames, kind, ares)
 }
 
 /// [`crate::sim::superweapon::ai_fire::try_fire`].

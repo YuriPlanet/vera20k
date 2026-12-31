@@ -369,6 +369,9 @@ pub struct SidebarChromeAtlas {
     sidebar_pieces: SidebarPieces,
     /// Their copy at the sidebar's draw scale while it is on.
     smooth: Option<SmoothCopy>,
+    /// VERA's HD art: what the in-game menu draws around its dialog, on a
+    /// page of its own. With an HD art pack only.
+    hd_shell: Option<(SidebarPieces, BatchTexture)>,
     /// The side's own colour, [`art_accent`] of its tab pictures.
     accent: Option<[f32; 3]>,
 }
@@ -436,6 +439,27 @@ impl SidebarChromeAtlas {
     /// The smooth copy of the sidebar's pieces, when there is one.
     pub fn smooth_texture(&self) -> Option<&BatchTexture> {
         self.smooth.as_ref().and_then(SmoothCopy::texture)
+    }
+
+    /// VERA's HD art: point `instances`, drawn from this atlas by an in-game
+    /// menu, at the same pixels of the menu's own page, and give that page.
+    /// None, leaving them unchanged, without one or for a piece it lacks.
+    pub fn retarget_to_hd_shell(&self, instances: &mut [SpriteInstance]) -> Option<&BatchTexture> {
+        let (pieces, page) = self.hd_shell.as_ref()?;
+        pieces.retarget(instances).then_some(page)
+    }
+
+    /// Have the in-game menu's page ready for a menu `scale` window pixels to
+    /// one of its own: twice that, as its background is stretched over the
+    /// battlefield.
+    pub fn ask_hd_shell_scale(&self, scale: f32) {
+        if let Some(twin) = self
+            .hd_shell
+            .as_ref()
+            .and_then(|(_, page)| page.hd.as_ref())
+        {
+            twin.ask_scale(scale * 2.0);
+        }
     }
 
     /// Point `instances`, drawn from this atlas by the sidebar's column or
@@ -1440,6 +1464,49 @@ fn build_theme_atlas(
     // VERA's smooth sidebar scales what the column and the command bar draw:
     // every piece but the pause menu's panel, buttons and backgrounds, and
     // the extras nothing draws.
+    let in_atlas = |entry: &SidebarChromeEntry| {
+        [
+            (entry.uv_origin[0] * atlas_width as f32).round() as u32,
+            (entry.uv_origin[1] * atlas_height as f32).round() as u32,
+            entry.pixel_size[0] as u32,
+            entry.pixel_size[1] as u32,
+        ]
+    };
+    let gather = |rects: Vec<[u32; 4]>| {
+        SidebarPieces::gather(
+            &rgba,
+            [atlas_width, atlas_height],
+            &rects,
+            CHROME_PADDING,
+            max_dim,
+        )
+    };
+    let hd_shell = crate::render::hd_art::pack_available().then(|| {
+        let picture = |part: SidebarPart, key: ArtKey| {
+            let frames = &pieces[part as usize][key as usize];
+            frames.first().copied().flatten()
+        };
+        let drawn = [
+            background_large,
+            picture(SidebarPart::Credits, ArtKey::Art),
+            picture(SidebarPart::Top, ArtKey::Art),
+            picture(SidebarPart::Radar, ArtKey::Art),
+            picture(SidebarPart::Middle, ArtKey::Art),
+            six_tabs_middle,
+            picture(SidebarPart::Cameos, ArtKey::EndArt),
+            picture(SidebarPart::Cameos, ArtKey::FootArt),
+            command_bar.spacer,
+            command_bar.left_cap[2],
+            command_bar.right_cap,
+        ];
+        let drawn = drawn.iter().flatten().chain(in_game_shell.entries());
+        let pieces = gather(drawn.map(in_atlas).collect());
+        let page = pieces.page("In-game menu", gpu, batch);
+        if let Some(twin) = &page.hd {
+            twin.ask_scale(1.0);
+        }
+        (pieces, page)
+    });
     let sidebar_pieces: Vec<[u32; 4]> = command_bar
         .entries()
         .chain(layout_art.entries())
@@ -1454,22 +1521,9 @@ fn build_theme_atlas(
         .chain(six_tabs_middle.iter())
         .chain(six_tabs_repair.iter().flatten())
         .chain(six_tabs_sell.iter().flatten())
-        .map(|entry| {
-            [
-                (entry.uv_origin[0] * atlas_width as f32).round() as u32,
-                (entry.uv_origin[1] * atlas_height as f32).round() as u32,
-                entry.pixel_size[0] as u32,
-                entry.pixel_size[1] as u32,
-            ]
-        })
+        .map(in_atlas)
         .collect();
-    let sidebar_pieces = SidebarPieces::gather(
-        &rgba,
-        [atlas_width, atlas_height],
-        &sidebar_pieces,
-        CHROME_PADDING,
-        gpu.device().limits().max_texture_dimension_2d,
-    );
+    let sidebar_pieces = gather(sidebar_pieces);
     Some(SidebarChromeAtlas {
         source_identity,
         texture,
@@ -1494,6 +1548,7 @@ fn build_theme_atlas(
         darken: SidebarDarkenMask::load(gpu, batch, asset_manager, &generic_palette, theme),
         sidebar_pieces,
         smooth: None,
+        hd_shell,
         accent,
     })
 }

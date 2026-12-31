@@ -2816,7 +2816,7 @@ pub(super) fn hold_raid_targets(
                 if range == 0 || distance_sq(e.cell, exposed.cell) > range * range { return 0; }
                 p.rate_vs(armor).max(0) * super::objective::VOLLEY_FRAMES / 1000
             });
-            let protection = sim.entities().get(exposed.id).and_then(|v| v.invulnerability())
+            let protection = sim.entities().invulnerability(exposed.id)
                 .map_or(0, |shield| shield.timer().remaining(sim.session().binary_frame() as i32));
             let worth = *values.entry(e.id).or_insert_with(|| {
                 let spare = (p.construction_yard || p.is_tech_building || p.factory.is_some()
