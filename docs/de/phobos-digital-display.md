@@ -171,7 +171,7 @@ DigitalDisplay selbst fügt keinen Simulationsstatus hinzu: Es besteht aus Regel
 ## Reste
 
 - Die permanente Zulassung nutzt VERAs Gesundheitsleisten-Gate weiter und bildet nicht jede Verzweigungsreihenfolge bei `0x6F5E37` nach. Die sichtbaren Folgen, die die Quelle festlegt, stimmen: Eine permanente Leiste überlebt den Leerlauf, die native Shroud-Prüfung läuft weiter, und die Disguise-Prüfung wird wie beim Quellensprung umgangen.
-- `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` erreicht seinen Revert-Zweig nur über Phobos `Passengers.SyncOwner` (`Ext/Techno/Hooks.Transport.cpp`); VERA besitzt keinen SyncOwner-Eigentümer, daher ist dieser Latch derzeit immer false. Die übrigen Besitzerwechsel-Schlüssel sind aktiv.
+- `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` erreicht seinen Revert-Zweig über Phobos `Passengers.SyncOwner` (`Ext/Techno/Hooks.Transport.cpp`); VERAs Transport-Exit-Revert hält den Latch während der Wiederherstellung des ursprünglichen Besitzers, und die übrigen Besitzerwechsel-Schlüssel sind aktiv.
 - Phobos-Limbo-Liefergebäude von Superwaffen registrieren sich beim Ausliefern in `ScenarioExt::AutoDeathObjects` und starten ihren Countdown (`Ext/SWType/FireSuperWeapon.cpp:161-168`); VERA besitzt keinen Limbo-Liefer-Superwaffen-Eigentümer, daher fehlt diese Registrierung mit ihm.
 - VERA hat keinen Foot-Auswahlbox-Eigentümer zum Gates: Phobos `0x6D9076` wendet `HealthBar.Hide` auch auf eine gewählte mobile Einheit an; die Gebäudeauswahlbox folgt bereits, mobile Einheiten zeichnen in VERA aber keine eigene Box.
 - Nur Ares-`SuperWeapons=`-Namen sind nur in einem Spiel verfügbar, das nach der Ares-Art ([Ares](ares.md)) gelesen wird. `InfoIndex` 3+ zieht in keinem anderen Spiel ein Unentschieden.

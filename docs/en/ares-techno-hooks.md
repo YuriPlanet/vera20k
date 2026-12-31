@@ -137,7 +137,8 @@ Every `HasSpotlight=` Techno gets its BuildingLight at TechnoClass::Unlimbo
 - An aircraft a spawn manager launches keeps the height of the launcher's
   firing point plus the spawn manager's 10 leptons (0x414338). This includes
   retail Ospreys and Hornets; with the stock art both start 10 leptons up.
-- Dormant in retail: flying carriers' recall cell (0x6B783B).
+- A flying carrier recalls its aircraft to its current cell. As it moves, the
+  destination follows it so the aircraft can dock, reload and launch again.
 - Presentation and audio: damage
   spark and smoke particle-system lists (0x6FAD49, 0x702894), move sounds
   (0x4DAA68, 0x7101CF). The airstrike voices (0x41D5AE, 0x41D940) are
@@ -264,7 +265,7 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | `629804` | ParasiteClass_UpdateSquiddy | `10049C60` | residual: parasite weapon slot (Init_1 parasite part) |
 | `62A020` | ParasiteClass_Update | `10049C30` | residual: parasite weapon slot (Init_1 parasite part) |
 | `62A7B1` | Parasite_ExitUnit | `10049C90` | residual: parasite weapon slot (Init_1 parasite part) |
-| `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | residual: flying carrier aims spawns at its cell |
+| `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | ported in `sim/spawn_manager.rs` |
 | `6F3283` | TechnoClass_CanScatter_KillDriver | `10049F90` | ported earlier |
 | `6F407D` | TechnoClass_Init_1 | `1004A530` | ported earlier: Temporal slot; capture manager and parasite of any slot are residual |
 | `6F4103` | TechnoClass_Init_2 | `1004A870` | equivalent: skips the stock managers; Init_1 replaces them |

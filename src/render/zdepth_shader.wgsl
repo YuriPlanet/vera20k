@@ -26,8 +26,8 @@ struct Camera {
 // (`zdepth_mip.x = max_lod`, 0 when no zoom-out mips are bound).
 // VERA-only, experimental (docs/en/zoom-one-pass.md): while the battlefield
 // draws zoomed in with HD art on, the atlas's HD binding
-// (`TileAtlas::bind_hd_twin`) binds its 2x twin at 0 (premultiplied, two
-// levels) with a linear sampler; the depth plane stays the 1x one, so a
+// (`TileAtlas::bind_hd_twin`) binds its 2x or 4x twin at 0 (premultiplied,
+// mipmapped) with a linear sampler; the depth plane stays the 1x one, so a
 // colour page larger than the depth plane is the twin.
 @group(1) @binding(0) var t_sprite: texture_2d<f32>;
 @group(1) @binding(1) var s_sprite: sampler;
@@ -39,8 +39,8 @@ struct Camera {
 // error short of 1.0 stay on the pixel-exact path (matches hd_art::ZOOM_SLACK).
 const ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
 
-// The deepest level an HD twin can have (`hd_terrain::MAX_LEVELS`); the
-// sampler stops at the last one it has.
+// The deepest level a 2x HD twin can have (`hd_terrain::MAX_LEVELS - 1`); a 4x
+// twin adds one finer level. The sampler stops at the last level present.
 const TWIN_LAST_LEVEL: f32 = 4.0;
 
 struct Instance {
@@ -213,7 +213,8 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         // keeps further off the tile's own corners.
         let dims = vec2f(page_size);
         let span = max(length(uv_dx * dims), length(uv_dy * dims));
-        let level = clamp(log2(max(span, 1e-6)), 0.0, TWIN_LAST_LEVEL);
+        let last_level = select(TWIN_LAST_LEVEL, TWIN_LAST_LEVEL + 1.0, twin_scale.x > 2.5);
+        let level = clamp(log2(max(span, 1e-6)), 0.0, last_level);
         let lod = select(level, floor(level), level > 1.0 && fract(level) < 1e-3);
         let uv = clamp_tile_uv(
             input.uv,

@@ -1299,6 +1299,13 @@ const HISTORY: &[Writer] = &[
         after: &[0x8FD1_415D],
         adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
     },
+    // Phobos InitialStrength retained per reached Rules pass, including its
+    // per-pass clamp against Strength. Older saves keep the flat projection.
+    Writer {
+        layout: 0xCDAE_60BC,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("ProcessedType", &["phobos_initial_strength"])],
+    },
     // Allied reports without travel times use the existing distance estimate.
     Writer {
         layout: 0xAD06_FA87,
@@ -1390,6 +1397,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
     },
+    // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
+    // whether the weapon behind the running rearm timer has DecloakToFire=no.
+    Writer {
+        layout: 0xA322_DF0A,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("Seldom", &["can_cloak_during_rearm"])],
+    },
     // Nobody in an older save has begun to back out of a jam. A vehicle under
     // way then is watched from its next order.
     Writer {
@@ -1404,6 +1418,16 @@ const HISTORY: &[Writer] = &[
         after: &[0x9AF0_7497],
         adds: &[Fields("DropshipLoadouts", &["choosing"])],
     },
+    // New saves record the VERA20K release that wrote them. Older saves have
+    // no stored version and keep relying on their saved layout id.
+    Writer {
+        layout: 0xF88A_2CE0,
+        after: &[0x9645_885F],
+        adds: &[
+            Fields("GameSnapshot", &["build_version"]),
+            Fields("GameSnapshotHeader", &["build_version"]),
+        ],
+    },
     // Kratos AttachEffect state and the current main branch were added on
     // separate branches.
     Writer {
@@ -1411,10 +1435,22 @@ const HISTORY: &[Writer] = &[
         after: &[0x9645_885F, 0x8702_DB0C],
         adds: &[],
     },
+    // What this merges.
+    Writer {
+        layout: 0x97E3_04EA,
+        after: &[0xF88A_2CE0, 0xAF2F_5E5F],
+        adds: &[],
+    },
     // The cloak field and the later changes on main were saved separately.
     Writer {
         layout: 0xC0F5_D3D6,
         after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
+    },
+    // The build version and main's later writers were added on separate branches.
+    Writer {
+        layout: 0x9B2E_75EB,
+        after: &[0x97E3_04EA, 0xC0F5_D3D6],
         adds: &[],
     },
     // VERA's Computer Takeover: whether a match has it, who a computer stands
@@ -1431,6 +1467,50 @@ const HISTORY: &[Writer] = &[
             Variant("Command", "HandOver"),
             Variant("Command", "Presence"),
         ],
+    },
+    // The build version and Computer Takeover were added on separate branches.
+    Writer {
+        layout: 0xD86A_0673,
+        after: &[0x9B2E_75EB, 0xE94A_E689],
+        adds: &[],
+    },
+    // Phobos InitialStrength and the later main branch were added on separate
+    // branches.
+    Writer {
+        layout: 0x92CD_CCB9,
+        after: &[0xCDAE_60BC, 0xE94A_E689],
+        adds: &[],
+    },
+    // Merges the Phobos InitialStrength branch with the build-version save
+    // branch.
+    Writer {
+        layout: 0xD894_48FC,
+        after: &[0xD86A_0673, 0x92CD_CCB9],
+        adds: &[],
+    },
+    // The Phobos re-cloak-during-rearm field and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xB6DD_0726,
+        after: &[0xD894_48FC, 0xA322_DF0A],
+        adds: &[],
+    },
+    // Phobos Passengers.SyncOwner original owner and the ReloadInTransport
+    // passenger list. Older saves have neither.
+    Writer {
+        layout: 0x9EB8_81AB,
+        after: &[0x8C1D_CCA7],
+        adds: &[
+            Fields("Seldom", &["original_passenger_owner"]),
+            Fields("Simulation", &["transport_reloaders"]),
+        ],
+    },
+    // The Phobos transport passenger fields and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xB73C_7FE7,
+        after: &[0xB6DD_0726, 0x9EB8_81AB],
+        adds: &[],
     },
 ];
 

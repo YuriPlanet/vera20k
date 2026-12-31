@@ -671,7 +671,7 @@ fn page_texture_on_device(
     )
 }
 
-fn source_index_texture_on_device(
+pub(crate) fn source_index_texture_on_device(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     bytes: &[u8],
@@ -1465,6 +1465,9 @@ pub struct BatchRenderer {
     /// outline: a clear house layer of 2x1 texels.
     own_cover_house: wgpu::TextureView,
     default_source_ramps: wgpu::TextureView,
+    /// 1x1 marker (`r = 4/255`) bound at binding 5 for 4x SHP HD pages so
+    /// `sprite_source.wgsl` knows the page's texel scale without extra uniforms.
+    shp_hd_4x_ramps: wgpu::TextureView,
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the house ramps
     /// every RGBA HD page binds at binding 5 (`picture_atlas::RAMP_STRIP`),
     /// written by the sprite atlas when it adds pictures
@@ -1733,6 +1736,14 @@ impl BatchRenderer {
             device,
             queue,
             &[0; 4],
+            [1, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .create_view(&Default::default());
+        let shp_hd_4x_ramps = page_texture_on_device(
+            device,
+            queue,
+            &[4, 0, 0, 255],
             [1, 1],
             wgpu::TextureFormat::Rgba8Unorm,
         )
@@ -2538,6 +2549,7 @@ impl BatchRenderer {
             default_source_house,
             own_cover_house,
             default_source_ramps,
+            shp_hd_4x_ramps,
             picture_ramps,
             picture_ramps_view,
             zdepth_texture_bind_group_layout,
@@ -3272,13 +3284,30 @@ impl BatchRenderer {
         indices: Option<&wgpu::TextureView>,
         twin: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
+        self.create_shp_hd_binding_scaled(device, palette_rows, indices, twin, 2)
+    }
+
+    /// [`Self::create_shp_hd_binding`] for an SHP HD page of `scale` (2 or 4).
+    pub fn create_shp_hd_binding_scaled(
+        &self,
+        device: &wgpu::Device,
+        palette_rows: &wgpu::TextureView,
+        indices: Option<&wgpu::TextureView>,
+        twin: &wgpu::TextureView,
+        scale: u32,
+    ) -> wgpu::BindGroup {
+        let ramps = if scale >= 4 {
+            &self.shp_hd_4x_ramps
+        } else {
+            &self.default_source_ramps
+        };
         self.hd_binding(
             device,
             "SHP HD binding",
             palette_rows,
             indices.unwrap_or(self.lone_index()),
             twin,
-            &self.default_source_ramps,
+            ramps,
         )
     }
 

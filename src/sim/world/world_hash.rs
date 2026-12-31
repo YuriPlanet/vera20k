@@ -413,6 +413,10 @@ impl Simulation {
                         b"phobos-auto-death-objects-v1".hash(h);
                         self.auto_death_objects.ids().hash(h);
                     }
+                    if !self.transport_reloaders.is_empty() {
+                        b"phobos-transport-reloaders-v1".hash(h);
+                        self.transport_reloaders.ids().hash(h);
+                    }
                     // The objects waiting for deletion, in order and with
                     // duplicates kept, after their count.
                     self.substrate.pending_delete.hash_state(h);
@@ -536,6 +540,7 @@ impl Simulation {
             {
                 retained.store(true, Ordering::Relaxed);
             }
+            let foot_air = slot.foot_air();
             Some(entity_digest(
                 entity,
                 slot,
@@ -545,7 +550,9 @@ impl Simulation {
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
                 slot.kratos_aircraft_attitude(),
+                slot.rare_links(),
                 slot.invulnerability(),
+                foot_air,
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1608,7 +1615,9 @@ fn entity_digest(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    foot_air: vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1626,8 +1635,9 @@ fn entity_digest(
         low_bridge_tube_state,
         gattling,
         kratos_aircraft_attitude,
-        slot.rare_links(),
+        rare_links,
         invulnerability,
+        &foot_air,
         slave_managers,
         spawn_managers,
         miners,

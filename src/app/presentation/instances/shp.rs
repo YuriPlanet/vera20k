@@ -3330,7 +3330,11 @@ fn emit_unit_terrain_body(
     .map(|(piece, sprite, z_adjust, gradient, material)| {
         let sprite = sprite.filter(|_| piece != TerrainPiece::Shadow || shadow_admitted)?;
         Some(ObjectPieceInstance {
-            target: ObjectTexture::TerrainShp(piece),
+            target: if sprite.page == 1 {
+                ObjectTexture::TerrainShp4x(piece)
+            } else {
+                ObjectTexture::TerrainShp(piece)
+            },
             render_z: parent.policy.render_z,
             instance: SpriteInstance {
                 position: [point[0] + sprite.offset_x, point[1] + sprite.offset_y],

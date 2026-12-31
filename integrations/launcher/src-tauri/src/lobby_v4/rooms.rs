@@ -884,6 +884,9 @@ impl LobbyManager {
             back_to_room: back_to_room.unwrap_or(game_started["official_ruleset"].is_object()),
         };
         if let Some((id, pings)) = resume {
+            if running.busy() {
+                return Err("VERA20k is already running.".into());
+            }
             return self
                 .return_player(
                     app,
@@ -932,9 +935,9 @@ impl LobbyManager {
         game
     }
 
-    async fn refresh_player_grant(
+    pub(super) async fn refresh_player_grant(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         launch: &mut PlayerLaunch,
         match_id: &str,
     ) -> Result<(), String> {
@@ -944,16 +947,28 @@ impl LobbyManager {
         if launch.start["match_id"].as_str() != Some(&id) {
             return Err("The match changed before reconnecting.".into());
         }
-        let response = self
-            .http
-            .get(format!("{}/v1/match/resume", launch.session.lobby_url))
-            .query(&[("match_id", &id)])
-            .bearer_auth(&launch.session.token)
-            .send()
-            .await
-            .map_err(|e| format!("Match resume request failed: {e}"))?;
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
+        // The lobby first has to hear that they were away.
+        drop(self.away_report.lock().await);
+        let answer = async {
+            let response = self
+                .fresh_http
+                .get(format!("{}/v1/match/resume", launch.session.lobby_url))
+                .query(&[("match_id", &id)])
+                .bearer_auth(&launch.session.token)
+                .send()
+                .await?;
+            Ok::<_, reqwest::Error>((response.status(), response.text().await?))
+        };
+        let (status, text) = match answer.await {
+            Ok(answer) => answer,
+            Err(e) => {
+                // The lobby may have let them in all the same.
+                if !e.is_connect() {
+                    self.away(launch).await;
+                }
+                return Err(format!("Match resume request failed: {e}"));
+            }
+        };
         if !status.is_success() {
             if matches!(status.as_u16(), 401 | 403 | 404 | 409 | 410) {
                 match_rejoin::forget(&rejoin::directory(), &id);

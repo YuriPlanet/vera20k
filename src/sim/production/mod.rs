@@ -225,4 +225,6 @@ mod native_event_tests;
 mod typed_identity_tests;
 
 #[cfg(all(test, tests_sim_production))]
+mod phobos_initial_strength_tests;
+#[cfg(all(test, tests_sim_production))]
 pub(crate) mod lifecycle_events_tests;

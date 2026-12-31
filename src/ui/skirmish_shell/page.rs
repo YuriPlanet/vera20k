@@ -948,8 +948,15 @@ pub fn hover_target(
         && let Some(list) = gui.popup().and_then(|node| gui.combo_drop_down(node))
         && let Some(row) = list.popup.row_at(x, y)
     {
-        let item = combo_items(state, maps, open.id).get(row).copied();
-        return item.map(|item| Target::ComboItem { id: open.id, item });
+        let item = combo_items(state, maps, open.id).get(row).copied()?;
+        // The stock colour names describe fixed slots. Use the combo's
+        // general help when the mod chooses the swatches and their order.
+        if let SkirmishComboItem::Color(priority) = item
+            && state.lobby_colors().display_color(priority as i32).is_some()
+        {
+            return Some(Target::ComboFace(open.id));
+        }
+        return Some(Target::ComboItem { id: open.id, item });
     }
     let node = gui
         .hovered()

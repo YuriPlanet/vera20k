@@ -712,6 +712,7 @@ fn open_skirmish_game_options(
         dropship_loadout: options_profile.dropship_loadout(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
+        viewer_gifts: options_profile.viewer_gifts_option(),
         building_production_queue: options_profile.building_production_queue(),
         auto_repair: options_profile.auto_repair(),
         session: *skirmish_shell.session(),
@@ -791,6 +792,10 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
+    if let Some(enabled) = rules.viewer_gifts {
+        changed |= settings.viewer_gifts() != enabled;
+        settings.set_viewer_gifts(enabled);
+    }
     settings.set_unit_rebalance(rules.unit_rebalance);
     settings.set_dropship_loadout(rules.dropship_loadout);
     settings.set_production_queue_limit(rules.production_queue_limit);

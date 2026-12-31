@@ -55,7 +55,10 @@ impl FixedFire {
         if !self.covers(u.cell) {
             return None;
         }
-        step(sim, profiles, orders, u, gun, 0, &self.0, Step::Withdraw)
+        step(
+            sim.zone_grid()?, sim.occupancy(), sim.entities(), sim.session().binary_frame(),
+            profiles, orders, u, gun, 0, &self.0, Step::Withdraw,
+        )
     }
 }
 
@@ -114,7 +117,10 @@ enum Step {
     reason = "one local movement decision and its terrain"
 )]
 fn step(
-    sim: &Simulation,
+    grid: &ZoneGrid,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    frame: u32,
     profiles: &Profiles,
     orders: &Orders<'_>,
     unit: &Own,
@@ -123,13 +129,12 @@ fn step(
     threats: &[Threat],
     movement: Step,
 ) -> Option<Cell> {
-    let reach = reach_of(sim, profiles, unit)?;
-    let map = sim.zone_grid()?.map_for(reach.zone())?;
+    let reach = reach_in_grid(grid, profiles, unit)?;
+    let map = grid.map_for(reach.zone())?;
     let start = exposure(unit.cell, threats);
-    let ready = sim
-        .entities()
+    let ready = entities
         .rearm_timer(unit.id)
-        .is_none_or(|timer| timer.remaining(sim.session().binary_frame() as i32) == 0);
+        .is_none_or(|timer| timer.remaining(frame as i32) == 0);
     let gap = distance_sq(unit.cell, target);
     let mut best = None;
     for dx in -5i16..=5 {
@@ -167,7 +172,7 @@ fn step(
             }
             if !reach.stands(map, x, y)
                 || orders.blocks_ground_cell(cell, false)
-                || sim.occupancy().has_ground_and_deck_objects(x, y).0
+                || occupancy.has_ground_and_deck_objects(x, y).0
             {
                 continue;
             }
@@ -330,7 +335,10 @@ pub(super) fn direct(
     if let Some((_, at)) = incoming
         && shot.is_none_or(|(key, _, err, _)| key.0 || err == FireError::Rearm)
         && let Some(cell) = step(
-            sim,
+            sim.zone_grid()?,
+            sim.occupancy(),
+            sim.entities(),
+            sim.session().binary_frame(),
             profiles,
             orders,
             unit,
@@ -376,7 +384,10 @@ pub(super) fn direct(
         && incoming.is_none()
         && !covered
         && let Some(cell) = step(
-            sim,
+            sim.zone_grid()?,
+            sim.occupancy(),
+            sim.entities(),
+            sim.session().binary_frame(),
             profiles,
             orders,
             unit,
@@ -393,7 +404,10 @@ pub(super) fn direct(
     covered |= blocked.is_some() || incoming.is_some();
     if !covered && let Some((_, at)) = next {
         if let Some(cell) = step(
-            sim,
+            sim.zone_grid()?,
+            sim.occupancy(),
+            sim.entities(),
+            sim.session().binary_frame(),
             profiles,
             orders,
             unit,

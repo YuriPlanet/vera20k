@@ -226,6 +226,7 @@ pub mod shield;
 
 // --- Passengers, transport, slaves ---
 pub(crate) mod auto_death;
+pub(crate) mod no_queue;
 pub mod parity_digest;
 pub mod passenger;
 pub(crate) mod passenger_deletion;
@@ -233,6 +234,7 @@ pub(crate) mod slave_deposit;
 pub mod slave_manager;
 pub mod spawn_manager;
 pub mod transport_unload;
+pub(crate) mod transport_reloaders;
 
 // --- Economy, map resources ---
 pub mod ore_growth;

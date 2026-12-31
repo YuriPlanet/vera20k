@@ -1246,6 +1246,11 @@ pub struct Simulation {
     /// visits them each frame. Saved and hashed.
     #[serde(default)]
     pub(crate) auto_death_objects: crate::sim::auto_death::AutoDeathObjects,
+    /// Phobos `ScenarioExt::TransportReloaders`: ordered boarding registrations
+    /// of `ReloadInTransport=yes` passengers; duplicates are allowed. Saved
+    /// and hashed.
+    #[serde(default)]
+    pub(crate) transport_reloaders: crate::sim::transport_reloaders::TransportReloaders,
     /// The HouseClass array: each House's state and registration order.
     pub(crate) houses: crate::sim::houses::Houses,
     /// Derived movement inputs reused across object turns (blocker plane).

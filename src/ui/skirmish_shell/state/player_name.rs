@@ -268,6 +268,7 @@ impl Default for SkirmishShellState {
             wide: false,
             panel_map: false,
             selected_mode_allies_allowed: true,
+            build_off_ally_locked: false,
             selected_mode_must_ally: false,
             selected_mode_observers_allowed: true,
             choose_map_modal: None,
@@ -574,6 +575,7 @@ pub fn repair_teams_for_selected_mode(state: &mut SkirmishShellState, modes: &[S
         .or_else(|| modes.first());
     if let Some(mode) = mode {
         state.selected_mode_allies_allowed = mode.allies_allowed;
+        state.build_off_ally_locked = mode.client_teams.disable_build_off_ally;
         state.selected_mode_must_ally = mode.must_ally;
         state.selected_mode_observers_allowed = mode.class.policy().observers_allowed;
     }
