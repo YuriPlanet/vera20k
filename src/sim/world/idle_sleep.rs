@@ -145,6 +145,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's rare-links column value the turn must leave.
+    expected_rare_links: vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -483,6 +485,7 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_gattling,
+            expected_rare_links: *self.substrate.entities.rare_links(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -533,6 +536,8 @@ pub(super) fn finish_sleep_check(
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
     let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
+    let before_rare_links =
+        crate::util::sparse::Sparse::from_value(check.expected_rare_links);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
@@ -543,9 +548,12 @@ pub(super) fn finish_sleep_check(
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
         check.expected_kratos_aircraft_attitude.as_ref(),
+        &before_rare_links,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
+    let after_rare_links =
+        crate::util::sparse::Sparse::from_value(*store.rare_links_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -556,6 +564,7 @@ pub(super) fn finish_sleep_check(
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+        &after_rare_links,
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -1047,7 +1056,7 @@ fn infantry_rests(
         && entity.drain.is_idle()
         && !entity.veterancy.rank_changed()
         && !entities.rocking_updates_at(slot)
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()
         && !bombed

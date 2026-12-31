@@ -1127,11 +1127,10 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             &[
                 // The attachment owner and the sim-world writers it serves.
                 ("sim/game_entity/attachments.rs", 10),
-                ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity_state.rs", 7),
+                ("sim/game_entity_state.rs", 4),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
@@ -1435,6 +1434,53 @@ fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
                 "fn set_kratos_aircraft_attitude(",
                 "fn clear_kratos_aircraft_attitude(",
                 "fn kratos_aircraft_pitch(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Rare links live only in the `Columns` column
+/// (`sim/entity_store/rare_links.rs`). `Attachments` no longer carries
+/// them, and no other production file defines a rare-links accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::rare_links` is a delegate to the column.
+#[test]
+fn rare_links_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    rare_links:")
+                    && !production.contains(".rare_links"),
+                "{} still references Attachments.rare_links",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::rare_links` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/rare_links.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn rare_links(",
+                "fn set_ares_super_weapon(",
+                "fn attach_ares_super_target(",
+                "fn retain_behind_anim(",
+                "fn take_behind_anim(",
+                "fn expire_behind_anim(",
+                "fn hash_behind_anim(",
             ] {
                 assert!(
                     !production.contains(accessor),
@@ -4109,6 +4155,14 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              takes one prepare_actor_edit hand-out and clears the column inside the \
              same borrow as the type write and refresh_after_type_store, so a \
              separate clear would double-wake",
+        ),
+        (
+            "sim/entity_store/rare_links.rs",
+            "get_mut_with_rare_links",
+            "the entity store owns the rare-links column; Anim-pointer expiry \
+             takes one prepare_actor_edit hand-out and expires the Behind anim \
+             inside the same borrow as the actor's other retained-Anim clears, \
+             so separate expire_behind_anim / get_mut hand-outs would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),

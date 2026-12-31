@@ -58,7 +58,7 @@ pub(crate) fn acquire_hunter_seeker_target(
     {
         return false;
     }
-    let origin = hunter.ares_super_weapon();
+    let origin = entities.rare_links(id).ares_super_weapon;
     let source = origin.map_or(hunter.owner(), |origin| origin.owner);
     let Some(house) = houses.get(&source) else {
         return false;
