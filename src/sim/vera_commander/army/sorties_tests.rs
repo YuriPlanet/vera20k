@@ -1041,9 +1041,9 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
     v.seen.push(Seen { id: 53, ..sentry });
     assert!(!decide(&v).0);
     v.seen.pop();
-    assert!(!insertion::clear_dash(&sim, &v, &p, (34, 30), factory.cell));
+    assert!(!insertion::clear_dash(&sim, &v, &p, id("SCOUT"), (34, 30), factory.cell));
     v.seen.remove(1);
-    assert!(insertion::clear_dash(&sim, &v, &p, (34, 30), factory.cell));
+    assert!(insertion::clear_dash(&sim, &v, &p, id("SCOUT"), (34, 30), factory.cell));
     assert_eq!(decide(&v).2, Some(50));
 }
 

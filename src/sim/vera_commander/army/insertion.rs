@@ -189,7 +189,7 @@ pub(crate) fn request_carrier(
             }
             let Some(at) = drop_site(zones, v, p, v.base_center, e, reach) else { continue };
             let mut ready = owned;
-            if spy && !ty.flies && !clear_dash(sim, v, p, at, e.cell) {
+            if spy && !ty.flies && !clear_dash(sim, v, p, rider, at, e.cell) {
                 let Some((gunner, _)) = escort(sim, v, p, s, at, e.cell, |_| true) else { continue };
                 // A sole loaded escort cannot carry the spy as well.
                 if gunner.type_id == id {
@@ -316,8 +316,10 @@ pub(crate) fn has_spy_lift(
 
 /// A vehicle can cross a patrol's outer detection area while the spy
 /// stays inside. Leave a clear final dash from the rear exit to the door.
-pub(super) fn clear_dash(sim: &Simulation, v: &View, p: &Profiles, from: Cell, door: Cell) -> bool {
-    dash_except(sim, v, p, from, door, None, p.spy_max_speed())
+pub(super) fn clear_dash(
+    sim: &Simulation, v: &View, p: &Profiles, rider: InternedId, from: Cell, door: Cell,
+) -> bool {
+    dash_except(sim, v, p, from, door, None, p.get(rider).map_or(0, |w| w.speed))
 }
 
 fn dash_except(
@@ -448,8 +450,9 @@ fn can_cover(
     s: &ArmyState,
     at: Cell,
     door: Cell,
+    rider: InternedId,
 ) -> bool {
-    clear_dash(sim, v, p, at, door) || escort(sim, v, p, s, at, door, |_| true).is_some()
+    clear_dash(sim, v, p, rider, at, door) || escort(sim, v, p, s, at, door, |_| true).is_some()
 }
 
 pub(super) fn can_drive(
@@ -463,7 +466,7 @@ pub(super) fn can_drive(
                 && tech_rides::fits(sim, rules, u, rider)
                 && unit_reaches(sim, p, rider, u.cell, 1)
                 && approach(sim.zone_grid(), v, p, u, target, false)
-                    .is_some_and(|at| can_cover(sim, v, p, s, at, target.cell))
+                    .is_some_and(|at| can_cover(sim, v, p, s, at, target.cell, rider.type_id))
         })
     })
 }
@@ -709,7 +712,7 @@ pub(super) fn manage_raids(
                                 // beyond the usual walking threshold. Don't pick
                                 // up the spy again for a flight to the same spot.
                                 if spy && !t.flies {
-                                    return can_cover(sim, v, p, s, at, e.cell);
+                                    return can_cover(sim, v, p, s, at, e.cell, rider.type_id);
                                 }
                                 !t.flies
                                     || !unit_reaches(sim, p, rider, e.cell, 4)
@@ -854,7 +857,7 @@ pub(super) fn manage_raids(
                 }
         });
         let pace = sim.entities().get(r.passenger)
-            .and_then(|w| p.get(w.type_ref())).map_or(p.spy_max_speed(), |w| w.speed);
+            .and_then(|w| p.get(w.type_ref())).map_or(0, |w| w.speed);
         let dash = |from, door| dash_except(sim, v, p, from, door, None, pace);
         let landing = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air));
         let mut cover = None;
@@ -934,9 +937,12 @@ pub(super) fn manage_raids(
             }
             if let Some(turn) = r.turning {
                 if u.cell == turn || age > 1800 {
-                    let rear = toward(u.cell, e.cell, 1);
-                    if r.spy && !air && (u.cell != turn || !dash(rear, e.cell)
-                        || o.blocks_ground_cell(rear, true)) {
+                    // Direction alone is insufficient. The engine scores
+                    // neighbouring octants and may prefer a side exit.
+                    if r.spy && !air && (u.cell != turn
+                        || crate::sim::commander_bridge::passenger_exit(sim, u.id)
+                            .is_none_or(|at| !dash(at, e.cell) || o.blocks_ground_cell(at, true)))
+                    {
                         r.turning = None;
                         r.target = 0;
                         s.insertions.push(r);
@@ -962,7 +968,10 @@ pub(super) fn manage_raids(
                 {
                     r.turning = Some(turn);
                     o.move_to_exact(s, u, turn);
-                } else if !r.spy || air || dash_except(sim, v, p, u.cell, e.cell, None, 0) {
+                } else if !r.spy || air
+                    || crate::sim::commander_bridge::passenger_exit(sim, u.id)
+                        .is_some_and(|at| dash(at, e.cell) && !o.blocks_ground_cell(at, true))
+                {
                     o.unload(u.id);
                 } else {
                     r.target = 0;

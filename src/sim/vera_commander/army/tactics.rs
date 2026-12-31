@@ -1369,7 +1369,7 @@ pub(super) fn manage_spies(
                 let Some(victim) = victim else { continue };
                 let Some(score) = rewards::score(sim,rules,view.owner,victim,ty,
                     isqrt(distance_sq(cell,spy.cell))) else {continue;};
-                if blocked && !insertion::clear_dash(sim, view, profiles, spy.cell, cell) {
+                if blocked && !insertion::clear_dash(sim, view, profiles, spy.type_id, spy.cell, cell) {
                     if insertion::can_drive(sim, rules, view, profiles, state, spy, id) {
                         if best.is_none_or(|(s,other,_,_)| rewards::prefer(score, id, s, other, previous.get(&spy.id).copied())) {
                             best = Some((score, id, cell, type_id));
@@ -1504,7 +1504,7 @@ pub(super) fn manage_spies(
         if tuning.next_gen {
             state.spy_goals.insert(spy.id, target_id);
             if detectors.iter().any(|&(dog, r)| distance_sq(dog, target_cell) <= r * r) {
-                if insertion::clear_dash(sim, view, profiles, spy.cell, target_cell) {
+                if insertion::clear_dash(sim, view, profiles, spy.type_id, spy.cell, target_cell) {
                     orders.capture(state, spy, target_id);
                 } else if matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
                     orders.push([Command::Stop { entity_id: spy.id }]);
