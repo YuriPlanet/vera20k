@@ -663,7 +663,11 @@ fn recheck_viewer_radar(
             .order()
             .iter()
             .copied()
-            .filter(|owner| houses.get(owner).is_some_and(|house| house.is_human()))
+            .filter(|owner| {
+                houses
+                    .get(owner)
+                    .is_some_and(|house| house.is_player_seat())
+            })
             .collect::<Vec<_>>()
     } else {
         session

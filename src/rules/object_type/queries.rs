@@ -1231,6 +1231,56 @@ impl ObjectType {
             .unwrap_or(false)
     }
 
+    /// Whether this type takes the Phobos no-queue passenger entry path.
+    /// Buildings use `[General] NoQueueUpToEnter.Buildings` (inheriting
+    /// `NoQueueUpToEnter`) before the type override; every other techno type
+    /// inherits `[General] NoQueueUpToEnter` directly. Ares tunnels are not
+    /// consulted here: the feature leaves tunnel buildings on their stock
+    /// path.
+    pub fn phobos_no_queue_up_to_enter(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_enter_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_enter)
+        } else {
+            general.phobos_no_queue_up_to_enter
+        };
+        self.phobos_no_queue_up_to_enter.unwrap_or(fallback)
+    }
+
+    /// Whether this type takes the Phobos no-queue unloading path. The
+    /// building fallback is `NoQueueUpToUnload.Buildings`, which inherits
+    /// `NoQueueUpToUnload`.
+    pub fn phobos_no_queue_up_to_unload(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_unload_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_unload)
+        } else {
+            general.phobos_no_queue_up_to_unload
+        };
+        self.phobos_no_queue_up_to_unload.unwrap_or(fallback)
+    }
+
+    /// Phobos `NoQueueUpToEnter.BoardDistance`: the transport's square
+    /// lepton boarding radius, inheriting `[General]`'s default 384.
+    pub fn phobos_no_queue_board_distance(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if rules.phobos() {
+            self.phobos_no_queue_up_to_enter_board_distance
+                .unwrap_or(rules.general.phobos_no_queue_up_to_enter_board_distance)
+        } else {
+            384
+        }
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {
@@ -2710,13 +2760,26 @@ impl ObjectType {
         self.band_selectable_in(false)
     }
 
+    /// [`Self::band_selectable_in`] with an extension hook that makes the
+    /// `0x00465D40` type query answer true (Phobos `BuildingTypeSelectable`);
+    /// Ares `MassSelectable=` (`0x00459C03`) still overrides the result.
+    pub(crate) fn band_selectable_in_with_type_query_hook(
+        &self,
+        per_factory_queues: bool,
+        type_query_hook: bool,
+    ) -> bool {
+        self.building_type_ext.mass_selectable(
+            type_query_hook
+                || self.is_1x1_with_undeploy()
+                || (per_factory_queues && self.has_factory()),
+        )
+    }
+
     /// [`Self::band_selectable`], where VERA's `PerFactoryQueues=yes` makes a
     /// factory (`Factory=`) mass selectable unless `MassSelectable=no` says
     /// otherwise (docs/en/multi-factory-production.md).
     pub fn band_selectable_in(&self, per_factory_queues: bool) -> bool {
-        self.building_type_ext.mass_selectable(
-            self.is_1x1_with_undeploy() || (per_factory_queues && self.has_factory()),
-        )
+        self.band_selectable_in_with_type_query_hook(per_factory_queues, false)
     }
 
     /// The slot the per-class House and HouseType factor getters select by the

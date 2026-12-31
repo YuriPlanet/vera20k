@@ -16,6 +16,26 @@ Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Ale
   - Live `vera20k --version`, `--probe`, `--generate-map` (`VR1-…` share codes), and `-SPAWN` (`spawn.ini`) launch handoff
   - Ed25519-verified engine & desktop launcher update checks and one-click in-place installs via `downloads.vera20k.org` (with SHA-256 verified GitHub Releases fallback)
 
+## Playing with mods
+
+Open **Collection → Mods** and choose **Add folder** or **Add ZIP**. Select
+the folder containing the mod files or the downloaded archive. The launcher
+installs it in the game profile, checks it with the engine and keeps the
+previous selection if the check fails. You can also select an installed mod
+beside the heading in Skirmish, Campaign and custom rooms.
+
+The launcher starts with the game's saved selection if you have no launcher
+preference. Choose **Stock Yuri's Revenge (No Mod)** to remember an unmodded
+setup. Quick Match requires stock rules. Players in custom rooms must have
+matching game data.
+
+## Discord activity
+
+The launcher uses the VERA20K Discord application by default. Turn off
+Rich Presence under **Settings → Launcher** to hide launcher activity.
+When a game starts, it controls its own activity through the in-game
+setting. Saved opt-outs remain off.
+
 ## Returning to a match
 
 If the game crashes or the computer loses power during a match started
@@ -24,6 +44,11 @@ to Match** in VERA Online before signing in again. Guests can reconnect
 too. The other players keep playing. The server holds your seat for ten
 minutes after losing contact. Wait for the game to catch up before giving
 orders. Quitting or closing the game normally ends your participation.
+
+A room with Computer Takeover also lets you return after you quit. The
+computer plays your base meanwhile. You can close the launcher and still
+return. The offer ends after ten minutes, when the match is over, or when
+you join another room or Quick Match, sign out or sign in again.
 
 ## Game Options
 

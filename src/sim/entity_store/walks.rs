@@ -131,6 +131,15 @@ impl<'a> LiveSlot<'a> {
     pub fn bunker(&self) -> &crate::sim::docking::bunker_link_state::BunkerLinks {
         self.store.bunker_at(self.slot)
     }
+
+    /// The object's Iron Curtain / Force Shield state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn invulnerability(
+        &self,
+    ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
+        self.store.invulnerability_at(self.slot)
+    }
 }
 
 impl EntityStore {

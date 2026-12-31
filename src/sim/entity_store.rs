@@ -49,6 +49,7 @@ mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
+mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
 mod rare_links;
@@ -208,6 +209,11 @@ struct Columns {
     /// `insert` stores `Sparse::EMPTY` and a load transfers the
     /// wire's value by move.
     bunker: Vec<Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>>,
+    /// Iron Curtain / Force Shield state, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write; `Some` (even a spent timer)
+    /// is a real saved/hash state, distinct from `None`. `insert` installs
+    /// `None` and a load transfers the wire's value by move.
+    invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

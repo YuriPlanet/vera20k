@@ -115,6 +115,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             Sparse::from_value(*bunker),
+            None,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);

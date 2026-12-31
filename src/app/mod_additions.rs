@@ -156,7 +156,7 @@ impl MapAdditions {
         // directory and try the legacy digest for it too.
         let name = name.replace('\\', "/");
         let qualified = name.contains('/');
-        let lookup = |super_weapons: bool| {
+        let lookup = |mode: &crate::skirmish_launch::SkirmishLaunchMode, super_weapons: bool| {
             client
                 .maps
                 .iter()
@@ -174,12 +174,35 @@ impl MapAdditions {
                     matches(Some(&code)).then_some(code)
                 })
         };
-        if let Some(code) = lookup(super_weapons) {
-            return Some(code);
-        }
-        // Replays recorded before the client Superweapons dropdown was applied
-        // still carry the map digest without its disabling item.
-        (!super_weapons).then(|| lookup(true)).flatten()
+        // Older recordings can predate the Superweapons dropdown, the
+        // dedicated Free For All code, or both. Require an exact map digest.
+        let recover = |mode: &crate::skirmish_launch::SkirmishLaunchMode| {
+            lookup(mode, super_weapons)
+                .or_else(|| (!super_weapons).then(|| lookup(mode, true)).flatten())
+        };
+        recover(mode).or_else(|| {
+            if mode.class != crate::skirmish_modes::MpModeClass::FreeForAll
+                || !mode.map_filter.is_empty()
+                || !mode.allies_allowed
+            {
+                return None;
+            }
+            // Only the redirected roster entry can have a pre-change
+            // Standard recording. Don't bypass the normal identity check.
+            let roster = crate::skirmish_modes::skirmish_modes_from_assets(assets).ok()?;
+            if !roster.iter().any(|row| {
+                row.class == mode.class
+                    && row.id == mode.id
+                    && row.override_file.eq_ignore_ascii_case(&mode.override_file)
+                    && row.client_teams.force_no_teams
+                    && row.map_filter.eq_ignore_ascii_case("Free for All")
+            }) {
+                return None;
+            }
+            let mut legacy = mode.clone();
+            legacy.map_filter = "standard".into();
+            recover(&legacy)
+        })
     }
 
     fn for_catalog_entry(
@@ -225,15 +248,17 @@ impl MapAdditions {
             ));
         }
         let mut paths = Vec::new();
-        if let Some(path) = client
+        let entry = client
             .modes
             .iter()
-            .find(|entry| entry.name.eq_ignore_ascii_case(mode_name))
-            .and_then(|entry| entry.map_code.as_deref())
-        {
+            .find(|entry| entry.name.eq_ignore_ascii_case(mode_name));
+        if let Some(path) = entry.and_then(|entry| entry.map_code.as_deref()) {
             paths.push(path);
         }
-        for option_path in &client.default_option_code {
+        let options = entry
+            .and_then(|entry| entry.option_code.as_ref())
+            .unwrap_or(&client.default_option_code);
+        for option_path in options {
             let option_path = option_path.as_path();
             if !paths.contains(&option_path) {
                 paths.push(option_path);
@@ -765,6 +790,136 @@ mod tests {
             let read = MapAdditions::read(dir.path(), &roots).unwrap();
             assert!(read.is_none(), "{game_file}");
             std::fs::remove_file(dir.path().join(game_file)).unwrap();
+        }
+    }
+
+    #[test]
+    fn client_free_for_all_does_not_inherit_battle_teams_or_alliance_code() {
+        let install = audio_test_install("client-teams");
+        let dir = TestDirectory::new("client-teams");
+        for name in ["Resources", "INI/Map Code", "Maps"] {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+        }
+        for (name, text) in [
+            (
+                "Resources/ClientDefinitions.ini",
+                "[Settings]\nMPMapsPath=INI\\Maps.ini\n",
+            ),
+            (
+                "Resources/GameOptions.ini",
+                "[SkirmishLobby]\nCheckBoxes=Build,Diplomacy,Extra\n\
+                 [Build]\nSpawnIniOption=BuildOffAlly\nChecked=yes\n\
+                 [Diplomacy]\nSpawnIniOption=AlliesAllowed\nChecked=yes\nCustomIniPath=Ally.ini\n\
+                 [Extra]\nChecked=yes\nCustomIniPath=Extra.ini\n",
+            ),
+            (
+                "INI/Maps.ini",
+                "[GameModes]\n0=Standard\n1=Free for All\n2=Unsupported\n\
+                 [Free for All]\nForceNoTeams=true\nForcedOptions=Locks\nCustomIniPath=INI\\Free for All.ini\n\
+                 [Locks]\nBuild=false\nDiplomacy=no\n\
+                 [Unsupported]\nForceNoTeams=yes\nForcedOptions=Other\n[Other]\nExtra=false\n\
+                 [MultiMaps]\n0=Maps\\Both\n1=Maps\\Battle\n\
+                 [Maps\\Both]\nGameModes=Standard,Free for All,Unsupported\n\
+                 [Maps\\Battle]\nGameModes=Standard,Free for All\nForceNoTeams=false\n",
+            ),
+            (
+                "MPModesMD.ini",
+                "[Battle]\n1=GUI:Battle,STT:Battle,Base.ini,standard,true\n\
+                 [FreeForAll]\n2=GUI:FFA,STT:FFA,Absent.ini,standard,true\n\
+                 3=GUI:Custom,STT:Custom,Present.ini,standard,true\n",
+            ),
+            (
+                "Present.ini",
+                "[MultiplayerDialogSettings]\nAlliesAllowed=yes\nMustAlly=yes\n",
+            ),
+            (
+                "INI/Map Code/Free for All.ini",
+                "[MultiplayerDialogSettings]\nAlliesAllowed=no\nAllyChangeAllowed=no\n",
+            ),
+            (
+                "Ally.ini",
+                "[MultiplayerDialogSettings]\nAlliesAllowed=yes\nAllyChangeAllowed=yes\n",
+            ),
+            ("Extra.ini", "[General]\nTeamRetaliate=no\n"),
+            ("Maps/Both.map", "[Waypoints]\n0=10005\n1=20015\n"),
+            ("Maps/Battle.map", "[Waypoints]\n0=10005\n1=20015\n"),
+        ] {
+            dir.write(name, text.as_bytes());
+        }
+        let assets = crate::asset_tools::root::open_mod_manager(
+            install.path(),
+            dir.path(),
+            false,
+            Some(&IniRootConfig::default()),
+            AresSetting::Auto,
+        )
+        .unwrap();
+        let modes = crate::skirmish_modes::skirmish_modes_from_assets(&assets).unwrap();
+        let [battle, ffa, custom] = modes.as_slice() else {
+            panic!("unexpected roster {modes:?}")
+        };
+        assert_eq!(battle.default_ai_team(), 3);
+        assert!(custom.allies_allowed && custom.must_ally);
+        assert_eq!(ffa.map_filter, "Free for All");
+        assert!(!ffa.allies_allowed && !ffa.must_ally);
+        assert!(ffa.client_teams.disable_build_off_ally && ffa.client_teams.disable_ingame_allying);
+        assert_eq!(ffa.default_ai_team(), -2);
+        assert_eq!(
+            crate::assets::client_install::ClientInstall::unsupported_mode_names(dir.path())
+                .unwrap(),
+            ["Unsupported"]
+        );
+        let map = "Maps/Both.map";
+        let launch = crate::skirmish_launch::SkirmishLaunchMode::from_game_mode;
+        let additions = |m| {
+            MapAdditions::client_mode(&assets, map, &launch(m), true)
+                .unwrap()
+                .unwrap()
+        };
+        let ordinary = additions(battle);
+        let solo = additions(ffa);
+        assert!(MapAdditions::client_mode(&assets, "Maps/Battle.map", &launch(ffa), true).is_err());
+        let original = IniFile::from_str("[Waypoints]\n0=10005\n1=20015\n");
+        for (code, allied) in [(&ordinary, true), (&solo, false)] {
+            let mut merged = original.clone();
+            for file in code.files() {
+                merged.merge_source_sections(file, true);
+            }
+            let settings = merged.section_or_empty("MultiplayerDialogSettings");
+            assert_eq!(settings.read_bool("AlliesAllowed", !allied), allied);
+            assert_eq!(settings.read_bool("AllyChangeAllowed", !allied), allied);
+            assert!(
+                !merged
+                    .section_or_empty("General")
+                    .read_bool("TeamRetaliate", true)
+            );
+            let mut recorded = launch(ffa);
+            recorded.map_filter.clear();
+            recorded.allies_allowed = allied;
+            let recovered = MapAdditions::replay_client_mode(
+                &assets,
+                map,
+                &recorded,
+                true,
+                &original,
+                None,
+                merged.content_hash(),
+            )
+            .unwrap();
+            assert_eq!(recovered.digest(), code.digest());
+            recorded.id = 99;
+            assert!(
+                MapAdditions::replay_client_mode(
+                    &assets,
+                    map,
+                    &recorded,
+                    true,
+                    &original,
+                    None,
+                    merged.content_hash(),
+                )
+                .is_none()
+            );
         }
     }
 }

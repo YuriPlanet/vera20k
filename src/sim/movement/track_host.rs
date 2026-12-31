@@ -1622,6 +1622,7 @@ impl Simulation {
             id,
             rules,
         );
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };

@@ -844,6 +844,26 @@ fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
     assert!(service.finishing.is_none());
     assert!(service.leaving.is_none());
 
+    // One the player closes, who left that match for now, tells the lobby that they are away again.
+    let (mut service, _in, _out) = control_service(None);
+    service.spawned = true;
+    service.back_to_room = true;
+    service.pending = Some(pending("m-resumed", Some(vec![24, 32])));
+    service.leave_for_now();
+    begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+    let finish = service.finishing.as_ref().expect("away again");
+    assert_eq!(
+        finish.payload,
+        json!({"match_id": "m-resumed", "back_to_room": true, "result": "quit", "can_return": true})
+    );
+    // A lobby from before players could return takes the rest.
+    let id = finish.request_id;
+    assert!(!service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    assert_eq!(
+        service.finishing.as_ref().expect("the same finish").payload,
+        json!({"match_id": "m-resumed", "back_to_room": true, "result": "quit"})
+    );
+
     // 4. Custom room after start_rejected (no match_id, no pending) exits without leaving the room.
     let (mut service, _in, _out) = control_service(None);
     service.spawned = true;

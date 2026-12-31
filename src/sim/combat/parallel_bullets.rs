@@ -1137,16 +1137,13 @@ mod tests {
                 .expect("spawn neighbor");
             let mut ic_timer = crate::sim::timer::CdTimer::default();
             ic_timer.start(0, 100);
-            sim.substrate
-                .entities
-                .get_mut(ic_unit)
-                .expect("ic entity")
-                .set_invulnerability(Some(
-                    crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
-                        ic_timer,
-                        crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
-                    ),
-                ));
+            sim.substrate.entities.set_invulnerability(
+                ic_unit,
+                Some(crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
+                    ic_timer,
+                    crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+                )),
+            );
             mutate(&mut sim, ic_unit);
             let wh = sim.interner.intern("SplashWH");
             let mut ic_ev = crate::sim::combat::EntityDamageEvent::area(

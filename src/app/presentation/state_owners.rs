@@ -148,6 +148,10 @@ impl MatchAtlases {
         self.software_cursor = install.software_cursor;
     }
 
+    pub fn replace_selection_overlay(&mut self, overlay: SelectionOverlay) {
+        self.selection_overlay = Some(overlay);
+    }
+
     pub fn install_post_map_gpu(
         &mut self,
         selection_overlay: Option<SelectionOverlay>,
@@ -397,7 +401,7 @@ impl MatchAtlases {
         self.beacon_art.as_ref()
     }
 
-    pub(crate) fn selection_overlay(&self) -> Option<&SelectionOverlay> {
+    pub fn selection_overlay(&self) -> Option<&SelectionOverlay> {
         self.selection_overlay.as_ref()
     }
 

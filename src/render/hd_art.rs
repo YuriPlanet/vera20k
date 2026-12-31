@@ -42,11 +42,11 @@ use crate::util::time::Instant;
 /// Native pixels per side of an SHP HD page at most; its twin is twice that.
 const SHP_PAGE: u32 = 2048;
 
-/// SHP HD pages at most, of frames with colours and of shadows: the first hold
-/// an index and a colour for each 2x texel (80 MiB at [`SHP_PAGE`]), the others
-/// only a cover (16 MiB). Full pages give room to a frame drawn now in the
-/// place of ones not drawn for a while (`render::hd_shelves`).
-const MAX_SHP_PAGES: [usize; 2] = [5, 5];
+/// SHP HD pages at most, of 2x frames with colours, 2x shadows, and 4x frames
+/// with colours: 2x colour pages hold 2048 1x px/side (80 MiB at 4096x4096),
+/// shadows hold covers alone (16 MiB), and 4x colour pages hold 1024 1x px/side
+/// (80 MiB at 4096x4096, created lazily only when 4x art is present).
+const MAX_SHP_PAGES: [usize; 3] = [5, 5, 4];
 
 /// How long frames that found no room draw 1x before they are tried again, in
 /// milliseconds.
@@ -253,29 +253,79 @@ pub fn read_at_once() -> bool {
 /// pixel's coverage and the colour of `art` (twice `size`, encoded RGBA) where
 /// the art covers it, else the 1x colour, tinted with `debug` in debug
 /// (`debug_tint`); premultiplied.
-pub fn compose_rgba_twin(
+/// Build one tile's `target_scale`x premultiplied RGBA from its 1x `native`
+/// pixels and optional `art` (at `art_scale`x, where `target_scale` and
+/// `art_scale` are 2 or 4). The 1x alpha cutout is always preserved: opaque 1x
+/// pixels take `art` RGB (tinted by `debug`), downsampling 2x2 when a 4x file
+/// feeds a 2x twin or doubling 2x2 when a 2x file feeds a 4x twin; missing
+/// art repeats the 1x pixel.
+pub fn compose_rgba_twin_scaled(
     native: &[u8],
     [width, height]: [u32; 2],
-    art: Option<&[u8]>,
+    art: Option<(&[u8], u32)>,
+    target_scale: u32,
     debug: [u8; 3],
 ) -> Vec<u8> {
-    let (w2, h2) = (2 * width as usize, 2 * height as usize);
-    let mut texels = vec![0u8; w2 * h2 * 4];
-    if native.len() != width as usize * height as usize * 4 {
+    let s = target_scale as usize;
+    let (wt, ht) = (s * width as usize, s * height as usize);
+    let mut texels = vec![0u8; wt * ht * 4];
+    if s == 0 || native.len() != width as usize * height as usize * 4 {
         return texels;
     }
-    let art = art.filter(|art| art.len() == w2 * h2 * 4);
-    for y in 0..h2 {
-        for x in 0..w2 {
-            let from = ((y / 2) * width as usize + x / 2) * 4;
+    let art = art.and_then(|(bytes, art_scale)| {
+        let a = art_scale as usize;
+        (a > 0 && bytes.len() == (a * width as usize) * (a * height as usize) * 4)
+            .then_some((bytes, a))
+    });
+    for y in 0..ht {
+        for x in 0..wt {
+            let from = ((y / s) * width as usize + x / s) * 4;
             let alpha = native[from + 3];
             if alpha == 0 {
                 continue;
             }
-            let at = (y * w2 + x) * 4;
+            let at = (y * wt + x) * 4;
             let rgb = match art {
-                Some(art) if art[at + 3] >= 128 => {
-                    debug_tint([art[at], art[at + 1], art[at + 2]], debug)
+                Some((bytes, a)) if a == s => {
+                    let src = (y * wt + x) * 4;
+                    if bytes[src + 3] >= 128 {
+                        debug_tint([bytes[src], bytes[src + 1], bytes[src + 2]], debug)
+                    } else {
+                        [native[from], native[from + 1], native[from + 2]]
+                    }
+                }
+                Some((bytes, a)) if a < s && s % a == 0 => {
+                    let step = s / a;
+                    let aw = a * width as usize;
+                    let src = ((y / step) * aw + x / step) * 4;
+                    if bytes[src + 3] >= 128 {
+                        debug_tint([bytes[src], bytes[src + 1], bytes[src + 2]], debug)
+                    } else {
+                        [native[from], native[from + 1], native[from + 2]]
+                    }
+                }
+                Some((bytes, a)) if a > s && a % s == 0 => {
+                    let ratio = a / s;
+                    let aw = a * width as usize;
+                    let mut sum = [0u32; 3];
+                    let mut covered = 0u32;
+                    for dy in 0..ratio {
+                        for dx in 0..ratio {
+                            let src = ((y * ratio + dy) * aw + (x * ratio + dx)) * 4;
+                            if bytes[src + 3] >= 128 {
+                                for c in 0..3 {
+                                    sum[c] += u32::from(bytes[src + c]);
+                                }
+                                covered += 1;
+                            }
+                        }
+                    }
+                    if covered > 0 {
+                        let avg = [0, 1, 2].map(|c| ((sum[c] + covered / 2) / covered) as u8);
+                        debug_tint(avg, debug)
+                    } else {
+                        [native[from], native[from + 1], native[from + 2]]
+                    }
                 }
                 _ => [native[from], native[from + 1], native[from + 2]],
             };
@@ -286,6 +336,15 @@ pub fn compose_rgba_twin(
         }
     }
     texels
+}
+
+pub fn compose_rgba_twin(
+    native: &[u8],
+    size: [u32; 2],
+    art: Option<&[u8]>,
+    debug: [u8; 3],
+) -> Vec<u8> {
+    compose_rgba_twin_scaled(native, size, art.map(|bytes| (bytes, 2)), 2, debug)
 }
 
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): a page's 1x bind group
@@ -335,6 +394,7 @@ struct ShpHdPages {
 /// The kinds of HD pages.
 const COLOURS: usize = 0;
 const SHADOWS: usize = 1;
+const COLOURS_4X: usize = 2;
 
 /// A frame's place on the HD pages.
 #[derive(Clone, Copy)]
@@ -462,10 +522,12 @@ pub struct ShpHd {
     references: Vec<Reference>,
     /// Palette row of the atlas -> which of `references` is for its frames.
     rows: HashMap<u32, Option<usize>>,
-    /// 1x pixels per side of an HD page.
+    /// 1x pixels per side of a 2x HD page.
     side: u32,
-    /// The pages of [`COLOURS`] and of [`SHADOWS`].
-    kinds: [ShpHdPages; 2],
+    /// 1x pixels per side of a 4x HD page (`side / 2`, same 4096x4096 GPU size).
+    side_4x: u32,
+    /// The pages of [`COLOURS`], [`SHADOWS`], and [`COLOURS_4X`].
+    kinds: [ShpHdPages; 3],
     /// Frame ([`Self::frame_id`]) → its place, or None when the pack has no
     /// art for it or it found no room.
     frames: HashMap<u64, Option<Spot>>,
@@ -508,16 +570,30 @@ impl ShpHd {
 
     /// The pack with `references`, for HD pages of `side` 1x pixels square.
     fn new(references: Vec<Reference>, side: u32) -> Self {
+        let side_4x = (side / 2).max(1);
         Self {
             dump: std::env::var("VERA20K_HD_DUMP").ok().map(PathBuf::from),
             references,
             rows: HashMap::new(),
             side,
-            kinds: std::array::from_fn(|_| ShpHdPages {
-                shelves: Shelves::new(side),
-                pages: Vec::new(),
-                held: HashMap::new(),
-            }),
+            side_4x,
+            kinds: [
+                ShpHdPages {
+                    shelves: Shelves::new(side),
+                    pages: Vec::new(),
+                    held: HashMap::new(),
+                },
+                ShpHdPages {
+                    shelves: Shelves::new(side),
+                    pages: Vec::new(),
+                    held: HashMap::new(),
+                },
+                ShpHdPages {
+                    shelves: Shelves::new(side_4x),
+                    pages: Vec::new(),
+                    held: HashMap::new(),
+                },
+            ],
             frames: HashMap::new(),
             entries: HashMap::new(),
             checked: HashSet::new(),
@@ -530,6 +606,22 @@ impl ShpHd {
             retry_at: 0,
             clock: Instant::now(),
             now: 1,
+        }
+    }
+
+    fn kind_scale(kind: usize) -> u32 {
+        if kind == COLOURS_4X { 4 } else { 2 }
+    }
+
+    fn kind_border(kind: usize) -> u32 {
+        if kind == COLOURS_4X { 2 } else { 1 }
+    }
+
+    fn kind_side(&self, kind: usize) -> u32 {
+        if kind == COLOURS_4X {
+            self.side_4x
+        } else {
+            self.side
         }
     }
 
@@ -573,11 +665,19 @@ impl ShpHd {
         pages: &mut [BatchTexture],
         palette_rows: &wgpu::TextureView,
     ) {
-        for hd in self.all_pages() {
-            if let Some(page) = pages.get_mut(hd.atlas_page) {
-                let indices = hd.indices.as_ref();
-                page.bind_group =
-                    batch.create_shp_hd_binding(device, palette_rows, indices, &hd.twin);
+        for (kind, group) in self.kinds.iter().enumerate() {
+            let scale = Self::kind_scale(kind);
+            for hd in &group.pages {
+                if let Some(page) = pages.get_mut(hd.atlas_page) {
+                    let indices = hd.indices.as_ref();
+                    page.bind_group = batch.create_shp_hd_binding_scaled(
+                        device,
+                        palette_rows,
+                        indices,
+                        &hd.twin,
+                        scale,
+                    );
+                }
             }
         }
     }
@@ -753,7 +853,11 @@ impl ShpHd {
             let path = reference.map_or_else(PathBuf::new, |at| {
                 self.references[at].dir.join(format!("{hash:016x}.png"))
             });
-            let art_size = size.map(|side| side * 2);
+            let scales = if size[0] + 2 <= self.side_4x && size[1] + 2 <= self.side_4x {
+                vec![4, 2]
+            } else {
+                vec![2]
+            };
             let prepare = self.prepare(&indices, size, reference);
             let waiting = Waiting {
                 hash,
@@ -765,12 +869,12 @@ impl ShpHd {
             };
             self.waiting.insert(frame, waiting);
             if read_at_once() {
-                let prepared = prepare(super::hd_loader::read_picture(&path, art_size));
+                let prepared = prepare(super::hd_loader::read_picture_scaled(&path, size, &scales));
                 self.finish(device, queue, batch, pages, palette_rows, frame, prepared);
             } else {
                 self.loader
                     .get_or_insert_with(|| HdLoader::new("HD art reader"))
-                    .request_prepared(frame, path, art_size, prepare);
+                    .request_prepared_scaled(frame, path, size, scales, prepare);
             }
         }
         self.checked.insert(key.clone());
@@ -779,6 +883,7 @@ impl ShpHd {
 
     /// Give `key`, whose 1x entry is `entry`, its frame's place on an HD page.
     fn enter(&mut self, key: ShpSpriteKey, entry: ShpSpriteEntry, spot: Spot) {
+        let side = self.kind_side(spot.kind) as f32;
         let kind = &mut self.kinds[spot.kind];
         let Some(page) = kind
             .pages
@@ -787,7 +892,6 @@ impl ShpHd {
         else {
             return;
         };
-        let side = self.side as f32;
         let entry = ShpSpriteEntry {
             custom_palette: false,
             uv_origin: spot.origin.map(|v| v as f32 / side),
@@ -802,20 +906,23 @@ impl ShpHd {
     }
 
     /// What a reader does with the picture of the frame `indices` (`size` 1x
-    /// pixels), which is of the [`Reference`] `reference`: the frame as its HD
-    /// page holds it (`HdFrame::pack`), a shadow's cover alone
-    /// (`pack_shadow`), or None when the pack has no picture and the frame
-    /// needs one.
+    /// pixels), which is of the [`Reference`] `reference`: 4x or 2x composed
+    /// planes (`HdFrame::pack_scaled`), a shadow's cover alone (`pack_shadow`),
+    /// or None when the pack has no picture and the frame needs one.
     fn prepare(
         &self,
         indices: &[u8],
         size: [u32; 2],
         reference: Option<usize>,
-    ) -> super::hd_loader::Prepare {
+    ) -> super::hd_loader::PrepareScaled {
         let palette = reference.map(|at| self.references[at].palette.clone());
         let indices = indices.to_vec();
         Box::new(move |art| match art.zip(palette) {
-            Some((art, palette)) => Some(compose(&indices, size, Some(&art), &palette).pack(size)),
+            Some(((4, art), palette)) => Some(
+                super::hd_outline::compose_4x(&indices, size, &art, &palette)
+                    .pack_scaled(size, 4, 2),
+            ),
+            Some(((_, art), palette)) => Some(compose(&indices, size, Some(&art), &palette).pack(size)),
             None => shadow_frame(&indices).then(|| pack_shadow(&indices, size)),
         })
     }
@@ -844,18 +951,23 @@ impl ShpHd {
             self.frames.insert(frame, None);
             return 0;
         };
-        // With the clear texel round it, over whatever lay there before.
-        let size = [2 * width + 2, 2 * height + 2];
-        let texels = (size[0] * size[1]) as usize;
-        let kind = if packed.len() == texels {
+        let texels_2x = ((2 * width + 2) * (2 * height + 2)) as usize;
+        let texels_4x = ((4 * width + 4) * (4 * height + 4)) as usize;
+        let kind = if packed.len() == texels_2x {
             SHADOWS
+        } else if packed.len() == 5 * texels_4x {
+            COLOURS_4X
         } else {
             COLOURS
         };
+        let scale = Self::kind_scale(kind);
+        let border = Self::kind_border(kind);
+        let size = [scale * width + 2 * border, scale * height + 2 * border];
+        let texels = (size[0] * size[1]) as usize;
         let spot = self.place(device, batch, pages, palette_rows, kind, [width, height]);
         if let Some(spot) = spot {
             let hd = &self.kinds[kind].pages[spot.page];
-            let origin = spot.origin.map(|v| 2 * v - 1);
+            let origin = spot.origin.map(|v| scale * v - border);
             let put = |plane: &wgpu::TextureView, bytes, texels: &[u8]| {
                 let texture = plane.texture();
                 super::atlas_growth::write_texels(queue, texture, origin, size, bytes, texels);
@@ -948,15 +1060,21 @@ impl ShpHd {
         }
         if place.page == hd.pages.len() {
             // New textures are clear: no cover until a frame is written.
-            let side = self.side;
+            let scale = Self::kind_scale(kind);
+            let side = if kind == COLOURS_4X {
+                self.side_4x
+            } else {
+                self.side
+            };
+            let tex_side = side * scale;
             let plane = |label, format| {
                 device
                     .create_texture(&wgpu::TextureDescriptor {
                         texture_binding_view_dimension: None,
                         label: Some(label),
                         size: wgpu::Extent3d {
-                            width: side * 2,
-                            height: side * 2,
+                            width: tex_side,
+                            height: tex_side,
                             depth_or_array_layers: 1,
                         },
                         mip_level_count: 1,
@@ -970,6 +1088,11 @@ impl ShpHd {
             };
             let (indices, twin) = if kind == SHADOWS {
                 (None, plane("HD art shadows", wgpu::TextureFormat::R8Unorm))
+            } else if kind == COLOURS_4X {
+                (
+                    Some(plane("HD art 4x indices", wgpu::TextureFormat::R8Uint)),
+                    plane("HD art 4x colours", wgpu::TextureFormat::Rgba8Unorm),
+                )
             } else {
                 (
                     Some(plane("HD art indices", wgpu::TextureFormat::R8Uint)),
@@ -978,22 +1101,24 @@ impl ShpHd {
             };
             let index_view = indices.as_ref().unwrap_or(batch.lone_index()).clone();
             pages.push(BatchTexture {
-                bind_group: batch.create_shp_hd_binding(
+                bind_group: batch.create_shp_hd_binding_scaled(
                     device,
                     palette_rows,
                     indices.as_ref(),
                     &twin,
+                    scale,
                 ),
                 view: index_view.clone(),
                 source_indices: index_view,
                 width: side,
                 height: side,
                 own_cover: false,
+                hd: None,
             });
             log::info!(
-                "HD art page {} of {} (sprite atlas page {}, {side}x{side})",
+                "HD art page {} of {} (sprite atlas page {}, {side}x{side} @ {scale}x)",
                 hd.pages.len() + 1,
-                ["frames", "shadows"][kind],
+                ["frames", "shadows", "4x frames"][kind],
                 pages.len() - 1,
             );
             hd.pages.push(ShpHdPage {

@@ -892,7 +892,7 @@ mod receiver {
         };
         if !settings.penetrates_iron_curtain()
             && crate::sim::superweapon::invulnerability::is_invulnerable(
-                victim.invulnerability(),
+                substrate.entities.invulnerability(target).as_ref(),
                 session.binary_frame(),
             )
         {
@@ -900,10 +900,7 @@ mod receiver {
         }
         let repeated = (!settings.cumulative())
             .then(|| {
-                substrate
-                    .entities
-                    .get(target)
-                    .unwrap()
+                victim
                     .seldom
                     .ares
                     .attach_effects

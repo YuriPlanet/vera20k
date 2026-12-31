@@ -2103,6 +2103,16 @@ struct WorldCommandHost<'a, 'r, 'e> {
     executed: usize,
 }
 
+impl WorldCommandHost<'_, '_, '_> {
+    /// VERA: whether the computer plays `house` for a player who is still here.
+    fn player_looks_on(&self, house: CommandDispatchHouse) -> bool {
+        self.sim
+            .houses
+            .get(&house.owner)
+            .is_some_and(|state| state.stand_in().is_some() && state.player_present())
+    }
+}
+
 impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
     type Error = super::NetworkCommandError;
 
@@ -2116,19 +2126,26 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
     }
 
     fn may_admit_ineligible(&self, house: CommandDispatchHouse) -> bool {
-        !self.sim.ext_modules.is_empty()
-            && self.sim.dispatch_reserved_slots.for_house(house.house_id) > 0
+        self.player_looks_on(house)
+            || !self.sim.ext_modules.is_empty()
+                && self.sim.dispatch_reserved_slots.for_house(house.house_id) > 0
     }
 
     /// The plan dispatches (planning flag 2) of a computer House's paths,
     /// which only a Wasm module's house orders give it (RFC 0001 6g).
     /// They are generated on every machine, never received
     /// (`admit_received`), so no peer can send one for a computer House.
-    fn admits_ineligible(&self, _house: CommandDispatchHouse, entry: &QueuedCommand) -> bool {
-        !self.sim.ext_modules.is_empty()
-            && entry
-                .record()
-                .is_some_and(super::planning::planning_dispatch_record)
+    /// VERA: and what a player still decides while the computer plays their
+    /// House ([`crate::sim::stand_in`]), or everything once an earlier record
+    /// of the frame gave it back to them.
+    fn admits_ineligible(&self, house: CommandDispatchHouse, entry: &QueuedCommand) -> bool {
+        self.house_is_eligible(house)
+            || entry.record().is_some_and(|record| {
+                self.player_looks_on(house)
+                    && crate::sim::stand_in::player_still_sends(record.opcode())
+                    || !self.sim.ext_modules.is_empty()
+                        && super::planning::planning_dispatch_record(record)
+            })
     }
 
     fn late_entry(&mut self, _house: CommandDispatchHouse, _entry: &QueuedCommand) {}

@@ -1305,6 +1305,22 @@ impl GeneralRules {
         });
         self.phobos_building_radio_link_sync_owner =
             phobos_read(|| general.read_bool("BuildingRadioLink.SyncOwner", true));
+        self.phobos_no_queue_up_to_enter = phobos_read(|| {
+            general
+                .read_phobos_nullable_bool("NoQueueUpToEnter", Some(false))
+                .unwrap_or(false)
+        });
+        self.phobos_no_queue_up_to_enter_buildings =
+            phobos_read(|| general.read_phobos_nullable_bool("NoQueueUpToEnter.Buildings", None));
+        self.phobos_no_queue_up_to_enter_board_distance =
+            phobos_read(|| general.read_phobos_int("NoQueueUpToEnter.BoardDistance", 384));
+        self.phobos_no_queue_up_to_unload = phobos_read(|| {
+            general
+                .read_phobos_nullable_bool("NoQueueUpToUnload", Some(false))
+                .unwrap_or(false)
+        });
+        self.phobos_no_queue_up_to_unload_buildings =
+            phobos_read(|| general.read_phobos_nullable_bool("NoQueueUpToUnload.Buildings", None));
         self.chrono_delay = general.read_int("ChronoDelay", 60);
         self.chrono_reinf_delay = general.read_int("ChronoReinfDelay", 180);
         self.chrono_distance_factor = general.read_int("ChronoDistanceFactor", 48);

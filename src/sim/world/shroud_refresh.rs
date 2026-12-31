@@ -325,11 +325,12 @@ pub(crate) fn each_represented_player_map<'w>(
 }
 
 /// The represented maps of a network game, in House order, for a caller
-/// that walks them without keeping a list.
+/// that walks them without keeping a list: every player's, also while the
+/// computer plays their House.
 pub(super) fn network_player_maps(houses: &Houses) -> impl Iterator<Item = InternedId> + '_ {
     houses
         .in_order()
-        .filter(|house| house.is_human())
+        .filter(|house| house.is_player_seat())
         .map(|house| house.name())
 }
 
@@ -1428,7 +1429,9 @@ pub fn reveal_notifies_viewer(
     notification_viewer: Option<InternedId>,
 ) -> bool {
     if session.execution_topology().is_lockstep() {
-        houses.get(&viewer).is_some_and(|house| house.is_human())
+        houses
+            .get(&viewer)
+            .is_some_and(|house| house.is_player_seat())
     } else {
         // VERA-only: a Wasm module seat's map notifies nothing, also when
         // a caller admits it as the notification viewer (fire disclosure,
@@ -1736,7 +1739,9 @@ pub fn reveal_entire_map(
             .copied()
             .filter(|viewer| {
                 house.is_none_or(|house| house == *viewer)
-                    && houses.get(viewer).is_some_and(|state| state.is_human())
+                    && houses
+                        .get(viewer)
+                        .is_some_and(|state| state.is_player_seat())
             })
             .collect();
         for viewer in viewers {
@@ -2768,8 +2773,14 @@ pub(crate) fn human_player_client_set(
 ) -> HumanPlayerClients {
     let control = super::ControlProjection::for_native_view(session, houses);
     if control.uses_player_pointer() {
-        // VERA-only: a module seat is the player of its own map.
-        if owner_is_human(session, houses, house) || houses.is_module_seat(house) {
+        // VERA-only: a module seat is the player of its own map, and a
+        // player's House keeps its map while the computer plays it.
+        if owner_is_human(session, houses, house)
+            || houses
+                .get(&house)
+                .is_some_and(|house| house.stand_in().is_some())
+            || houses.is_module_seat(house)
+        {
             HumanPlayerClients::Own(house)
         } else {
             HumanPlayerClients::None

@@ -451,7 +451,7 @@ impl Encounter {
 
 #[test]
 fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
-    use crate::sim::superweapon::invulnerability::{InvulnKind, apply_invulnerability};
+    use crate::sim::superweapon::invulnerability::InvulnKind;
 
     let Some(mut scene) = Encounter::retail(false) else {
         return;
@@ -460,8 +460,8 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
     assert!(duration > 60);
     // Explicit retained Techno70E2B0 timer prior, before the queued ordinary
     // Attack is delivered. This control does not claim a superweapon launch.
-    apply_invulnerability(
-        scene.sim.substrate.entities.get_mut(scene.ship).unwrap(),
+    scene.sim.substrate.entities.apply_invulnerability(
+        scene.ship,
         scene.sim.session.binary_frame(),
         duration,
         InvulnKind::IronCurtain,
@@ -494,7 +494,7 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
         assert_eq!(target_core.health().current(), 600);
         assert_eq!(target.parasite().eater(), None);
         assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            scene.sim.substrate.entities.invulnerability(scene.ship).as_ref(),
             scene.sim.session.binary_frame(),
         ));
     }
@@ -712,13 +712,7 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
     );
 
     assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.ship)
-            .unwrap()
-            .invulnerability(),
+        scene.sim.substrate.entities.invulnerability(scene.ship).as_ref(),
         scene.sim.session.binary_frame()
     ));
     scene.step();

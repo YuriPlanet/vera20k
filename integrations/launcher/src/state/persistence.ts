@@ -109,6 +109,7 @@ export function persistConfig(): Promise<void> {
     uiLang: state.savedUiLang,
     translateLang: state.translateLang,
     activeMod: state.user.activeMod,
+    originalGame: state.user.originalGame,
     customMapsDir: state.engine.customMapsDir,
     hideOnLaunch: state.engine.hideOnLaunch,
     lobbyUrl: state.online.lobbyUrl,

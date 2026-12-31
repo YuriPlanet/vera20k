@@ -207,7 +207,7 @@ impl Simulation {
         };
         let refused = target_hot.mission().effective().known() == Some(MissionType::Selling)
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability(),
+                self.substrate.entities.invulnerability(building).as_ref(),
                 frame,
             )
             // NPatch (NPExt item 30, #2973): a building captured by an ally
@@ -332,7 +332,7 @@ pub(crate) fn infantry_per_cell_sabotage(
         return false;
     };
     let refused = crate::sim::superweapon::invulnerability::is_invulnerable(
-        target.invulnerability(),
+        substrate.entities.invulnerability(building).as_ref(),
         frame,
     ) || target_hot.status().is_warped_out()
         || target_hot.mission().effective().known() == Some(MissionType::Selling);

@@ -17,10 +17,16 @@ use std::time::Duration;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 use super::{App, AppState, Instant};
+use crate::app::match_runtime::session::WayBack;
 
 /// Long enough for a logout and relay departure round trip; short enough that
 /// a closed window never seems stuck.
 const GOODBYE_WAIT: Duration = Duration::from_secs(3);
+
+/// How long a closing game waits for its relay to take the word that its
+/// player leaves for now. Without it the match misses them half a minute later.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+const LEAVING_WAIT: Duration = Duration::from_secs(1);
 
 impl App {
     /// Start the network goodbyes. False when nothing needs waiting for and
@@ -32,6 +38,21 @@ impl App {
         }
         // Before the goodbye's `finish`, which may go unanswered.
         crate::util::match_exit::leaving(crate::util::match_exit::Ended::Closed);
+        // A closed window leaves a match for now wherever Quit does, and so
+        // does one that closes on the way back to it.
+        if !state.device_loss.is_lost() {
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            if Self::leaves_for_now(&state.match_state) {
+                Self::leave_screen(&mut state.platform, &mut state.audio);
+                // The worker hands the match's orders back to the live transport.
+                crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+                tell_leaving_for_now(&mut state.match_state);
+            }
+            if Self::leaves_for_now(&state.match_state) || loading_the_way_back(&state.match_state)
+            {
+                Self::keep_place(&mut state.external_launch, &mut state.match_state.session);
+            }
+        }
         // Before the visit retires, which would drop the route of a match
         // that still loads without a word.
         crate::app::lan_service::leave_closed_start(
@@ -124,6 +145,48 @@ impl App {
         }
         true
     }
+}
+
+/// The window closes on a match its player can come back to. The others hear
+/// so at once, as after Quit, and the computer plays on without a gap.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn tell_leaving_for_now(match_state: &mut crate::app::match_runtime::state::MatchState) {
+    use crate::app::match_runtime::frame_pacer::{wall_clock_bucket, wall_clock_ms};
+    use crate::app::match_runtime::network_match::exit_awaits_unreachable_relay;
+
+    // One who had quit already has said so.
+    if match_state.session.way_back() == WayBack::Offered
+        && (!App::leaves_for_now(match_state) || !App::queue_local_exit(match_state, true))
+    {
+        return;
+    }
+    let frame = match_state
+        .sim_runtime
+        .runtime()
+        .map_or(0, |runtime| runtime.simulation.session().binary_frame());
+    let deadline = Instant::now() + LEAVING_WAIT;
+    while Instant::now() < deadline
+        && match_state.live_network.as_ref().is_some_and(|live| {
+            !live.exit_delivered()
+                && !exit_awaits_unreachable_relay(live, wall_clock_ms() as u32, frame)
+        })
+    {
+        crate::app::lan_service::service_transport(
+            true,
+            match_state.lan_service.as_mut(),
+            match_state.live_network.as_mut(),
+            &mut match_state.sim_runtime,
+            wall_clock_bucket(),
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whether the game still loads the match that its player comes back to.
+fn loading_the_way_back(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
+    match_state.session.way_back() == WayBack::Offered
+        && match_state.live_network.is_none()
+        && crate::app::lan_service::online_restore(match_state.lan_service.as_ref())
 }
 
 /// Leave whatever network visit is open. An online match first returns its

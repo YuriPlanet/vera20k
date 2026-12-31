@@ -254,6 +254,59 @@ pub(crate) fn accepts_grind_type(
     true
 }
 
+/// Phobos `FootClass_FindGrinder_CheckValid` (`0x4DFB28`): a candidate whose
+/// type asks for `NoQueueUpToEnter` is skipped when it has `Passengers > 0`
+/// or is an Ares tunnel. The stock candidate walk still includes it first; the
+/// hook only drops it before the best-candidate update.
+fn no_queue_grinder_skipped(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !crate::sim::no_queue::building_no_queue_up_to_enter_requested(
+        entities,
+        interner,
+        building_id,
+        rules,
+    ) {
+        return false;
+    }
+    if crate::sim::ares_tunnel::is_ares_tunnel(entities, interner, building_id, rules) {
+        return true;
+    }
+    entities
+        .get(building_id)
+        .and_then(|building| interner.object_type(building.type_ref(), rules))
+        .is_some_and(|object| object.passengers > 0)
+}
+
+/// Phobos `FootClass_FindBioReactor_CheckValid` (`0x4DFC39`): a candidate whose
+/// type asks for `NoQueueUpToEnter` is skipped when it is `Grinding=` or an
+/// Ares tunnel. The hook runs after CAN_LOAD and the distance calculation.
+fn no_queue_absorber_skipped(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !crate::sim::no_queue::building_no_queue_up_to_enter_requested(
+        entities,
+        interner,
+        building_id,
+        rules,
+    ) {
+        return false;
+    }
+    if crate::sim::ares_tunnel::is_ares_tunnel(entities, interner, building_id, rules) {
+        return true;
+    }
+    entities
+        .get(building_id)
+        .and_then(|building| interner.object_type(building.type_ref(), rules))
+        .is_some_and(|object| object.grinding)
+}
+
 /// Foot PutInGrinder4DFA70..4DFB6D, original Steam gamemd.
 /// No radio admission, latch or reissue gate:
 /// walk House+98 backwards, keep the first strict nearest, set its
@@ -283,7 +336,8 @@ pub(crate) fn foot_enter_grinder(
         house_grinders(entities, interner, houses, foot.owner(), rules),
     );
     let Some(best) = pick_nearest_admitted(walk, |candidate| {
-        can_grind_techno(entities, interner, alliances, candidate, id, rules)
+        !no_queue_grinder_skipped(entities, interner, candidate, rules)
+            && can_grind_techno(entities, interner, alliances, candidate, id, rules)
     }) else {
         return false;
     };
@@ -323,30 +377,29 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> Result<bool, crate::sim::world::FrameAdvanceError> {
         use crate::sim::combat::TargetKind;
         use crate::sim::movement::locomotor::MovementLayer;
         use crate::sim::world::{SimSoundEvent, UninitContext};
 
         let Some((foot, foot_hot)) = self.substrate.entities.get_with_hot(id) else {
-            return false;
+            return Ok(false);
         };
         if foot_hot.mission().effective().known() != Some(MissionType::Eaten) {
-            return false;
+            return Ok(false);
         }
         let Some(building_id) = self.substrate.occupancy.first_building_on_layer(
             foot.position.rx(),
             foot.position.ry(),
             MovementLayer::Ground,
         ) else {
-            return false;
+            return Ok(false);
         };
         let nav_matches = foot.navigation.nav_com() == Some(NavTargetRef::object(building_id));
         if !nav_matches
-            && self.substrate.entities.attack_target_of(id)
-                != Some(TargetKind::Entity(building_id))
+            && self.substrate.entities.attack_target_of(id) != Some(TargetKind::Entity(building_id))
         {
-            return false;
+            return Ok(false);
         }
         let building_type = self
             .substrate
@@ -354,19 +407,6 @@ impl Simulation {
             .get(building_id)
             .and_then(|building| self.object_type(building.type_ref(), rules));
         let grinding = building_type.is_some_and(|object| object.grinding);
-        if rules.phobos()
-            && grinding
-            && !can_grind_techno(
-                &self.substrate.entities,
-                &self.interner,
-                &self.house_alliances,
-                building_id,
-                id,
-                rules,
-            )
-        {
-            return false;
-        }
         let play_die_sound =
             !rules.phobos() || building_type.is_none_or(|object| object.grinding_play_die_sound);
         let unit = foot.category().is_unit();
@@ -380,6 +420,67 @@ impl Simulation {
             y: coordinate.y,
             z: coordinate.z,
         };
+        let no_queue_enter = rules.phobos()
+            && building_type.is_some_and(|object| object.passengers > 0)
+            && crate::sim::no_queue::building_no_queue_up_to_enter(
+                &self.substrate.entities,
+                &self.interner,
+                building_id,
+                rules,
+            );
+        if no_queue_enter {
+            // Phobos per-cell Eaten hooks 0x519776 / 0x739FA2: ask the
+            // NoQueueUpToEnter building CAN_LOAD; ROGER enters it (after the
+            // EnteredBy tag event), any other answer runs the Enter refusal.
+            let roger = crate::sim::radio::receive::can_load_query(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.ares_tunnels,
+                building_id,
+                id,
+                rules,
+            ) == RadioResponse::Roger;
+            if !roger {
+                if unit {
+                    self.unit_per_cell_enter_refused(id, rules, registry, effects);
+                } else {
+                    let _ = self.infantry_per_cell_enter_refused(id, rules, registry, effects)?;
+                }
+                return Ok(true);
+            }
+            let mut context = UninitContext::new(rules).with_effects(effects);
+            self.dispatch_object_tag_event(building_id, 1, Some(id), None, context.reborrow());
+            let arm = if unit {
+                crate::sim::passenger::BoardingArm::UnitAbsorber
+            } else {
+                crate::sim::passenger::BoardingArm::InfantryBuilding
+            };
+            crate::sim::passenger::board_passenger(
+                self,
+                rules,
+                id,
+                building_id,
+                arm,
+                registry,
+                context.effects(),
+            );
+            return Ok(true);
+        }
+        if rules.phobos()
+            && grinding
+            && !can_grind_techno(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                building_id,
+                id,
+                rules,
+            )
+        {
+            return Ok(false);
+        }
         let mut context = UninitContext::new(rules).with_effects(effects);
         self.dispatch_object_tag_event(building_id, 1, Some(id), None, context.reborrow());
 
@@ -544,7 +645,7 @@ impl Simulation {
             }
         }
         self.uninit_with_context(id, context);
-        true
+        Ok(true)
     }
 
     /// The simulation's view of [`can_grind_techno`] for mission admission.
@@ -849,7 +950,7 @@ pub(crate) fn foot_enter_bio_reactor(
     let absorbers = house_absorbers(&substrate.entities, interner, houses, owner, rules);
     let mut candidates = Vec::with_capacity(absorbers.len());
     for &absorber in absorbers.iter().rev() {
-        let roger = crate::sim::radio::transmit_object_message(
+        let admitted = crate::sim::radio::transmit_object_message(
             &mut *substrate,
             interner,
             alliances,
@@ -865,11 +966,13 @@ pub(crate) fn foot_enter_bio_reactor(
             crate::sim::radio::RadioPayload::default(),
             rules,
         ) == RadioResponse::Roger;
+        let roger =
+            admitted && !no_queue_absorber_skipped(&substrate.entities, interner, absorber, rules);
         let distance = match (
             substrate.entities.get_with_status(id),
             substrate.entities.get_with_status(absorber),
         ) {
-            (Some((foot, foot_status)), Some((building, building_status))) if roger => {
+            (Some((foot, foot_status)), Some((building, building_status))) if admitted => {
                 // Distance's arithmetic between the two GetCoords (vt+0x48),
                 // inlined without its building trim (`0x004DFBC4..0x004DFC30`).
                 let terrain = resolved_terrain;
@@ -897,6 +1000,16 @@ pub(crate) fn foot_enter_bio_reactor(
         return true;
     }
     let now = session.binary_frame();
+    let mission = if crate::sim::no_queue::building_no_queue_up_to_enter(
+        &substrate.entities,
+        interner,
+        best,
+        rules,
+    ) {
+        MissionType::Eaten
+    } else {
+        MissionType::Enter
+    };
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
@@ -906,8 +1019,8 @@ pub(crate) fn foot_enter_bio_reactor(
         resolved_terrain,
         session.binary_frame(),
         id,
-        MissionId::from_known(MissionType::Enter),
-        0,
+        MissionId::from_known(mission),
+        if rules.phobos() { 1 } else { 0 },
         now,
         &LiveReadyInputProvider { rules },
     );

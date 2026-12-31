@@ -883,24 +883,61 @@ impl LobbyManager {
             mod_folder: mod_folder.map(String::from),
             back_to_room: back_to_room.unwrap_or(game_started["official_ruleset"].is_object()),
         };
-        if let Some((id, _)) = resume {
-            self.refresh_player_grant(app, &mut launch, id).await?;
+        if let Some((id, pings)) = resume {
+            if running.busy() {
+                return Err("VERA20k is already running.".into());
+            }
+            return self
+                .return_player(
+                    app,
+                    running,
+                    vera_bin,
+                    ra2_dir,
+                    &mut launch,
+                    id,
+                    pings,
+                    false,
+                )
+                .await;
         }
-        self.spawn_player(
-            app,
-            running,
-            vera_bin,
-            ra2_dir,
-            &mut launch,
-            resume.map(|(_, pings)| pings),
-            false,
-        )
-        .await
+        self.spawn_player(app, running, vera_bin, ra2_dir, &mut launch, None, false)
+            .await
+    }
+
+    /// Brings a player back into the match they left or lost.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn return_player(
+        &self,
+        app: &AppHandle,
+        running: &RunningEngine,
+        vera_bin: &str,
+        ra2_dir: &str,
+        launch: &mut PlayerLaunch,
+        match_id: &str,
+        pings: &[u32],
+        from_disk: bool,
+    ) -> Result<LaunchResponse, String> {
+        self.refresh_player_grant(app, launch, match_id).await?;
+        let game = self
+            .spawn_player(
+                app,
+                running,
+                vera_bin,
+                ra2_dir,
+                launch,
+                Some(pings),
+                from_disk,
+            )
+            .await;
+        if game.is_err() {
+            self.away(launch).await;
+        }
+        game
     }
 
     pub(super) async fn refresh_player_grant(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         launch: &mut PlayerLaunch,
         match_id: &str,
     ) -> Result<(), String> {
@@ -910,16 +947,28 @@ impl LobbyManager {
         if launch.start["match_id"].as_str() != Some(&id) {
             return Err("The match changed before reconnecting.".into());
         }
-        let response = self
-            .http
-            .get(format!("{}/v1/match/resume", launch.session.lobby_url))
-            .query(&[("match_id", &id)])
-            .bearer_auth(&launch.session.token)
-            .send()
-            .await
-            .map_err(|e| format!("Match resume request failed: {e}"))?;
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
+        // The lobby first has to hear that they were away.
+        drop(self.away_report.lock().await);
+        let answer = async {
+            let response = self
+                .fresh_http
+                .get(format!("{}/v1/match/resume", launch.session.lobby_url))
+                .query(&[("match_id", &id)])
+                .bearer_auth(&launch.session.token)
+                .send()
+                .await?;
+            Ok::<_, reqwest::Error>((response.status(), response.text().await?))
+        };
+        let (status, text) = match answer.await {
+            Ok(answer) => answer,
+            Err(e) => {
+                // The lobby may have let them in all the same.
+                if !e.is_connect() {
+                    self.away(launch).await;
+                }
+                return Err(format!("Match resume request failed: {e}"));
+            }
+        };
         if !status.is_success() {
             if matches!(status.as_u16(), 401 | 403 | 404 | 409 | 410) {
                 match_rejoin::forget(&rejoin::directory(), &id);
@@ -936,7 +985,7 @@ impl LobbyManager {
     /// Fresh starts, in-memory retries and restarts all use the same map,
     /// room and spawn preparation.
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn spawn_player(
+    async fn spawn_player(
         &self,
         app: &AppHandle,
         running: &RunningEngine,

@@ -5,10 +5,12 @@
 //! saves that read it differently do not start or load together. A new key
 //! takes its declaration, its reader and one [`DigestPart`] at the end of
 //! [`LATER_PARTS`]. Everything else follows from that entry: the digest folds
-//! it, and a save written before it existed still loads (see
-//! [`RuleSet::matches_save_without_newest_parts`]). The inline parts stay
-//! where they are: moving one would change every digest.
+//! it, and a save written before it existed still loads; an ordinary
+//! single-player load keeps the save's retained processed rules even when the
+//! recorded digest differs. The inline parts stay where they are: moving one
+//! would change every digest.
 
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
 use crate::util::state_hasher::StateHasher;
@@ -17,6 +19,7 @@ use super::super::general::{
     DROPSHIP_COUNTDOWN_DEFAULT, DROPSHIP_START_COUNTDOWN_DEFAULT, DropshipDeliveryMode,
 };
 use super::super::{RadiationRules, RuleSet};
+use crate::rules::object_type::ObjectCategory;
 
 /// One later part of the rules digest.
 #[allow(dead_code, reason = "only the key probe test reads `keys`")]
@@ -88,6 +91,24 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_multi_weapon,
     },
+    DigestPart {
+        tag: "phobos-no-queue-up-to-enter-unload-v1",
+        under: 0x8FD1_415D,
+        keys: &[
+            "NoQueueUpToEnter",
+            "NoQueueUpToEnter.Buildings",
+            "NoQueueUpToEnter.BoardDistance",
+            "NoQueueUpToUnload",
+            "NoQueueUpToUnload.Buildings",
+        ],
+        fold: fold_phobos_no_queue,
+    },
+    DigestPart {
+        tag: "phobos-initial-strength-v1",
+        under: 0xCDAE_60BC,
+        keys: &["InitialStrength", "InitialStrength.Cloning"],
+        fold: fold_phobos_initial_strength,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -153,6 +174,90 @@ fn fold_phobos_multi_weapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     if !entries.is_empty() {
         entries.hash(hasher);
+    }
+}
+
+/// Phobos `NoQueueUpToEnter`/`NoQueueUpToUnload` global and per-type keys.
+fn fold_phobos_no_queue(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let general = &rules.general;
+    let globals = (
+        general.phobos_no_queue_up_to_enter,
+        general.phobos_no_queue_up_to_enter_buildings,
+        general.phobos_no_queue_up_to_enter_board_distance,
+        general.phobos_no_queue_up_to_unload,
+        general.phobos_no_queue_up_to_unload_buildings,
+    );
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        let fields = (
+            object.phobos_no_queue_up_to_enter,
+            object.phobos_no_queue_up_to_unload,
+            object.phobos_no_queue_up_to_enter_board_distance,
+        );
+        if fields != (None, None, None) {
+            entries.push((object.id.to_ascii_uppercase(), fields));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if globals != (false, None, 384, false, None) || !entries.is_empty() {
+        globals.hash(hasher);
+        entries.hash(hasher);
+    }
+}
+
+/// Phobos `InitialStrength` (every constructed object's starting health) and
+/// `InitialStrength.Cloning` (infantry exiting a Cloning=yes building).
+/// Values that match the stock answer fold nothing, so a Phobos game without
+/// them keeps the digest it had before this part.
+fn fold_phobos_initial_strength(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let initial_strengths: BTreeMap<(ObjectCategory, String), i32> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let strength = object.initial_strength?;
+            if strength == object.strength {
+                return None;
+            }
+            Some(((object.category, object.id.to_ascii_uppercase()), strength))
+        })
+        .collect();
+    if !initial_strengths.is_empty() {
+        b"initial-strength".hash(hasher);
+        initial_strengths.hash(hasher);
+    }
+    let cloning_initial_strengths: BTreeMap<(ObjectCategory, String), (u64, u64)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            if object.category != ObjectCategory::Building || !object.cloning {
+                return None;
+            }
+            let range = object.initial_strength_cloning;
+            if range.is_single() && range.low.to_bits() == 1.0_f64.to_bits() {
+                return None;
+            }
+            Some((
+                (object.category, object.id.to_ascii_uppercase()),
+                (
+                    range.low.to_bits(),
+                    if range.is_single() {
+                        0
+                    } else {
+                        range.high.to_bits()
+                    },
+                ),
+            ))
+        })
+        .collect();
+    if !cloning_initial_strengths.is_empty() {
+        b"initial-strength-cloning".hash(hasher);
+        cloning_initial_strengths.hash(hasher);
     }
 }
 

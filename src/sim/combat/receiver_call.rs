@@ -583,12 +583,9 @@ pub(super) fn resolve_receive_damage_with_input(
                     && !warhead.penetrates_bunker
             }
         });
-    let active_invulnerability = target.invulnerability().filter(|_| {
-        crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
-            current_tick as u32,
-        )
-    });
+    let active_invulnerability = entities
+        .invulnerability(event.target_id)
+        .filter(|state| state.is_active(current_tick as i32));
     let type_immunity = warhead
         .zip(target_type)
         .map_or_else(damage::TypeImmunity::default, |(warhead, target)| {
@@ -765,10 +762,10 @@ pub(super) fn postmortem_duration_for_event(
 /// A live Iron Curtain can isolate a small blast. Force Shield never starts it.
 #[inline]
 pub(super) fn arms_ic_isolation(
-    target: &GameEntity,
     core: crate::sim::entity_store::HotCore,
     distance: i32,
     frame: u32,
+    invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
 ) -> bool {
     let status = core.status();
     distance < 85
@@ -776,7 +773,7 @@ pub(super) fn arms_ic_isolation(
         && !status.is_dying()
         && !status.in_limbo()
         && core.health().current() > 0
-        && target.invulnerability().is_some_and(|state| {
+        && invulnerability.is_some_and(|state| {
             state.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
                 && state.is_active(frame as i32)
         })
@@ -793,8 +790,13 @@ fn event_arms_ic_isolation(
         && !event.adjacent_ground_cell_record
         && entities
             .get_with_core(event.target_id)
-            .is_some_and(|(target, core)| {
-                arms_ic_isolation(target, core, event.distance_leptons, current_tick as u32)
+            .is_some_and(|(_target, core)| {
+                arms_ic_isolation(
+                    core,
+                    event.distance_leptons,
+                    current_tick as u32,
+                    entities.invulnerability(event.target_id),
+                )
             })
 }
 

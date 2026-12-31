@@ -1053,8 +1053,9 @@ impl BlockerFacts {
         foot_occupation_enabled: bool,
         frame: u32,
         bunker_occupied: bool,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> Self {
-        let crush = CrushTarget::from_entity(b, mover_facts, frame);
+        let crush = CrushTarget::from_entity(b, mover_facts, frame, invulnerability);
         let (moving, slot_a4) = crate::sim::movement::motion_query::blocker_motion_and_slot_a4(b);
         let moving_bits = match moving {
             None => Self::MOVING_NONE,
@@ -1081,7 +1082,7 @@ impl BlockerFacts {
         if rotating {
             flags |= Self::FLAG_ROTATING;
         }
-        if rotating || b.invulnerability().is_some() {
+        if rotating || invulnerability.is_some() {
             flags |= Self::FLAG_FRAME_SENSITIVE;
         }
         if status.is_warped_out() {
@@ -1323,7 +1324,8 @@ mod tests {
                             status: crate::sim::entity_store::HotStatus,
                             mission: crate::sim::mission::MissionCom,
                             foot_occ: bool,
-                            frame: u32| {
+                            frame: u32,
+                            invulnerability: Option<InvulnerabilityState>| {
             let kept = BlockerFacts::of(
                 entity,
                 mover_facts,
@@ -1333,12 +1335,13 @@ mod tests {
                 foot_occ,
                 frame,
                 false,
+                invulnerability,
             );
             assert_eq!(kept.category, entity.category());
             assert_eq!(
                 kept.invulnerable(),
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    invulnerability.as_ref(),
                     frame
                 )
             );
@@ -1346,7 +1349,7 @@ mod tests {
             assert_eq!(kept.type_ref, entity.type_ref());
             assert_eq!(
                 kept.crush(),
-                CrushTarget::from_entity(entity, mover_facts, frame)
+                CrushTarget::from_entity(entity, mover_facts, frame, invulnerability)
             );
             assert_eq!(
                 kept.position,
@@ -1401,6 +1404,7 @@ mod tests {
             default_mission,
             false,
             100,
+            None,
         );
         assert_eq!(
             BlockerFacts::of(
@@ -1412,6 +1416,7 @@ mod tests {
                 false,
                 100,
                 false,
+                None,
             )
             .moving(),
             None
@@ -1427,10 +1432,10 @@ mod tests {
         let mut rich_facing = crate::sim::movement::FacingClass::default();
         rich_facing.set_rot(10);
         rich_facing.set(0x4000, 100);
-        rich.set_invulnerability(Some(InvulnerabilityState::new(
+        let rich_invulnerability = Some(InvulnerabilityState::new(
             CdTimer::started(50, 200),
             InvulnKind::IronCurtain,
-        )));
+        ));
         check_parity(
             &rich,
             omni_resistant_facts,
@@ -1439,6 +1444,7 @@ mod tests {
             default_mission,
             true,
             100,
+            rich_invulnerability,
         );
         let rich_facts = BlockerFacts::of(
             &rich,
@@ -1449,6 +1455,7 @@ mod tests {
             true,
             100,
             false,
+            rich_invulnerability,
         );
         assert_eq!(rich_facts.moving(), Some(false));
         assert!(rich_facts.nav_com());
@@ -1475,6 +1482,7 @@ mod tests {
             default_mission,
             false,
             10,
+            None,
         );
         assert_eq!(
             BlockerFacts::of(
@@ -1486,6 +1494,7 @@ mod tests {
                 false,
                 10,
                 false,
+                None,
             )
             .moving(),
             Some(true)
@@ -1502,6 +1511,7 @@ mod tests {
             true,
             0,
             false,
+            None,
         )
     }
 
@@ -1870,6 +1880,7 @@ mod tests {
             false,
             10,
             false,
+            None,
         );
         assert_eq!(kept.occupant_slot_a4(), live_a4);
     }
@@ -1902,13 +1913,13 @@ mod tests {
             rot.set_rot(8);
             rot.set(0x4000, 100);
         }
-        {
-            let inv = sim.substrate.entities.get_mut(invuln_id).unwrap();
-            inv.set_invulnerability(Some(InvulnerabilityState::new(
+        sim.substrate.entities.set_invulnerability(
+            invuln_id,
+            Some(InvulnerabilityState::new(
                 CdTimer::started(99, 2),
                 InvulnKind::IronCurtain,
-            )));
-        }
+            )),
+        );
 
         let static_slot = sim.substrate.entities.slot_of(static_id).unwrap().index();
         let rotating_slot = sim.substrate.entities.slot_of(rotating_id).unwrap().index();
@@ -1955,6 +1966,7 @@ mod tests {
                 sim.substrate.entities.foot_occupation_enabled_at(slot),
                 sim.session.binary_frame(),
                 sim.substrate.entities.bunker_at(slot).occupant().is_some(),
+                sim.substrate.entities.invulnerability_at(slot),
             )
         };
         facts.cell(clean_idx, || cell_facts(1), |_| ());

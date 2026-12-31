@@ -445,9 +445,6 @@ export function createAudioAndPresenceController(deps: AudioAndPresenceDeps) {
     const roomMapName = liveRoom
       ? String(liveMeta.display_name || rm.localMapProbe?.displayName || mapText(mapObj.id).name)
       : mapText(mapObj.id).name;
-    const roomName = liveRoom
-      ? rm.channelName || state.activeRoom.name
-      : state.activeRoom.name;
     const roomPlayers = liveRoom
       ? Math.max(rm.members.length, state.activeRoom.seats.length)
       : state.activeRoom.seats.length;
@@ -457,9 +454,7 @@ export function createAudioAndPresenceController(deps: AudioAndPresenceDeps) {
       inQuickMatchQueue: inQm,
       qmStartedEpochSec: state.discord.qmStartedEpochSec,
       inRoom,
-      roomName,
       roomMapName,
-      roomPartyId: liveRoom ? rm.channelId || rm.channelName || 'vera20k-room' : state.activeRoom.id,
       roomPlayers,
       roomMaxPlayers: state.activeRoom.maxUsers,
       onlineConnected: state.online.connected,
@@ -468,11 +463,12 @@ export function createAudioAndPresenceController(deps: AudioAndPresenceDeps) {
   }
 
   function syncDiscordPresence(force = false): void {
-    if (!isTauriRuntime() || !state.engine.discordRpcEnabled) {
+    if (!isTauriRuntime() || !state.discord.preferencesLoaded || !state.engine.discordRpcEnabled) {
       state.discord.lastKey = '';
       return;
     }
-    const payload = getCurrentDiscordPresence();
+    // The game owns activity (including its own opt-out) while it runs.
+    const payload = state.engine.running ? null : getCurrentDiscordPresence();
     const key = JSON.stringify(payload);
     if (!force && key === state.discord.lastKey) return;
     state.discord.lastKey = key;

@@ -641,6 +641,7 @@ pub fn specialist_target_check<'a>(
                         .link()
                         .installed_in()
                         .is_some(),
+                    sim.entities().invulnerability(id),
                 ),
             );
         }

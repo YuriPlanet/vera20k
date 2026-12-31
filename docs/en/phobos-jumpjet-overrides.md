@@ -71,6 +71,9 @@ JumpjetDeviation=                   ; integer leptons, inherits the target type
   the lift no longer keeps the state it had before.
 - While Phobos is off, the override is cleared and the target type's ordinary
   Jumpjet values apply.
+- With Phobos on, a vehicle that is lifted while it turns finishes the turn at
+  `JumpjetTurnRate` (hook `0x0054AE44`). Once it is down, its own `ROT` applies
+  again (`0x0054DAC4`). Without Phobos it turns at `ROT` throughout.
 
 ## Where VERA20K owns it
 

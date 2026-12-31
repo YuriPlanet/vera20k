@@ -60,7 +60,8 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
-    FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
+    FrameChannel, FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
+    WorldMap,
 };
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
@@ -419,6 +420,7 @@ fn eject_head_passenger(
     rules: &RuleSet,
     transport_id: u64,
     effects: &mut FrameEffects<'_>,
+    emit_leave_sound: bool,
 ) -> EjectOutcome {
     match depart_cargo_head(
         sim,
@@ -803,7 +805,7 @@ fn eject_head_passenger(
             // `0x0073DC35..0x0073DC67` (PlayAtCoord `0x00750E20`, flags 0):
             // a retained request at the transport's Location, after the
             // passenger's Unlimbo, once per placed passenger.
-            if let Some(sound_id) = leave_sound {
+            if emit_leave_sound && let Some(sound_id) = leave_sound {
                 let (transport, transport_status) = sim
                     .substrate
                     .entities
@@ -1437,6 +1439,273 @@ pub(crate) fn ares_tunnel_unload_one(
     false
 }
 
+/// Plays `LeaveTransportSound` once at the transport's Location. Used by both
+/// Phobos `NoQueueUpToUnload` and the ordinary unload sound hook (`0x73DC1E`).
+fn play_leave_transport_sound(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &WorldMap,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    rules: &RuleSet,
+    id: u64,
+) {
+    let event = entities.get_with_status(id).and_then(|(entity, status)| {
+        let sound = interner
+            .object_type(entity.type_ref(), rules)?
+            .leave_transport_sound
+            .as_deref()?;
+        Some(SimSoundEvent::VocAtCoord {
+            sound_id: rules.sound_name(sound),
+            coordinate: crate::sim::movement::ground_pose::object_location(
+                entity,
+                status.on_bridge(),
+                map.resolved_terrain.as_ref(),
+            ),
+            flags: 0,
+        })
+    });
+    if let Some(event) = event {
+        sound_events.emit(event);
+    }
+}
+
+/// Phobos `UnitClass_Mi_Unload` break hook `0x73DC9C`: on a failed ejection,
+/// scatter allied objects on the eight neighbouring cells of the transport's
+/// current cell away from the cell centre, on the transport's layer. Phobos
+/// runs this on the failure path whether or not the transport enables
+/// `NoQueueUpToUnload`.
+fn scatter_unload_neighbors(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some((base, on_bridge, owner)) =
+        sim.substrate
+            .entities
+            .get_with_status(id)
+            .map(|(entity, status)| {
+                (
+                    (entity.position.rx(), entity.position.ry()),
+                    status.on_bridge(),
+                    entity.owner(),
+                )
+            })
+    else {
+        return;
+    };
+    let layer = if on_bridge {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    let source = DriveCoord::cell(
+        base.0,
+        base.1,
+        i32::from(cell_level_or(sim.map.resolved_terrain.as_ref(), base, 0)),
+    );
+    for &delta in DIRECTION_DELTAS.iter() {
+        let Some(adjacent) = cell_from(base, delta) else {
+            continue;
+        };
+        let Some(neighbor) = nearest_cell_object(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            adjacent,
+            layer,
+            Some(id),
+        ) else {
+            continue;
+        };
+        let Some(neighbor_owner) = sim
+            .substrate
+            .entities
+            .get(neighbor)
+            .map(|entity| entity.owner())
+        else {
+            continue;
+        };
+        if !crate::sim::combat::combat_weapon::is_ally_by_object(
+            Some(&sim.house_alliances),
+            &sim.interner,
+            owner,
+            neighbor_owner,
+        ) {
+            continue;
+        }
+        crate::sim::movement::scatter_cell_objects(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            adjacent,
+            layer,
+            Some(source),
+            crate::sim::movement::CellScatter::Insist,
+            rules,
+        );
+    }
+    sim.apply_call_follow_ups(rules, effects);
+}
+
+/// Native `ObjectClass::Undiscover` (vt+0x11C, `0x006F4A40`) on the passenger
+/// a failed ejection re-inserted at the cargo head. Phobos `0x73DC9C` runs it
+/// whether or not the transport enables `NoQueueUpToUnload`.
+fn clear_failed_eject_discovery(
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    houses: &Houses,
+    transport_id: u64,
+) {
+    let Some(failed) = substrate
+        .entities
+        .get(transport_id)
+        .and_then(|entity| entity.passenger_role().cargo())
+        .and_then(|cargo| cargo.passengers().first().copied())
+    else {
+        return;
+    };
+    Simulation::techno_clear_discovery_on_conceal(session, substrate, houses, failed);
+}
+
+/// Whether the transport sits on a water cell. `CanUnloadNow` is false there
+/// because `AmphibiousUnload` is not ported.
+fn transport_on_water(entities: &EntityStore, map: &WorldMap, id: u64) -> bool {
+    map.resolved_terrain
+        .as_ref()
+        .and_then(|terrain| {
+            let entity = entities.get(id)?;
+            terrain.cell(entity.position.rx(), entity.position.ry())
+        })
+        .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
+}
+
+/// Run the common `0x73DC9C` failure tail: `Undiscover` the restored
+/// passenger, scatter neighbouring allies, then play `LeaveTransportSound` when
+/// the hook's sound latch is set.
+fn failed_eject_aftercare(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+    should_play_sound: bool,
+) {
+    clear_failed_eject_discovery(&sim.session, &mut sim.substrate, &sim.houses, id);
+    scatter_unload_neighbors(sim, rules, id, effects);
+    if should_play_sound {
+        play_leave_transport_sound(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.map,
+            &mut sim.sound_events,
+            rules,
+            id,
+        );
+    }
+}
+
+/// The ordinary (non-`NoQueueUpToUnload`) Phobos `0x73DC1E` sound tail: the
+/// ejection plays `LeaveTransportSound` itself, then an on-water transport
+/// with passengers left returns to `STATE_PICK_EXIT` with dispatch delay 1.
+fn unit_phobos_unload(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+) -> i32 {
+    match eject_head_passenger(sim, rules, id, effects, false) {
+        EjectOutcome::Placed => {
+            play_leave_transport_sound(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.map,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
+            let has_passenger = sim
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|entity| entity.passenger_role().passenger_count() > 0);
+            if has_passenger && transport_on_water(&sim.substrate.entities, &sim.map, id) {
+                if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                    mission.set_handler_state(STATE_PICK_EXIT);
+                }
+                return 1;
+            }
+            unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
+        }
+        EjectOutcome::Failed => {
+            failed_eject_aftercare(sim, rules, id, effects, false);
+            unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
+        }
+    }
+}
+
+/// Phobos `UnitClass_Mi_Unload` `NoQueue` loop (`0x73DC1E` hook). The first
+/// passenger is ejected by the stock state-3 pop before the hook runs; after
+/// that, every successful hook pass loops back to the pop and ejects the next
+/// passenger in the same dispatch. A remaining passenger on water returns the
+/// native `NoUnloadReturn` (`0x73D8AA`), and a failed ejection takes the
+/// `0x73DC9C` scatter path. `LeaveTransportSound` plays once instead of per
+/// passenger.
+fn unit_no_queue_unload(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+) -> i32 {
+    // Phobos `TransportUnloadTemp::ShouldPlaySound`: set after a successful
+    // hook pass; a break on the very first failed ejection stays silent.
+    let mut should_play_sound = false;
+    loop {
+        match eject_head_passenger(sim, rules, id, effects, false) {
+            EjectOutcome::Placed => {}
+            EjectOutcome::Failed => {
+                failed_eject_aftercare(sim, rules, id, effects, should_play_sound);
+                return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+            }
+        }
+        let Some((count, keep)) = sim.substrate.entities.get(id).map(|entity| {
+            (
+                entity.passenger_role().passenger_count(),
+                entity.seldom.transport_unload_keep_count.count(),
+            )
+        }) else {
+            return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+        };
+        if count <= keep {
+            play_leave_transport_sound(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.map,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
+            return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+        }
+        if transport_on_water(&sim.substrate.entities, &sim.map, id) {
+            play_leave_transport_sound(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.map,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
+            if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                mission.set_handler_state(STATE_PICK_EXIT);
+            }
+            // Native `NoUnloadReturn` (`0x73D8AA`) is `mov eax, 1; ret`.
+            return 1;
+        }
+        should_play_sound = true;
+    }
+}
+
 /// The `Passengers > 0` branch of `UnitClass::Mission_Unload @ 0x0073D630`.
 ///
 /// Returns the handler's dispatch delay; the caller writes the epilogue.
@@ -1619,10 +1888,19 @@ pub(crate) fn unit_mission_unload(
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
         STATE_EJECT => {
-            if entity.passenger_role().passenger_count()
-                > entity.seldom.transport_unload_keep_count.count()
-            {
-                let _ = eject_head_passenger(sim, rules, id, effects);
+            let count = entity.passenger_role().passenger_count();
+            let keep = entity.seldom.transport_unload_keep_count.count();
+            if count > keep {
+                if rules.phobos() {
+                    let no_queue = sim
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|object| object.phobos_no_queue_up_to_unload(rules));
+                    if no_queue {
+                        return unit_no_queue_unload(sim, rules, id, effects);
+                    }
+                    return unit_phobos_unload(sim, rules, id, effects);
+                }
+                let _ = eject_head_passenger(sim, rules, id, effects, true);
             } else if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                 mission.set_handler_state(STATE_DONE);
             }

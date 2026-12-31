@@ -116,7 +116,7 @@ pub use self::production_sell::sell_building_now_for_test;
 pub use self::production_sell::sell_stage_zero;
 pub use self::production_sell::{
     SellOrder, can_sell_building, player_sell_type_admits, player_unit_sale_type_admits,
-    techno_refund,
+    prospective_refund, techno_refund,
 };
 pub(crate) use self::production_sell::{
     archive_less_sale_length, sell_after_owner_change, sell_complete, sell_stage_one,
@@ -166,7 +166,7 @@ pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
 pub use self::factory_lifecycle::abandon_uncommanded_house_queues;
 pub use self::factory_lifecycle::step_factories;
 pub(in crate::sim) use self::factory_lifecycle::{
-    abandon_house_factories, cancel_production_notes,
+    abandon_factories, abandon_house_factories, cancel_production_notes,
     delete_building_factory_at_destruction, detach_building_category_cancel,
     plan_building_production_detach, queue_factory_update, recalculate_strips,
     recheck_commander_orders, refresh_factory_rates_for_house, step_factories_for_frame,
@@ -224,5 +224,7 @@ mod native_event_tests;
 #[cfg(all(test, tests_sim_production))]
 mod typed_identity_tests;
 
+#[cfg(all(test, tests_sim_production))]
+mod phobos_initial_strength_tests;
 #[cfg(all(test, tests_sim_production))]
 pub(crate) mod lifecycle_events_tests;

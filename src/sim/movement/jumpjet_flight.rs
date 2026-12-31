@@ -160,7 +160,6 @@ pub struct JumpjetFlightParams {
 
 impl JumpjetFlightParams {
     /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn turn_rate(&self) -> i32 {
         self.turn_rate
     }
@@ -1168,6 +1167,26 @@ pub fn update_coordinates_and_altitude(
         X87Chop53::mul(host.trig().cos_from_table(angle), step),
         int(location[0]),
     ));
+    // At one lepton per frame both diagonal components can truncate
+    // away. A released lift then keeps bobbing just outside the arrival
+    // radius. Spend that step along the longer axis inside the same cell.
+    let (new_x, new_y) = if phase == STATE_TRANSLATE
+        && destination_present
+        && same_cell
+        && [new_x, new_y] == [location[0], location[1]]
+        && X87Chop53::ftol_i32_low_masked(step) == 1
+        && host.fix_stalled_drop()
+    {
+        let dx = destination[0] - new_x;
+        let dy = destination[1] - new_y;
+        if dx.abs() >= dy.abs() {
+            (new_x + dx.signum(), new_y)
+        } else {
+            (new_x, new_y + dy.signum())
+        }
+    } else {
+        (new_x, new_y)
+    };
     host.set_location([new_x, new_y, location[2]]);
 
     // Body facing (0x0054D60D..D692).
@@ -3456,6 +3475,32 @@ mod tests {
                 STATE_TRANSLATE, [896, 896, 0], true, &params, &mut flight, &mut host,
             );
             assert_eq!(flight.current_speed_bits > 0, fix);
+        }
+    }
+
+    #[test]
+    fn a_released_lift_progresses_when_both_diagonal_components_round_to_zero() {
+        for fix in [false, true] {
+            let mut host = edge_host(TrigTable::embedded(), vec![], vec![]);
+            host.fix_drop = fix;
+            host.piggyback = true;
+            host.location = [874, 868, 500];
+            let mut flight = eastbound_flight(1.0);
+            flight.facing.snap(0x6000, 0);
+            flight.target_height = 500;
+            flight.target_speed_bits = 1.0f64.to_bits();
+            let params = JumpjetFlightParams::default();
+            for _ in 0..24 {
+                update_coordinates_and_altitude(
+                    STATE_TRANSLATE, [896, 896, 0], true, &params, &mut flight, &mut host,
+                );
+            }
+            let [x, y, _] = host.location;
+            if fix {
+                assert!((896 - x).pow(2) + (896 - y).pow(2) < ARRIVAL_RADIUS.pow(2));
+            } else {
+                assert_eq!([x, y], [874, 868]);
+            }
         }
     }
 

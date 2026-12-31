@@ -259,7 +259,7 @@ pub(super) fn shp_z_adjust(
 /// `-AdjustForZ(stand.GetZ())`, the building's minimum `BuildingAnim[0..0x15].ZAdjust`
 /// (including slot 9), and -14.
 fn kratos_stand_z_adjust_in(world: DepthWorld<'_>, entity: &ObjectRecord) -> Option<i32> {
-    let stand = entity.place.stand?;
+    let stand = entity.details().stand?;
     if stand.is_train {
         return None;
     }

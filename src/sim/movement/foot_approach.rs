@@ -444,7 +444,12 @@ pub fn object_crushable_by_unit(
         .is_some_and(|object| {
             object_is_crushable_by(
                 object.omni_crusher,
-                CrushTarget::from_entity(victim, victim_mover_facts, binary_frame),
+                CrushTarget::from_entity(
+                    victim,
+                    victim_mover_facts,
+                    binary_frame,
+                    entities.invulnerability_at(victim_slot),
+                ),
                 |owner| {
                     crate::sim::combat::combat_weapon::is_ally_by_object(
                         Some(alliances),

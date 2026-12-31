@@ -735,6 +735,18 @@ impl SimHost {
 
     pub fn stop_copilot(&mut self) { self.copilot.stop(); }
 
+    /// `owner`'s base changed hands ([`crate::sim::stand_in`]). The Copilot
+    /// gives its orders for the local player, so it stops with their base
+    /// instead of failing on the next frame.
+    pub fn stop_copilot_of(&mut self, owner: crate::sim::intern::InternedId) {
+        let own = self
+            .runtime()
+            .is_some_and(|runtime| runtime.simulation.session().current_house() == Some(owner));
+        if own {
+            self.stop_copilot();
+        }
+    }
+
     /// Why the Copilot stopped by itself since the last call, for the player.
     pub fn take_copilot_fault(&mut self) -> Option<String> {
         self.copilot.driver.as_mut()?.take_fault()
@@ -1175,6 +1187,24 @@ mod tests {
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
         assert!(!host.copilot_active(), "no automatic restart in a new match");
         assert!(host.edit_copilot(CopilotEdit::SetCell(12,10)).is_err());
+
+        let mut world = Simulation::new();
+        let player = world.intern("Player");
+        let teammate = world.intern("Teammate");
+        world
+            .session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        host.install(Some(SimRuntime::from_simulation(world)));
+        host.toggle_copilot(None, || panic!("the driver is there"))
+            .unwrap();
+        host.stop_copilot_of(teammate);
+        assert!(
+            host.copilot_active(),
+            "a teammate's base changed hands, not the player's"
+        );
+        host.stop_copilot_of(player);
+        assert!(!host.copilot_active());
+        assert_eq!(host.take_copilot_fault(), None, "stopped, not failed");
     }
 
     fn strike_dominator(runtime: &mut SimRuntime, cell: (i16, i16)) {

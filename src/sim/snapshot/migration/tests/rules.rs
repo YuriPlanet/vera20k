@@ -326,6 +326,7 @@ fn the_timer_writer_lacks_the_land_only_image_answer() {
                 || bytes == [0; 12]
                 || bytes == PARASITE_DEFAULT_READ
                 || bytes == JUMPJET_DEFAULT_READ
+                || bytes == PHOBOS_INITIAL_STRENGTH_DEFAULT_READ
                 || bytes == KRATOS_AE_CATALOG_DEFAULT
         }),
         "the image answer and the keep-target latch convert as all-zero bytes; \
@@ -333,7 +334,8 @@ fn the_timer_writer_lacks_the_land_only_image_answer() {
          default to yes convert as one, the absent DropPod overrides convert \
          as twelve unset Option tags, the parasite state converts with \
          its infantry culling default, the jumpjet override state converts \
-         with all nine overrides unset, and the Kratos AE catalog converts \
+         with all nine overrides unset, the Phobos InitialStrength pass state \
+         converts unreached, and the Kratos AE catalog converts \
          with its empty constructor value"
     );
     let rules = RuleSet::from_processed_rules(&decoded).unwrap();

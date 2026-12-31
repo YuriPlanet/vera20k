@@ -28,14 +28,22 @@ impl ScissorRect {
     pub fn of(rect: TextRect, raster: TextRaster) -> Self {
         let left = raster.origin[0] + rect.x as f32 * raster.scale;
         let top = raster.origin[1] + rect.y as f32 * raster.scale;
-        // Both edges on whole pixels, as the text's own pixels are.
-        let width = (left + rect.w as f32 * raster.scale).round() - left.round();
-        let height = (top + rect.h as f32 * raster.scale).round() - top.round();
+        // Both edges on whole pixels, as the text's own pixels are. HD art's
+        // smooth letters fade into the pixel an edge lies in, which is theirs.
+        let edges = |from: f32, length: u32| {
+            let to = from + length as f32 * raster.scale;
+            if crate::render::hd_switch::interface() {
+                (from.floor(), to.ceil())
+            } else {
+                (from.round(), to.round())
+            }
+        };
+        let ((left, right), (top, bottom)) = (edges(left, rect.w), edges(top, rect.h));
         Self {
-            x: left.round().max(0.0) as u32,
-            y: top.round().max(0.0) as u32,
-            w: width as u32,
-            h: height as u32,
+            x: left.max(0.0) as u32,
+            y: top.max(0.0) as u32,
+            w: (right - left) as u32,
+            h: (bottom - top) as u32,
         }
     }
 
@@ -113,6 +121,21 @@ fn to_native_rect(rect: TextRect, scale: f32) -> TextRect {
     }
 }
 
+/// `rect` grown to hold its own native rect at `scale` ([`to_native_rect`]),
+/// whose edges rounding moves by up to half a native pixel each way.
+fn holding_native(rect: TextRect, scale: f32) -> TextRect {
+    let native = to_native_rect(rect, scale);
+    let grown = |at: i32, length: u32, native_at: i32, native_length: u32| {
+        let native_end = native_at + native_length as i32;
+        let start = at.min((native_at as f32 * scale).floor() as i32);
+        let end = (at + length as i32).max((native_end as f32 * scale).ceil() as i32);
+        (start, (end - start) as u32)
+    };
+    let (x, w) = grown(rect.x, rect.w, native.x, native.w);
+    let (y, h) = grown(rect.y, rect.h, native.y, native.h);
+    TextRect { x, y, w, h }
+}
+
 /// How far `text` squeezes to fit `native` (VERA's own; see the module doc).
 fn squeeze(
     font: &BitFont,
@@ -182,7 +205,14 @@ fn layout_in_rect(
     weight: TextWeight,
     mut emit: impl FnMut(&BitFont, &str, f32, f32) -> Vec<SpriteInstance>,
 ) -> ShellTextDraw {
-    let scissor = ScissorRect::of(rect, font.raster());
+    // Cut at the rect's own edge, a stretched label can lose part of its first
+    // letter's side, which shows on HD art's smooth ones.
+    let clip = if crate::render::hd_switch::interface() {
+        holding_native(rect, scale)
+    } else {
+        rect
+    };
+    let scissor = ScissorRect::of(clip, font.raster());
     if text.is_empty() {
         return ShellTextDraw {
             instances: Vec::new(),
@@ -394,6 +424,29 @@ mod tests {
 
     fn test_font() -> BitFont {
         make_test_font(&[(b'x' as u16, 6), (b'a' as u16, 6), (b'b' as u16, 6)], 4)
+    }
+
+    /// A stretched label's clip holds the whole of its text's own rect, which
+    /// rounding to native units starts up to half a native pixel early, and
+    /// grows by no more than that; a rect that needs none stays.
+    #[test]
+    fn a_stretched_labels_clip_holds_its_native_rect() {
+        let rect = |x| TextRect {
+            x,
+            y: 20,
+            w: 90,
+            h: 36,
+        };
+        for x in 100..140 {
+            let (native, clip) = (to_native_rect(rect(x), 1.8), holding_native(rect(x), 1.8));
+            let (start, native_start) = (clip.x, native.x as f32 * 1.8);
+            assert!(start as f32 <= native_start && start >= x - 1, "{x}");
+            let end = start + clip.w as i32;
+            let native_end = (native.x + native.w as i32) as f32 * 1.8;
+            assert!(end as f32 >= native_end && end <= x + 92, "{x}");
+        }
+        let clip = holding_native(rect(7), 1.0);
+        assert_eq!((clip.x, clip.y, clip.w, clip.h), (7, 20, 90, 36));
     }
 
     #[test]
