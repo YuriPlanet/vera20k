@@ -1116,9 +1116,9 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 ("sim/game_entity/attachments.rs", 10),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 4),
-                ("sim/game_entity/fixtures.rs", 3),
+                ("sim/game_entity/fixtures.rs", 1),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity_state.rs", 7),
+                ("sim/game_entity_state.rs", 6),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
