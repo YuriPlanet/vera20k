@@ -198,8 +198,11 @@ On Windows, a fatal error (including a Rust panic) or startup failure uses the
 same self-drawn window layout as the native crash dialog: the first message
 paragraph as the subtitle, the remaining details wrapped in the panel, the crash
 folder row with Copy and Open crash folder when a crash folder exists, Export
-diagnostics and Close buttons, and the Project homepage link. Choosing export
-shows the archive path and size in the same window. On other platforms, or when
+diagnostics and Close buttons, and the Project homepage link. The window stays
+inside the monitor work area; a message taller than the panel scrolls with the
+mouse wheel, arrow keys, or Page Up/Page Down instead of being cut off.
+Choosing export shows the archive path and size in the same window. On other
+platforms, or when
 the Windows window cannot be created, an error dialog shows the log and crash
 directory paths and asks whether to export a diagnostics package now; choosing
 export shows where the package was saved. The command-line export below is
