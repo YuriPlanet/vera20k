@@ -2495,24 +2495,41 @@ pub struct ObjectType {
     /// Phobos `MindControlRangeLimit=` (`Valueable<Leptons>`): a controlled
     /// unit farther than this planar distance from its controller is freed.
     /// The constructor's `Leptons` value is 0, which disables the check.
-    #[cfg(feature = "phobos")]
     pub mind_control_range_limit: i32,
     /// Phobos `MindControl.IgnoreSize=` (`Nullable<bool>`); `None` inherits
     /// `[General] MindControl.IgnoreSize` (constructor true).
-    #[cfg(feature = "phobos")]
     pub mind_control_ignore_size: Option<bool>,
     /// Phobos `MindControlSize=` (`Valueable<int>`, constructor 1): the
     /// control slots this type consumes while controlled.
-    #[cfg(feature = "phobos")]
     pub mind_control_size: i32,
     /// Phobos `MindControlLink.VisibleToHouse=` (`Nullable<AffectedHouse>`);
     /// `None` inherits `[General] MindControlLink.VisibleToHouse` (All).
-    #[cfg(feature = "phobos")]
     pub mind_control_link_visible_to_house: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// Phobos `MultiMindControl.ReleaseVictim=` (`Nullable<bool>`); `None`
     /// inherits `[General] MultiMindControl.ReleaseVictim` (constructor false).
-    #[cfg(feature = "phobos")]
     pub multi_mind_control_release_victim: Option<bool>,
+    /// Phobos `Overload.Count=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadCount`.
+    pub overload_count: Option<Vec<i32>>,
+    /// Phobos `Overload.Damage=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadDamage`.
+    pub overload_damage: Option<Vec<i32>>,
+    /// Phobos `Overload.Frames=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadFrames`.
+    pub overload_frames: Option<Vec<i32>>,
+    /// Phobos `Overload.DeathSound=` (`NullableIdx<VocClass>`): outer `None`
+    /// inherits `[AudioVisual] MasterMindOverloadDeathSound`; `Some(None)`
+    /// explicitly silences the cue.
+    pub overload_death_sound: Option<Option<String>>,
+    /// Phobos `Overload.ParticleSys=` (`Nullable<ParticleSystemTypeClass*>`):
+    /// `None` inherits `[CombatDamage] DefaultSparkSystem`.
+    pub overload_particle_sys: Option<String>,
+    /// Phobos `Overload.ParticleSysCount=` (`Nullable<int>`); `None` inherits
+    /// `[CombatDamage] Overload.ParticleSysCount` (constructor 5).
+    pub overload_particle_sys_count: Option<i32>,
+    /// Phobos `Convert.ResetMindControl=` (`Nullable<bool>`); `None` inherits
+    /// `[General] Convert.ResetMindControl` (constructor false).
+    pub convert_reset_mind_control: Option<bool>,
     /// PsychicDamage immunity. Buildings default true natively.
     pub immune_to_psionic_weapons: bool,
     /// Poison-warhead immunity.

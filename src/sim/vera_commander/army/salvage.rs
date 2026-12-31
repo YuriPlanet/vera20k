@@ -78,8 +78,10 @@ fn infestation_retreat(
 ) -> Option<(u16, u16)> {
     let reach = reach_of(sim, profiles, u)?;
     // A mod may break a control link when its owner moves out of range.
-    let limit =
-        crate::sim::commander_bridge::control_limit(sim.interner().object_type(u.type_id, rules)?);
+    let limit = crate::sim::commander_bridge::control_limit(
+        rules,
+        sim.interner().object_type(u.type_id, rules)?,
+    );
     let manager = sim.entities().get(u.id)?.capture_manager()?;
     let avoid = super::StructureAvoidance::new(sim, rules, view, profiles);
     std::iter::once(view.base_center)
