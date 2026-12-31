@@ -907,13 +907,13 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
                 1,
             );
             let rearm = fireat_rearm_frames(tail_rof, row["input"]["berserk"].as_bool().unwrap());
-            let (actor, rearm_timer) = sim
+            let (actor, rearm_timer, weapon_burst) = sim
                 .substrate
                 .entities
-                .get_mut_with_rearm_timer(owner)
+                .get_mut_with_rearm_timer_and_weapon_burst(owner)
                 .unwrap();
             actor.rearm_after_fire(rearm_timer, int(&row["input"]["frame"]), rearm, &[], 0);
-            actor.seldom.weapon_burst.complete_shot(weapon.burst.max(1));
+            weapon_burst.complete_shot(weapon.burst.max(1));
             (rof, rearm)
         });
         assert_eq!(rof, int(&row["get_rof"]));
@@ -923,7 +923,7 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
         assert_eq!(rearm_timer.start_frame(), int(&row["rearm"]["rearm"][0]));
         assert_eq!(rearm_timer.duration(), int(&row["rearm"]["rearm"][2]));
         assert_eq!(
-            actor.seldom.weapon_burst.index(),
+            sim.substrate.entities.weapon_burst(owner).index(),
             int(&row["rearm"]["burst"])
         );
         let raw: Vec<_> = row["get_rof_requests"]

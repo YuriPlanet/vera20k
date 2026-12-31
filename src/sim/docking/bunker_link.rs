@@ -2468,10 +2468,10 @@ mod tests {
         for _ in 0..2 {
             let held = stored(&sim, 3, &rules);
             let mission = sim.substrate.entities.mission(3).unwrap();
-            let (receiver, attack_target, passive_scan) = sim
+            let (receiver, attack_target, passive_scan, weapon_burst) = sim
                 .substrate
                 .entities
-                .get_mut_with_target_and_passive_scan(3)
+                .get_mut_with_target_and_passive_scan_and_weapon_burst(3)
                 .unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                 receiver,
@@ -2482,6 +2482,7 @@ mod tests {
                 held,
                 rules.ares_form(),
                 rules.keeps_interrupted_burst(),
+                weapon_burst,
             );
             assert_eq!(attack_target.target(), Some(TargetKind::Entity(2)));
         }

@@ -378,14 +378,6 @@ impl GameEntity {
         self.firepower_multiplier()
     }
 
-    pub fn weapon_burst_for_test(&self) -> crate::sim::combat::burst::WeaponBurst {
-        self.seldom.weapon_burst
-    }
-
-    pub fn set_weapon_burst_for_test(&mut self, burst: crate::sim::combat::burst::WeaponBurst) {
-        self.seldom.weapon_burst = burst;
-    }
-
     pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging_state::TeslaCharger {
         self.seldom.tesla_charger
     }
@@ -468,14 +460,6 @@ impl Seldom {
 
     pub fn ai_sell_repair_for_test(&self) -> &crate::sim::production::AiSellRepair {
         &self.ai_sell_repair
-    }
-
-    pub fn weapon_burst_for_test(&self) -> &crate::sim::combat::burst::WeaponBurst {
-        &self.weapon_burst
-    }
-
-    pub fn weapon_burst_mut_for_test(&mut self) -> &mut crate::sim::combat::burst::WeaponBurst {
-        &mut self.weapon_burst
     }
 
     pub fn sight_for_test(&self) -> &crate::sim::vision::shroud_knowledge_state::SightFacts {

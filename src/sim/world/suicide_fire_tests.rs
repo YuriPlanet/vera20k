@@ -179,7 +179,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
             "start": sim.substrate.entities.rearm_timer(source.stable_id()).unwrap().start_frame(),
             "duration": sim.substrate.entities.rearm_timer(source.stable_id()).unwrap().duration(),
         },
-        "burst": source.seldom.weapon_burst.index(),
+        "burst": sim.substrate.entities.weapon_burst(source.stable_id()).index(),
         "last_fire": sim.substrate.entities.last_fire_frame(source.stable_id()).unwrap().frame(),
         "target_health": target_core.health().current(),
         "target_alive": u8::from(target_status.is_object_alive()),

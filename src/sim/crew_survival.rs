@@ -576,10 +576,10 @@ impl Simulation {
                     Some((rules, &self.interner)),
                 );
                 if let Some(survivor_mission) = self.substrate.entities.mission(id)
-                    && let Some((survivor, attack_target, passive_scan)) = self
+                    && let Some((survivor, attack_target, passive_scan, weapon_burst)) = self
                         .substrate
                         .entities
-                        .get_mut_with_target_and_passive_scan(id)
+                        .get_mut_with_target_and_passive_scan_and_weapon_burst(id)
                 {
                     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                         survivor,
@@ -590,6 +590,7 @@ impl Simulation {
                         stored,
                         rules.ares_form(),
                         rules.keeps_interrupted_burst(),
+                        weapon_burst,
                     );
                 }
             }

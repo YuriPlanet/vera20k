@@ -408,6 +408,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed invulnerability.
                     None,
+                    // This store never installed a weapon burst.
+                    crate::sim::combat::burst::WeaponBurst::default(),
                 ),
             )
         })
@@ -2985,6 +2987,32 @@ fn kratos_aircraft_attitude_round_trip_some_none_and_default_without_attachments
         // A kratos-only load materialises no `Attachments` box.
         assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
         assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn weapon_burst_round_trip_and_lifecycle_without_attachments() {
+    use crate::sim::combat::burst::WeaponBurst;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // Insert installs the default.
+    assert_eq!(store.weapon_burst(1), WeaponBurst::default());
+    assert!(store.set_weapon_burst_for_test(1, WeaponBurst::from_raw_for_test(2, 3)));
+    assert!(store.set_weapon_burst_for_test(2, WeaponBurst::from_raw_for_test(0, 4)));
+    // Remove resets the row before any compaction can shift the hole.
+    store.set_defer_compaction(true);
+    store.remove(1);
+    assert_eq!(store.weapon_burst(1), WeaponBurst::default());
+    store.set_defer_compaction(false);
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.weapon_burst(2), WeaponBurst::from_raw_for_test(0, 4));
+    assert_eq!(restored.weapon_burst(3), WeaponBurst::default());
+    for id in [2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
     }
     assert_eq!(save(&restored), bytes);
 }

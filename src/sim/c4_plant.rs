@@ -631,7 +631,7 @@ impl Simulation {
             TargetKind::Entity(building),
             None,
         );
-        let burst_index = planter.seldom.weapon_burst.index();
+        let burst_index = substrate.entities.weapon_burst(id).index();
         let live = planter.live_particles();
         let rof = crate::sim::combat::world_fire::snapshot_get_rof(
             scenario_rng,

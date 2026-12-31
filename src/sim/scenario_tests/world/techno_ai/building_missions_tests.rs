@@ -821,12 +821,11 @@ fn anim_delayed_burst_skips_the_charge_after_the_first_shot() {
         let (mut sim, building, target) = fixture(&rules, "DEF", (8, 5));
         aim_at(&mut sim, building, target);
         set_mission(&mut sim, building, mission_of("attack"), 0);
-        sim.test_parts_mut()
+        assert!(sim
+            .test_parts_mut()
             .substrate
             .entities
-            .get_mut_for_test(building)
-            .unwrap()
-            .set_weapon_burst_for_test(WeaponBurst::from_raw_for_test(1, 0));
+            .set_weapon_burst_for_test(building, WeaponBurst::from_raw_for_test(1, 0)));
         let (_, calls) = with_building_fire_stub(None, || {
             sim.advance_tick(&[], Some(&rules), None, None, 67);
         });

@@ -157,7 +157,7 @@ fn weapon0_flh(
             ),
             object,
             0,
-            entity.seldom.weapon_burst.index(),
+            entities.weapon_burst(entity.stable_id()).index(),
             crate::rules::flh::Flh::default(),
         )
         .coord,

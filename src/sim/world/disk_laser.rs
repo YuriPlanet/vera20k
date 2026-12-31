@@ -402,7 +402,7 @@ impl Simulation {
                 ),
                 obj,
                 0,
-                source.seldom.weapon_burst.index(),
+                self.substrate.entities.weapon_burst(source.stable_id()).index(),
                 Default::default(),
             )
             .coord;

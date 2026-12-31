@@ -213,14 +213,14 @@ impl Actors {
 }
 
 fn install_actor_boundary(sim: &mut Simulation, id: u64, native: &Value) {
-    let (actor, rearm_timer) = sim
+    let (_, rearm_timer, weapon_burst) = sim
         .substrate
         .entities
-        .get_mut_with_rearm_timer(id)
+        .get_mut_with_rearm_timer_and_weapon_burst(id)
         .unwrap();
     // The declared initial burst, including signed overflow controls, is a
     // native saved-state boundary. Do not simulate extra shots to obtain it.
-    actor.seldom.weapon_burst = serde_json::from_value(json!({
+    *weapon_burst = serde_json::from_value(json!({
         "index": signed(&native["burst_index"]), "radial_index": 0
     }))
     .unwrap();
@@ -272,7 +272,7 @@ fn assert_state(sim: &Simulation, actors: &Actors, native: &Value, label: &str) 
         let actor = entity(sim, actors.id(role));
         let expected = &native[role];
         assert_eq!(
-            actor.seldom.weapon_burst.index(),
+            sim.substrate.entities.weapon_burst(actors.id(role)).index(),
             signed(&expected["burst_index"]),
             "{label} {role} burst"
         );

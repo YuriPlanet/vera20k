@@ -74,10 +74,8 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
         // single-shot burst does not by itself expose that difference.
         sim.substrate
             .entities
-            .get_mut(id)
+            .weapon_burst_mut(id)
             .unwrap()
-            .seldom
-            .weapon_burst
             .complete_shot(2);
     }
     assert!(
@@ -107,7 +105,7 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
         );
         assert_eq!(hot.mission().suspended(), MissionId::NONE);
         assert_eq!(
-            actor.seldom.weapon_burst.index(),
+            sim.substrate.entities.weapon_burst(id).index(),
             1,
             "4FD018 calls70D4A0: Restore replaces the wall target before the conditional NULL setter"
         );

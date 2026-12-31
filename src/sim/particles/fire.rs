@@ -178,7 +178,7 @@ impl FireWorld for LiveFire<'_> {
                     &FireSource::of_entity(entity, body_facing, attack_target),
                     interner.object_type(entity.type_ref(), rules)?,
                     0,
-                    entity.seldom.weapon_burst.index(),
+                    entities.weapon_burst(entity.stable_id()).index(),
                     crate::rules::flh::Flh::default(),
                 )
                 .coord;

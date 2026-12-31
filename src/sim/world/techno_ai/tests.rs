@@ -812,9 +812,9 @@ fn area_guard_head_returns_a_bunkered_object_to_guard() {
 fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
     let mut sim = Simulation::with_seed(0x7389);
     let rules = move_cadence_rules();
-    let mut unit = entity_of(1, EntityCategory::Unit);
-    unit.seldom.weapon_burst.complete_shot(2);
+    let unit = entity_of(1, EntityCategory::Unit);
     register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
+    sim.substrate.entities.weapon_burst_mut(1).unwrap().complete_shot(2);
     commit_due_mission(
         sim.substrate.entities.mission_mut_for_test(1).unwrap(),
         MissionType::Move,
@@ -850,7 +850,10 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
     assert!(!hot.passive_scan().acquired());
     // Ares TechnoClass_SetTarget_Burst (1005D320, hook 0x6FCF53) keeps
     // the burst word through Assign_Target(NULL).
-    assert_eq!(entity.seldom.weapon_burst.index(), i32::from(rules.ares()));
+    assert_eq!(
+        sim.substrate.entities.weapon_burst(1).index(),
+        i32::from(rules.ares())
+    );
     assert_eq!(
         hot.mission().dispatch_timer(),
         MissionDispatchTimer::from_raw(0, 1),

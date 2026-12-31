@@ -129,7 +129,7 @@ impl GameEntity {
                     construction_frame as i32,
                     0,
                 ),
-                weapon_burst: Default::default(),
+                wire_weapon_burst: Default::default(),
                 tesla_charger: Default::default(),
                 runtime_bridge_transition: Default::default(),
                 slave: SlaveSlot::default(),

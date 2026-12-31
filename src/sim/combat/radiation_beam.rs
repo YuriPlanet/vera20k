@@ -121,7 +121,7 @@ pub(crate) fn create(
         ),
         object,
         flh_index,
-        source.seldom.weapon_burst.index(),
+        entities.weapon_burst(source.stable_id()).index(),
         Default::default(),
     )
     .coord;

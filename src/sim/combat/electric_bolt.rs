@@ -129,7 +129,7 @@ pub fn owner_source(
     let burst_index = if rules.phobos() {
         owner.burst_index
     } else {
-        source.seldom.weapon_burst.index()
+        entities.weapon_burst(owner.unit).index()
     };
     Some(bolt_source(
         entities,
@@ -201,7 +201,7 @@ pub(crate) fn fired(
     ) else {
         return;
     };
-    let burst_index = source.seldom.weapon_burst.index();
+    let burst_index = substrate.entities.weapon_burst(source_id).index();
     let from = bolt_source(
         &substrate.entities,
         interner,

@@ -264,9 +264,9 @@ pub fn install_entity_attack_target_for_test(
         Some(mission) => mission,
         None => return false,
     };
-    let (attacker, attack_target, passive_scan) =
-        match entities.get_mut_with_target_and_passive_scan(attacker_id) {
-            Some(triple) => triple,
+    let (attacker, attack_target, passive_scan, weapon_burst) =
+        match entities.get_mut_with_target_and_passive_scan_and_weapon_burst(attacker_id) {
+            Some(quadruple) => quadruple,
             None => return false,
         };
 
@@ -281,6 +281,7 @@ pub fn install_entity_attack_target_for_test(
         Some(TargetKind::Entity(target_id)),
         RuleSet::empty_for_test().ares_form(),
         RuleSet::empty_for_test().npatch_fixes(),
+        weapon_burst,
     );
 
     true
@@ -324,9 +325,9 @@ pub fn install_cell_attack_target_for_test(
         Some(mission) => mission,
         None => return false,
     };
-    let (attacker, attack_target, passive_scan) =
-        match entities.get_mut_with_target_and_passive_scan(attacker_id) {
-            Some(triple) => triple,
+    let (attacker, attack_target, passive_scan, weapon_burst) =
+        match entities.get_mut_with_target_and_passive_scan_and_weapon_burst(attacker_id) {
+            Some(quadruple) => quadruple,
             None => return false,
         };
 
@@ -339,6 +340,7 @@ pub fn install_cell_attack_target_for_test(
         // An armed attacker was read from these rules above.
         rules.is_some_and(RuleSet::ares_form),
         rules.is_some_and(RuleSet::npatch),
+        weapon_burst,
     );
     true
 }

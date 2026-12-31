@@ -173,11 +173,11 @@ pub(super) fn prepare_emission_target(
         None => (snap, target_coords),
     };
 
-    let burst = substrate
-        .entities
-        .get_if_object_alive(snap.stable_id)
-        .map(|entity| entity.seldom.weapon_burst)
-        .unwrap_or_default();
+    let burst = if substrate.entities.is_object_alive(snap.stable_id) {
+        substrate.entities.weapon_burst(snap.stable_id)
+    } else {
+        Default::default()
+    };
     let burst_index = burst.index();
     let prepared = prepared.filter(|prep| {
         area_fire_cell.is_none() && prep.matches_snap(&snap, selected.index, burst_index)

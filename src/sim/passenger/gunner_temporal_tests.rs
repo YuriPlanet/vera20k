@@ -53,8 +53,8 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             restored.substrate.entities.rearm_timer(id)
         );
         assert_eq!(
-            before.seldom.weapon_burst.index(),
-            after.seldom.weapon_burst.index()
+            sim.substrate.entities.weapon_burst(id).index(),
+            restored.substrate.entities.weapon_burst(id).index()
         );
         assert_eq!(before.temporal(), after.temporal());
     }

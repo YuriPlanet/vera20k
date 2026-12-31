@@ -1552,6 +1552,52 @@ fn invulnerability_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Weapon burst lives only in the `Columns` column
+/// (`sim/entity_store/weapon_burst.rs`). `Seldom` no longer carries it
+/// (a `wire_weapon_burst` save-order slot preserves the file position),
+/// and no other production file defines a weapon-burst accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::weapon_burst` is a delegate to the column.
+#[test]
+fn weapon_burst_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("pub weapon_burst:"),
+                "{} still carries Seldom.weapon_burst",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::weapon_burst` is a delegate to the
+        // column. `combat/burst.rs` owns the pure `WeaponBurst` state.
+        if file.rel.as_str() != "sim/entity_store/weapon_burst.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/combat/burst.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn weapon_burst(",
+                "fn weapon_burst_at(",
+                "fn weapon_burst_mut(",
+                "fn weapon_burst_mut_if_object_alive(",
+                "fn set_weapon_burst_for_test(",
+                "fn weapon_burst_for_test(",
+                "fn weapon_burst_mut_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

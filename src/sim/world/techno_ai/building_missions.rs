@@ -2427,10 +2427,11 @@ fn fire_arm(
         );
         return;
     }
-    let burst_index = substrate
-        .entities
-        .get(id)
-        .map_or(0, |entity| entity.seldom.weapon_burst.index());
+    let burst_index = if substrate.entities.contains(id) {
+        substrate.entities.weapon_burst(id).index()
+    } else {
+        0
+    };
     match rules
         .art()
         .resolve_metadata_entry(&obj.id, &obj.image)
@@ -2700,7 +2701,7 @@ fn prism_arm(
         ),
         obj,
         0,
-        master.seldom.weapon_burst.index(),
+        substrate.entities.weapon_burst(master.stable_id()).index(),
         crate::rules::flh::Flh::default(),
     )
     .coord;

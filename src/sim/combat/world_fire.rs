@@ -1086,7 +1086,7 @@ pub(super) fn try_prepare_shot(
     let binary_frame = session.binary_frame();
     let body_facing = entities.body_facing_at(slot);
     let snap = build_attacker_snapshot(firer, body_facing, mission, target, None);
-    let burst_index = firer.seldom.weapon_burst.index();
+    let burst_index = entities.weapon_burst(firer.stable_id()).index();
     let tarcom = fireat_tarcom(entities, &snap);
     let fire = super::fire_coord::fire_coordinate(
         entities,

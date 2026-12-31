@@ -278,7 +278,9 @@ pub(super) fn rearm_firer(
     alternate_single_burst: bool,
     rearm: impl FnOnce(&crate::sim::game_entity::GameEntity) -> i32,
 ) {
-    let Some((entity, rearm_timer)) = entities.get_mut_with_rearm_timer(snap.stable_id) else {
+    let Some((entity, rearm_timer, weapon_burst)) =
+        entities.get_mut_with_rearm_timer_and_weapon_burst(snap.stable_id)
+    else {
         return;
     };
     let frames = rearm(entity);
@@ -294,10 +296,7 @@ pub(super) fn rearm_firer(
         weapon.charge_turret_delays(rules.phobos()),
         burst_slot,
     );
-    entity
-        .seldom
-        .weapon_burst
-        .complete_shot(burst::burst_slots_for_shot(
+    weapon_burst.complete_shot(burst::burst_slots_for_shot(
             weapon.burst,
             snap.category,
             rules.npatch_fixes(),
@@ -570,13 +569,8 @@ pub(super) fn shot_launch(
     });
     let radial_index = substrate
         .entities
-        .get_mut_if_object_alive(snap.stable_id)
-        .map_or(0, |source| {
-            source
-                .seldom
-                .weapon_burst
-                .take_radial_index(obj.radial_fire_segments)
-        });
+        .weapon_burst_mut_if_object_alive(snap.stable_id)
+        .map_or(0, |burst| burst.take_radial_index(obj.radial_fire_segments));
     let launch = fireat_launch(FireAtLaunch {
         radial_segments: obj.radial_fire_segments,
         radial_index,
@@ -1058,9 +1052,9 @@ pub(super) fn clear_drainer_target(
 ) {
     let had_target = substrate.entities.attack_target_of(drainer_id).is_some();
     if let Some(mission) = substrate.entities.mission(drainer_id)
-        && let Some((drainer, attack_target, passive_scan)) = substrate
+        && let Some((drainer, attack_target, passive_scan, weapon_burst)) = substrate
             .entities
-            .get_mut_with_target_and_passive_scan(drainer_id)
+            .get_mut_with_target_and_passive_scan_and_weapon_burst(drainer_id)
     {
         represented_assign_target(
             drainer,
@@ -1070,6 +1064,7 @@ pub(super) fn clear_drainer_target(
             None,
             rules.ares_form(),
             rules.keeps_interrupted_burst(),
+            weapon_burst,
         );
     }
     if had_target {

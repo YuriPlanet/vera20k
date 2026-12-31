@@ -294,24 +294,21 @@ fn scene(input: &Value) -> Scene {
                 None,
             );
             let mission = sim.entities().mission(id).unwrap();
-            let mut attack_target = sim.entities().attack_target(id).unwrap();
-            let (entity, passive_scan) = sim
+            let (entity, attack_target, passive_scan, weapon_burst) = sim
                 .entities_mut_for_test()
-                .get_mut_with_passive_scan_for_test(id)
+                .get_mut_with_target_and_passive_scan_and_weapon_burst(id)
                 .unwrap();
             crate::sim::test_hooks::represented_assign_target_admitted_for_test(
                 entity,
                 mission,
-                &mut attack_target,
+                attack_target,
                 passive_scan,
                 Some(TargetKind::Entity(attacker)),
                 stored,
                 rules.ares_form(),
                 rules.npatch_fixes(),
+                weapon_burst,
             );
-            *sim.entities_mut_for_test()
-                .attack_target_mut_for_test(id)
-                .unwrap() = attack_target;
         }
     }
 

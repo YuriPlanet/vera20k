@@ -61,6 +61,7 @@ mod turn;
 mod views;
 mod voxel_recoil;
 mod walks;
+mod weapon_burst;
 
 pub use walks::DescendingIds;
 pub use walks::LiveSlot;
@@ -208,6 +209,10 @@ struct Columns {
     /// is a real saved/hash state, distinct from `None`. `insert` installs
     /// `None` and a load transfers the wire's value by move.
     invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
+    /// Weapon-burst indices, slot-aligned with `slots.ids()`. A dense
+    /// `Copy` value column: `insert` installs `Default::default()` and
+    /// a load transfers the wire's value by move through `put`.
+    weapon_burst: Vec<crate::sim::combat::burst::WeaponBurst>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

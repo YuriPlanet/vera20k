@@ -281,6 +281,25 @@ impl EntityStore {
         self.actor_with(stable_id, HotComponents::rearm_timer_mut)
     }
 
+    /// Borrow the entity, its `RearmTimer`, and its weapon-burst row
+    /// disjointly in a single `prepare_actor_edit` hand-out, for the
+    /// firer that completes a shot.
+    pub fn get_mut_with_rearm_timer_and_weapon_burst(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut RearmTimer, &mut crate::sim::combat::burst::WeaponBurst)> {
+        let slot = self.slot(stable_id)?;
+        self.prepare_actor_edit(stable_id, slot);
+        let super::Columns {
+            entities,
+            hot,
+            weapon_burst,
+            ..
+        } = &mut self.cols;
+        let actor = entities[slot].as_mut()?;
+        Some((actor, hot.rearm_timer_mut(slot), &mut weapon_burst[slot]))
+    }
+
     #[inline]
     pub fn body_facing_mut(&mut self, stable_id: u64) -> Option<&mut FacingClass> {
         let slot = self.slot(stable_id)?;
@@ -308,16 +327,28 @@ impl EntityStore {
         self.actor_with(stable_id, HotComponents::attack_target_mut)
     }
 
-    /// Borrow the entity, `TarCom`, and `PassiveScan` disjointly for target
-    /// assignment admission.
-    #[inline]
-    pub fn get_mut_with_target_and_passive_scan(
+    /// Borrow the entity, `TarCom`, `PassiveScan`, and its
+    /// weapon-burst row disjointly for target assignment admission.
+    pub fn get_mut_with_target_and_passive_scan_and_weapon_burst(
         &mut self,
         stable_id: u64,
-    ) -> Option<(&mut GameEntity, &mut TarCom, &mut PassiveScan)> {
-        let (actor, (target, scan)) =
-            self.actor_with(stable_id, HotComponents::attack_target_and_passive_scan_mut)?;
-        Some((actor, target, scan))
+    ) -> Option<(
+        &mut GameEntity,
+        &mut TarCom,
+        &mut PassiveScan,
+        &mut crate::sim::combat::burst::WeaponBurst,
+    )> {
+        let slot = self.slot(stable_id)?;
+        self.prepare_actor_edit(stable_id, slot);
+        let super::Columns {
+            entities,
+            hot,
+            weapon_burst,
+            ..
+        } = &mut self.cols;
+        let actor = entities[slot].as_mut()?;
+        let (target, scan) = hot.attack_target_and_passive_scan_mut(slot);
+        Some((actor, target, scan, &mut weapon_burst[slot]))
     }
 
     #[inline]

@@ -1646,10 +1646,10 @@ fn rearm_transferred_gunner(
     receiver: u64,
     slot: i32,
 ) {
-    let Some(actor) = substrate.entities.get_mut(receiver) else {
-        return;
+    let burst_index = match substrate.entities.weapon_burst_mut(receiver) {
+        Some(burst) => burst.advance(),
+        None => return,
     };
-    let burst_index = actor.seldom.weapon_burst.advance();
     let (actor, hot) = substrate.entities.get_with_hot(receiver).unwrap();
     let body_facing = hot.body_facing();
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {

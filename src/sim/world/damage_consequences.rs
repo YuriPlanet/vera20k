@@ -708,10 +708,7 @@ pub(crate) fn admit_muzzle_anim(
             if track_firing_anim {
                 // `CurrentBurstIndex` at the hook: Fire_At already stored
                 // this shot's burst remainder (`0x006FF2C5`).
-                let burst_index = substrate
-                    .entities
-                    .get(event.attacker_id)
-                    .map_or(0, |attacker| attacker.seldom.weapon_burst.index());
+                let burst_index = substrate.entities.weapon_burst(event.attacker_id).index();
                 if let Some(anim) = substrate.anims.get_mut(anim_id) {
                     anim.track_firing_anim(event.weapon_id, event.weapon_index, burst_index);
                 }
@@ -1059,13 +1056,7 @@ mod muzzle_anim_tests {
         );
         let mut event = firing_event(&mut sim, tank, EntityCategory::Unit);
         event.weapon_index = 1;
-        sim.substrate
-            .entities
-            .get_mut(tank)
-            .unwrap()
-            .seldom
-            .weapon_burst_mut_for_test()
-            .advance();
+        sim.substrate.entities.weapon_burst_mut(tank).unwrap().advance();
         admit(&mut sim, &rules, &event);
         let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
         assert_eq!(anim_type_name(&sim, id), "G1");

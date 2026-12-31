@@ -154,9 +154,14 @@ impl Replay {
             scene.sim.fog.sensors_add_at(owner, (16, 15), 1);
         }
         if let Some(control) = input.get("idle_control") {
-            let entity = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
-            entity.seldom.weapon_burst =
-                serde_json::from_value(json!({"index": control["burst"]})).unwrap();
+            assert!(scene
+                .sim
+                .substrate
+                .entities
+                .set_weapon_burst_for_test(
+                    scene.miner,
+                    serde_json::from_value(json!({"index": control["burst"]})).unwrap(),
+                ));
             let object = scene.rules.object("HARV").unwrap();
             let entity = scene.sim.substrate.entities.get(scene.miner).unwrap();
             assert_eq!(
@@ -280,7 +285,7 @@ impl Replay {
             && !s.rules.ares()
         {
             assert_eq!(
-                e.seldom.weapon_burst.index(),
+                self.scene.sim.substrate.entities.weapon_burst(e.stable_id()).index(),
                 int(index),
                 "{context}: burst index"
             );

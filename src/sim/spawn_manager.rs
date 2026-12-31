@@ -1105,8 +1105,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     }
 
     fn reset_owner_burst(&mut self) {
-        if let Some(owner) = self.sim.substrate.entities.get_mut(self.owner_id) {
-            owner.seldom.weapon_burst.reset();
+        if let Some(burst) = self.sim.substrate.entities.weapon_burst_mut(self.owner_id) {
+            burst.reset();
         }
     }
 
@@ -1594,7 +1594,7 @@ fn launch_coordinate(
     let owner_attack_target = entities.attack_target_of(owner_id);
     let obj = interner.object_type(owner.type_ref(), rules)?;
     let weapon = crate::sim::combat::combat_weapon::own_primary(owner, obj, rules);
-    let burst = burst_parity.unwrap_or_else(|| owner.seldom.weapon_burst.index());
+    let burst = burst_parity.unwrap_or_else(|| entities.weapon_burst(owner_id).index());
     let base = if burst == 0 {
         Default::default()
     } else {

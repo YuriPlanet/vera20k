@@ -209,7 +209,7 @@ fn aircraft_release_control_matches_316_original_mission_suffixes() {
             .filter(|event| event["call"] == "fire")
             .count();
         assert_eq!(result.len(), calls, "{row}");
-        assert_eq!(entity.seldom.weapon_burst.index(), 0, "{row}");
+        assert_eq!(sim.substrate.entities.weapon_burst(1).index(), 0, "{row}");
     }
 }
 
@@ -259,23 +259,12 @@ fn aircraft_release_snapshot_retains_burst_pending_and_mission_delay() {
     let before = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(1)
+        .weapon_burst_mut(1)
         .unwrap()
-        .seldom
-        .weapon_burst
         .complete_shot(3);
     assert_ne!(before, sim.state_hash());
     assert_eq!(dispatch(&mut sim, &rules).len(), 3);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .seldom
-            .weapon_burst
-            .index(),
-        1
-    );
+    assert_eq!(sim.substrate.entities.weapon_burst(1).index(), 1);
     let saved = GameSnapshot::save(&sim, 0, 0, "admitted aircraft burst", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
@@ -292,7 +281,7 @@ fn aircraft_release_snapshot_retains_burst_pending_and_mission_delay() {
             &mut crate::sim::world::ObjectAiCtx::default(),
         );
         let entity = world.substrate.entities.get(1).unwrap();
-        assert_eq!(entity.seldom.weapon_burst.index(), 1);
+        assert_eq!(world.substrate.entities.weapon_burst(1).index(), 1);
         assert_eq!(entity.ammo().unwrap().current(), 1);
         assert!(!entity.ammo().unwrap().release_pending());
     }

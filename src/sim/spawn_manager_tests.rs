@@ -903,9 +903,12 @@ fn retail_launches(
         .is_some()
     );
     {
-        let entity = sim.substrate.entities.get_mut(owner).unwrap();
-        entity.seldom.weapon_burst.complete_shot(2);
-        assert_eq!(entity.seldom.weapon_burst.index(), 1);
+        sim.substrate
+            .entities
+            .weapon_burst_mut(owner)
+            .unwrap()
+            .complete_shot(2);
+        assert_eq!(sim.substrate.entities.weapon_burst(owner).index(), 1);
     }
     let slots = sim
         .substrate
@@ -958,7 +961,7 @@ fn retail_launches(
                     .entities
                     .body_facing_dir(owner, frame)
                     .unwrap(),
-                owner_burst: owner_entity.seldom.weapon_burst.index(),
+                owner_burst: sim.substrate.entities.weapon_burst(owner).index(),
             },
         ));
     }

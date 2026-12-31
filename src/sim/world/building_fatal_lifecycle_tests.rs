@@ -840,7 +840,11 @@ impl Fixture {
             "{boundary}: firing timestamp"
         );
         assert_eq!(
-            attacker.seldom.weapon_burst.index(),
+            self.sim
+                .substrate
+                .entities
+                .weapon_burst(attacker.stable_id())
+                .index(),
             int(&expected["burst_index"]),
             "{boundary}: retained burst"
         );

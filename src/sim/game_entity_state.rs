@@ -921,10 +921,11 @@ pub struct Seldom {
     /// radar reads it, so the world hash leaves it out.
     #[serde(default)]
     pub radar_combat_flash: crate::sim::timer::CdTimer,
-    /// Techno+3B8 burst and +43C radial launch indices, owned by
-    /// `combat::burst`. Only the burst index resets on a null target.
-    #[serde(default)]
-    pub weapon_burst: crate::sim::combat::burst::WeaponBurst,
+    /// Techno+3B8 burst and +43C radial launch indices, owned by the
+    /// `EntityStore` weapon-burst column. Preserve the released file
+    /// position; the hot row owns the value through a save-order slot.
+    #[serde(default, rename = "weapon_burst")]
+    wire_weapon_burst: save_order::WeaponBurstSlot,
     /// Foot+68E automatic charging-target intent, owned by `sim::tesla_charging`.
     #[serde(default)]
     pub tesla_charger: crate::sim::tesla_charging_state::TeslaCharger,

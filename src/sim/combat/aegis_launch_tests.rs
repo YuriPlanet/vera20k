@@ -85,22 +85,12 @@ impl AegisScene {
         self.world
             .substrate
             .entities
-            .get(self.aegis)
-            .unwrap()
-            .seldom
-            .weapon_burst
+            .weapon_burst(self.aegis)
             .radial_index()
     }
 
     fn burst_index(&self) -> i32 {
-        self.world
-            .substrate
-            .entities
-            .get(self.aegis)
-            .unwrap()
-            .seldom
-            .weapon_burst
-            .index()
+        self.world.substrate.entities.weapon_burst(self.aegis).index()
     }
 
     fn fire(&mut self, frame: u32) -> Projectile {
@@ -342,36 +332,25 @@ fn mid_fan_snapshot_retains_counter_hash_and_continued_shots() {
     scene.world.projectiles.restore_scalable_after_load();
     assert_eq!(scene.world.state_hash(), restored.world.state_hash());
     let hash = restored.world.state_hash();
-    let saved_burst = restored
-        .world
-        .substrate
-        .entities
-        .get(restored.aegis)
-        .unwrap()
-        .seldom
-        .weapon_burst;
+    let saved_burst = restored.world.substrate.entities.weapon_burst(restored.aegis);
     restored
         .world
         .substrate
         .entities
-        .get_mut(restored.aegis)
+        .weapon_burst_mut(restored.aegis)
         .unwrap()
-        .seldom
-        .weapon_burst
         .take_radial_index(10);
     assert_ne!(
         hash,
         restored.world.state_hash(),
         "independent radial state participates in hash"
     );
-    restored
+    *restored
         .world
         .substrate
         .entities
-        .get_mut(restored.aegis)
-        .unwrap()
-        .seldom
-        .weapon_burst = saved_burst;
+        .weapon_burst_mut(restored.aegis)
+        .unwrap() = saved_burst;
     assert_eq!(hash, restored.world.state_hash());
     for shot in 5..12 {
         let expected = scene.fire(100 + shot * 40);
@@ -588,16 +567,7 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
             )
             .expect("non-inviso projectile created");
             positions.push(world.projectiles.get(id).unwrap().position());
-            indices.push(
-                world
-                    .substrate
-                    .entities
-                    .get(shooter)
-                    .unwrap()
-                    .seldom
-                    .weapon_burst
-                    .index(),
-            );
+            indices.push(world.substrate.entities.weapon_burst(shooter).index());
         }
         (indices, positions)
     };

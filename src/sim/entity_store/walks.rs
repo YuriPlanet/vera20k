@@ -134,6 +134,12 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
         self.store.invulnerability_at(self.slot)
     }
+
+    /// The object's weapon burst.
+    #[inline]
+    pub fn weapon_burst(&self) -> crate::sim::combat::burst::WeaponBurst {
+        self.store.weapon_burst_at(self.slot)
+    }
 }
 
 impl EntityStore {

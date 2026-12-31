@@ -223,7 +223,7 @@ fn laser_follow(
     if mode == crate::rules::weapon_type::PhobosLaserPositionUpdate::None {
         return None;
     }
-    let frozen_burst_index = source.seldom.weapon_burst.index();
+    let frozen_burst_index = entities.weapon_burst(source.stable_id()).index();
     let mut shooter = None;
     let mut local_flh = Flh::default();
     let mut saved_offset = ProjectileCoord::new(0, 0, 0);
@@ -422,7 +422,7 @@ pub(crate) fn create_with_options<'w>(
                 ),
                 object,
                 weapon_index,
-                source.seldom.weapon_burst.index(),
+                entities.weapon_burst(source.stable_id()).index(),
                 Default::default(),
             )
             .coord;
@@ -721,7 +721,7 @@ pub(crate) fn support_source(
             ),
             obj,
             0,
-            source.seldom.weapon_burst.index(),
+            entities.weapon_burst(source_id).index(),
             Default::default(),
         )
         .coord,

@@ -467,8 +467,9 @@ fn building_voxel_barrel_shot_origin_matches_the_original_flh() {
         let (building, building_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
         *building_facing = body_facing;
         building.set_barrel_elevation_for_test(FacingClass::new(elevation, 0));
+        drop((building, building_facing));
         for _ in 0..input["burst"].as_u64().unwrap() {
-            building.seldom.weapon_burst.advance();
+            sim.substrate.entities.weapon_burst_mut(1).unwrap().advance();
         }
         let building = sim.substrate.entities.get(1).unwrap();
         let obj = sim.object_type(building.type_ref(), &rules).unwrap();

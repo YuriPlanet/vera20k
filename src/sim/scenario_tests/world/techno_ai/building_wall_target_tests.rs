@@ -104,15 +104,14 @@ impl WallScene {
             .attack_target_mut_for_test(self.building)
             .unwrap()
             .set_for_test(Some(TargetKind::Entity(self.target)));
-        let entity = self
-            .sim
-            .test_parts_mut()
-            .substrate
-            .entities
-            .get_mut(self.building)
-            .unwrap();
         for _ in 0..7 {
-            entity.seldom.weapon_burst_mut_for_test().advance();
+            self.sim
+                .test_parts_mut()
+                .substrate
+                .entities
+                .weapon_burst_mut(self.building)
+                .unwrap()
+                .advance();
         }
     }
 
@@ -174,15 +173,22 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
             (!blocked).then_some(requested),
             "{wall_owner:?} endpoint={endpoint}"
         );
-        let (entity, hot) = scene
+        let hot = scene
             .sim
             .test_parts()
             .substrate
             .entities
             .get_with_hot(scene.building)
-            .unwrap();
+            .unwrap()
+            .1;
         assert_eq!(
-            entity.seldom.weapon_burst_for_test().index(),
+            scene
+                .sim
+                .test_parts()
+                .substrate
+                .entities
+                .weapon_burst(scene.building)
+                .index(),
             if blocked { cleared(&scene.rules) } else { 7 }
         );
         assert_eq!(
@@ -241,12 +247,10 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
     assert_eq!(
         scene
             .sim
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(scene.building)
-            .unwrap()
-            .seldom
-            .weapon_burst_for_test()
+            .weapon_burst(scene.building)
             .index(),
         cleared(&scene.rules)
     );
@@ -324,7 +328,13 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             (!blocked).then_some(TargetKind::Entity(scene.target))
         );
         assert_eq!(
-            entity.seldom.weapon_burst_for_test().index(),
+            scene
+                .sim
+                .test_parts()
+                .substrate
+                .entities
+                .weapon_burst(scene.building)
+                .index(),
             if blocked { cleared(&scene.rules) } else { 7 }
         );
     }
@@ -370,7 +380,16 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
         .entities
         .get_with_hot(scene.building)
         .unwrap();
-    assert_eq!(entity.seldom.weapon_burst_for_test().index(), cleared(&scene.rules));
+    assert_eq!(
+        scene
+            .sim
+            .test_parts()
+            .substrate
+            .entities
+            .weapon_burst(scene.building)
+            .index(),
+        cleared(&scene.rules)
+    );
     assert_eq!(
         hot.mission().current(),
         MissionId::from_known(MissionType::Guard)

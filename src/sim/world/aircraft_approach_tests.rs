@@ -78,16 +78,22 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     let mut fly = serde_json::to_value(loco.fly_runtime().unwrap()).unwrap();
     fly["moving"] = json!(input["moving"].as_bool().unwrap_or(true));
     *loco.fly_runtime_mut().unwrap() = serde_json::from_value(fly).unwrap();
-    entity.seldom.weapon_burst = serde_json::from_value(json!({
-        "index": input["burst_index"].as_i64().unwrap_or(0),
-    }))
-    .unwrap();
+    drop((entity, mission));
+    sim.substrate.entities.set_weapon_burst_for_test(
+        1,
+        serde_json::from_value(json!({
+            "index": input["burst_index"].as_i64().unwrap_or(0),
+        }))
+        .unwrap(),
+    );
     let facing = |key: &str| {
         let mut facing = FacingClass::new(0, 5);
         facing.snap(input[key].as_u64().unwrap_or(0) as u16, 100);
         facing
     };
+    let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.barrel_facing = Some(facing("secondary"));
+    drop(entity);
     *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing("primary");
     (sim, rules)
 }
@@ -110,7 +116,7 @@ fn assert_flh(sim: &Simulation, rules: &RuleSet, row: &Value) {
         &fire_coord::FireSource::from(&snapshot),
         rules.object("TEST").unwrap(),
         0,
-        entity.seldom.weapon_burst.index(),
+        sim.substrate.entities.weapon_burst(1).index(),
         Default::default(),
     )
     .coord;

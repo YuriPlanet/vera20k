@@ -701,10 +701,8 @@ fn phobos_tracking_rotates_the_frozen_local_offset_after_a_shot() {
         if burst == 1 {
             sim.substrate
                 .entities
-                .get_mut(1)
+                .weapon_burst_mut(1)
                 .unwrap()
-                .seldom
-                .weapon_burst
                 .complete_shot(2);
         }
         let birth = tracked_unit_beam(&mut sim, &rules);
@@ -719,10 +717,8 @@ fn phobos_tracking_rotates_the_frozen_local_offset_after_a_shot() {
         // The next shot changes parity. This beam retains its own index.
         sim.substrate
             .entities
-            .get_mut(1)
+            .weapon_burst_mut(1)
             .unwrap()
-            .seldom
-            .weapon_burst
             .complete_shot(2);
         *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0x4000, 5);
         let after = tracking_update(&sim, &rules, &follow).from.unwrap();

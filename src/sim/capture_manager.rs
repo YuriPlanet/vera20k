@@ -352,7 +352,7 @@ fn capture_link_coordinates_inner(
                     ),
                     object,
                     -1 - (index % 5) as i32,
-                    controller.seldom.weapon_burst.index(),
+                    entities.weapon_burst(id).index(),
                     Flh::default(),
                 )
                 .coord;

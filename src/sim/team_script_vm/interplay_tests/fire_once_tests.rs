@@ -287,7 +287,7 @@ fn assert_boundary(
             "{name}: status"
         );
         assert_eq!(
-            actor.weapon_burst_for_test().index(),
+            sim.entities().weapon_burst(id).index(),
             integer(&after["burst"]),
             "{name}: burst"
         );

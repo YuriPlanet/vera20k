@@ -615,10 +615,10 @@ impl Simulation {
             if target_changed {
                 self.release_lift_for_target(stable_id, None, context.rules, context.effects());
             }
-            if let Some((entity, attack_target, passive_scan)) = self
+            if let Some((entity, attack_target, passive_scan, weapon_burst)) = self
                 .substrate
                 .entities
-                .get_mut_with_target_and_passive_scan(stable_id)
+                .get_mut_with_target_and_passive_scan_and_weapon_burst(stable_id)
             {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
@@ -628,6 +628,7 @@ impl Simulation {
                     None,
                     context.rules.ares_form(),
                     context.rules.keeps_interrupted_burst(),
+                    weapon_burst,
                 );
             }
             if target_changed {

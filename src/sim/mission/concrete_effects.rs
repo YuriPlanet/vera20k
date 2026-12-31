@@ -570,10 +570,10 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             .entities
             .mission(prepared.receiver)
             .expect("preflight guaranteed receiver");
-        let (entity, attack_target, passive_scan) = sim
+        let (entity, attack_target, passive_scan, weapon_burst) = sim
             .substrate
             .entities
-            .get_mut_with_target_and_passive_scan(prepared.receiver)
+            .get_mut_with_target_and_passive_scan_and_weapon_burst(prepared.receiver)
             .expect("preflight guaranteed receiver");
         if infantry {
             //51B2A2: a same-target assignment still invalidates Foot+5E0.
@@ -588,6 +588,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             stored,
             self.rules.ares_form(),
             self.rules.keeps_interrupted_burst(),
+            weapon_burst,
         ) {
             // `0x006FCF38..0x006FCF4E`: a stored NULL target reaches
             // SpawnManagerClass::SetTarget (`0x006B7B90`), dropping only its
@@ -969,6 +970,7 @@ pub(crate) fn represented_assign_target(
     requested: Option<TargetKind>,
     ares: bool,
     npatch: bool,
+    weapon_burst: &mut crate::sim::combat::burst::WeaponBurst,
 ) {
     debug_assert!(
         !matches!(requested, Some(TargetKind::Entity(_))),
@@ -983,6 +985,7 @@ pub(crate) fn represented_assign_target(
         requested,
         ares,
         npatch,
+        weapon_burst,
     );
 }
 
@@ -1018,6 +1021,7 @@ pub(crate) fn represented_assign_target_admitted(
     stored: Option<TargetKind>,
     ares: bool,
     npatch: bool,
+    weapon_burst: &mut crate::sim::combat::burst::WeaponBurst,
 ) -> bool {
     // The original's target assignment clears the passive-acquire flag as
     // its first statement, ahead of any same-target short-circuit, so a
@@ -1061,8 +1065,8 @@ pub(crate) fn represented_assign_target_admitted(
         // interrupted burst resumes instead, so the full ROF still separates
         // bursts; a completed index still resets. VERA's Fix Original
         // Gameplay Bugs plays NPatch's form.
-        if !ares && !(npatch && entity.seldom.weapon_burst.index() != 0) {
-            entity.seldom.weapon_burst.reset();
+        if !ares && !(npatch && weapon_burst.index() != 0) {
+            weapon_burst.reset();
         }
     }
     // The store (`0x006FCF3E`).

@@ -298,7 +298,7 @@ pub fn turret_pivot_coordinate(
                 &source,
                 obj,
                 weapon_index,
-                entity.seldom.weapon_burst.index(),
+                entities.weapon_burst(entity.stable_id()).index(),
                 Flh::default(),
             )
             .coord,
@@ -341,7 +341,7 @@ pub fn turret_pivot_coordinate(
             && obj.category == crate::rules::object_type::ObjectCategory::Vehicle
             && obj.extra_turret_count() > 0
         {
-            flh_turret_offset(rules, obj, &base, true, entity.seldom.weapon_burst.index())
+            flh_turret_offset(rules, obj, &base, true, entities.weapon_burst(entity.stable_id()).index())
         } else {
             turret_offset_flh(rules, base.art)
         };
@@ -1448,7 +1448,7 @@ fn open_topped_port_coordinate(
         transport_obj,
     );
     let flh = transport_obj.alternate_fire_flh(port, rules.phobos());
-    let burst_index = transport.seldom.weapon_burst.index();
+    let burst_index = entity_store.weapon_burst(transport_id).index();
     // Phobos's consolidated hook takes `AlternateFLHs[index]` and skips the
     // burst parity entirely (`Ext/Techno/Hooks.Firing.cpp:1062-1071`), so a
     // port offset keeps its lateral on every shot; the unhooked body mirrors
@@ -1839,13 +1839,7 @@ mod tests {
             .unwrap()
         };
         let stock = pivot(&world);
-        let burst = &mut world
-            .substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .weapon_burst;
+        let burst = &mut world.substrate.entities.weapon_burst_mut(1).unwrap();
         burst.complete_shot(8);
         burst.complete_shot(8);
         let extra = pivot(&world);

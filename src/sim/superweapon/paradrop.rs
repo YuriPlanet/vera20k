@@ -751,10 +751,10 @@ pub(crate) fn send_planes(
         .entities
         .mission(plane)
         .expect("constructed plane");
-    let (entity, attack_target, passive_scan) = sim
+    let (entity, attack_target, passive_scan, weapon_burst) = sim
         .substrate
         .entities
-        .get_mut_with_target_and_passive_scan(plane)
+        .get_mut_with_target_and_passive_scan_and_weapon_burst(plane)
         .expect("constructed plane");
     crate::sim::mission::concrete_effects::represented_assign_target(
         entity,
@@ -764,6 +764,7 @@ pub(crate) fn send_planes(
         Some(TargetKind::Cell(target.0, target.1)),
         rules.ares_form(),
         rules.keeps_interrupted_burst(),
+        weapon_burst,
     );
     let spawn = phobos_reinforcement_spawn(
         rules,

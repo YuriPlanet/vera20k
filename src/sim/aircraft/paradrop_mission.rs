@@ -286,10 +286,10 @@ fn drop_delay_frames(
 fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
     let before = module_target_before(&sim.substrate.entities, &sim.trigger_runtime, id);
     let mission = sim.substrate.entities.mission(id).unwrap_or_default();
-    if let Some((entity, attack_target, passive_scan)) = sim
+    if let Some((entity, attack_target, passive_scan, weapon_burst)) = sim
         .substrate
         .entities
-        .get_mut_with_target_and_passive_scan(id)
+        .get_mut_with_target_and_passive_scan_and_weapon_burst(id)
     {
         entity.mission_leaf.set_aircraft_action_latch(false);
         crate::sim::mission::concrete_effects::represented_assign_target(
@@ -300,6 +300,7 @@ fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut F
             None,
             rules.ares_form(),
             rules.keeps_interrupted_burst(),
+            weapon_burst,
         );
     }
     // Wasm module `TargetChanged` (`ext_modules::control`).

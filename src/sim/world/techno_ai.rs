@@ -196,7 +196,7 @@ pub(crate) fn wave_update_context(
         // GetFLH(0, null) still mirrors by the owner's current burst
         // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does; the full
         // burst index also selects a Phobos extra turret.
-        let burst_index = entity.seldom.weapon_burst.index();
+        let burst_index = entities.weapon_burst(entity.stable_id()).index();
         let body_facing = entities.body_facing(entity.stable_id())?;
         Some(
             crate::sim::combat::fire_coord::fire_coordinate(

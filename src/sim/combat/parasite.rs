@@ -534,8 +534,8 @@ pub(super) fn drop_target(
 ) -> Option<ModuleEvent> {
     let before = module_target_before(entities, triggers, id);
     let mission = entities.mission(id);
-    if let (Some(mission), Some((entity, attack_target, passive_scan))) =
-        (mission, entities.get_mut_with_target_and_passive_scan(id))
+    if let (Some(mission), Some((entity, attack_target, passive_scan, weapon_burst))) =
+        (mission, entities.get_mut_with_target_and_passive_scan_and_weapon_burst(id))
     {
         if archive {
             entity.set_archive_target(None);
@@ -548,6 +548,7 @@ pub(super) fn drop_target(
             None,
             rules.ares_form(),
             rules.keeps_interrupted_burst(),
+            weapon_burst,
         );
     }
     ModuleEvent::target_changed(triggers, entities, id, before)

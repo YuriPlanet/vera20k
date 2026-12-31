@@ -71,10 +71,10 @@ fn npatch_an_interrupted_burst_resumes_instead_of_reloading_free() {
         .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
         .unwrap();
     let mission = sim.substrate.entities.mission(id).unwrap();
-    let (entity, attack_target, passive_scan) = sim
+    let (entity, attack_target, passive_scan, weapon_burst) = sim
         .substrate
         .entities
-        .get_mut_with_target_and_passive_scan(id)
+        .get_mut_with_target_and_passive_scan_and_weapon_burst(id)
         .unwrap();
     represented_assign_target(
         entity,
@@ -84,25 +84,21 @@ fn npatch_an_interrupted_burst_resumes_instead_of_reloading_free() {
         Some(TargetKind::Cell(5, 4)),
         rules.ares_form(),
         rules.npatch_fixes(),
+        weapon_burst,
     );
-    entity.seldom.weapon_burst.complete_shot(2);
-    assert_eq!(entity.seldom.weapon_burst.index(), 1, "mid-burst");
+    weapon_burst.complete_shot(2);
+    assert_eq!(weapon_burst.index(), 1, "mid-burst");
+    drop((entity, attack_target, passive_scan, weapon_burst));
     assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .seldom
-            .weapon_burst
-            .index(),
+        sim.substrate.entities.weapon_burst(id).index(),
         1,
         "the interruption keeps the burst slot"
     );
     // The resumed burst completes: the next shot wraps back to 0.
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
-    entity.seldom.weapon_burst.complete_shot(2);
-    assert_eq!(entity.seldom.weapon_burst.index(), 0, "the burst wrapped");
+    let burst = sim.substrate.entities.weapon_burst_mut(id).unwrap();
+    burst.complete_shot(2);
+    assert_eq!(burst.index(), 0, "the burst wrapped");
 }
 
 /// VERA's Fix Original Gameplay Bugs plays NPATCH's resumed burst
@@ -133,10 +129,10 @@ fn fix_original_bugs_resumes_an_interrupted_burst() {
             .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
             .unwrap();
         let mission = sim.substrate.entities.mission(id).unwrap();
-        let (entity, attack_target, passive_scan) = sim
+        let (entity, attack_target, passive_scan, weapon_burst) = sim
             .substrate
             .entities
-            .get_mut_with_target_and_passive_scan(id)
+            .get_mut_with_target_and_passive_scan_and_weapon_burst(id)
             .unwrap();
         represented_assign_target(
             entity,
@@ -146,18 +142,14 @@ fn fix_original_bugs_resumes_an_interrupted_burst() {
             Some(TargetKind::Cell(5, 4)),
             rules.ares_form(),
             rules.keeps_interrupted_burst(),
+            weapon_burst,
         );
-        entity.seldom.weapon_burst.complete_shot(2);
-        assert_eq!(entity.seldom.weapon_burst.index(), 1, "mid-burst");
+        weapon_burst.complete_shot(2);
+        assert_eq!(weapon_burst.index(), 1, "mid-burst");
+        drop((entity, attack_target, passive_scan, weapon_burst));
         assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .seldom
-                .weapon_burst
-                .index(),
+            sim.substrate.entities.weapon_burst(id).index(),
             kept,
             "fix={fix}"
         );
@@ -228,27 +220,14 @@ fn fix_original_bugs_keeps_the_burst_across_the_guard_key() {
                 break;
             }
             // G, then Attack, before the next frame.
-            let index = sim
-                .substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .seldom
-                .weapon_burst
-                .index();
+            let index = sim.substrate.entities.weapon_burst(1).index();
             let guard = Command::Guard {
                 entity_id: 1,
                 target: Some(TargetKind::Cell(5, 5)),
             };
             assert!(sim.apply_command("Americans", &guard, Some(&rules)));
             assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(1)
-                    .unwrap()
-                    .seldom
-                    .weapon_burst
-                    .index(),
+                sim.substrate.entities.weapon_burst(1).index(),
                 if fix { index } else { 0 },
                 "fix={fix}: Guard after a shot that left index {index}"
             );
@@ -294,6 +273,7 @@ fn target_burst_reset_matches_original_setter_and_callers() {
         let mission = crate::sim::mission::MissionCom::default();
         let mut attack_target = super::TarCom::default();
         let mut passive_scan = crate::sim::world::PassiveScan::default();
+        let mut weapon_burst = WeaponBurst::default();
         represented_assign_target(
             &mut entity,
             mission,
@@ -302,8 +282,9 @@ fn target_burst_reset_matches_original_setter_and_callers() {
             target(&row["previous"]),
             ares,
             false,
+            &mut weapon_burst,
         );
-        entity.seldom.weapon_burst =
+        weapon_burst =
             WeaponBurst::from_raw_for_test(row["index"].as_i64().unwrap() as i32, 0);
         passive_scan
             .set_passively_acquired_target_for_test(row["passive"].as_u64().unwrap() != 0);
@@ -315,6 +296,7 @@ fn target_burst_reset_matches_original_setter_and_callers() {
             target(&row["requested"]),
             ares,
             false,
+            &mut weapon_burst,
         );
         // Ares 0x6FCF53 (1005D320) keeps the index on every assignment.
         let next_index = if ares {
@@ -323,7 +305,7 @@ fn target_burst_reset_matches_original_setter_and_callers() {
             &row["next_index"]
         };
         assert_eq!(
-            entity.seldom.weapon_burst.index(),
+            weapon_burst.index(),
             next_index.as_i64().unwrap() as i32,
             "{row} ares={ares}"
         );

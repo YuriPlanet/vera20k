@@ -128,9 +128,8 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
     for row in rows {
         let frame = row["supplied"]["binary_frame"].as_u64().unwrap() as u32;
         world.session.set_binary_frame_for_test(frame);
-        let firer = world.substrate.entities.get(firer_id).unwrap();
         assert_eq!(
-            firer.seldom.weapon_burst.index(),
+            world.substrate.entities.weapon_burst(firer_id).index(),
             row["launch"]["burst_before"].as_i64().unwrap() as i32
         );
         assert!(
@@ -239,7 +238,6 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             row["launch"]["scenario_id_after"].as_u64().unwrap() as u32,
             "the Bullet receipt is the only native ID in this shot"
         );
-        let firer = world.substrate.entities.get(firer_id).unwrap();
         let rearm = world.substrate.entities.rearm_timer(firer_id).unwrap();
         assert_eq!(
             [rearm.start_frame(), rearm.duration()],
@@ -249,7 +247,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             ]
         );
         assert_eq!(
-            firer.seldom.weapon_burst.index(),
+            world.substrate.entities.weapon_burst(firer_id).index(),
             row["launch"]["next_burst"].as_i64().unwrap() as i32
         );
         assert_eq!(

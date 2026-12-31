@@ -288,7 +288,7 @@ pub(crate) fn aircraft_approach_face(
             &fire_coord::FireSource::from(&snap),
             object,
             0,
-            entity.seldom.weapon_burst.index(),
+            entities.weapon_burst(id).index(),
             crate::rules::flh::Flh::default(),
         )
         .coord;

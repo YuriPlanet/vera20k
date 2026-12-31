@@ -93,6 +93,7 @@ pub fn represented_assign_target_admitted_for_test(
     stored: Option<TargetKind>,
     ares: bool,
     npatch: bool,
+    weapon_burst: &mut crate::sim::combat::burst::WeaponBurst,
 ) -> bool {
     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
         entity,
@@ -103,6 +104,7 @@ pub fn represented_assign_target_admitted_for_test(
         stored,
         ares,
         npatch,
+        weapon_burst,
     )
 }
 
