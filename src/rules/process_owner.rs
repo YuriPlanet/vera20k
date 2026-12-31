@@ -1579,12 +1579,12 @@ impl NativeRulesProcessOwner {
                 allocated_super_weapon_type_count: post_reset_super_count,
             },
         };
-        Ok(self.scenario_load(rules, processed_ini, receipt, after_map_result))
+        Ok(self.finished_load(rules, processed_ini, receipt, after_map_result))
     }
 
     /// The finished load, put together outside the frame that lies below the
     /// deepest calls of the rules projection.
-    fn scenario_load<T>(
+    fn finished_load<T>(
         &self,
         rules: Box<RuleSet>,
         processed_ini: IniFile,

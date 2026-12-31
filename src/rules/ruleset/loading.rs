@@ -50,9 +50,9 @@ impl RuleSet {
         Self::boxed_from_processed_rules(processed).map(|rules| *rules)
     }
 
-    /// [`Self::from_processed_rules`] on the heap from its first field on, for
-    /// loads with deep frames of their own. Unoptimized, each step that hands
-    /// the rules up by value keeps several whole copies in its frame.
+    /// [`Self::from_processed_rules`], boxed as soon as the rules are put
+    /// together, for loads with deep frames of their own. Unoptimized, each step
+    /// that hands them up by value keeps several whole copies in its frame.
     pub(crate) fn boxed_from_processed_rules(
         processed: &ProcessedRulesLayers,
     ) -> Result<Box<Self>, RulesError> {
