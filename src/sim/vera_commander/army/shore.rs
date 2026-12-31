@@ -4,6 +4,24 @@ pub(super) const APPROACH: u8 = 19;
 type Cell = (u16, u16);
 // Bound the search by the drive from this crew, including at expansions.
 pub(super) const COAST: i32 = 36;
+// A ship can sail to a different face of the same island. The
+// mechanic still has to drive on its own connected land component.
+pub(super) fn within_service(sea: Cell, land: Cell) -> bool {
+    distance_sq(sea, land) <= (3 * COAST).pow(2)
+}
+
+pub(super) fn safe_crossing(from: Cell, to: Cell, safe: impl Fn(Cell) -> bool) -> bool {
+    let len = i32::from(from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)));
+    let coord = |a, b, n:i32| ((i32::from(a)*(len-n) + i32::from(b)*n + len/2) / len) as u16;
+    // Do not reject an escape just because it starts under fire.
+    let mut clear = false;
+    for n in 1..=len {
+        let at = (coord(from.0, to.0, n), coord(from.1, to.1, n));
+        if safe(at) { clear = true; } else if clear { return false; }
+    }
+    len == 0 || clear
+}
+
 
 // Check diagonal neighbors in leptons before accepting them.
 fn meeting(
@@ -13,37 +31,40 @@ fn meeting(
     water: impl Fn(Cell, Cell) -> bool,
     road: impl Fn(Cell) -> bool,
 ) -> Option<(Cell, Cell)> {
-    let mut best = None;
-    const BANKS: [(i16, i16); 8] = [(1,0), (-1,0), (0,1), (0,-1), (1,1), (1,-1), (-1,1), (-1,-1)];
-    if range < 256 { return None; }
-    let count = if i64::from(range).pow(2) >= 2 * 256 * 256 { 8 } else { 4 };
-    let span = COAST as i16;
-    for dy in -span..=span {
-        for dx in -span..=span {
-            let (Some(x), Some(y)) = (
-                mechanic.0.checked_add_signed(dx),
-                mechanic.1.checked_add_signed(dy),
-            ) else {
-                continue;
-            };
-            let land = (x, y);
-            if distance_sq(mechanic, land) > COAST * COAST || !road(land) {
-                continue;
-            }
-            for &(a,b) in &BANKS[..count] {
-                let (Some(i), Some(j)) = (x.checked_add_signed(a), y.checked_add_signed(b)) else {
+    let search = |radius: i32| {
+        let mut best = None;
+        const BANKS: [(i16, i16); 8] = [(1,0), (-1,0), (0,1), (0,-1), (1,1), (1,-1), (-1,1), (-1,-1)];
+        if range < 256 { return None; }
+        let count = if i64::from(range).pow(2) >= 2 * 256 * 256 { 8 } else { 4 };
+        let span = radius as i16;
+        for dy in -span..=span {
+            for dx in -span..=span {
+                let (Some(x), Some(y)) = (
+                    mechanic.0.checked_add_signed(dx),
+                    mechanic.1.checked_add_signed(dy),
+                ) else {
                     continue;
                 };
-                let sea = (i, j);
-                let cost = isqrt(distance_sq(ship, sea)) + 2 * isqrt(distance_sq(mechanic, land));
-                let key = (cost, sea, land);
-                if best.is_none_or(|old| key < old) && water(sea, land) {
-                    best = Some(key);
+                let land = (x, y);
+                if distance_sq(mechanic, land) > radius * radius || !road(land) {
+                    continue;
+                }
+                for &(a,b) in &BANKS[..count] {
+                    let (Some(i), Some(j)) = (x.checked_add_signed(a), y.checked_add_signed(b)) else {
+                        continue;
+                    };
+                    let sea = (i, j);
+                    let cost = isqrt(distance_sq(ship, sea)) + 2 * isqrt(distance_sq(mechanic, land));
+                    let key = (cost, sea, land);
+                    if best.is_none_or(|old| key < old) && water(sea, land) {
+                        best = Some(key);
+                    }
                 }
             }
         }
-    }
-    best.map(|(_, sea, land)| (sea, land))
+        best.map(|(_, sea, land)| (sea, land))
+    };
+    search(COAST).or_else(|| search(2 * COAST))
 }
 
 pub(super) fn rendezvous(
@@ -79,6 +100,12 @@ pub(super) fn rendezvous(
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn requires_adjacent_reachable_land_and_water() {
+    // Both shores are accessible, but the near one is under fire.
+    let pair = meeting((50, 24), (10, 24), 256,
+        |sea, _| sea == (56,24), |bank| matches!(bank, (13,24) | (55,24)));
+    assert_eq!(pair, Some(((56,24), (55,24))));
+    assert!(!safe_crossing((10,10), (20,10), |c| c.0 != 16));
+    assert!(safe_crossing((10,10), (20,10), |c| c.0 >= 14));
     let diagonal = |range| meeting((40, 30), (12, 12), range,
         |c, _| c == (31, 21), |c| c == (30, 20));
     assert_eq!(diagonal(256), None);

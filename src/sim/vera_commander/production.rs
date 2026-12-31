@@ -1762,15 +1762,19 @@ pub(crate) fn plan_with_roster(
             }
         }
     }
-    // Advertise the first amphibious tank only when there is a factory,
-    // a surface target and enough money for the unlock and the tank.
-    // The chooser checks prerequisites again before starting production.
-    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv && !situation.save_for_mcv
+    // Naval and factory orders can run in parallel. A real pickup
+    // opportunity can justify the unlock even during a naval campaign.
+    let assault = !situation.land_reach
+        && situation.enemy_static.value > 0 && plan.lead[0] == 0;
+    let collect = view.frame >= 5400 && !tuning.turtle
+        && money.saturating_sub(situation.building_reserve) >= 2500;
+    if tuning.next_gen && (assault || collect)
+        && !situation.wants_mcv && !situation.save_for_mcv
         && !needs_cover && !situation.income_inactive && factories.war_factories > 0
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
-        && situation.enemy_static.value > 0 && plan.lead[0] == 0
         && let Some((ready, index)) = first_powered_tank(
             sim, rules, view, profiles, money, situation.building_reserve, can_build_obj,
+            assault, collect,
         )
     {
         plan.unit.retain(|&id| id != index);
@@ -1796,6 +1800,8 @@ fn first_powered_tank(
     money: i32,
     reserve: i32,
     can_build: impl Fn(&ObjectType) -> bool,
+    assault: bool,
+    collect: bool,
 ) -> Option<(bool, i32)> {
     use crate::rules::object_type::ObjectCategory;
     let house = sim.houses().get(&view.owner)?;
@@ -1812,11 +1818,12 @@ fn first_powered_tank(
         {
             continue;
         }
-        if view.own.iter().any(|u| u.type_id == id)
-            || super::supply::pending(sim, view).any(|ordered| ordered == id)
-        {
-            return None;
-        }
+        let demand = if collect {
+            super::army::pickups::remote_pickups(sim, rules, view, profiles, id)
+        } else { 0 };
+        let have = view.own.iter().filter(|u| u.type_id == id).count()
+            + super::supply::pending(sim, view).filter(|&ordered| ordered == id).count();
+        if have >= demand.max(usize::from(assault)) { continue; }
         let Some(center_id) = sim.interner().get(&center.id) else { continue };
         let ready = view.own.iter().any(|u| u.kind.building() && u.type_id == center_id);
         let needed = cost(tank).saturating_add(if ready { reserve } else { reserve.max(cost(center)) });

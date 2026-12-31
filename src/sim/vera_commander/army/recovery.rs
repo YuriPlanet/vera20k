@@ -749,7 +749,7 @@ pub(super) fn pull_back(
                 && (fire(b.cell,p) == 0 || (fire(at,p) == 0 && fire(u.cell,p) == 0))
                 && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim,r,b.cell,4)))
             || mechanics.iter().any(|(m, kit)| m.id == id && kit.repair[p.armor] > 0
-                && (!naval || !p.underwater) && distance_sq(m.cell, u.cell) <= 64 * 64));
+                && if naval { !p.underwater && shore::within_service(u.cell, m.cell) } else { distance_sq(m.cell, u.cell) <= 64 * 64 }));
         let interrupted = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER
             && bays.iter().any(|(b, sea, _)| *sea == naval && b.id == o.target));
         // Area guards can keep a live attack target while their aircraft
@@ -1034,12 +1034,12 @@ pub(super) fn pull_back(
                     b.id,
                 )
             });
-        if naval && !p.underwater && (!interrupted || economical || divertible) {
+        if naval && !p.underwater && (!interrupted || economical || divertible || quiet) {
             let pair = mechanics.iter().filter(|(m, kit)| {
                 m.kind == Kind::Vehicle && !orders.held(m.id) && m.id != u.id
                     && !treating.iter().any(|(&patient, &medic)| medic == m.id && patient != u.id)
                     && kit.repair[p.armor] > 0 && kit.repair_range >= 1
-                    && distance_sq(m.cell, u.cell) <= 64 * 64
+                    && shore::within_service(u.cell, m.cell)
             }).filter_map(|&(m, kit)| {
                 let (sea, land) = super::shore::rendezvous(
                     sim, rules, profiles, u, m, orders,
@@ -1053,6 +1053,8 @@ pub(super) fn pull_back(
                         };
                         (!u.docked || sea != u.cell) && available(sea, u.id) && available(bank, m.id)
                             && fire(sea, p) == 0 && fire(bank, kit) == 0
+                            && shore::safe_crossing(u.cell, sea, |c| fire(c,p) == 0)
+                            && shore::safe_crossing(m.cell, bank, |c| fire(c,kit) == 0)
                     },
                 )?;
                 if !prefer_mobile(distance_sq(u.cell,sea),

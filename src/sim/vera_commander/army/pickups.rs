@@ -71,6 +71,25 @@ fn amphibious_runner(p: &Profile) -> bool {
         && super::super::production::crosses_water(p)
 }
 
+/// A remote pickup is a reason to unlock a collector independently
+/// of the fleet's target. Check the real vehicle and factory coastline.
+pub(crate) fn remote_pickups(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, ty: InternedId,
+) -> usize {
+    let Some(runner) = profiles.get(ty).filter(|p| amphibious_runner(p)) else { return 0 };
+    live(sim, rules).into_iter().filter(|&cell| {
+        can_step(sim, profiles, ty, cell)
+            && (needs_water_access(sim, cell) || !on_home_land(sim, view.base_center, cell))
+            && reach_at(sim, runner.zone, cell).is_some_and(|r| view.own.iter().any(|u|
+                profiles.get(u.type_id).is_some_and(|p| p.is_weapons_factory && !p.naval_factory)
+                    && reaches(sim, r, u.cell, 5)))
+            && !view.own.iter().any(|u| distance_sq(u.cell, cell) <= 16
+                && can_step(sim, profiles, u.type_id, cell) && !u.airborne && !u.docked)
+            && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
+                p.rate_vs(runner) > 0 && distance_sq(cell, e.cell) <= (p.ground_range.clamp(0,100)+3).pow(2)))
+    }).take(2).count()
+}
+
 pub(crate) fn wants_boat(
     sim: &Simulation,
     rules: &RuleSet,
@@ -88,10 +107,12 @@ pub(crate) fn wants_boat(
             && profiles.get(u.type_id).is_some_and(|p| {
                 (u.kind == Kind::Transport && super::super::production::crosses_water(p))
                     || (amphibious_runner(p) && u.hp > p.hp / 2
-                        && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard)))
+                        && (matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard))
+                            || state.orders.get(&u.id).is_some_and(|o| o.kind == MOVE
+                                && cells.iter().any(|&c| o.target == cell_key(c)))))
             })
     };
-    cells.into_iter().any(|cell| {
+    cells.iter().copied().any(|cell| {
         admits_collector(sim, cell)
             && (needs_water_access(sim, cell)
                 || !on_home_land(sim, view.base_center, cell))
@@ -246,7 +267,7 @@ pub(super) fn dispatch_collectors<'a>(
             let dedicated = amphibious_runner(p) || p.teleport_move || p.gunner || p.parasite
                 || (u.kind==Kind::Infantry && p.detect_disguise && p.hits_ground)
                 || u.kind==Kind::Transport;
-            if state.mode==Mode::Retreat && (d>4 || !matches!(u.mission,
+            if state.mode==Mode::Retreat && !(amphibious_runner(p) || u.kind==Kind::Transport) && (d>4 || !matches!(u.mission,
                 Some(MissionType::Guard|MissionType::AreaGuard|MissionType::Stop))) {continue;}
             if local_only && !nearby && !continuing && !dedicated {
                 continue;
