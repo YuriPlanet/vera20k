@@ -1148,6 +1148,13 @@ fn think_with_cache(
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control);
+    let curtain = plans_strategy && tuning.multi_tactics && !tuning.turtle && sim.session().game_options().super_weapons
+        && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS);
+    if curtain {
+        army::superweapons::party::mark(sim, rules, &mut view, profiles, &mut state.army, &mut orders);
+    } else {
+        state.army.curtain_party = None;
+    }
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
         orders.begin_jobs(&state.army, &view);
     }
@@ -2595,6 +2602,10 @@ fn think_with_cache(
             &mut local,
         );
         groups.extend(local.into_groups());
+    }
+    if curtain {
+        army::superweapons::party::train(sim, rules, &view, profiles, &roster,
+            &mut state.army, &mut plan, &situation, money);
     }
     if log_on && tops(&plan) != tops(&state.plan) {
         log.push(format!("builds {}", notes.join(" ")));

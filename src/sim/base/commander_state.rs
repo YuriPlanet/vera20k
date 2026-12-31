@@ -380,9 +380,24 @@ pub struct WarpPlan {
     pub net: i64,
 }
 
+/// A single production and assembly commitment for the current shield charge.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CurtainParty {
+    pub unit_type: InternedId,
+    pub target: u64,
+    pub center: Option<(u16, u16)>,
+    pub members: Vec<u64>,
+    pub requested_until: u32,
+    pub last_target: u32,
+    pub ready_since: Option<u32>,
+    pub wanted: u8,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
+    #[serde(default)]
+    pub curtain_party: Option<CurtainParty>,
     /// First think holding a ready curtain, sphere, missile or storm for a partner.
     #[serde(default)]
     pub pair_wait: [Option<u32>; 4],

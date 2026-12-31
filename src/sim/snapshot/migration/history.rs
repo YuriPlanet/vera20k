@@ -1466,6 +1466,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xC3E3_F5C1, 0xE94A_E689],
         adds: &[],
     },
+    // Older saves have no production or staging commitment for the next shield.
+    Writer {
+        layout: 0xA2F9_8196,
+        after: &[0x8CBD_B462],
+        adds: &[Fields("ArmyState", &["curtain_party"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

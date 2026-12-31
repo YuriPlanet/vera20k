@@ -10,6 +10,7 @@
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
 mod grid;
+pub(in crate::sim::vera_commander) mod party;
 
 const CURTAIN_CHARGE: u8 = 55;
 
@@ -212,12 +213,17 @@ fn try_iron_curtain(
     assemble: bool,
     log: &mut Vec<String>,
 ) {
+    if assemble && state.curtain_party.is_some() {
+        if find_ready_super(sim, rules, view.owner, SuperWeaponKind::IronCurtain).is_some()
+            && allied::reserve_curtain(sim, rules, view, state) { return; }
+        if party::lead(sim, rules, view, profiles, state, orders, log) { return; }
+    }
     let Some((sw_type_id, _)) = find_ready_super(sim, rules, view.owner, SuperWeaponKind::IronCurtain) else {
         state.pair_wait[0] = None;
         return;
     };
 
-    if allied::reserve_curtain(sim, rules, view, state) {
+    if state.curtain_party.is_none() && allied::reserve_curtain(sim, rules, view, state) {
         return;
     }
     // A local armor engagement can start while the global army is
