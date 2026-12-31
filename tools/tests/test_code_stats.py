@@ -1,6 +1,7 @@
 """Unit tests for tools.code_stats."""
 from __future__ import annotations
 
+from datetime import date
 import json
 from pathlib import Path
 import subprocess
@@ -233,7 +234,9 @@ pub fn trailing_prod() -> u32 {
             )
 
             # First-parent daily history on main must NOT pick the unmerged 2026-12-02 side-branch commit.
-            days = [d for d, _ in code_stats.daily_commits(repo, 30, "HEAD")]
+            # These commits keep their dates, so the window reaches back to them on any day.
+            window = (date.today() - date(2026, 12, 1)).days + 2
+            days = [d for d, _ in code_stats.daily_commits(repo, window, "HEAD")]
             self.assertIn("2026-12-01", days)
             self.assertIn("2026-12-03", days)
             self.assertNotIn("2026-12-02", days)
