@@ -45,6 +45,8 @@ const FATAL_GAP: f32 = 12.0;
 const FATAL_FOLDER_ROW_H: f32 = 46.0;
 const FATAL_BODY_MIN_H: f32 = 18.0;
 const FATAL_BODY_MAX_H: f32 = 320.0;
+const HEADER_TEXT_X: f32 = 78.0;
+const SUBTITLE_H: f32 = 36.0;
 const COPY_TIMER: usize = 1;
 const PROJECT_HOMEPAGE_URL: &str = "https://github.com/YuriPlanet/vera20k";
 
@@ -902,7 +904,6 @@ impl DialogState {
             }
         }
         self.layout = None;
-        resize_window_to_logical_height(hwnd, self.dpi, self.view_client_height());
         unsafe {
             InvalidateRect(hwnd, ptr::null(), 0);
         }
@@ -1631,7 +1632,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
     let Some(layout) = state.layout.as_ref() else {
         return;
     };
-    let text_x = 78.0;
+    let text_x = HEADER_TEXT_X;
     let text_w = CONTENT_RIGHT - text_x;
     let value_x = layout.value_x;
     let path_width = layout.copy.x - 12.0 - value_x;
@@ -1660,7 +1661,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             fonts.body,
             COLOR_BODY_TEXT,
             subtitle,
-            RectF::new(text_x, 46.0, text_w, 36.0),
+            RectF::new(text_x, 46.0, text_w, SUBTITLE_H),
             STRING_ALIGN_NEAR,
             STRING_ALIGN_NEAR,
             0,
@@ -2366,8 +2367,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             let pointer = lparam as *mut Result<ExportReport, String>;
             if !pointer.is_null() {
                 let outcome = unsafe { *Box::from_raw(pointer) };
-                if let Some(state) = unsafe { state_mut(hwnd) } {
+                let resize = if let Some(state) = unsafe { state_mut(hwnd) } {
                     state.finish_export(hwnd, outcome);
+                    Some((state.dpi, state.view_client_height()))
+                } else {
+                    None
+                };
+                // SetWindowPos sends WM_SIZE synchronously, so resize only
+                // after the DialogState borrow above has ended.
+                if let Some((dpi, logical_h)) = resize {
+                    resize_window_to_logical_height(hwnd, dpi, logical_h);
                 }
             }
             0
@@ -2432,8 +2441,28 @@ fn measure_fatal_body(canvas: &Canvas, fonts: &Fonts, body: &str) -> f32 {
     measured.ceil().clamp(FATAL_BODY_MIN_H, FATAL_BODY_MAX_H)
 }
 
-fn measure_body_logical(hwnd: Handle, fonts: &Fonts, body: &str) -> f32 {
+/// A first paragraph that wraps past the subtitle rectangle keeps the window
+/// compact only by dropping text; move it into the wrapped body instead.
+fn merge_overflowing_subtitle(subtitle: &mut String, body: &mut String, subtitle_height: f32) {
+    if subtitle.is_empty() || subtitle_height <= SUBTITLE_H {
+        return;
+    }
+    let first = std::mem::take(subtitle);
     if body.is_empty() {
+        *body = first;
+    } else {
+        *body = format!("{first}\n\n{body}");
+    }
+}
+
+fn measure_fatal_body_logical(hwnd: Handle, fonts: &Fonts, text: &mut NativeDialogText) -> f32 {
+    let NativeDialogText {
+        subtitle, content, ..
+    } = text;
+    let NativeDialogContent::Fatal { body } = content else {
+        return 0.0;
+    };
+    if body.is_empty() && subtitle.is_empty() {
         return 0.0;
     }
     let hdc = unsafe { GetDC(hwnd) };
@@ -2441,7 +2470,14 @@ fn measure_body_logical(hwnd: Handle, fonts: &Fonts, body: &str) -> f32 {
         return FATAL_BODY_MIN_H;
     }
     let measured = match unsafe { Canvas::new(hdc, 96) } {
-        Some(canvas) => measure_fatal_body(&canvas, fonts, body),
+        Some(canvas) => {
+            if !subtitle.is_empty() {
+                let width = CONTENT_RIGHT - HEADER_TEXT_X;
+                let height = unsafe { canvas.measure_wrapped(fonts.body, subtitle, width) };
+                merge_overflowing_subtitle(subtitle, body, height);
+            }
+            measure_fatal_body(&canvas, fonts, body)
+        }
         None => FATAL_BODY_MIN_H,
     };
     unsafe {
@@ -2523,7 +2559,7 @@ fn show_prepared(text: NativeDialogText) -> bool {
     shown
 }
 
-unsafe fn show_inner(text: NativeDialogText) -> bool {
+unsafe fn show_inner(mut text: NativeDialogText) -> bool {
     let class_name = wide(&format!(
         "Vera20kCrashDialog{}",
         DIALOG_CLASS_SEQ.fetch_add(1, Ordering::Relaxed)
@@ -2622,11 +2658,9 @@ unsafe fn show_inner(text: NativeDialogText) -> bool {
     }
     let is_fatal = matches!(text.content, NativeDialogContent::Fatal { .. });
     let has_crash_dir = !text.crash_dir.as_os_str().is_empty();
-    let body_height = match (&text.content, fonts.as_ref()) {
-        (NativeDialogContent::Fatal { body }, Some(fonts)) => {
-            measure_body_logical(hwnd, fonts, body)
-        }
-        _ => 0.0,
+    let body_height = match fonts.as_ref() {
+        Some(fonts) => measure_fatal_body_logical(hwnd, fonts, &mut text),
+        None => 0.0,
     };
     let state = Box::new(DialogState {
         dpi,
@@ -2892,5 +2926,26 @@ mod tests {
         assert!(fatal_panel_height(120.0, true) > fatal_panel_height(120.0, false));
         assert_eq!(fatal_body_height(0.0), FATAL_BODY_MIN_H);
         assert_eq!(fatal_body_height(200.0), 200.0);
+    }
+
+    #[test]
+    fn a_subtitle_that_overflows_moves_into_the_wrapped_body() {
+        let mut subtitle = "a long first paragraph".to_owned();
+        let mut body = "the remaining details".to_owned();
+        merge_overflowing_subtitle(&mut subtitle, &mut body, SUBTITLE_H + 1.0);
+        assert!(subtitle.is_empty());
+        assert_eq!(body, "a long first paragraph\n\nthe remaining details");
+
+        let mut subtitle = "short".to_owned();
+        let mut body = "details".to_owned();
+        merge_overflowing_subtitle(&mut subtitle, &mut body, SUBTITLE_H);
+        assert_eq!(subtitle, "short");
+        assert_eq!(body, "details");
+
+        let mut subtitle = "only paragraph".to_owned();
+        let mut body = String::new();
+        merge_overflowing_subtitle(&mut subtitle, &mut body, SUBTITLE_H + 1.0);
+        assert!(subtitle.is_empty());
+        assert_eq!(body, "only paragraph");
     }
 }
