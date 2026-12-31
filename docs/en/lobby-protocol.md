@@ -1206,12 +1206,13 @@ match takes replays when two people or more were in it and its room had no passw
 custom rooms, guests' included, but no clan room, generated map, campaign or co-op mission, and no
 more than 30 matches a day from one network. The lobby keeps the longest one it gets until an hour
 after the match, as the game of a player who left early recorded only part of it, but none longer
-than the match had time for.
+than the match had time for at the speed it began with, and none after one of the whole match.
 
 `GET /v1/replays` needs no bearer and returns `{replays}`, the newest 100 of the last 30 days:
 `{file,kind,map,mode,players:[name],computers,started,seconds,bytes,version,commit,layout}`.
 `kind` is `quick` or `custom`, `started` a Unix time in seconds, and `version`, `commit` and `layout`
-name the build that recorded it, the only one that can play it. A match is listed if it and its
+name the build that recorded it, the only one that can play it. `seconds` is the replay's own clock,
+which counts 45 frames each at every game speed. A match is listed if it and its
 replay lasted a minute, and only once every player left it, so nobody can look into one still in play. The file is at
 `GET /v1/replays/files/{file}.vrep`.
 

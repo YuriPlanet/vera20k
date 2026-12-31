@@ -802,17 +802,6 @@ pub(super) fn decide(
             }
         }
         "timing_confirmed" => {
-            #[derive(Deserialize)]
-            struct TimingConfirmed {
-                match_id: String,
-                pings: Vec<i32>,
-                relay: wire::RelayGrant,
-                #[serde(default)]
-                ranked: bool,
-                /// The lobby takes this match's replay.
-                #[serde(default)]
-                replay: bool,
-            }
             let timing: TimingConfirmed = decode(payload)?;
             if service.given_up_start() == Some(timing.match_id.as_str()) {
                 let protocol = frontend.network_setup_protocol.as_ref();
@@ -867,6 +856,19 @@ pub(super) fn decide(
         _ => {}
     }
     Ok(effects)
+}
+
+/// `timing_confirmed`: every player reached the relay, and the match begins.
+#[derive(Deserialize)]
+struct TimingConfirmed {
+    match_id: String,
+    pings: Vec<i32>,
+    relay: wire::RelayGrant,
+    #[serde(default)]
+    ranked: bool,
+    /// The lobby takes this match's replay.
+    #[serde(default)]
+    replay: bool,
 }
 
 /// Every player reached the relay: whether this game has yet to check its
@@ -1457,6 +1459,22 @@ mod tests {
             assert!(!pairing.finish_sent());
             assert!(pairing.setup_requests().is_empty());
         }
+    }
+
+    /// A match whose replay the lobby takes says so. A lobby without replays
+    /// says nothing of it.
+    #[test]
+    fn timing_says_whether_the_lobby_takes_the_replay() {
+        let mut payload = json!({"match_id": MATCH, "pings": [0, 40], "relay": {
+            "address": "127.0.0.1:5000", "ticket": "t", "packet_key": "k", "payload_key": "p",
+            "source_index": 0, "ordering_certificate": "c"}});
+        let takes = |payload: &serde_json::Value| {
+            let timing: TimingConfirmed = decode(payload.clone()).unwrap();
+            timing.replay
+        };
+        assert!(!takes(&payload));
+        payload["replay"] = json!(true);
+        assert!(takes(&payload));
     }
 
     /// A match that began without this game cannot be taken back, and its room
