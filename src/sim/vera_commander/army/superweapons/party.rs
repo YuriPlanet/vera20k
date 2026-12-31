@@ -402,6 +402,21 @@ fn center(
         .min_by_key(|&at| (distance_sq(at, from), at))
 }
 
+// Purchase early, but keep the group at home until the slowest member
+// needs to travel. Include a margin for traffic and formation changes.
+fn departure(cells: i32, speed: i32, left: i32) -> bool {
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed).max(1);
+    let travel = cells.saturating_mul(256) / step;
+    left <= travel.saturating_mul(2).saturating_add(300)
+}
+
+#[test]
+fn a_training_window_is_not_a_departure_order() {
+    assert!(!departure(50, 10, 2200));
+    assert!(departure(50, 10, 450));
+    assert!(departure(0, 10, 0));
+}
+
 fn sufficient(inside: usize, wanted: u8, wait: u32) -> bool {
     inside >= MIN && (inside >= usize::from(wanted) || wait >= 450)
 }
@@ -442,6 +457,12 @@ pub(super) fn lead(
             .frame
             .saturating_sub(party.ready_since.unwrap_or(view.frame));
         if let Some(at) = center(sim, rules, view, profiles, orders, &party, goal, p) {
+            let farthest = group.iter().map(|u| distance_sq(u.cell, at)).max().unwrap_or(0);
+            if !departure(isqrt(farthest), p.speed, left) {
+                // The reservation itself keeps new units out of other plans.
+                state.curtain_party = Some(party);
+                return false;
+            }
             party.center = Some(at);
             let inside = group.iter().filter(|u| grid::inside(u.cell, at)).count();
             if left == 0
