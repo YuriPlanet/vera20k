@@ -44,7 +44,7 @@ use std::collections::BTreeMap;
 
 use super::army::{Reach, reach_at, reach_of};
 use super::model::{Kind, Part, Profile, Profiles, distance_sq, isqrt};
-use super::view::{Memory, Own, View};
+use super::view::{Memory, Own, Seen, View};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
@@ -918,10 +918,53 @@ fn refinery_exits(
     exits
 }
 
+// A deployed refinery can keep working while its gun defends the site.
+// Count all nearby attackers firing throughout the time the gun would need
+// to clear them one at a time. The engine still acquires and fires normally.
+fn can_defend_refinery<'a>(
+    sim: &Simulation,
+    rules: &RuleSet,
+    miner: &Own,
+    hull: &Profile,
+    attackers: impl Iterator<Item = (&'a Seen, &'a Profile)>,
+) -> bool {
+    let Some((building, hot)) = sim.entities().get_with_hot(miner.id) else {
+        return false;
+    };
+    if !sim.interner().object_type(miner.type_id, rules).is_some_and(|ty| ty.can_passive_acquire)
+        || !building.building_online()
+        || building.emp_remaining() > 0
+        || hot.status().is_offline()
+    {
+        return false;
+    }
+    let mut incoming = 0i64;
+    let mut frames = 0i64;
+    for (enemy, gun) in attackers {
+        let reach = hull.damaging_range[gun.armor];
+        let rate = hull.rate_vs(gun).min(i64::from(hull.vs_plain[gun.armor]));
+        if enemy.invulnerable || gun.flies || rate <= 0 || reach == 0
+            || reach < gun.damaging_range[hull.armor]
+            || !sim.interner().object_type(enemy.type_id, rules).is_some_and(|ty| ty.legal_target)
+        {
+            return false;
+        }
+        incoming = incoming.saturating_add(gun.rate_vs(hull));
+        frames = frames.saturating_add((i64::from(enemy.hp.max(1)) * 1000 + rate - 1) / rate);
+        // Rates are per 1000 frames. Leave if the estimated loss exceeds
+        // one fifth of the refinery's remaining health.
+        if incoming.saturating_mul(frames) > i64::from(miner.hp) * 200 {
+            return false;
+        }
+    }
+    true
+}
+
 // Check live fire on every mining think, including a half-loaded truck
 // on home ore. Keep unloading, return and docking under the native miner.
 fn shelter(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     miner: &Own,
@@ -940,14 +983,23 @@ fn shelter(
             let threatens = p.rate_vs(hull) > 0;
             let avoid = threatens || packed.is_some_and(|vehicle| p.rate_vs(vehicle) > 0);
             (p.ground_range > 0 && avoid && distance_sq(from, e.cell) <= (radius + LOCAL_RANGE).pow(2))
-                .then_some((e.cell, radius, p.cost, threatens))
+                .then_some((e.cell, radius, e, p, threatens))
         })
         .collect();
-    if !threats.iter().any(|&(c, r, cost, threatens)| {
+    if !threats.iter().any(|&(c, r, _, gun, threatens)| {
         threatens
             && distance_sq(from, c) <= r * r
-            && (cost >= 500 || distance_sq(from, c) <= (r - 3).pow(2))
+            && (gun.cost >= 500 || distance_sq(from, c) <= (r - 3).pow(2))
     }) {
+        return None;
+    }
+    if packed.is_some()
+        && can_defend_refinery(sim, rules, miner, hull, threats.iter().filter_map(
+            |&(cell, radius, enemy, gun, threatens)| {
+                (threatens && distance_sq(from, cell) <= radius * radius).then_some((enemy, gun))
+            },
+        ))
+    {
         return None;
     }
     let mobile_reach;
@@ -1086,7 +1138,7 @@ fn refinery_escape(
         }
         None
     };
-    let (rx, ry) = shelter(sim, view, profiles, unit, packed)?;
+    let (rx, ry) = shelter(sim, rules, view, profiles, unit, packed)?;
     let order = |command| CommandEnvelope::new(view.owner, sim.session().tick(), command);
     Some(if packed.is_some() {
         vec![
@@ -1295,7 +1347,7 @@ pub(super) fn route(
         }
         let rested = sent.is_none_or(|sent| frame.saturating_sub(sent) >= REORDER_FRAMES);
         if adaptive && actively_working(harvester) && !harvester.own.invulnerable
-            && let Some(to) = shelter(sim, view, profiles, harvester.own, None)
+            && let Some(to) = shelter(sim, rules, view, profiles, harvester.own, None)
         {
             routes.trips.remove(&id);
             groups.push(vec![CommandEnvelope::new(view.owner,sim.session().tick(),
