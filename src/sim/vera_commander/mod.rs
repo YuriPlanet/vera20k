@@ -638,7 +638,14 @@ fn move_building_ahead(
     if site_failed(house, wanted) {
         return;
     }
-    if tuning.rebuild_barracks && barracks_indices(rules).any(|index| index == wanted) {
+    // A lost tech building can leave a filled slot before the first
+    // open one. Reuse it before promotion inserts a second request.
+    // A live radar with a local sensor can still be expanded on purpose.
+    let replace_tech = tuning.next_gen && rules.building_type_at(wanted).is_some_and(|ty| {
+        rules.is_build_tech(&ty.id)
+            || rules.build_radar_types.iter().any(|id| id.eq_ignore_ascii_case(&ty.id))
+    });
+    if replace_tech || tuning.rebuild_barracks && barracks_indices(rules).any(|index| index == wanted) {
         sim.reopen_lost_base_node(owner, wanted);
     }
     sim.bring_base_building_forward(owner, wanted);
