@@ -84,6 +84,26 @@ pub struct PhobosGlobals {
     /// removes vanilla's hard-coded ally rejection (`Ext/Techno/ReceiveDamage`
     /// hook `0x701D2E`). `AffectsAllies=no` still filters the target first.
     pub allow_berzerk_on_allies: bool,
+    /// `[General] ReloadInTransport=`, default **no**: a passenger that sets
+    /// it reloads inside a transport (`Ext/Scenario/Body.cpp:112-121`).
+    pub reload_in_transport: bool,
+    /// `[General] OpenTopped.IgnoreRangefinding=`, default **no**: an
+    /// open-topped transport does not cap its rangefinding by its passengers.
+    pub open_topped_ignore_rangefinding: bool,
+    /// `[General] OpenTopped.AllowFiringIfDeactivated=`, default **yes**.
+    pub open_topped_allow_firing_if_deactivated: bool,
+    /// `[General] OpenTopped.AllowFiringIfAttackedByLocomotor=`, default **yes**.
+    pub open_topped_allow_firing_if_attacked_by_locomotor: bool,
+    /// `[General] OpenTopped.ShareTransportTarget=`, default **yes**.
+    pub open_topped_share_transport_target: bool,
+    /// `[General] OpenTopped.DecloakToFire=`, `RulesExt` constructor default
+    /// **no** (`Ext/Rules/Body.h:897`; Phobos docs list `true` but the
+    /// constructor value governs the running game).
+    pub open_topped_decloak_to_fire: bool,
+    /// `[General] Passengers.SyncOwner=`, default **no**.
+    pub passengers_sync_owner: bool,
+    /// `[General] Passengers.SyncOwner.RevertOnExit=`, default **yes**.
+    pub passengers_sync_owner_revert_on_exit: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -105,6 +125,14 @@ impl Default for PhobosGlobals {
             firing_anim_update: false,
             laser_z_adjust: 0,
             allow_berzerk_on_allies: false,
+            reload_in_transport: false,
+            open_topped_ignore_rangefinding: false,
+            open_topped_allow_firing_if_deactivated: true,
+            open_topped_allow_firing_if_attacked_by_locomotor: true,
+            open_topped_share_transport_target: true,
+            open_topped_decloak_to_fire: false,
+            passengers_sync_owner: false,
+            passengers_sync_owner_revert_on_exit: true,
         }
     }
 }
@@ -227,6 +255,66 @@ impl PhobosGlobals {
             allow_berzerk_on_allies: combat.map_or(defaults.allow_berzerk_on_allies, |section| {
                 section.read_phobos_bool("AllowBerzerkOnAllies", defaults.allow_berzerk_on_allies)
             }),
+            reload_in_transport: general.map_or(defaults.reload_in_transport, |section| {
+                section.read_bool("ReloadInTransport", defaults.reload_in_transport)
+            }),
+            open_topped_ignore_rangefinding: general.map_or(
+                defaults.open_topped_ignore_rangefinding,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.IgnoreRangefinding",
+                        defaults.open_topped_ignore_rangefinding,
+                    )
+                },
+            ),
+            open_topped_allow_firing_if_deactivated: general.map_or(
+                defaults.open_topped_allow_firing_if_deactivated,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.AllowFiringIfDeactivated",
+                        defaults.open_topped_allow_firing_if_deactivated,
+                    )
+                },
+            ),
+            open_topped_allow_firing_if_attacked_by_locomotor: general.map_or(
+                defaults.open_topped_allow_firing_if_attacked_by_locomotor,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.AllowFiringIfAttackedByLocomotor",
+                        defaults.open_topped_allow_firing_if_attacked_by_locomotor,
+                    )
+                },
+            ),
+            open_topped_share_transport_target: general.map_or(
+                defaults.open_topped_share_transport_target,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.ShareTransportTarget",
+                        defaults.open_topped_share_transport_target,
+                    )
+                },
+            ),
+            open_topped_decloak_to_fire: general.map_or(
+                defaults.open_topped_decloak_to_fire,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.DecloakToFire",
+                        defaults.open_topped_decloak_to_fire,
+                    )
+                },
+            ),
+            passengers_sync_owner: general.map_or(defaults.passengers_sync_owner, |section| {
+                section.read_bool("Passengers.SyncOwner", defaults.passengers_sync_owner)
+            }),
+            passengers_sync_owner_revert_on_exit: general.map_or(
+                defaults.passengers_sync_owner_revert_on_exit,
+                |section| {
+                    section.read_bool(
+                        "Passengers.SyncOwner.RevertOnExit",
+                        defaults.passengers_sync_owner_revert_on_exit,
+                    )
+                },
+            ),
         }
     }
 
@@ -263,11 +351,38 @@ impl PhobosGlobals {
         gameplay.firing_anim_update = false;
         gameplay.laser_z_adjust = 0;
         gameplay.allow_berzerk_on_allies = false;
+        gameplay.reload_in_transport = false;
+        gameplay.open_topped_ignore_rangefinding = false;
+        gameplay.open_topped_allow_firing_if_deactivated = true;
+        gameplay.open_topped_allow_firing_if_attacked_by_locomotor = true;
+        gameplay.open_topped_share_transport_target = true;
+        gameplay.open_topped_decloak_to_fire = false;
+        gameplay.passengers_sync_owner = false;
+        gameplay.passengers_sync_owner_revert_on_exit = true;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;
         defaults.ambient_damage_ignore_target = false;
         gameplay == defaults
+    }
+
+    /// Whether any transport/passenger global differs from its constructor
+    /// default. These keys live in their own digest block so existing games
+    /// keep the legacy `phobos-globals-v3` hash.
+    pub(crate) fn transport_globals_changed(&self) -> bool {
+        let defaults = Self::default();
+        self.reload_in_transport != defaults.reload_in_transport
+            || self.open_topped_ignore_rangefinding != defaults.open_topped_ignore_rangefinding
+            || self.open_topped_allow_firing_if_deactivated
+                != defaults.open_topped_allow_firing_if_deactivated
+            || self.open_topped_allow_firing_if_attacked_by_locomotor
+                != defaults.open_topped_allow_firing_if_attacked_by_locomotor
+            || self.open_topped_share_transport_target
+                != defaults.open_topped_share_transport_target
+            || self.open_topped_decloak_to_fire != defaults.open_topped_decloak_to_fire
+            || self.passengers_sync_owner != defaults.passengers_sync_owner
+            || self.passengers_sync_owner_revert_on_exit
+                != defaults.passengers_sync_owner_revert_on_exit
     }
 }
 

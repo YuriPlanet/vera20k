@@ -513,10 +513,20 @@ pub fn controlled_transport_house(
     rider: &GameEntity,
 ) -> Option<InternedId> {
     let transport = entities.get(rider.passenger_role().transporter()?)?;
-    let open_topped = interner
-        .object_type(transport.type_ref(), rules)
-        .is_some_and(|obj| obj.open_topped);
-    open_topped
+    let object = interner.object_type(transport.type_ref(), rules)?;
+    // Phobos ThreatEvals OpenToppedOwner hooks (`0x6FA33C`, `0x6F89F4`,
+    // `0x6F7EC2`, `0x6F8FD7`; Hooks.Transport.cpp:6-42): a passenger whose
+    // transport resolves `Passengers.SyncOwner` skips the controlled-
+    // transport owner override.
+    if rules.phobos()
+        && object
+            .passengers_sync_owner()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner)
+    {
+        return None;
+    }
+    object
+        .open_topped
         .then(|| transport.seldom.mind_control.controller())
         .flatten()
         .and_then(|controller| entities.get(controller))
@@ -732,10 +742,14 @@ pub fn aircraft_strafes(rules: &RuleSet, obj: &ObjectType, entity: &GameEntity) 
 
 /// `TechnoClass::GetWeaponRange @ 0x007012C0` (vt+0x168, no class
 /// override): the raw signed range of `GetWeapon(index)`, 0 without one,
-/// capped by [`open_topped_cargo_range`]. It deliberately excludes InRange's
-/// bonuses and range overrides. Read by the flak scatter, the aircraft fire
-/// location, the scan radius (`Threat_Range`, `Greatest_Threat`), the
-/// base-defence threat score and an open-topped mover's per-cell stop.
+/// capped by [`open_topped_cargo_range`]. With Phobos on, the
+/// `TechnoClass_WeaponRange` hook (`0x7012C2`) replaces the open-topped
+/// walk with [`open_topped_phobos_cargo_range`] (cargo `OpenTransportWeapon`
+/// / `SelectWeapon` + `FireInTransport`); the stock walk stays for retail
+/// rules. It deliberately excludes InRange's bonuses and range overrides.
+/// Read by the flak scatter, the aircraft fire location, the scan radius
+/// (`Threat_Range`, `Greatest_Threat`), the base-defence threat score and an
+/// open-topped mover's per-cell stop.
 pub fn weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
@@ -759,8 +773,100 @@ pub fn weapon_range(
         weapon.range_leptons,
         rules,
     );
-    open_topped_cargo_range(entity, obj, entities, rules, interner)
-        .map_or(range, |cargo| range.min(cargo))
+    let ignore_rangefinding = rules.phobos()
+        && obj.open_topped
+        && obj
+            .open_topped_ignore_rangefinding()
+            .unwrap_or(rules.phobos_globals.open_topped_ignore_rangefinding);
+    if ignore_rangefinding {
+        return range;
+    }
+    let cargo = if rules.phobos() {
+        open_topped_phobos_cargo_range(entity, obj, entities, rules, interner)
+    } else {
+        open_topped_cargo_range(entity, obj, entities, rules, interner)
+    };
+    cargo.map_or(range, |cargo| range.min(cargo))
+}
+
+/// [`TerrainObjectIds`] for the world-less `weapon_range` query: target
+/// facts only need terrain-object ids when the caller has a world store, and
+/// the Phobos `GetWeaponRange` hook only consults `SelectWeapon` for the
+/// transport's held target.
+struct NoTerrainObjects;
+
+impl TerrainObjectIds for NoTerrainObjects {
+    fn contains_terrain_object(&self, _stable_id: u64) -> bool {
+        false
+    }
+}
+
+/// Phobos `TechnoClass_WeaponRange` (`Hooks.WeaponRange.cpp:5-49`, hook
+/// `0x7012C2`): with `!IgnoreRangefinding && OpenTopped`, each passenger's
+/// `OpenTransportWeapon` (when set) or `SelectWeapon(transport.Target)` is
+/// resolved through `GetWeapon`, and only weapons with `FireInTransport=yes`
+/// contribute to the minimum range passed to `GetRangeWithModifiers`.
+fn open_topped_phobos_cargo_range(
+    entity: &GameEntity,
+    obj: &ObjectType,
+    entities: &EntityStore,
+    rules: &RuleSet,
+    interner: &StringInterner,
+) -> Option<i32> {
+    if !obj.open_topped {
+        return None;
+    }
+    let mut shortest = None;
+    for &id in entity.passenger_role().cargo()?.passengers() {
+        let Some(passenger) = entities.get(id) else {
+            continue;
+        };
+        let Some(kind) = interner.object_type(passenger.type_ref(), rules) else {
+            continue;
+        };
+        let index = if kind.open_transport_weapon != -1 {
+            kind.open_transport_weapon
+        } else {
+            let target = entities.attack_target_of(entity.stable_id());
+            let mission = entities.mission(passenger.stable_id()).unwrap_or_default();
+            let attacker = attacker_facts(passenger, mission, kind);
+            select_weapon_against(
+                rules,
+                passenger,
+                kind,
+                &attacker,
+                target.as_ref(),
+                entities,
+                &NoTerrainObjects,
+                None,
+                0,
+                interner,
+                None,
+                None,
+            )
+            .map_or(0, |(index, _)| index)
+        };
+        let Some(weapon) = get_weapon(passenger, kind, index, entities, rules, interner) else {
+            continue;
+        };
+        if !weapon.fire_in_transport {
+            continue;
+        }
+        let source = crate::sim::attach_effect_state::range_modifier_source(
+            passenger,
+            Some(entities),
+            rules,
+            interner,
+        );
+        let range = crate::sim::attach_effect_state::range_with_attach_effects(
+            source,
+            &weapon.id,
+            weapon.range_leptons,
+            rules,
+        );
+        shortest = Some(shortest.map_or(range, |shortest: i32| shortest.min(range)));
+    }
+    shortest
 }
 
 /// GetWeaponRange's `OpenTopped=` arm (`0x007012ED..`, the same walk as
@@ -783,7 +889,7 @@ pub(crate) fn open_topped_cargo_range(
     // filters belong to this reader; boarded passengers are in limbo.
     for &id in entity.passenger_role().cargo()?.passengers() {
         let Some(passenger) = entities.get(id) else {
-            break;
+            continue;
         };
         let Some(kind) = interner.object_type(passenger.type_ref(), rules) else {
             continue;
