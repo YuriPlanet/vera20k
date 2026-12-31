@@ -1072,6 +1072,7 @@ fn find_chrono_landing(
             .into_iter().any(|owner| {
                 find_ready_super(sim, rules, owner, SuperWeaponKind::IronCurtain).is_some()
             });
+    let protected = pair && allied::can_credit_curtain(sim, rules, view.owner);
     let mut blockers = BTreeSet::new();
     if pair {
         for e in view.contacts().filter(|e| !e.kind.building()) {
@@ -1157,7 +1158,7 @@ fn find_chrono_landing(
         let net = if tuning.next_gen {
             // Count only cover available for this actual landing. A
             // missing tank can leave a hostile vehicle inside the shield.
-            let protection = if pair && !exposed_gap(landing, offsets, &blockers) {
+            let protection = if protected && !exposed_gap(landing, offsets, &blockers) {
                 rules.general.iron_curtain_duration
             } else { 0 };
             forecast::net_value(profiles, payload, enemy_buildings, &contacts, landing,

@@ -253,6 +253,26 @@ fn request(sim: &Simulation, owner: InternedId) -> Option<Cell> {
     (sim.session().battle_frame().saturating_sub(frame) <= 180).then_some(cell)
 }
 
+// Each ready partner can protect only one landing. During parallel
+// planning, use the same house order as cover_landings. A partner with
+// a drop already in flight cannot promise its charge a second time.
+pub(super) fn can_credit_curtain(sim: &Simulation, rules: &RuleSet, sender: InternedId) -> bool {
+    strike_partners(sim, rules, sender).into_iter().any(|partner| {
+        if find_ready_super(sim, rules, partner, SuperWeaponKind::IronCurtain).is_none() {
+            return false;
+        }
+        let peers = strike_partners(sim, rules, partner);
+        if peers.iter().any(|&id| request(sim, id).is_some()) {
+            return false;
+        }
+        peers.into_iter().find(|&id| {
+            id == sender || (sim.houses().get(&id).and_then(|h| h.vera_commander())
+                .is_some_and(|c| c.next_think <= sim.session().battle_frame())
+                && find_ready_super(sim, rules, id, SuperWeaponKind::ChronoSphere).is_some())
+        }) == Some(sender)
+    })
+}
+
 pub(super) fn reserve_curtain(
     sim: &Simulation,
     rules: &RuleSet,
@@ -410,7 +430,7 @@ pub(in crate::sim::vera_commander) fn claim_removal(
     owner: InternedId,
     groups: &mut Vec<Vec<crate::sim::command::CommandEnvelope>>,
     claims: &mut Vec<(InternedId, Cell)>,
-) {
+) -> bool {
     let click = |order: &crate::sim::command::CommandEnvelope| {
         let Command::LaunchSuperWeapon {sw_type_id, target_rx, target_ry} = order.payload else {
             return None;
@@ -420,7 +440,7 @@ pub(in crate::sim::vera_commander) fn claim_removal(
             .then_some((kind, (target_rx, target_ry)))
     };
     let Some((_, source)) = groups.iter().flatten().filter_map(click)
-        .find(|(kind, _)| *kind == SuperWeaponKind::ChronoSphere) else { return };
+        .find(|(kind, _)| *kind == SuperWeaponKind::ChronoSphere) else { return true };
     if claims.iter().any(|&(ally, at)| {
         inside(at, source) && sim.house_alliances().is_allied(sim.interner(), owner, ally)
     }) {
@@ -428,7 +448,9 @@ pub(in crate::sim::vera_commander) fn claim_removal(
             group.retain(|order| click(order).is_none());
         }
         groups.retain(|group| !group.is_empty());
+        false
     } else {
         claims.push((owner, source));
+        true
     }
 }
