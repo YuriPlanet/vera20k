@@ -1181,7 +1181,12 @@ fn viewer_gifts_double_click_stop_stays_connected_in_standby() {
             panel.data.streamer.dashboard.hovered,
             Some(Target::Button(next))
         );
-        click(&mut panel, now + Duration::from_millis(180), later);
+        // A quick second click and a slower desktop double-click must both
+        // leave the stream disarmed, even if the mouse is held past the guard.
+        let quick = now + Duration::from_millis(180);
+        click(&mut panel, quick, quick);
+        assert!(!panel.data.streamer.live && panel.data.streamer.connected);
+        click(&mut panel, now + Duration::from_millis(500), later);
         assert!(!panel.data.streamer.live && panel.data.streamer.connected);
         click(&mut panel, later, later);
         assert_eq!(panel.data.streamer.live, next == Button::Start);

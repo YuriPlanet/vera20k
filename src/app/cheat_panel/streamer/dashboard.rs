@@ -7,6 +7,10 @@ use crate::util::time::{Duration, Instant};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
+// A half-second desktop double-click plus time for the window to resize.
+// This only guards the controls that can replace Stop under the pointer.
+const STOP_CLICK_GUARD: Duration = Duration::from_millis(650);
+
 #[derive(Default)]
 pub(in crate::app::cheat_panel) struct Input {
     pub request_open: bool,
@@ -20,7 +24,7 @@ pub(in crate::app::cheat_panel) struct Input {
     pub field: Option<Field>,
     pub hovered: Option<Target>,
     pub pressed: Option<Target>,
-    stopped_at: Option<Instant>,
+    guard_until: Option<Instant>,
 }
 
 impl Input {
@@ -179,9 +183,8 @@ impl CheatPanelState {
             if matches!(
                 input.hovered,
                 Some(Target::Button(Button::Start | Button::Disconnect))
-            ) && input.stopped_at.is_some_and(|at| {
-                now.saturating_duration_since(at) <= super::super::DOUBLE_CLICK_WINDOW
-            }) {
+            ) && input.guard_until.is_some_and(|until| now <= until)
+            {
                 input.pressed = None;
                 return;
             }
@@ -197,7 +200,7 @@ impl CheatPanelState {
             && input.hovered == Some(Target::Button(button))
         {
             if button == Button::Stop {
-                input.stopped_at = Some(now);
+                input.guard_until = Some(now + STOP_CLICK_GUARD);
             }
             if let Some(action) = self.data.stream_button(button) {
                 self.queue_action(action);
