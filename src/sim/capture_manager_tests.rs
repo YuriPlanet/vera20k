@@ -2769,6 +2769,140 @@ fn phobos_type_overload_uses_own_tables_sound_and_spark_count() {
 }
 
 #[test]
+fn stock_overload_without_spark_system_still_consumes_five_rng_pairs() {
+    let rules = rules();
+    assert!(!rules.phobos());
+    let mut sim = sim(42);
+    let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    let nodes: Vec<ControlNode> = (0..6)
+        .map(|index| ControlNode::new(900_000 + index, InternedId::default(), Default::default()))
+        .collect();
+    let mut manager = CaptureManagerState::with_victims_for_test(3, true, &[]);
+    manager.set_nodes_for_test(nodes);
+    manager.set_overload_countdown_for_test(0);
+    manager.set_overload_sound_played_for_test(false);
+    sim.substrate
+        .entities
+        .get_mut(mind)
+        .unwrap()
+        .install_capture_manager(Box::new(manager));
+    sim.scenario_rng = SimRng::new(77);
+    let mut replay = sim.scenario_rng.clone();
+    sim.capture_manager_update(
+        mind,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(sim.substrate.entities.health(mind).unwrap().current(), 450);
+    assert!(
+        sim.particle_systems().is_empty(),
+        "the fixture has no spark system"
+    );
+    for _ in 0..10 {
+        replay.next_range_i32_inclusive(-200, 200);
+    }
+    replay.next_range_i32_inclusive(0, 100);
+    assert_eq!(
+        sim.scenario_rng.state(),
+        replay.state(),
+        "stock overload draws five spark pairs plus the rock lean even with no spark system"
+    );
+
+    let off = rules_from(
+        &RULES
+            .replace("[General]\n", "[General]\nPhobos=no\n")
+            .replace(
+                "[CombatDamage]\n",
+                "[CombatDamage]\nOverload.ParticleSysCount=7\n",
+            ),
+    );
+    assert!(!off.phobos(), "[General] Phobos=no keeps Phobos off");
+    let off_mind = off
+        .object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, "MIND")
+        .unwrap();
+    assert_eq!(
+        off.overload_particle_system_count_for(off_mind),
+        5,
+        "stock ignores the Phobos count while the switch is off"
+    );
+}
+
+#[test]
+fn new_multi_uses_runtime_phobos_ignore_size_and_allows_infinite_single_slot() {
+    let stock = rules();
+    assert!(!stock.phobos());
+    let stock_mind = stock
+        .object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, "MIND")
+        .unwrap();
+    let stock_facts =
+        CaptureControllerFacts::new_multi(InternedId::default(), stock_mind, &stock).unwrap();
+    assert!(stock_facts.ignore_size);
+
+    let phobos = enhanced_rules(&[
+        (
+            "[MIND]\nStrength=500\n",
+            "[MIND]\nStrength=500\nMindControl.IgnoreSize=no\n",
+        ),
+        (
+            "[MultipleMindControlTank]\nDamage=3\nROF=10\n",
+            "[MultipleMindControlTank]\nDamage=1\nROF=10\n",
+        ),
+    ]);
+    assert!(phobos.phobos());
+    let mind = phobos
+        .object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, "MIND")
+        .unwrap();
+    let facts = CaptureControllerFacts::new_multi(InternedId::default(), mind, &phobos)
+        .expect("infinite single-slot mind control stays multi-target under Phobos");
+    assert_eq!(facts.max_control, 1);
+    assert!(facts.infinite);
+    assert!(
+        !facts.ignore_size,
+        "runtime MindControl.IgnoreSize=no must reach the commander facts"
+    );
+}
+
+#[test]
+fn control_limit_reads_runtime_phobos_range_limit() {
+    let category = crate::rules::object_type::ObjectCategory::Vehicle;
+    let stock = rules();
+    assert!(!stock.phobos());
+    let stock_mind = stock.object_in_category(category, "MIND").unwrap();
+    assert_eq!(
+        crate::sim::commander_bridge::control_limit(&stock, stock_mind),
+        0
+    );
+
+    let off = rules_from(
+        &RULES
+            .replace("[General]\n", "[General]\nPhobos=no\n")
+            .replace(
+                "[MIND]\nStrength=500\n",
+                "[MIND]\nStrength=500\nMindControlRangeLimit=1.5\n",
+            ),
+    );
+    assert!(!off.phobos());
+    let off_mind = off.object_in_category(category, "MIND").unwrap();
+    assert_eq!(
+        crate::sim::commander_bridge::control_limit(&off, off_mind),
+        0
+    );
+
+    let on = rules_from(&RULES.replace(
+        "[MIND]\nStrength=500\n",
+        "[MIND]\nStrength=500\nMindControlRangeLimit=1.5\n",
+    ));
+    assert!(on.phobos());
+    let on_mind = on.object_in_category(category, "MIND").unwrap();
+    assert!(on_mind.mind_control_range_limit > 0);
+    assert_eq!(
+        crate::sim::commander_bridge::control_limit(&on, on_mind),
+        on_mind.mind_control_range_limit
+    );
+}
+
+#[test]
 fn convert_reset_mind_control_rebuilds_limits_and_frees_excess() {
     let reset_rules = enhanced_rules(&[
         (
@@ -2939,7 +3073,11 @@ fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
             "{counts}: short Damage/Frames lists clamp to their last row"
         );
         let entity = sim.substrate.entities.get(mind).unwrap();
-        let rate = entity.rocking().map_or(0, |state| state.native_bits()[2]);
+        let rate = sim
+            .substrate
+            .entities
+            .rocking(mind)
+            .map_or(0, |state| state.native_bits()[2]);
         assert_eq!(
             rate & 0x7fff_ffff,
             0x3c75_c28f,

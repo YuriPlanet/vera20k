@@ -1154,6 +1154,38 @@ fn simulation_config_hash_covers_mind_control_enhancements() {
 }
 
 #[test]
+fn simulation_config_hash_ignores_mind_control_keys_when_phobos_is_off() {
+    let make = |general: &str, combat: &str, unit: &str, warhead: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=no\n{general}\n[CombatDamage]\n{combat}\n\
+             [VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=100\n{unit}\n\
+             [Warheads]\n0=WH\n[WH]\n{warhead}\n[Animations]\n0=MIND\n"
+        )))
+        .unwrap()
+    };
+    let base = make("", "", "", "");
+    let mut keyed = make(
+        "MindControl.IgnoreSize=no\nConvert.ResetMindControl=yes\n\
+         MultiMindControl.ReleaseVictim=yes\nMindControlLink.VisibleToHouse=owner\n",
+        "Overload.ParticleSysCount=7\n",
+        "MindControlSize=2\nMindControlRangeLimit=1.5\nOverload.Count=1,2\n\
+         Overload.ParticleSysCount=3\n",
+        "MindControl.Anim=MIND\n",
+    );
+    keyed.source_ini_hash = base.source_ini_hash;
+    assert!(!base.phobos());
+    assert!(
+        !keyed.phobos(),
+        "[General] Phobos=no keeps Phobos off despite the enhancement keys"
+    );
+    assert_eq!(
+        base.simulation_config_hash(),
+        keyed.simulation_config_hash(),
+        "keys ignored while Phobos is off stay out of the simulation config hash"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_phobos_sinking_rules() {
     let make = |general: &str, unit: &str| {
         RuleSet::from_ini(&IniFile::from_str(&format!(

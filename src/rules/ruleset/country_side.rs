@@ -823,11 +823,13 @@ impl RuleSet {
     }
 
     /// Phobos `Overload.ParticleSysCount=`: the type's nullable count, then
-    /// `[CombatDamage] Overload.ParticleSysCount=` (constructor 5).
+    /// `[CombatDamage] Overload.ParticleSysCount=` (constructor 5). Stock
+    /// builds always spawn five spark systems.
     pub fn overload_particle_system_count_for(&self, ty: &ObjectType) -> i32 {
-        if self.phobos()
-            && let Some(count) = ty.overload_particle_sys_count
-        {
+        if !self.phobos() {
+            return 5;
+        }
+        if let Some(count) = ty.overload_particle_sys_count {
             return count;
         }
         self.mind_control.overload_particle_system_count

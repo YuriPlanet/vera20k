@@ -465,9 +465,7 @@ impl CaptureControllerFacts {
     pub(crate) fn new_multi(owner: InternedId, unit: &ObjectType, rules: &RuleSet) -> Option<Self> {
         let manager = init_capture_manager(unit, rules)?;
         let max_control = manager.max_control();
-        if max_control <= 1
-            && (!manager.infinite() || (!cfg!(feature = "phobos") && max_control == 1))
-        {
+        if max_control <= 1 && (!manager.infinite() || (!rules.phobos() && max_control == 1)) {
             return None;
         }
         Some(Self {
@@ -476,10 +474,11 @@ impl CaptureControllerFacts {
             count: 0,
             total_size: 0,
             infinite: manager.infinite(),
-            #[cfg(feature = "phobos")]
-            ignore_size: rules.mind_control_ignore_size_for(unit),
-            #[cfg(not(feature = "phobos"))]
-            ignore_size: true,
+            ignore_size: if rules.phobos() {
+                rules.mind_control_ignore_size_for(unit)
+            } else {
+                true
+            },
             // There is no earlier victim to release.
             release_victim: false,
         })
@@ -2842,7 +2841,11 @@ pub(crate) fn capture_overload_hit(
                     .default_spark_system
                     .as_deref()
                     .and_then(|name| rules.ps_type_id_by_name(name)),
-                particle_count: rules.mind_control.overload_particle_system_count,
+                particle_count: if rules.phobos() {
+                    rules.mind_control.overload_particle_system_count
+                } else {
+                    5
+                },
             },
         )
     };
@@ -2914,36 +2917,46 @@ pub(crate) fn capture_overload_aftermath(
                 manager.play_overload_voice();
             });
     }
-    // 0x00471B48..0x00471C23: `Overload.ParticleSysCount=` systems (global
-    // default 5), each at the controller's Location offset by (second draw,
-    // first draw, +100). Phobos enters the loop only when the chosen system
-    // exists, so a missing type consumes no RNG draws.
-    if let Some(system_type) = effect.particle_system {
-        for _ in 0..effect.particle_count.max(0) {
-            let dy = rng.next_range_i32_inclusive(-200, 200);
-            let dx = rng.next_range_i32_inclusive(-200, 200);
-            spawn_particle_system(
-                substrate,
-                interner,
-                terrain_objects,
-                native_unique_ids_slot,
-                lifecycle_test_events,
-                projectiles,
-                map.resolved_terrain.as_ref(),
-                alpha_shapes,
-                system_type,
-                glam::IVec3::new(
-                    location.x.wrapping_add(dx),
-                    location.y.wrapping_add(dy),
-                    location.z.wrapping_add(100),
-                ),
-                None,
-                None,
-                glam::IVec3::ZERO,
-                None,
-                rules,
-            );
+    // 0x00471B48..0x00471C23: stock always draws five pairs of offsets,
+    // whether DefaultSparkSystem resolves or not, and spawns only when it
+    // does. Phobos reads the per-type count/system and skips the loop and its
+    // draws when the chosen system does not resolve.
+    let particle_draws = if rules.phobos() {
+        if effect.particle_system.is_some() {
+            effect.particle_count.max(0)
+        } else {
+            0
         }
+    } else {
+        5
+    };
+    for _ in 0..particle_draws {
+        let dy = rng.next_range_i32_inclusive(-200, 200);
+        let dx = rng.next_range_i32_inclusive(-200, 200);
+        let Some(system_type) = effect.particle_system else {
+            continue;
+        };
+        spawn_particle_system(
+            substrate,
+            interner,
+            terrain_objects,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            map.resolved_terrain.as_ref(),
+            alpha_shapes,
+            system_type,
+            glam::IVec3::new(
+                location.x.wrapping_add(dx),
+                location.y.wrapping_add(dy),
+                location.z.wrapping_add(100),
+            ),
+            None,
+            None,
+            glam::IVec3::ZERO,
+            None,
+            rules,
+        );
     }
     // 0x00471C29..0x00471C78: after the receiver and all five full Spark
     // constructors, a surviving controller above row zero replaces its
