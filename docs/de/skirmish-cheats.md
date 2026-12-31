@@ -12,6 +12,8 @@ Drücken Sie während eines Offline-Gefechts **Enter** oder **Rücktaste**, um d
 
 Um Befehle zu verwenden, aktivieren Sie vor dem Spiel unter **Gefecht → Spieloptionen** **Cheatcodes erlauben**. Öffnen Sie den Chat, geben Sie den vollständigen Befehl ein (z. B. `/help`) und drücken Sie die Eingabetaste. Bei aktivierten Cheats öffnet **/** auch den Chat mit dem bereits eingegebenen Schrägstrich.
 
+Drücken Sie auf dem Desktop **Esc** und wählen Sie **Cheat-Menü aus**, um das Menü einzublenden und weiterzuspielen. Drücken Sie erneut **Esc** und wählen Sie **Cheat-Menü an**, um es auszublenden. Auch **Strg+Alt+C** schaltet die Anzeige um. Aktive Cheats bleiben beim Ausblenden eingeschaltet.
+
 | Befehl | Wirkung |
 | --- | --- |
 | `/money 10000` | Fügt Ihrem aktuellen Guthaben 10.000 Credits hinzu. |
