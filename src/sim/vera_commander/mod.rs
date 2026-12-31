@@ -638,11 +638,11 @@ fn move_building_ahead(
     if site_failed(house, wanted) {
         return;
     }
-    // A lost tech building can leave a filled slot before the first
+    // A lost prerequisite can leave a filled slot before the first
     // open one. Reuse it before promotion inserts a second request.
     // A live radar with a local sensor can still be expanded on purpose.
     let replace_tech = tuning.next_gen && rules.building_type_at(wanted).is_some_and(|ty| {
-        rules.is_build_tech(&ty.id)
+        ty.grinding || rules.is_build_tech(&ty.id)
             || rules.build_radar_types.iter().any(|id| id.eq_ignore_ascii_case(&ty.id))
     });
     if replace_tech || tuning.rebuild_barracks && barracks_indices(rules).any(|index| index == wanted) {
@@ -1040,6 +1040,9 @@ fn think_with_cache(
         capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
     }
     let sell_captures = controls_forces && tuning.next_gen;
+    if controls_forces && tuning.next_gen && !tuning.turtle {
+        view.note_dives(&state.memory, profiles);
+    }
     view.remember(&mut state.memory);
     state.army.scout = None;
     state.army.strategy.scouting = Default::default();
@@ -2127,14 +2130,19 @@ fn think_with_cache(
         let yard = rules.building_type_at(index)?;
         let failed = site_failed(house, index);
         if factories.naval_yards == 0 && !failed { return None; }
-        // Extra yards share the ship queue. Only invest in faster production
-        // when a warship is in production and another yard really speeds it up.
+        // Ship production shares a queue, but each working repair bay
+        // can treat a different hull. Do not add bays the base cannot fund.
+        let spare = money.saturating_sub(situation.building_reserve);
+        let repair_demand = yard.unit_repair && factories.naval_yards > 0
+            && spare >= yard.cost.max(1).saturating_mul(3)
+            && needs_naval_repairs(&view, profiles, factories.naval_yards);
+        // Outside a repair backlog, require a real production benefit.
         let capacity = (!land_reach || view.contacts().any(|e| e.kind == model::Kind::Naval)) && !situation.save_for_mcv && !situation.wants_mcv
-            && current_ship.and_then(|id| profiles.get(id)).is_some_and(|p|
+            && (repair_demand || (current_ship.and_then(|id| profiles.get(id)).is_some_and(|p|
                 p.kind == model::Kind::Naval && p.hits_ships)
-            && !yard.exclude_from_multiple_factory_bonus()
-            && yard_capacity(factories.naval_yards, money.saturating_sub(situation.building_reserve),
-                yard.cost, rules.production.multiple_factory.bits())
+                && !yard.exclude_from_multiple_factory_bonus()
+                && yard_capacity(factories.naval_yards, spare, yard.cost,
+                    rules.production.multiple_factory.bits())))
             && sim.power_states().get(&owner).is_some_and(|power| {
                 let (output, drain) = power.effective_totals();
                 output.saturating_add(yard.power) > drain
@@ -3337,6 +3345,31 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
 #[cfg(all(test, tests_sim_commander))]
 #[path = "home_rally_tests.rs"]
 mod home_rally_tests;
+
+fn needs_naval_repairs(view: &view::View, profiles: &model::Profiles, yards: i32) -> bool {
+    // Count returning ships and the line just outside the bays. A remote
+    // fight alone is not evidence that another yard would see any use.
+    let mut busy = 0;
+    let mut waiting = 0;
+    for u in view.army().filter(|u| u.kind == model::Kind::Naval && u.hp > 0) {
+        let Some(p) = profiles.get(u.type_id) else { continue };
+        if p.organic || u.hp >= p.hp {
+            continue;
+        }
+        if u.docked || u.mission == Some(crate::rules::mission_data::MissionType::Enter) {
+            busy += 1;
+        } else if u.hp * 5 < p.hp * 4
+            && view.own.iter().any(|b| {
+                b.kind.building()
+                    && profiles.get(b.type_id).is_some_and(|q| q.naval_factory)
+                    && model::distance_sq(b.cell, u.cell) <= 16 * 16
+            })
+        {
+            waiting += 1;
+        }
+    }
+    busy >= yards && busy + waiting >= 2 * yards
+}
 
 fn yard_capacity(yards: i32, spare: i32, cost: i32, multiplier: u32) -> bool {
     // Positive IEEE-754 factors below one reduce the time per ship.

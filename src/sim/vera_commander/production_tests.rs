@@ -1786,3 +1786,17 @@ fn a_flying_vehicle_waits_for_factory_release_and_only_ferries_cover_ferry_order
     );
     assert!(!view.own.iter().any(|u| u.type_id == ferry));
 }
+
+#[test]
+fn shore_support_follows_the_equipped_weapon_and_surface_targeting() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let sub = model::Profile::of(rules.object("BSUB").unwrap(), rules);
+    for (name, role) in [("TELE", ShoreRole::Lift), ("DISK", ShoreRole::Air), ("YTNK", ShoreRole::Screen)] {
+        let mut unit = rules.object(name).unwrap().clone();
+        unit.id = "CoastalVariant".into();
+        assert!(shore_role(rules, &unit, &model::Profile::of(&unit, rules), &sub) == Some(role), "{name}");
+        unit.naval_targeting = 6;
+        assert!(shore_role(rules, &unit, &model::Profile::of(&unit, rules), &sub).is_none());
+    }
+}

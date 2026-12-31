@@ -2584,64 +2584,192 @@ fn a_flash_expires_even_when_a_slow_round_remains_in_the_water() {
     assert!(!fresh_launch(1000, -1, 0, 64));
 }
 
-fn return_salvo(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
-    state: &mut ArmyState, orders: &mut Orders<'_>, flashes: &BTreeMap<(u16,u16), InternedId>) {
-    use crate::sim::combat::{self, TargetKind, line_of_fire, combat_weapon};
+const CLOSE_FOR_SALVO: u8 = 54;
+
+fn clear_salvo(view: &View, gun: &Profile, at: (u16, u16)) -> bool {
+    let margin = gun.splash.clamp(1, 12).pow(2);
+    !view.own.iter().any(|f| !f.airborne && distance_sq(f.cell, at) <= margin)
+        && !view.allies.iter().any(|f| distance_sq(f.cell, at) <= margin)
+}
+
+// Spend at most one short approach on a contact we cannot follow.
+// The destination must be on the unit's side of the shoreline.
+fn firing_step(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    orders: &Orders<'_>,
+    u: &Own,
+    p: &Profile,
+    at: (u16, u16),
+    range: i32,
+) -> Option<(u16, u16)> {
+    if p.speed <= 0 || u.deployed || u.kind.building() {
+        return None;
+    }
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(p.speed);
+    let travel = (step * 30 / 256).min(8);
+    if travel < 1 || distance_sq(u.cell, at) > (range + travel).pow(2) {
+        return None;
+    }
+    let reach = reach_of(sim, profiles, u);
+    let accessible = |c| p.flies || reach.is_some_and(|r| reaches(sim, r, c, 0));
+    let post = firing_water(u.cell, at, range, |c| {
+        c != u.cell
+            && distance_sq(c, u.cell) <= travel * travel
+            && accessible(c)
+            && (p.flies || !orders.blocks_ground_cell(c, false))
+    })?;
+    let threats: Vec<_> = view
+        .contacts()
+        .filter_map(|e| {
+            let other = profiles.get(e.type_id)?;
+            if other.rate_vs(p) <= 0 {
+                return None;
+            }
+            let r = if p.flies { other.air_range } else { other.ground_range };
+            (r > 0).then_some((e.cell, r.clamp(1, 64) + 1))
+        })
+        .collect();
+    safe_course(u.cell, post, &threats, accessible).then_some(post)
+}
+
+fn return_salvo(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    flashes: &BTreeMap<(u16, u16), InternedId>,
+) {
+    use crate::sim::combat::{self, TargetKind, combat_weapon, line_of_fire};
     use crate::sim::spawn_manager::SpawnSlotState;
-    let Some(terrain) = sim.resolved_terrain() else {return};
+    let Some(terrain) = sim.resolved_terrain() else { return };
     let now = sim.session().binary_frame();
     for u in &view.own {
-        if u.docked || u.in_team || orders.held(u.id) {continue;}
-        if let Some(o) = state.orders.get(&u.id).filter(|o| o.kind == LAUNCH_SHOT) {
+        if u.docked || u.in_team || orders.held(u.id) {
+            continue;
+        }
+        if let Some(o) = state.orders.get(&u.id).filter(|o| matches!(o.kind, LAUNCH_SHOT | CLOSE_FOR_SALVO)) {
             let at = decode_cell_key(o.target);
-            if sim.entities().attack_target_of(u.id) == Some(TargetKind::Cell(at.0,at.1)) {
-                // Allow the first volley to leave. Do not keep firing
-                // at the old cell after a short launch window.
-                if view.frame.saturating_sub(o.frame) < 90 {
+            if sim.entities().attack_target_of(u.id) == Some(TargetKind::Cell(at.0, at.1)) {
+                // Let the engine approach and fire in one mission. Stop at
+                // the first reload, a fresh sighting, or the fixed deadline.
+                let limit = if o.kind == CLOSE_FOR_SALVO { 90 } else { 30 };
+                let pending = view.frame.saturating_sub(o.frame) < limit
+                    && !sim.entities().rearm_timer(u.id).is_some_and(|r| r.remaining(now as i32) > 0)
+                    && !view.contacts().any(|e| {
+                        distance_sq(e.cell, at) <= 4 * 4
+                            && profiles.get(e.type_id).is_some_and(|p| p.underwater)
+                    })
+                    && fighting_profile(profiles, u).is_some_and(|p| clear_salvo(view, p, at));
+                if pending {
                     orders.hold(u.id);
                 } else {
-                    orders.push([Command::Stop {entity_id:u.id}]);
+                    orders.push([Command::Stop { entity_id: u.id }]);
                     state.orders.remove(&u.id);
                 }
                 continue;
             }
         }
-        if flashes.is_empty() || u.hp <= 0 || u.deploy_transitioning
+        if flashes.is_empty()
+            || u.hp <= 0
+            || u.deploy_transitioning
             || !matches!(u.mission, Some(MissionType::AreaGuard | MissionType::Guard | MissionType::Attack))
-            || state.orders.get(&u.id).is_some_and(|o| o.kind==ENTER) || recovering_wing(sim,u.id)
-            || sim.entities().rearm_timer(u.id).is_some_and(|r| r.remaining(now as i32)>0)
+            || state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER)
+            || recovering_wing(sim, u.id)
+            || sim.entities().rearm_timer(u.id).is_some_and(|r| r.remaining(now as i32) > 0)
             || sim.entities().attack_target_of(u.id).is_some_and(|t| t.object_id().is_some())
-        {continue;}
-        let Some(gun)=profiles.get(u.type_id).filter(|p| p.hits_ships && !p.only_submerged
-            && !p.airport_bound && p.ground_range>0 && !p.repairs()) else {continue};
-        let Some(ty)=sim.interner().object_type(u.type_id,rules) else {continue};
-        let Some(ent)=sim.entities().get(u.id) else {continue};
-        let Some(w)=combat_weapon::weapon_for_index(ty,ent.veterancy.rank(),0)
-            .and_then(|slot|slot.weapon(rules)) else {continue};
-        if w.never_use || w.suicide || w.range_leptons <= 0 || w.drain_weapon
-            || (w.spawner && !sim.spawn_manager(u.id).is_some_and(|m| !m.slots().is_empty()
-                && m.slots().iter().all(|slot|slot.state()==SpawnSlotState::ReadyDocked)))
-            || (!w.spawner && (w.damage<=0 || rules.weapon_projectile(w).is_none_or(|p| !p.ag || p.level)))
-        {continue;}
-        let shot = flashes.iter().filter_map(|(&at,&id)| {
-            let d=distance_sq(u.cell,at);
-            if d>gun.ground_range.clamp(1,64).pow(2) {return None;}
-            let mut hull=profiles.get(id)?.clone();
-            hull.underwater=false;
-            if gun.rate_vs(&hull)<=0 {return None;}
-            let margin=gun.splash.clamp(1,12).pow(2);
-            if view.own.iter().any(|f| !f.airborne && distance_sq(f.cell,at)<=margin)
-                || view.allies.iter().any(|f|distance_sq(f.cell,at)<=margin) {return None;}
-            combat::can_fire_at_target(sim.entities(),sim.terrain_objects(),sim.overlay_grid(),now,rules,
-                sim.interner(),u.id,&TargetKind::Cell(at.0,at.1),terrain,Some(sim.house_alliances()),
-                &line_of_fire::LineOfFireInputs{overlay_grid:sim.overlay_grid(),overlay_registry:None,
-                    alliances:Some(sim.house_alliances()),buildings:Some(line_of_fire::CellBuildings::of(sim.occupancy(),sim.entities()))})
-                .then_some((d,at))
-        }).min();
-        if let Some((_,at))=shot
-            && orders.issue(state,&[u],FIRE_CELL,cell_key(at),None,|attacker_id|
-                Command::ForceAttackCell{attacker_id,target_rx:at.0,target_ry:at.1}) {
-            state.orders.get_mut(&u.id).unwrap().kind=LAUNCH_SHOT;
+        {
+            continue;
+        }
+        let Some(gun) = fighting_profile(profiles, u) else { continue };
+        let Some(ty) = sim.interner().object_type(u.type_id, rules) else { continue };
+        let Some(ent) = sim.entities().get(u.id) else { continue };
+        let Some(mission) = sim.entities().mission(u.id) else { continue };
+        let facts = combat_weapon::attacker_facts(ent, mission, ty);
+        let shot = flashes
+            .iter()
+            .filter_map(|(&at, &id)| {
+                let d = distance_sq(u.cell, at);
+                if d > (gun.ground_range.clamp(1, 64) + 8).pow(2) {
+                    return None;
+                }
+                let target = TargetKind::Cell(at.0, at.1);
+                let (_, selected) = combat_weapon::select_weapon_against_in_query(
+                    rules,
+                    ent,
+                    ty,
+                    &facts,
+                    Some(&target),
+                    sim.entities(),
+                    sim.terrain_objects(),
+                    sim.overlay_grid(),
+                    now,
+                    sim.interner(),
+                    Some(&crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)),
+                    Some(sim.house_alliances()),
+                )?;
+                let w = selected?.weapon;
+                let wh = rules.weapon_warhead(w)?;
+                if w.never_use
+                    || w.suicide
+                    || w.range_leptons <= 0
+                    || w.drain_weapon
+                    || wh.is_locomotor
+                    || wh.mind_control
+                    || wh.temporal
+                    || (w.spawner
+                        && !sim.spawn_manager(u.id).is_some_and(|m| {
+                            !m.slots().is_empty()
+                                && m.slots().iter().all(|slot| slot.state() == SpawnSlotState::ReadyDocked)
+                        }))
+                    || (!w.spawner && (w.damage <= 0 || rules.weapon_projectile(w).is_none_or(|p| !p.ag)))
+                {
+                    return None;
+                }
+                let hull = profiles.get(id)?;
+                if !w.spawner && wh.verses_f64[hull.armor] <= 0.0 {
+                    return None;
+                }
+                if !clear_salvo(view, gun, at) {
+                    return None;
+                }
+                if combat::can_fire_at_target(
+                    sim.entities(),
+                    sim.terrain_objects(),
+                    sim.overlay_grid(),
+                    now,
+                    rules,
+                    sim.interner(),
+                    u.id,
+                    &target,
+                    terrain,
+                    Some(sim.house_alliances()),
+                    &line_of_fire::LineOfFireInputs {
+                        overlay_grid: sim.overlay_grid(),
+                        overlay_registry: None,
+                        alliances: Some(sim.house_alliances()),
+                        buildings: Some(line_of_fire::CellBuildings::of(sim.occupancy(), sim.entities())),
+                    },
+                ) {
+                    return Some((false, d, at));
+                }
+                let r = (w.range_leptons / 256).clamp(1, 64);
+                if d <= r * r || state.wave.contains(&u.id) {
+                    return None;
+                }
+                firing_step(sim, view, profiles, orders, u, gun, at, r)?;
+                Some((true, d, at))
+            })
+            .min();
+        if let Some((moving, _, at)) = shot
+            && orders.issue(state, &[u], FIRE_CELL, cell_key(at), None, |attacker_id| {
+                Command::ForceAttackCell { attacker_id, target_rx: at.0, target_ry: at.1 }
+            })
+        {
+            state.orders.get_mut(&u.id).unwrap().kind = if moving { CLOSE_FOR_SALVO } else { LAUNCH_SHOT };
             orders.hold(u.id);
         }
     }
@@ -2658,7 +2786,9 @@ pub(super) fn torpedoes(
     use crate::sim::projectile::ProjectileTarget;
     let mut bearings = BTreeMap::<u64, Vec<FireArc>>::new();
     let mut searches = BTreeSet::new();
-    let mut flashes = BTreeMap::new();
+    let mut flashes: BTreeMap<_, _> = view.formation.last_surface.iter().copied()
+        .filter(|(at, _)| reach_at(sim, MovementZone::Water, *at).is_some())
+        .collect();
     for (&id, round) in sim.projectiles().iter() {
         let ProjectileTarget::Entity(victim) = round.target() else {
             continue;
@@ -2852,4 +2982,122 @@ fn a_live_torpedo_turn_survives_retargeting_but_not_a_lost_shot() {
     assert!(!finish_turn(&sim, rules, &v, &state, &ship, &[]));
     v.seen.clear();
     assert!(!finish_turn(&sim, rules, &v, &state, &ship, &[]));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn lost_surface_contact_allows_one_local_salvo_or_a_short_approach() {
+    use crate::sim::cloak_disguise::{CloakRuntime, CloakTickFacts};
+    use crate::sim::commander_state::Memory;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    for (name, hull, x, visible, expect_hit) in [
+        ("TELE", "BSUB", 29, true, false),
+        ("TELE", "BSUB", 29, false, false),
+        ("DISK", "BSUB", 29, false, true),
+        ("YTNK", "BSUB", 29, false, true),
+        ("DISK", "BSUB", 26, false, true),
+        ("YTNK", "BSUB", 27, false, true),
+        ("DISK", "BSUB", 9, false, false),
+        ("DISK", "SUB", 26, false, true),
+        ("YTNK", "SUB", 27, false, true),
+    ] {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        sim.set_input_delay_ticks(0);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            rules,
+            64,
+            (32..50).flat_map(|x| (20..50).map(move |y| (x, y))),
+        );
+        let a = sim.spawn_object(name, "Americans", x, 32, 0, rules).unwrap();
+        let b = sim.spawn_object(hull, "Russians", 34, 32, 0, rules).unwrap();
+        let owner = sim.interner().get("Americans").unwrap();
+        let mut cloak = CloakRuntime::new(0);
+        cloak.establish_unlimbo_fully_cloaked();
+        let mut rng = crate::sim::rng::SimRng::new(1);
+        for f in 0..15 {
+            cloak.tick(
+                CloakTickFacts::new(f, true, false, f == 0, true, 1, 400, 9, false, false, false),
+                &mut rng,
+            );
+        }
+        assert_eq!(cloak.state(), 0);
+        sim.entities_mut_for_test().install_cloak_record(b, cloak);
+        let profiles = Profiles::new(sim.interner(), rules);
+        let mut view = View::read(&sim, rules, &profiles, owner, false, true).unwrap();
+        view.base_center = (28, 32);
+        view.frame = 0;
+        let mut memory = Memory::default();
+        view.remember(&mut memory);
+        assert!(memory.objects.contains_key(&b));
+        let mut state = ArmyState::default();
+        let initial = sim.entities().health(b).unwrap().current();
+        if !visible {
+            sim.entities_mut_for_test().install_cloak_state(b, 0, true);
+        }
+        let mut lifted = false;
+        let mut fired = 0;
+        let mut dives = 0;
+        let mut moved = 0;
+        for f in 0..120 {
+            if f % 30 == 0 {
+                let mut v = View::read(&sim, rules, &profiles, owner, false, true).unwrap();
+                v.base_center = (28, 32);
+                v.frame = 30 + f;
+                v.note_dives(&memory, &profiles);
+                if !visible {
+                    dives += v.formation.last_surface.len();
+                    if f == 0 {
+                        assert_eq!(v.formation.last_surface.len(), 1);
+                    }
+                    if !memory.objects.contains_key(&b) || v.contact(b).is_some() {
+                        assert!(v.formation.last_surface.is_empty());
+                    }
+                }
+                v.remember(&mut memory);
+                let mut orders = Orders::new(owner, sim.session().tick(), v.frame);
+                if visible {
+                    super::counterbattery::coastal_support(
+                        &sim,
+                        rules,
+                        &v,
+                        &profiles,
+                        &mut state,
+                        &mut orders,
+                        &[],
+                        &[v.unit(a).unwrap()],
+                    );
+                } else {
+                    torpedoes(&sim, rules, &v, &profiles, &mut state, &mut orders);
+                }
+                for cmd in orders.into_groups().into_iter().flatten() {
+                    match &cmd.payload {
+                        Command::ForceAttackCell { target_rx, target_ry, .. } => {
+                            assert_eq!((*target_rx, *target_ry), (34, 32));
+                            fired += 1;
+                        }
+                        Command::Move { .. } => moved += 1,
+                        Command::Attack { .. } => assert!(visible),
+                        _ => {}
+                    }
+                    sim.queue_command(cmd);
+                }
+            }
+            let cmds = sim.take_due_commands();
+            sim.advance_tick(&cmds, Some(rules), None, None, 33);
+            lifted |= sim.entities().get(a).is_some_and(|e| e.lift().target() == Some(b));
+        }
+        assert_eq!(lifted, visible, "{name} at {x} against {hull}");
+        assert_eq!(moved, 0, "{name} at {x} against {hull}");
+        assert!(fired <= dives);
+        assert_eq!(fired > 0, expect_hit, "{name} at {x} against {hull}");
+        assert_eq!(
+            sim.entities().health(b).is_none_or(|h| h.current() < initial),
+            expect_hit,
+            "{name} at {x} against {hull}"
+        );
+    }
 }

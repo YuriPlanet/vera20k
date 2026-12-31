@@ -104,6 +104,8 @@ struct Contact {
 pub(super) struct Formation {
     pub(super) force: Force,
     pub(super) vehicles: i32,
+    // One survey only. A lost contact supplies a water cell, never a live target.
+    pub(super) last_surface: Vec<(Cell, InternedId)>,
     members: Arc<Troops>,
 }
 
@@ -737,6 +739,28 @@ impl View {
             huts,
             neutral_garrisons,
         })
+    }
+
+    /// Keep the last observed cell of a diving hull until the next survey.
+    /// This also covers a detector moving away without a weapon being fired.
+    pub(super) fn note_dives(&mut self, memory: &Memory, profiles: &Profiles) {
+        let mut cells = Vec::new();
+        for (&id, old) in memory.objects.iter() {
+            if old.lost
+                || old.hp <= 0
+                || old.building
+                || old.seen >= self.frame
+                || self.frame - old.seen > 45
+                || !self.enemies.contains(&old.owner)
+                || !profiles.get(old.type_id).is_some_and(|p| p.underwater)
+                || self.contact(id).is_some()
+                || self.unit(id).is_some()
+            {
+                continue;
+            }
+            cells.push((old.cell, old.type_id));
+        }
+        self.formation.last_surface = cells;
     }
 
     /// Keep the saved memory layout. Older saves can have partial exploration

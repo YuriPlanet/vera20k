@@ -16,7 +16,7 @@
 //! reaches the enemy.
 
 use super::model::{Force, Kind, Part, Profile, Profiles, distance_sq, edge};
-use super::view::{Memory, View};
+use super::view::{Memory, Seen, View};
 use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
@@ -210,6 +210,114 @@ pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
             },
         )
         .is_empty()
+}
+
+// A shore battery does not need a land route to the enemy base. Compare
+// the exposed hulls near our own buildings with the support already built.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShoreRole {
+    Lift,
+    Air,
+    Screen,
+}
+
+fn shore_role(rules: &RuleSet, ty: &ObjectType, p: &Profile, hull: &Profile) -> Option<ShoreRole> {
+    if p.speed <= 0
+        || p.naval
+        || !p.hits_ships
+        || p.only_submerged
+        || p.airport_bound
+        || p.ground_range <= 0
+        || p.repairs()
+        || p.kind.building()
+    {
+        return None;
+    }
+    let w = rules.weapon(ty.primary()?)?;
+    let wh = rules.weapon_warhead(w)?;
+    if w.never_use
+        || w.suicide
+        || w.drain_weapon
+        || w.range_leptons <= w.minimum_range_leptons
+        || wh.verses_f64[hull.armor] <= 0.0
+        || !rules.weapon_projectile(w)?.ag
+    {
+        return None;
+    }
+    if wh.is_locomotor {
+        return (!hull.organic
+            && !p.flies
+            && p.kind == Kind::Vehicle
+            && wh.locomotor == crate::rules::locomotor_type::LocomotorKind::Jumpjet)
+            .then_some(ShoreRole::Lift);
+    }
+    if w.damage <= 0 || wh.mind_control || wh.temporal || p.vs_ground[hull.armor] <= 0 {
+        return None;
+    }
+    if super::army::air_screen::patrol(p, hull) {
+        Some(ShoreRole::Air)
+    } else {
+        (p.kind == Kind::Vehicle && !p.flies && p.hits_air()).then_some(ShoreRole::Screen)
+    }
+}
+
+fn shore_priority(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &Profiles,
+    view: &View,
+    ty: &ObjectType,
+    p: &Profile,
+    threats: &[(&Seen, &Profile)],
+) -> Option<usize> {
+    // Range and immunity must pass for the same hull. The first
+    // raider in the survey may be immune or on a different coast.
+    let w = rules.weapon(ty.primary()?)?;
+    let allowed = if rules.weapon_warhead(w)?.is_locomotor {
+        Some(crate::sim::commander_bridge::specialist_target_check(sim, rules, view.owner, ty, w)?)
+    } else {
+        None
+    };
+    let mut eligible = threats.iter().filter_map(|&(e, hull)| {
+        let role = shore_role(rules, ty, p, hull)?;
+        if allowed.as_ref().is_some_and(|check| !check(e.id)) {
+            return None;
+        }
+        if !p.flies {
+            let radius = p.ground_range.min(24);
+            let at = super::army::reachable_near(sim, p.zone, view.base_center, e.cell, radius)?;
+            if distance_sq(at, e.cell) > radius * radius {
+                return None;
+            }
+        }
+        Some((role, hull))
+    });
+    let (role, hull) = eligible.next()?;
+    let total = 1 + eligible.count();
+    let demand = match role {
+        ShoreRole::Lift => total.div_ceil(2),
+        ShoreRole::Air => total.saturating_mul(2),
+        ShoreRole::Screen => total,
+    };
+    let same = |id| {
+        sim.interner()
+            .object_type(id, rules)
+            .zip(profiles.get(id))
+            .is_some_and(|(obj, prof)| shore_role(rules, obj, prof, hull) == Some(role))
+    };
+    if super::supply::pending(sim, view).any(same) {
+        return None;
+    }
+    let count = view.own.iter().filter(|u| same(u.type_id)).take(demand).count();
+    if count >= demand {
+        return None;
+    }
+    let tie = match role {
+        ShoreRole::Lift => 0,
+        ShoreRole::Air => 1,
+        ShoreRole::Screen => 2,
+    };
+    Some(100 * count / demand + tie)
 }
 
 // A first specialist can cover a whole group. Ordinary production also
@@ -929,6 +1037,11 @@ pub(crate) fn plan_with_roster(
         .iter()
         .filter_map(|name| sim.interner().get(name))
         .collect();
+    let coastal: Vec<_> = if tuning.next_gen && !situation.wants_mcv && !situation.save_for_mcv {
+        super::army::air_screen::raiders(view, profiles).filter(|(e,p)|
+            p.underwater && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id))
+            .collect()
+    } else { Vec::new() };
     let mut best_vehicle: i128 = 0;
     let mut best_vehicle_saving_cost: i32 = 0;
     // `SaveForBest=`: not while defending, making a last stand, or without
@@ -1059,6 +1172,7 @@ pub(crate) fn plan_with_roster(
         // carrier infantry counts in, and whether that is a free seat.
         let mut unlocked = std::collections::BTreeSet::new();
         let mut raiders = std::collections::BTreeSet::new();
+        let mut shore_pick = None;
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
         let mut engineer = None;
         let mut spy = None;
@@ -1175,6 +1289,9 @@ pub(crate) fn plan_with_roster(
             if profile.kind == Kind::Naval && !situation.naval_reach && !(Some(type_id) == raider) {
                 continue;
             }
+            let coastal_priority = if kind == UnitChoiceKind::Unit && !coastal.is_empty() {
+                shore_priority(sim, rules, profiles, view, object, profile, &coastal)
+            } else { None };
             // Land units only where they reach the enemy or transports carry
             // them, or to defend. A unit that swims or hovers over the water
             // (a Navy SEAL, a Robot Tank) gets there by itself.
@@ -1186,6 +1303,7 @@ pub(crate) fn plan_with_roster(
                     && super::model::raid_weapon(object,rules).is_some())
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
+                && coastal_priority.is_none()
                 && army.value > home_army_most(situation)
                 && !alarm.as_ref().is_some_and(|a| a.mobile_cover(profile))
             {
@@ -1390,6 +1508,12 @@ pub(crate) fn plan_with_roster(
                     }
                 }
             }
+            if let Some(rank) = coastal_priority
+                && cost <= money.saturating_sub(situation.building_reserve)
+                && (favored.is_empty() || favored.contains(&type_id))
+                && shore_pick.is_none_or(|old| (rank,entry.1)<old) {
+                shore_pick=Some((rank,entry.1));
+            }
             scored.push(entry);
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -1498,6 +1622,10 @@ pub(crate) fn plan_with_roster(
             scored[0].0 = top;
             specialist = Some(scored[0].2);
         }
+        let shore_guard = shore_pick.and_then(|(_,index)| {
+            let at = scored.iter().position(|entry| entry.1 == index)?;
+            Some(scored.remove(at).1)
+        });
         let raiding_air = (kind == UnitChoiceKind::Unit && air_expansion && interceptor.is_none() && !prep && transport.is_none())
             .then(||scored.iter().position(|entry| profiles.get(entry.2).is_some_and(|p| mobile_drain(p)
                 && p.cost > 0 && (drain_count < 6 || reserve >= 20000 || drain_count < (reserve / p.cost) as usize))))
@@ -1558,6 +1686,7 @@ pub(crate) fn plan_with_roster(
             .chain(repairer)
             .chain(interceptor)
             .chain(transport)
+            .chain(shore_guard)
             .chain(raiding_air)
             .chain(priority_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
