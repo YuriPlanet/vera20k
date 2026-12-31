@@ -174,7 +174,7 @@ pub(crate) fn request_carrier(
                 continue;
             }
             if drop_site(zones, v, p, v.base_center, e, reach).is_none_or(|at|
-                spy && !ty.flies && !clear_dash(sim, v, p, at, e.cell)) {
+                spy && !ty.flies && !can_cover(sim, v, p, s, at, e.cell)) {
                 continue;
             }
             // Rank the route before the price. A car at home cannot
@@ -291,6 +291,12 @@ pub(crate) fn has_spy_lift(
 /// A vehicle can cross a patrol's outer detection area while the spy
 /// stays inside. Leave a clear final dash from the rear exit to the door.
 pub(super) fn clear_dash(sim: &Simulation, v: &View, p: &Profiles, from: Cell, door: Cell) -> bool {
+    dash_except(sim, v, p, from, door, None)
+}
+
+fn dash_except(
+    sim: &Simulation, v: &View, p: &Profiles, from: Cell, door: Cell, guard: Option<u64>,
+) -> bool {
     let steps = isqrt(distance_sq(from, door));
     steps <= 4 && (0..=steps).all(|step| {
         let (x, y) = toward(from, door, step);
@@ -298,10 +304,98 @@ pub(super) fn clear_dash(sim: &Simulation, v: &View, p: &Profiles, from: Cell, d
     }) && v.contacts().all(|e| {
         p.get(e.type_id).is_none_or(|t| {
             let d = distance_to_way_sq(e.cell, from, door);
-            (!t.detect_disguise || d > (t.ground_range.clamp(1, 64) + 3).pow(2))
+            (guard == Some(e.id) || !t.detect_disguise || d > (t.ground_range.clamp(1, 64) + 3).pow(2))
                 && (!t.crusher || t.flies || t.naval || d > 4)
         })
     })
+}
+
+// A detector may block the exit only when a separate, loaded gunner
+// can remove it. Recheck both the fire lane and the door during the trip.
+fn escort<'a>(
+    sim: &Simulation,
+    v: &'a View,
+    p: &Profiles,
+    s: &ArmyState,
+    at: Cell,
+    door: Cell,
+) -> Option<(&'a Own, &'a Seen)> {
+    let guard = v.contacts().find(|e| {
+        p.get(e.type_id).is_some_and(|t| {
+            t.detect_disguise
+                && distance_to_way_sq(e.cell, at, door) <= (t.ground_range.clamp(1, 64) + 3).pow(2)
+        })
+    })?;
+    let victim = p.get(guard.type_id)?;
+    if guard.hp <= 0
+        || guard.invulnerable
+        || victim.flies
+        || guard.kind != Kind::Infantry
+        || !dash_except(sim, v, p, at, door, Some(guard.id))
+    {
+        return None;
+    }
+    let ready = |u: &&Own| {
+        if u.kind != Kind::Vehicle
+            || u.docked
+            || u.in_team
+            || u.deployed
+            || u.deploy_transitioning
+            || u.hp <= 0
+            || out_with_attack(s, u.id)
+            || s.guard.contains(&u.id)
+            || s.scout == Some(u.id)
+            || s.pickets.iter().any(|&(id, _)| id == u.id)
+            || s.raiders.contains_key(&u.id)
+            || reserved(s, u.id)
+            || s.tech_ride.is_some_and(|r| r.carrier == u.id)
+            || s.hunt.as_ref().is_some_and(|h| h.units.contains(&u.id))
+            || tech_rides::committed_to_trip(v, s, u)
+            || matches!(u.mission, Some(MissionType::Enter | MissionType::Unload))
+        {
+            return false;
+        }
+        let Some(&rider) = u.cargo.first() else { return false };
+        let Some(gun) = p.part(Part::Gunner(u.type_id, rider)) else { return false };
+        let armor = gun.vs_ground[3..6].iter().copied().max().unwrap_or(0);
+        let power = gun.rate_vs(victim);
+        p.combat_gunner(u.type_id, rider)
+            && !gun.repairs()
+            && !gun.hits_air()
+            && power > 2 * i64::from(armor)
+            && power.saturating_mul(60) >= i64::from(guard.hp) * 1000
+            && unit_reaches(sim, p, u, guard.cell, gun.ground_range.clamp(1, 8))
+            && !v.contacts().any(|e| {
+                e.id != guard.id
+                    && p.get(e.type_id).is_some_and(|t| {
+                        t.hits_land
+                            && t.rate_vs(gun) > 0
+                            && distance_to_way_sq(e.cell, u.cell, guard.cell)
+                                <= t.ground_range.clamp(1, 64).pow(2)
+                    })
+            })
+    };
+    v.army()
+        .filter(ready)
+        .min_by_key(|u| {
+            (
+                !s.orders.get(&u.id).is_some_and(|o| o.kind == ATTACK && o.target == guard.id),
+                distance_sq(u.cell, guard.cell),
+                u.id,
+            )
+        })
+        .map(|car| (car, guard))
+}
+
+fn can_cover(
+    sim: &Simulation,
+    v: &View,
+    p: &Profiles,
+    s: &ArmyState,
+    at: Cell,
+    door: Cell,
+) -> bool {
+    clear_dash(sim, v, p, at, door) || escort(sim, v, p, s, at, door).is_some()
 }
 
 pub(super) fn can_drive(
@@ -315,7 +409,7 @@ pub(super) fn can_drive(
                 && tech_rides::fits(sim, rules, u, rider)
                 && unit_reaches(sim, p, rider, u.cell, 1)
                 && approach(sim.zone_grid(), v, p, u, target, false)
-                    .is_some_and(|at| clear_dash(sim, v, p, at, target.cell))
+                    .is_some_and(|at| can_cover(sim, v, p, s, at, target.cell))
         })
     })
 }
@@ -541,7 +635,8 @@ pub(super) fn manage_raids(
             let found = targets.into_iter().find_map(|e| {
                 if spy {
                     let prefer_air = !unit_reaches(sim, p, rider, e.cell, 4)
-                        || screened(v, p, rider.cell, e.cell);
+                        || (screened(v, p, rider.cell, e.cell)
+                            && !can_drive(sim, rules, v, p, s, rider, e.id));
                     carriers.sort_by_key(|u| {
                         (
                             p.get(u.type_id).is_none_or(|t| t.flies != prefer_air),
@@ -560,7 +655,7 @@ pub(super) fn manage_raids(
                                 // beyond the usual walking threshold. Don't pick
                                 // up the spy again for a flight to the same spot.
                                 if spy && !t.flies {
-                                    return clear_dash(sim, v, p, at, e.cell);
+                                    return can_cover(sim, v, p, s, at, e.cell);
                                 }
                                 !t.flies
                                     || !unit_reaches(sim, p, rider, e.cell, 4)
@@ -692,8 +787,14 @@ pub(super) fn manage_raids(
                     prize(sim, rules, p, e)
                 }
         });
-        let site = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air)
-            .filter(|&at| !r.spy || air || clear_dash(sim, v, p, at, e.cell)));
+        let landing = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air));
+        let mut cover = None;
+        let site = landing.filter(|&at| {
+            let Some(e) = target else { return false };
+            if !r.spy || air || clear_dash(sim, v, p, at, e.cell) { return true; }
+            cover = escort(sim, v, p, s, at, e.cell);
+            cover.is_some()
+        });
         if !aboard {
             if let Some(w) = rider
                 && site.is_some()
@@ -722,10 +823,42 @@ pub(super) fn manage_raids(
             }
             continue;
         }
-        r.boarded = true;
+        if !r.boarded {
+            r.since = frame;
+            r.boarded = true;
+        }
+        let age = frame.saturating_sub(r.since);
         if r.target != 0 && age < 2100 && u.mission == Some(MissionType::Unload) {
             s.insertions.push(r);
             continue;
+        }
+        // Send the escort ahead. The driver follows only as far as a
+        // safe staging cell until the detector is actually gone.
+        if r.spy && !air && age < 1800 && target.is_some() {
+            if let Some((car, guard)) = cover {
+                if !o.held(car.id) {
+                    o.attack(s, &[car], guard);
+                    o.hold(car.id);
+                }
+                let gap = isqrt(distance_sq(u.cell, guard.cell));
+                let margin = tactics::patrol_range(sim, rules, guard) + 3;
+                let step = toward(u.cell, guard.cell, (gap - margin).max(0));
+                if gap > margin + 1 && distance_sq(car.cell, guard.cell) <= gap.saturating_add(4).pow(2)
+                    && unit_reaches(sim, p, u, step, 0)
+                    && p.get(u.type_id).is_some_and(|hull| !v.contacts().any(|other| {
+                        p.get(other.type_id).is_some_and(|g| g.hits_land && g.rate_vs(hull) > 0
+                            && distance_to_way_sq(other.cell, u.cell, step) <= g.ground_range.clamp(1,64).pow(2))
+                    }))
+                {
+                    o.move_to_exact(s, u, step);
+                } else if u.mission == Some(MissionType::Move) {
+                    o.push([Command::Stop { entity_id: u.id }]);
+                    s.orders.remove(&u.id);
+                }
+                r.turning = None;
+                s.insertions.push(r);
+                continue;
+            }
         }
         let mut send = false;
         if age < 2100
@@ -772,16 +905,26 @@ pub(super) fn manage_raids(
                 send = true;
             } else if let (Some(grid), Some(ty)) = (dangers, p.get(u.type_id)) {
                 let fire = grid.fire_at(p, ty);
-                if let Some(way) = route::find(
-                    sim,
-                    grid,
-                    &fire,
-                    i64::from(u.hp),
-                    if air { None } else { reach_of(sim, p, u) },
-                    u.cell,
-                    at,
-                    &[],
-                ) && way.lost <= if air { 100 } else { 650 }
+                // A fast car can get through fire that would kill a slow one.
+                // Budget the remaining HP through unloading at the exit.
+                let path = if air {
+                    route::find(sim, grid, &fire, i64::from(u.hp), None, u.cell, at, &[])
+                        .filter(|way| way.lost <= 100)
+                } else {
+                    let pace = super::super::harvester_route::frames_per_cell(ty.speed);
+                    let ramp = v.contacts().filter_map(|e| {
+                        let gun = p.get(e.type_id)?;
+                        (distance_sq(e.cell, at) <= gun.ground_range.clamp(0,64).pow(2))
+                            .then(|| gun.rate_vs(ty).max(0))
+                    }).sum::<i64>() / 100;
+                    let budget = i64::from(u.hp) - ramp;
+                    reach_of(sim, p, u).filter(|_| budget > 0).and_then(|road| {
+                        route::find_paced(sim, grid, &fire, budget, Some(road),
+                            (pace * i64::from(route::TILE) / 100).max(1), u.cell, at, &[])
+                            .filter(|way| way.lost < 1000)
+                    })
+                };
+                if let Some(way) = path
                 {
                     o.move_to_exact(s, u, way.next_from(u.cell, 2).unwrap_or(at));
                     send = true;
@@ -790,6 +933,22 @@ pub(super) fn manage_raids(
                 o.move_to_exact(s, u, at);
                 send = true;
             }
+        }
+        // A patrol or a moving vehicle can close the exit for one
+        // observation. Recheck from safety, with a bounded departure wait.
+        if !send && r.spy && !air && age < 180 && landing.is_some()
+            && target.is_some_and(|e| distance_sq(u.cell, e.cell) > 12 * 12)
+            && p.get(u.type_id).is_some_and(|hull| !v.contacts().any(|e| {
+                p.get(e.type_id).is_some_and(|g| g.rate_vs(hull) > 0
+                    && distance_sq(e.cell, u.cell) <= (g.ground_range.clamp(1,64) + 2).pow(2))
+            }))
+        {
+            if u.mission == Some(MissionType::Move) {
+                o.push([Command::Stop { entity_id: u.id }]);
+                s.orders.remove(&u.id);
+            }
+            s.insertions.push(r);
+            continue;
         }
         if !send {
             if r.target != 0 {
@@ -1600,4 +1759,104 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     }
     assert!(sim.entities().get_if_object_alive(plant).is_none());
     assert!(sim.houses()[&owner].economy().available_money() > cash_before);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_loaded_escort_clears_a_single_guard_before_the_spy_can_exit() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let van = sim.spawn_object("FV", "Americans", 10, 10, 0, rules).unwrap();
+    let spy = sim.spawn_object("SPY", "Americans", 10, 11, 0, rules).unwrap();
+    sim.entities_mut_for_test()
+        .get_mut(van)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .cargo_mut()
+        .unwrap()
+        .set_passengers_for_test(vec![spy]);
+    let p = Profiles::new(sim.interner(), rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let car = |n, crew| Own {
+        kind: Kind::Vehicle,
+        type_id: id("FV"),
+        hp: 200,
+        passengers: 1,
+        cargo: vec![id(crew)],
+        ..engineer_at(n, (10, 10))
+    };
+    let mut v = huts_view(3000, vec![car(van, "SPY"), car(van + 10, "GHOST")], vec![]);
+    v.owner = id("Americans");
+    v.map_size = (64, 64);
+    v.enemies = vec![id("Russians")];
+    let target = Seen {
+        id: 900,
+        cell: (40, 20),
+        owner: v.enemies[0],
+        kind: Kind::Building,
+        type_id: id("GAWEAP"),
+        hp: 1000,
+        cargo: vec![],
+        on_bridge: false,
+        invulnerable: false,
+    };
+    v.seen.push(target.clone());
+    let dog = Seen {
+        id: 901,
+        cell: (39, 21),
+        hp: 50,
+        kind: Kind::Infantry,
+        type_id: id("ADOG"),
+        ..target
+    };
+    v.seen.push(dog.clone());
+    let mut s = ArmyState {
+        insertions: vec![Insertion {
+            passenger: spy,
+            carrier: van,
+            target: 900,
+            spy: true,
+            since: 2990,
+            boarded: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let tuning = BrainTuning { next_gen: true, multi_tactics: true, ..Default::default() };
+    let drive = |s: &mut ArmyState, v: &View| {
+        let mut o = Orders::new(v.owner, 1, v.frame);
+        manage_raids(&sim, rules, v, &p, None, s, &mut o, &[], &tuning, true);
+    };
+    let drop = (38, 20);
+    assert!(!clear_dash(&sim, &v, &p, drop, (40, 20)));
+    assert!(escort(&sim, &v, &p, &s, drop, (40, 20)).is_some());
+    v.own[1].in_team = true;
+    assert!(!can_cover(&sim, &v, &p, &s, drop, (40, 20)));
+    v.own[1].in_team = false;
+    v.own[1].cargo[0] = id("ENGINEER");
+    assert!(!can_cover(&sim, &v, &p, &s, drop, (40, 20)));
+    v.own[1].cargo[0] = id("SNIPE");
+    assert!(can_cover(&sim, &v, &p, &s, drop, (40, 20)));
+    v.seen.push(Seen { id: 902, ..dog });
+    assert!(!can_cover(&sim, &v, &p, &s, drop, (40, 20)));
+    drive(&mut s, &v);
+    assert_eq!(s.insertions[0].target, 900);
+    assert!(s.orders.is_empty());
+    v.seen.pop();
+    v.frame += 30;
+    drive(&mut s, &v);
+    assert_eq!(s.orders[&(van + 10)].target, 901);
+    assert_eq!(s.insertions[0].target, 900);
+    assert!(s.orders.get(&van).is_none_or(|o|o.kind==MOVE && distance_sq(decode_cell_key(o.target),(40,20))>16));
+    v.seen.pop();
+    v.frame += 30;
+    s.orders.clear();
+    v.own[0].hp = 1;
+    drive(&mut s, &v);
+    assert_eq!(s.orders[&van].kind, MOVE);
+    assert!(distance_sq(decode_cell_key(s.orders[&van].target), (40, 20)) <= 16);
 }
