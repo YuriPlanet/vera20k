@@ -1094,15 +1094,8 @@ fn army_way(
 ) -> Option<Way> {
     let force = force_of(units, profiles);
     let fire = dangers.defense_fire_at(profiles, &force);
-    route::find(
-        sim,
-        dangers,
-        &fire,
-        force.hp,
-        group_reach(sim, profiles, units),
-        from,
-        to,
-        &[],
+    army_way_with_fire(
+        sim, dangers, &fire, force.hp, group_reach(sim, profiles, units), from, to,
     )
 }
 
@@ -1115,7 +1108,7 @@ fn army_way_with_fire(
     from: (u16, u16),
     to: (u16, u16),
 ) -> Option<Way> {
-    route::find(sim, dangers, fire, hp, reach, from, to, &[])
+    route::army(sim, dangers, fire, hp, reach, from, to)
 }
 
 /// The way's turns before its end: the cells an attack passes on its way.
@@ -2914,13 +2907,19 @@ pub(crate) fn think_keeping(
 // Use the slow quartile of the assembled ground force. A single trailing
 // specialist should not determine the departure of an entire allied army.
 fn approach_frames(from: (u16, u16), goal: (u16, u16), turns: &[(u16, u16)], speed: i32) -> u32 {
+    route_length(from, goal, turns).saturating_mul(128) / (speed.max(1) as u32)
+}
+
+/// Count the walk through the remaining turns, including a detour that
+/// first takes the column away from its objective.
+fn route_length(from: (u16, u16), goal: (u16, u16), turns: &[(u16, u16)]) -> u32 {
     let mut prev = from;
     let mut length = 0u32;
     for &cell in turns.iter().chain([&goal]) {
         length = length.saturating_add(isqrt(distance_sq(prev, cell)) as u32);
         prev = cell;
     }
-    length.saturating_mul(128) / (speed.max(1) as u32)
+    length
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -3720,16 +3719,21 @@ fn advance_with_team(
         }
         return;
     }
-    // An attack that breaks nothing near it and comes no closer leaves its
-    // target be for a while.
+    // A detour can increase the direct range. Only the moving column or
+    // nearby destruction counts as progress, never an order issued ahead of it.
     let distance = isqrt(distance_sq(center, target_cell));
     let broke = destroyed_at
         .iter()
         .any(|&cell| distance_sq(cell, center) <= PROGRESS_CELLS * PROGRESS_CELLS);
-    if broke || distance + 2 < state.progress_distance {
+    let remaining = if tuning.next_gen && !state.route.is_empty() {
+        route_length(center, target_cell, &state.route).min(i32::MAX as u32) as i32
+    } else {
+        distance
+    };
+    if broke || remaining.saturating_add(2) < state.progress_distance {
         state.progress_frame = frame;
         state.progress_destroyed = memory.destroyed;
-        state.progress_distance = distance;
+        state.progress_distance = remaining;
     } else if frame.saturating_sub(state.progress_frame) > STALL_FRAMES {
         log.push(format!(
             "attack stalled: {} units worth {} at {:?}, {} cells from {:?}, broke nothing in {} frames; leaving that target be",
@@ -3880,10 +3884,12 @@ fn advance_with_team(
     // A turn of its way, once the army or its step is at it, gives way to
     // the next; a flank's cell, once the army is near it, leaves the way
     // straight on.
+    // A step can advance on a timer, even while the units are stuck.
+    // Do not let it consume turns on the column's behalf.
     if !state.route.is_empty() {
         while state.route.first().is_some_and(|&turn| {
             distance_sq(center, turn) <= tuning.leash * tuning.leash
-                || distance_sq(state.step, turn) <= 16
+                || (!tuning.next_gen && distance_sq(state.step, turn) <= 16)
         }) {
             state.route.remove(0);
         }
