@@ -31,6 +31,16 @@ pub(super) fn remember_selected_unit(
     }
 }
 
+/// Phobos `FootClass_ReceiveDamage_DyingFix` (`0x004D7431`): the hit found the
+/// unit sinking, or crashing outside a Magnetron's hold. Techno's own part of
+/// the receiver has run, but the unit was lost before, so nothing after it
+/// runs a second time.
+pub(super) fn foot_already_lost(entity: &GameEntity) -> bool {
+    !entity.category().is_structure()
+        && (entity.sinking().is_active()
+            || (entity.crash.is_crashing() && !entity.lift().swap_active()))
+}
+
 /// Record the attacker's house on the house whose building was hit, -1 for an
 /// attacker without one.
 pub(super) fn note_building_attacker(
@@ -197,13 +207,15 @@ pub(super) fn protected_techno_responds(
     rules: &RuleSet,
     target_id: u64,
 ) -> bool {
-    entities.get_if_object_alive(target_id).is_some_and(|target| {
-        interner
-            .object_type(target.type_ref(), rules)
-            .is_some_and(|object| object.to_protect)
-            && houses.contains_key(&target.owner())
-            && !owner_is_human(session, houses, target.owner())
-    })
+    entities
+        .get_if_object_alive(target_id)
+        .is_some_and(|target| {
+            interner
+                .object_type(target.type_ref(), rules)
+                .is_some_and(|object| object.to_protect)
+                && houses.contains_key(&target.owner())
+                && !owner_is_human(session, houses, target.owner())
+        })
 }
 
 /// The type's own `DamageSound=` at the target's Location.

@@ -616,3 +616,171 @@ fn an_aircraft_attacking_a_tree_takes_a_firing_cell() {
     });
     assert!(cell.is_some(), "Mission_Attack flies to a firing cell");
 }
+
+/// The entry fixture with a 5x5 lake around (18, 15), a tree at (22, 15) and
+/// the HORNET (Landable, Winged) at (15, 11).
+#[cfg(tests_sim_world_a_b)]
+fn lake_and_tree_scene(
+    extra: &str,
+) -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+    u64,
+) {
+    use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
+    let (mut sim, rules, registry) =
+        crate::sim::world::entry_test_fixture::fixture_with_rules(extra);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 0, 10,
+        ));
+    sim.session.set_current_house_for_test(Some(owner));
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    sim.session.game_options_mut_for_test().short_game = false;
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y) in (13..=17).flat_map(|y| (16..=20).map(move |x| (x, y))) {
+        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+        cell.land_type = LandType::Water.as_index();
+        cell.base_land_type = LandType::Water.as_index();
+        cell.speed_costs = SpeedCostProfile::ZERO;
+    }
+    crate::sim::terrain_object::mark_terrain_raw_occupation(
+        &mut sim.substrate.raw_cell_occupation,
+        (22, 15),
+        5,
+    );
+    let actor = sim
+        .spawn_object_with_overlay_registry("HORNET", "Americans", 15, 11, 0, &rules, &registry)
+        .unwrap();
+    (sim, rules, registry, actor)
+}
+
+/// `0x004DDD66` asks a cell with (Track, Normal) for every aircraft; Phobos
+/// asks with the type's own SpeedType and MovementZone.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn the_land_zone_check_uses_the_aircrafts_own_movement_with_phobos() {
+    for (phobos, speed_type, water_and_tree) in [
+        ("no", "Winged", false),
+        ("yes", "Winged", true),
+        ("yes", "Track", false),
+    ] {
+        let (sim, rules, _, actor) = lake_and_tree_scene(&format!(
+            "[General]\nPhobos={phobos}\n[HORNET]\nSpeedType={speed_type}\n"
+        ));
+        assert_eq!(rules.phobos(), phobos == "yes");
+        assert!(!rules.general.extended_aircraft_missions);
+        for (cell, clear) in [
+            ((18, 15), water_and_tree),
+            ((22, 15), water_and_tree),
+            ((24, 15), true),
+        ] {
+            assert_eq!(
+                foot_land_zone_clear(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.substrate.spawn_managers,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    actor,
+                    NavTargetRef::cell(cell.0, cell.1),
+                    &rules,
+                    None,
+                ),
+                clear,
+                "Phobos={phobos} SpeedType={speed_type} {cell:?}"
+            );
+        }
+    }
+}
+
+/// A move order onto water or a tree's cell takes the aircraft there with
+/// Phobos on. Without it the aircraft goes to a free land cell instead.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn an_aircraft_ordered_onto_water_or_a_tree_flies_there_with_phobos() {
+    use crate::sim::command::Command;
+    for phobos in [false, true] {
+        for target in [(18, 15), (22, 15)] {
+            let (mut sim, rules, registry, actor) =
+                lake_and_tree_scene(&format!("[General]\nPhobos={phobos}\n"));
+            let order = Command::Move {
+                entity_id: actor,
+                target_rx: target.0,
+                target_ry: target.1,
+            };
+            assert!(sim.apply_command("Americans", &order, Some(&rules)));
+            let grid = sim.map.path_grid.clone();
+            let mut flown = false;
+            let landed = (0..1000).find_map(|_| {
+                let due = take_due_commands(&sim.session, &mut sim.pending_commands);
+                sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
+                let plane = sim.substrate.entities.get(actor).unwrap();
+                let height = crate::sim::movement::air_movement::current_fly_height(
+                    plane,
+                    false,
+                    sim.map.resolved_terrain.as_ref(),
+                );
+                flown |= height > 0;
+                (flown && height == 0 && plane.navigation.nav_com().is_none())
+                    .then_some((plane.position.rx(), plane.position.ry()))
+            });
+            let landed = landed.expect("the aircraft comes down");
+            assert_eq!(landed == target, phobos, "{target:?}: {landed:?}");
+        }
+    }
+}
+
+/// An `AirportBound=yes` aircraft ordered over a lake turns back above the
+/// ordered cell with Phobos on, above land without, and lands on its pad again
+/// either way.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn an_airport_bound_aircraft_returns_to_its_pad_from_the_water() {
+    use crate::sim::command::Command;
+    let target = (18, 15);
+    for phobos in [false, true] {
+        let (mut sim, rules, registry, actor) = lake_and_tree_scene(&format!(
+            "[General]\nPhobos={phobos}\n[HORNET]\nAirportBound=yes\nAmmo=1\nDock=GAAIRC\n\
+             Primary=TestGun\n[BuildingTypes]\n1=GAAIRC\n[GAAIRC]\nStrength=1000\n\
+             Foundation=2x2\nHelipad=yes\nUnitReload=yes\nNumberOfDocks=4\n\
+             HasStupidGuardMode=no\n[TestGun]\nDamage=10\nRange=6\nROF=60\n\
+             Projectile=TestShot\nWarhead=SA\n[TestShot]\nROT=0\n"
+        ));
+        let field = sim
+            .spawn_object_with_overlay_registry("GAAIRC", "Americans", 11, 12, 0, &rules, &registry)
+            .expect("airfield");
+        let order = Command::Move {
+            entity_id: actor,
+            target_rx: target.0,
+            target_ry: target.1,
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        let grid = sim.map.path_grid.clone();
+        let (mut flown, mut over_target) = (false, false);
+        let home = (0..3000).any(|_| {
+            let due = take_due_commands(&sim.session, &mut sim.pending_commands);
+            sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
+            let plane = sim.substrate.entities.get(actor).unwrap();
+            let height = crate::sim::movement::air_movement::current_fly_height(
+                plane,
+                false,
+                sim.map.resolved_terrain.as_ref(),
+            );
+            flown |= height > 0;
+            over_target |= (plane.position.rx(), plane.position.ry()) == target;
+            flown && height == 0 && plane.seldom.radio_contacts.contains(field)
+        });
+        assert!(home, "Phobos={phobos}: back on its pad");
+        assert_eq!(over_target, phobos, "over the ordered water cell");
+    }
+}

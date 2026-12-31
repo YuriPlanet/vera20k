@@ -73,6 +73,16 @@ nicht betretbare Aufprallzelle tötet weiterhin durch den Absturz.
 Ist der Phobos-Schalter aus, bleibt der ursprüngliche Aufprallschaden
 unverändert: aktuelles Health über die C4-Warhead.
 
+## Die äußere Spur einer hohen Brücke
+
+Eine Randspur jeder hohen Brücke gehört nur zum Bauwerk: Niemand kann sie
+befahren. Mit Phobos lehnt die Passierbarkeitsprüfung ihre Fahrbahn ab
+(`CellClass_IsClearToMove_BridgeEdges`, Hook `0x4834E5`). Einheiten auf der
+Brücke wählen sie beim Ausweichen nicht mehr, und ein Objekt, das auf sie
+fällt, zerschellt wie auf jeder anderen Landezelle, die es nicht betreten kann.
+Das gilt auch für eine fliegende Einheit, die darüber in einen Bodentyp
+umgewandelt wird.
+
 ## Native Stellen
 
 Phobos' `ObjectClass_Update_FallingDown_ToDead` bei `0x5F4021`

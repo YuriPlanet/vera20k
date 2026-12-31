@@ -59,6 +59,7 @@ use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
 mod sniper;
+pub(super) mod specialists;
 mod kite;
 mod home_guard;
 pub(crate) use home_guard::air_raid;
@@ -69,12 +70,15 @@ pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
+mod intercept;
 mod escorts;
 mod lift;
+mod jobs;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 mod recovery;
+pub(super) mod salvage;
 mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
@@ -86,7 +90,7 @@ pub(super) mod superweapons;
 
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
-pub(crate) use bridges::{blew, hut_given_up};
+pub(crate) use bridges::{blew, hut_given_up, usable_hut};
 #[cfg(all(test, tests_sim_commander))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
 use bridges::{blow_bridges, engineers};
@@ -123,7 +127,7 @@ const MOVE: u8 = 1;
 const ATTACK_MOVE: u8 = 2;
 const ATTACK: u8 = 3;
 const CAPTURE: u8 = 4;
-const ENTER: u8 = 5;
+pub(super) const ENTER: u8 = 5;
 const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
 const DEPLOY_MCV: u8 = 8;
@@ -1445,9 +1449,15 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen && !tuning.turtle {
+        evacuation::spread(sim, rules, view, profiles, state, orders, &mut resting);
+    }
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
         crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
     });
+    if tuning.next_gen {
+        oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
+    }
     if let Some(posts) = &posts {
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
     }
@@ -1460,6 +1470,9 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         sniper::kite(sim, view, profiles, state, orders);
+    }
+    if tuning.next_gen && !tuning.turtle {
+        specialists::act(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.next_gen && tuning.kite_air {
         kite::evade_naval_aa(sim, view, profiles, state, orders);
@@ -1863,7 +1876,7 @@ pub(crate) fn think_keeping(
     }
 
     if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
-        bridges::deny_enemy_tech(view, profiles, state, orders);
+        bridges::deny_enemy_tech(sim, rules, view, profiles, state, orders);
     }
 
     // Nearby garrisons get infantry from home (`RateGarrisons=`).
@@ -2284,6 +2297,15 @@ pub(crate) fn think_keeping(
     let air_guard = post_air_guard(
         sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
     );
+
+    // Assign spare responders only after base defense and allied relief.
+    if tuning.next_gen && state.mode != Mode::Retreat {
+        let spare: Vec<_> = walkers.iter().copied()
+            .filter(|u| !air_guard.contains(&u.id) && !defenders.iter().any(|d| d.id == u.id))
+            .collect();
+        let sent = intercept::local(sim, rules, view, profiles, state, orders, &spare);
+        defenders.extend(sent);
+    }
 
     // Reserve an empty collector before assigning new ferry trips. Existing
     // trips, island expansion and home defense always keep their units.
@@ -2755,7 +2777,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if tuning.next_gen {
-        bridges::protect_recapture(view, profiles, state, orders);
+        bridges::protect_recapture(sim, rules, view, profiles, state, orders);
     }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;

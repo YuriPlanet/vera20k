@@ -282,7 +282,7 @@ pub(crate) fn install_world_presentation(
         settings.superweapon_building_timers(),
         settings.convenience_help(),
     );
-    strings.install_world(assets.csf);
+    strings.install_world(assets.csf, match_state.map_meta.source());
 
     let live = match_state.sim_runtime.runtime().and_then(|runtime| {
         runtime
@@ -1356,6 +1356,7 @@ fn configure_loaded_view_and_chrome(
     // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
     // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
     match_state.match_presentation.reset_beacons();
+    match_state.match_presentation.reset_teammate_cursors();
     match_state
         .match_presentation
         .sidebar_mut()
@@ -1507,7 +1508,7 @@ fn acknowledge_scenario_startup(
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
             let connected =
-                crate::app::lan_service::relay_connected(match_state.lan_service.as_ref());
+                crate::app::lan_service::relay_holds_place(match_state.lan_service.as_ref());
             let installed = crate::app::lan_service::install_gameplay(
                 platform.capture.running(),
                 config.game_config(),

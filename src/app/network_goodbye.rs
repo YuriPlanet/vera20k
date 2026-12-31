@@ -4,7 +4,10 @@
 //! or match through the same owners Back and Quit use, then exits once they
 //! finish or after `GOODBYE_WAIT`. An online match still running or on its
 //! score screen finishes with the player's result, as the shell return's
-//! does. Without this the others learn of the exit only from timeouts: the
+//! does. One that has not begun ends for this player at once, and for the
+//! others too unless they have begun it (`lan_service::leave_closed_start`),
+//! on macOS also when the system quits the game (`App::exiting`).
+//! Without this the others learn of the exit only from timeouts: the
 //! relay's 10-minute silence limit, the lobby's session expiry or the LAN
 //! lease. VERA product behavior; gamemd closes its WOL and LAN sessions on
 //! exit through its own teardown.
@@ -29,6 +32,14 @@ impl App {
         }
         // Before the goodbye's `finish`, which may go unanswered.
         crate::util::match_exit::leaving(crate::util::match_exit::Ended::Closed);
+        // Before the visit retires, which would drop the route of a match
+        // that still loads without a word.
+        crate::app::lan_service::leave_closed_start(
+            state.device_loss.is_lost(),
+            state.match_state.lan_service.as_mut(),
+            state.match_state.live_network.as_mut(),
+            &state.match_state.session,
+        );
         // External launches report and leave through docs/en/spawn.md's path.
         // For a live spawned online match, closing the window finishes the match
         // (and returns relay transport) before exit so the lobby never leaves

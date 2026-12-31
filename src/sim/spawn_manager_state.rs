@@ -502,7 +502,9 @@ pub const LAUNCH_DELAY_FRAMES_MISSILE_PARENT: i32 = 9;
 pub const DOCK_HEIGHT_EPSILON_LEPTONS: i32 = 0x14;
 /// Adjacent-cell direction of the cell a launched aircraft holds (`0x006B75F0`).
 pub const ADJACENT_DIR_ON_LAUNCH: u8 = 0;
-/// Adjacent-cell direction a waiting aircraft holds (`0x006B76BE`).
+/// Adjacent-cell direction a waiting aircraft holds (`0x006B76BE`). Phobos
+/// (hook `0x006B769F`) keeps it at the launch's cell
+/// ([`SpawnHost::holds_at_launch_cell`]).
 pub const ADJACENT_DIR_WHILE_HELD: u8 = 4;
 
 /// Where the manager sends a child (`Assign_Destination(dest, 1)`, vt+0x480).
@@ -562,6 +564,9 @@ pub trait SpawnFill: SpawnPool {
 pub trait SpawnHost: SpawnQuery + SpawnFill {
     /// The pool's type is Rules' `CMislType=` (`0x006B74BC`, `0x006B7513`).
     fn pool_is_cmisl(&self) -> bool;
+    /// Phobos `SpawnManagerClass_AI_InitDestination` plays: aircraft wait for
+    /// the rest of the wing at the cell their launch gave them.
+    fn holds_at_launch_cell(&self) -> bool;
     /// The owner's locomotor Is_Moving (ILocomotion `+0x10`, `0x006B731E`).
     fn owner_is_moving(&mut self) -> bool;
     /// The owner's locomotor Is_Moving_Now (ILocomotion `+0x80`, `0x006B7349`).
@@ -663,10 +668,12 @@ pub fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     host.manager().slots[index].state = ComingHome;
                 }
                 Some(_) => {
-                    host.set_destination(
-                        child,
-                        SpawnDestination::Adjacent(ADJACENT_DIR_WHILE_HELD),
-                    );
+                    let direction = if host.holds_at_launch_cell() {
+                        ADJACENT_DIR_ON_LAUNCH
+                    } else {
+                        ADJACENT_DIR_WHILE_HELD
+                    };
+                    host.set_destination(child, SpawnDestination::Adjacent(direction));
                     host.queue_mission(child, MissionType::Move);
                 }
             }

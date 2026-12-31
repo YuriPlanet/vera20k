@@ -43,6 +43,7 @@ pub(crate) struct Orders<'a> {
     frame: u32,
     commander_control: bool,
     avoid: Option<StructureAvoidance<'a>>,
+    pub(super) jobs: super::jobs::Jobs,
     groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
@@ -50,6 +51,9 @@ pub(crate) struct Orders<'a> {
     /// Projected damage from this decision only. Siege, individual fire and
     /// the final group order all need to know which targets are covered.
     assigned_damage: BTreeMap<u64, i64>,
+    /// Live requests from staged spies. Rebuilt every think, never an order
+    /// to walk past a detector on the assumption a missile will hit.
+    pub(super) spy_cover: BTreeMap<u64, u64>,
 }
 
 impl<'a> Orders<'a> {
@@ -60,9 +64,11 @@ impl<'a> Orders<'a> {
             frame,
             commander_control: true,
             avoid: None,
+            jobs: super::jobs::Jobs::default(),
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
+            spy_cover: BTreeMap::new(),
         }
     }
 
@@ -116,7 +122,7 @@ impl<'a> Orders<'a> {
                 .is_some_and(|avoid| avoid.unit_attacking_passive_structure(unit.id))
     }
 
-    fn issue(
+    pub(super) fn issue(
         &mut self,
         state: &mut ArmyState,
         units: &[&Own],
@@ -477,6 +483,12 @@ impl<'a> Orders<'a> {
     pub(crate) fn enter(&mut self, state: &mut ArmyState, units: &[&Own], transport: u64) {
         self.issue(state, units, ENTER, transport, None, |entity_id| {
             Command::clicked_mission(entity_id, MissionType::Enter, TargetKind::Entity(transport))
+        });
+    }
+
+    pub(super) fn recycle(&mut self, state: &mut ArmyState, unit: &Own, plant: u64) {
+        self.issue(state, &[unit], ENTER, plant, None, |id| {
+            Command::clicked_mission(id, MissionType::Eaten, TargetKind::Entity(plant))
         });
     }
 

@@ -212,10 +212,11 @@ pub fn decode_progress(
 /// The loading report's encoder and recipients.51-byte native progress is lossy
 /// below100 and reliable per remote at terminal100 (69AF45..69B013); LAN adds
 /// its existing accepted scope envelope.
-fn progress_packets(
+pub(super) fn progress_packets(
     session: &MatchSession,
     scope: Option<SessionScope>,
     percent: i32,
+    bridged: bool,
 ) -> anyhow::Result<Vec<(Vec<u8>, GlobalDestination)>> {
     let connected = session.network_connected_source_indices();
     if connected.len() == 1 {
@@ -236,14 +237,15 @@ fn progress_packets(
     } else {
         message.as_bytes().to_vec()
     };
-    // An IPv6 peer cannot receive the IPv4 loading broadcast. Keep the
-    // interim reports lossy and use the same recipients as the final report.
-    let ipv6 = connected.iter().any(|&source| {
-        session
-            .network_endpoint(source)
-            .is_some_and(|endpoint| endpoint.is_ipv6())
+    // An IPv6 or virtual `[NetTransport]` (`10.200.0.0/16`) peer cannot receive
+    // the IPv4 loading broadcast. Keep interim reports lossy and use the same
+    // direct recipients as the final report.
+    let direct_only = connected.iter().any(|&source| {
+        session.network_endpoint(source).is_some_and(|endpoint| {
+            endpoint.is_ipv6() || (bridged && crate::net::udp::is_virtual_net_addr(endpoint))
+        })
     });
-    Ok(if percent < 100 && !ipv6 {
+    Ok(if percent < 100 && !direct_only {
         vec![(bytes, GlobalDestination::BROADCAST)]
     } else {
         connected
@@ -328,7 +330,7 @@ impl LanService {
         session: &MatchSession,
         percent: i32,
     ) -> anyhow::Result<bool> {
-        let packets = progress_packets(session, self.setup_scope, percent)?;
+        let packets = progress_packets(session, self.setup_scope, percent, self.has_virtual_bridge())?;
         if percent < 100 {
             for (bytes, destination) in packets {
                 //Native5410F0 loss/backpressure is intentionally lossy. Only
@@ -400,7 +402,7 @@ mod tests {
             revision: 1,
         };
         for percent in [35, 100] {
-            let packets = progress_packets(&session, Some(scope), percent).unwrap();
+            let packets = progress_packets(&session, Some(scope), percent, false).unwrap();
             assert_eq!(packets.len(), 1);
             assert_eq!(packets[0].1, direct(guest));
         }
@@ -458,7 +460,7 @@ mod tests {
         sending
             .accept_network_setup(sender, true, None, false)
             .unwrap();
-        let packets = progress_packets(&sending, None, 50).unwrap();
+        let packets = progress_packets(&sending, None, 50, false).unwrap();
         assert_eq!(packets.len(), 1);
 
         // The receiver binds it to that player's row by the same cut name.
@@ -629,7 +631,9 @@ mod tests {
 
         let (mut service, session, ..) = super::super::loading_test_pair();
         leave_failed_start(Some(&mut service), &session);
+        leave_closed_start(false, Some(&mut service), None, &session);
         assert!(!online_retirement_pending(Some(&service)));
+        assert!(!online_start_pending(Some(&service), None));
         assert!(service.setup_scope().is_some());
 
         let key = SecretKey::new([42; 32]); //Local fixture key, never a deployment credential.
@@ -653,6 +657,7 @@ mod tests {
             )
             .unwrap();
         leave_failed_start(Some(&mut service), &session);
+        leave_closed_start(false, Some(&mut service), None, &session);
         let transport = service.transport.as_ref().unwrap();
         assert_eq!(transport.relay_watch_delay(), Some(0));
         assert!(!transport.relay_retirement_pending());
@@ -800,7 +805,7 @@ mod tests {
 
         //A delayed native lossy report can arrive AFTER100 was ACKed. It
         //must reach the existing row admission owner without reopening wait.
-        let delayed = progress_packets(&host_session, host.setup_scope, 98).unwrap();
+        let delayed = progress_packets(&host_session, host.setup_scope, 98, host.has_virtual_bridge()).unwrap();
         for (bytes, destination) in delayed {
             assert!(live.send_global(&bytes, false, destination));
         }

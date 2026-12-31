@@ -257,6 +257,25 @@ impl Default for LightningStorm {
 }
 
 impl LightningStorm {
+    /// The public strike-centre radar event is raised at storm start, not
+    /// at the private deferred target selection. No countdown peek. Mirrors
+    /// the native observation announcement (active storm only).
+    pub(crate) fn announced_strike(&self) -> Option<((i16, i16), Option<InternedId>)> {
+        self.active.then_some((self.cell, self.owner))
+    }
+
+    /// Every raging storm instance (the retail globals and each `more` slot)
+    /// whose public radar announcement is active. A deferred storm is hidden
+    /// until it actually starts.
+    pub fn announced_strikes(
+        &self,
+    ) -> impl Iterator<Item = ((i16, i16), Option<InternedId>)> + '_ {
+        std::iter::once(self)
+            .chain(self.more.iter())
+            .filter(|storm| storm.active)
+            .map(|storm| (storm.cell, storm.owner))
+    }
+
     /// The storm's house, `0x00A9FACC`, while a storm counts down or rages:
     /// the first instance's that has one.
     pub(crate) fn first_owner(&self) -> Option<InternedId> {
@@ -1637,5 +1656,11 @@ impl LightningStorm {
     /// The extra storms beyond the retail globals.
     pub(crate) fn more_for_test(&self) -> &[LightningStorm] {
         &self.more
+    }
+
+    /// Install an additional concurrent storm instance for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn push_more_for_test(&mut self, storm: LightningStorm) {
+        self.more.push(storm);
     }
 }

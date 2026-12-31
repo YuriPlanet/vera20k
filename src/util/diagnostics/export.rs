@@ -313,7 +313,7 @@ fn write_zip_archive(root: &Path, archive: &Path, files: &[String]) -> Result<u6
             .map_err(|error| {
                 format!("could not add {relative} to {}: {error}", archive.display())
             })?;
-        let mut input = crate::util::file_system::regular_file(&source)
+        let mut input = crate::util::file_system::anchored_regular_file(&source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))?;
         std::io::copy(&mut input, &mut zip)
             .map_err(|error| format!("could not write {}: {error}", archive.display()))?;
@@ -399,7 +399,7 @@ fn read_file_bounded(file: File, max_bytes: u64) -> Result<(Vec<u8>, bool), Stri
 }
 
 fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<(Vec<u8>, bool), String> {
-    let file = crate::util::file_system::regular_file(path)
+    let file = crate::util::file_system::anchored_regular_file(path)
         .map_err(|error| format!("could not read {}: {error}", path.display()))?;
     read_file_bounded(file, max_bytes)
 }
@@ -539,7 +539,7 @@ impl PackageWriter {
         } else {
             MAX_DUMP_FILE_BYTES
         };
-        let file = crate::util::file_system::regular_file(source)
+        let file = crate::util::file_system::anchored_regular_file(source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))?;
         let size = file
             .metadata()
@@ -764,7 +764,7 @@ fn read_gzip_text_tail_with_work_limit(
     limit: usize,
     max_decoded_bytes: usize,
 ) -> Option<String> {
-    let file = crate::util::file_system::regular_file(path).ok()?;
+    let file = crate::util::file_system::anchored_regular_file(path).ok()?;
     if file.metadata().ok()?.len() > MAX_GZIP_COMPRESSED_BYTES {
         return None;
     }
@@ -1056,7 +1056,7 @@ fn copy_replay_reference(
     let Some((replay_path, relative)) = confined_replay_path(game_root, path_line) else {
         return Ok(());
     };
-    let Ok(file) = crate::util::file_system::regular_file(&replay_path) else {
+    let Ok(file) = crate::util::file_system::anchored_regular_file(&replay_path) else {
         return Ok(());
     };
     let Ok(size) = file.metadata().map(|metadata| metadata.len()) else {

@@ -54,8 +54,12 @@ pub mod gpu_timer;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub mod graphics_loss;
 pub mod hd_art;
+#[cfg(all(test, tests_render_a_r))]
+mod hd_edges_gpu_tests;
 pub mod hd_ground;
 pub mod hd_loader;
+pub mod hd_outline;
+pub mod hd_shelves;
 pub mod hd_switch;
 pub mod hd_terrain;
 pub mod hd_tilt;

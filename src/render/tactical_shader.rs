@@ -2,9 +2,10 @@
 
 pub fn source(body: &str) -> String {
     super::palette_light::shader_source(&format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         include_str!("native_z.wgsl"),
         include_str!("native_packed.wgsl"),
+        include_str!("shadow_halves.wgsl"),
         body
     ))
 }

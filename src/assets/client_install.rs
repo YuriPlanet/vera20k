@@ -123,6 +123,11 @@ pub struct ClientInstall {
     /// (`Checked=True` checkboxes with `CustomIniPath=`, plus
     /// `DataWriteMode=MapCode` dropdowns at `DefaultIndex`), in declaration order.
     pub default_option_code: Vec<PathBuf>,
+    /// Map-code INI selected by a `GameOptions.ini` dropdown whose
+    /// `OptionName` is `Superweapons` when VERA's Superweapons lobby option is
+    /// off. Such clients use map code instead of the stock shell flag; the last
+    /// item is the option that disables them.
+    pub superweapon_disabled_code: Option<PathBuf>,
 }
 
 /// Optional launcher artwork for equivalent VERA screens.
@@ -162,6 +167,8 @@ impl ClientInstall {
         let definitions = ClientIni::read(&definitions)?;
         let resource_dlls = ResourceDlls::from_launch(&definitions);
         let theme_dir = selected_theme_dir(&root, &definitions);
+        let (default_option_code, superweapon_disabled_code) =
+            read_default_option_code(&root, theme_dir);
         let mut client = Self {
             maps: Vec::new(),
             modes: Vec::new(),
@@ -170,7 +177,8 @@ impl ClientInstall {
                 Some(Vec::new())
             }),
             theme: read_theme(&root, theme_dir),
-            default_option_code: read_default_option_code(&root, theme_dir),
+            default_option_code,
+            superweapon_disabled_code,
         };
         match client.read_multiplayer(&root, &definitions) {
             Ok(false) if client.campaigns.is_none() => return Ok((None, resource_dlls)),
@@ -346,17 +354,21 @@ fn read_theme(root: &Path, directory: Option<&str>) -> ClientTheme {
 }
 
 /// Collect the map-code INI files enabled by default in `GameOptions.ini` for
-/// Skirmish matches (such as a default-checked `chkStolenTech` -> `Stolen Tech.ini`).
+/// Skirmish matches (such as a default-checked `chkStolenTech` -> `Stolen Tech.ini`),
+/// and the disabling choice of a `Superweapons` map-code dropdown.
 /// Missing, unreadable or escaping paths are skipped rather than blocking load.
-fn read_default_option_code(root: &Path, directory: Option<&str>) -> Vec<PathBuf> {
+fn read_default_option_code(
+    root: &Path,
+    directory: Option<&str>,
+) -> (Vec<PathBuf>, Option<PathBuf>) {
     let Some(path) = theme_file(root, directory, "GameOptions.ini")
         .ok()
         .flatten()
     else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let Ok(ini) = ClientIni::read(&path) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let lobby = ["SkirmishLobby", "GameLobby", "MultiplayerGameLobby"]
         .into_iter()
@@ -364,10 +376,11 @@ fn read_default_option_code(root: &Path, directory: Option<&str>) -> Vec<PathBuf
             ini.value(section, "CheckBoxes").is_some() || ini.value(section, "DropDowns").is_some()
         });
     let Some(lobby) = lobby else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();
+    let mut superweapon_disabled_code = None;
     let mut push_code = |raw: &str| {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -386,9 +399,10 @@ fn read_default_option_code(root: &Path, directory: Option<&str>) -> Vec<PathBuf
             .filter(|s| !s.is_empty())
         {
             if ini.value(name, "Checked").is_some_and(|value| {
-                ["true", "yes", "1", "on"].iter().any(|v| value.eq_ignore_ascii_case(v))
-            })
-                && let Some(custom) = ini.value(name, "CustomIniPath")
+                ["true", "yes", "1", "on"]
+                    .iter()
+                    .any(|v| value.eq_ignore_ascii_case(v))
+            }) && let Some(custom) = ini.value(name, "CustomIniPath")
             {
                 push_code(custom);
             }
@@ -400,23 +414,37 @@ fn read_default_option_code(root: &Path, directory: Option<&str>) -> Vec<PathBuf
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if ini
+            if !ini
                 .value(name, "DataWriteMode")
                 .is_some_and(|mode| mode.eq_ignore_ascii_case("MapCode"))
             {
-                let Ok(index) = ini.value(name, "DefaultIndex").unwrap_or("0").parse::<usize>() else {
-                    continue;
-                };
-                if let Some(item) = ini
-                    .value(name, "Items")
-                    .and_then(|items| items.split(',').nth(index))
-                {
-                    push_code(item);
-                }
+                continue;
+            }
+            // DefaultIndex counts empty choices too. A blank choice applies
+            // no extra map code and must not shift the choices after it.
+            let Some(items) = ini.value(name, "Items") else {
+                continue;
+            };
+            if let Ok(index) = ini
+                .value(name, "DefaultIndex")
+                .unwrap_or("0")
+                .parse::<usize>()
+                && let Some(item) = items.split(',').nth(index)
+            {
+                push_code(item);
+            }
+            if ini
+                .value(name, "OptionName")
+                .is_some_and(|option| option.eq_ignore_ascii_case("Superweapons"))
+                && let Some(last) = items.rsplit(',').next().map(str::trim)
+                && !last.is_empty()
+                && let Ok(Some(resolved)) = resolve_file(root, last)
+            {
+                superweapon_disabled_code = Some(resolved);
             }
         }
     }
-    paths
+    (paths, superweapon_disabled_code)
 }
 
 // Missing explicitly named code omits the mode. A missing implicit default
@@ -1013,6 +1041,65 @@ mod tests {
                 canonical(&dir.path().join("INI/Game Options/Stolen Tech.ini")).unwrap(),
                 canonical(&dir.path().join("INI/Game Options/Ore1.ini")).unwrap(),
             ]
+        );
+    }
+
+    #[test]
+    fn map_code_indices_include_empty_choices() {
+        let dir = TestDirectory::new("client-blank-map-code");
+        std::fs::create_dir_all(dir.path().join("Resources")).unwrap();
+        std::fs::write(
+            dir.path().join("Resources/GameOptions.ini"),
+            "[SkirmishLobby]\nDropDowns=Other,Super\n\
+             [Other]\nDataWriteMode=MapCode\nDefaultIndex=0\nItems=,Extra.ini\n\
+             [Super]\nOptionName=Superweapons\nDataWriteMode=MapCode\n\
+             DefaultIndex=1\nItems=,All.ini,None.ini\n",
+        )
+        .unwrap();
+        for file in ["Extra.ini", "All.ini", "None.ini"] {
+            std::fs::write(dir.path().join(file), "[Building]\nTechLevel=10\n").unwrap();
+        }
+        let root = canonical(dir.path()).unwrap();
+        let (defaults, disabled) = read_default_option_code(&root, None);
+        assert_eq!(defaults, vec![root.join("All.ini")]);
+        assert_eq!(disabled, Some(root.join("None.ini")));
+    }
+
+    #[test]
+    fn superweapons_map_code_dropdown_keeps_its_disabling_item() {
+        let dir = TestDirectory::new("client-superweapons-option");
+        for name in ["Resources", "INI/Game Options"] {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+        }
+        std::fs::write(
+            dir.path().join("Resources/ClientDefinitions.ini"),
+            "[Settings]\nMPMapsPath=INI\\MPMaps.ini\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("INI/MPMaps.ini"), "[GameModes]\n").unwrap();
+        std::fs::write(
+            dir.path().join("Resources/GameOptions.ini"),
+            "[SkirmishLobby]\nDropDowns=cmbSuperweapons\n\
+             [cmbSuperweapons]\nOptionName=Superweapons\nDataWriteMode=MapCode\n\
+             DefaultIndex=0\nItems=INI\\Game Options\\Super All.ini,INI\\Game Options\\Super Minor.ini,INI\\Game Options\\Super None.ini\n",
+        )
+        .unwrap();
+        for name in [
+            "INI/Game Options/Super All.ini",
+            "INI/Game Options/Super Minor.ini",
+            "INI/Game Options/Super None.ini",
+        ] {
+            std::fs::write(dir.path().join(name), "[Building]\nTechLevel=10\n").unwrap();
+        }
+
+        let install = ClientInstall::read(dir.path()).unwrap().unwrap();
+        assert_eq!(
+            install.default_option_code,
+            vec![canonical(&dir.path().join("INI/Game Options/Super All.ini")).unwrap()]
+        );
+        assert_eq!(
+            install.superweapon_disabled_code,
+            Some(canonical(&dir.path().join("INI/Game Options/Super None.ini")).unwrap())
         );
     }
 }

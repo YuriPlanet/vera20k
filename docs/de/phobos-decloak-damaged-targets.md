@@ -41,3 +41,23 @@ Quelle: `src/Ext/Techno/Hooks.ReceiveDamage.cpp`, `src/New/Entity/ShieldClass.cp
 - `rules/ruleset/country_side.rs`: `RuleSet::decloak_damaged_targets_for`, das vom Sprengkopf auf den globalen Wert zurückfällt.
 - `sim/shield.rs`: `ShieldReceipt::shield_damage_positive`.
 - `sim/combat/world_receiver.rs`: beide Enttarnungsaufrufe über `start_uncloaking_for_damage`; bei ausgeschaltetem Schalter bleibt der native Pfad.
+
+## Sensoren verlorener Schiffe
+
+Ein Zerstörer, U-Boot, Delfin oder Riesenkalmar zählt die Zellen, die sein
+`SensorsSight=` abdeckt; getarnte Gegner darin sieht sein Besitzer. Wird ein
+solches Schiff zwischen zwei Zellen versenkt oder wechselt dort den Besitzer,
+nimmt das Original den Kreis um die gerade betretene Zelle zurück. Der hintere
+Rand des alten Kreises ortet dann bis zum Ende der Partie weiter, ohne dass ein
+Schiff in der Nähe ist.
+
+Mit Phobos wird der Kreis dort zurückgenommen, wo er gesetzt wurde (Hooks
+`0x004DB36C` beim Verlassen der Karte und `0x004DBEE7` beim Besitzerwechsel,
+gemerkt bei `0x004DE839`). Auch ein Schiff, das eine Zelle betritt, versetzt
+seinen Kreis von dort (`0x004D8606`) und lässt ihn stehen, wenn er schon in
+dieser Zelle liegt. Dafür gibt es keinen Schlüssel. Ohne Phobos gilt die Regel
+des Originals. VERA20K hält dies in `sim/sensor_lifecycle.rs`.
+
+Phobos bewegt den Kreis auch mit einem Schiff mit, das ein Magnetron trägt
+(`0x0054C036`, `0x0054DAC4`). VERA20K tut das noch nicht: Der Kreis bleibt bis
+zur Landung dort, wo das Schiff angehoben wurde.

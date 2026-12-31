@@ -456,7 +456,18 @@ fn retail_ifv_atlas_covers_all_turrets_without_replicating_its_hull() {
     );
     let body = keys.iter().find(|k| k.layer == VxlLayer::Body).unwrap();
     assert!(catalog.admits(body));
+    // The rows of the straight ramps with Phobos on.
+    for slope_type in 21..=24 {
+        assert!(catalog.admits(&UnitSpriteKey {
+            slope_type,
+            ..body.clone()
+        }));
+    }
     for absent in [
+        UnitSpriteKey {
+            slope_type: 25,
+            ..body.clone()
+        },
         UnitSpriteKey {
             facing: 1,
             ..body.clone()

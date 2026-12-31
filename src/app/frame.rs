@@ -1051,6 +1051,14 @@ impl App {
                 ..Default::default()
             };
         }
+        // Before the service pass, which then sends it at once.
+        crate::app::lan_service_driver::send_teammate_cursor(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.settings,
+            &mut state.match_state,
+        );
         crate::app::lan_service_driver::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
         crate::app::online_driver::stage_result_event(
@@ -3235,11 +3243,11 @@ impl App {
                             PresentedShell::MovieList
                         })
                     }
-                    ScreenPage::Mods | ScreenPage::GetMods => {
-                        let (kind, presented) = if screen_page == ScreenPage::GetMods {
-                            (ShellSlideKind::GetMods, PresentedShell::Other)
-                        } else {
-                            (ShellSlideKind::Mods, PresentedShell::Mods)
+                    ScreenPage::Mods | ScreenPage::MixMods | ScreenPage::GetMods => {
+                        let (kind, presented) = match screen_page {
+                            ScreenPage::MixMods => (ShellSlideKind::MixMods, PresentedShell::Other),
+                            ScreenPage::GetMods => (ShellSlideKind::GetMods, PresentedShell::Other),
+                            _ => (ShellSlideKind::Mods, PresentedShell::Mods),
                         };
                         let exit_wave =
                             shell_transition::shell_exit_wave(&state.frontend.shell_exit, kind)

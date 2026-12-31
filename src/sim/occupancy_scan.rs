@@ -189,11 +189,7 @@ impl TargetGrid {
 }
 
 #[inline]
-fn cell_owner_tag(
-    cell: &CellOccupancy,
-    entities: &EntityStore,
-    house_bits: &mut HouseBits,
-) -> u8 {
+fn cell_owner_tag(cell: &CellOccupancy, entities: &EntityStore, house_bits: &mut HouseBits) -> u8 {
     let slice = cell.as_slice();
     let Some((first, rest)) = slice.split_first() else {
         return CELL_EMPTY;
@@ -260,9 +256,9 @@ impl OccupancyGrid {
                 if usize::from(x | y) >= side {
                     return;
                 }
-                let tag = cells
-                    .get(&(x, y))
-                    .map_or(CELL_EMPTY, |cell| cell_owner_tag(cell, entities, house_bits));
+                let tag = cells.get(&(x, y)).map_or(CELL_EMPTY, |cell| {
+                    cell_owner_tag(cell, entities, house_bits)
+                });
                 rows.replace_cell(shift, y, x, tag);
                 columns.replace_cell(shift, x, y, tag);
             });

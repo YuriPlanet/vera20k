@@ -493,7 +493,7 @@ describe('Host room settings', () => {
       };
       const publishSlowly = async (unitCount: number) => {
         const arrive = slowReply();
-        return { ...(await publish(unitCount)), arrive: () => arrive({ events: [] }) };
+        return { ...(await publish(unitCount)), arrive: (reply: unknown = { events: [] }) => arrive(reply) };
       };
 
       const first = await publishSlowly(1);
@@ -520,8 +520,10 @@ describe('Host room settings', () => {
       vi.useRealTimers();
       await fifth;
       expect(sent()).toEqual([1, 2, 3, 4, 5]);
-      lost.arrive();
+      // By now the host need not hear that it failed.
+      lost.arrive(Promise.reject('Lobby offline'));
       await lost.published;
+      expect(toasts()).toBe('');
 
       // Once another player hosts, what waited stays here.
       const last = await publishSlowly(6);

@@ -1313,3 +1313,51 @@ fn retail_aligned_transports_wait_only_for_their_turrets() {
         );
     }
 }
+
+/// Turning to unload: stock Do_Turn (`0x0054B6E0`) snaps a landed Jumpjet's
+/// body and leaves the locomotor's heading; Phobos (vtable slot `0x7ECDB4`)
+/// turns both at their own rates.
+#[test]
+fn a_landed_jumpjet_turns_both_headings_to_unload_with_phobos() {
+    use crate::sim::movement::FacingClass;
+    for phobos in [false, true] {
+        let mut fx = Fixture::new(|_, _| false);
+        fx.rules.set_phobos_for_test(phobos);
+        let id = fx.spawn("HIND", 20, 20, 0);
+        fx.board(id, 1);
+        fx.sim.session.set_binary_frame_for_test(100);
+        fx.sim
+            .substrate
+            .mission_assign_exact(id, MissionId::from_known(MissionType::Unload), 100)
+            .unwrap();
+        let start = 0x9000;
+        *fx.sim
+            .substrate
+            .entities
+            .body_facing_mut_for_test(id)
+            .unwrap() = FacingClass::new(start, 5);
+        fx.sim
+            .with_jumpjet_process(id, |jet, _| {
+                let mut flight = jet.flight();
+                *flight.facing_mut() = FacingClass::new(start, 4);
+                *jet = jet.clone().with_flight_for_test(flight);
+            })
+            .unwrap();
+        let answer =
+            super::unit_mission_unload(&mut fx.sim, &fx.rules, id, &mut Default::default());
+        assert_eq!(answer, 1);
+        let body = fx.sim.substrate.entities.body_facing(id).unwrap();
+        let entity = fx.sim.substrate.entities.get(id).unwrap();
+        let jet = entity.locomotor.as_ref().unwrap().jumpjet_runtime();
+        let flight = *jet.unwrap().flight().facing();
+        let exit = body.destination();
+        assert_ne!(exit, start, "the fixture's exit needs a turn");
+        assert_eq!(body.current(100) == exit, !phobos, "Phobos={phobos}: body");
+        assert_eq!(
+            flight.destination(),
+            if phobos { exit } else { start },
+            "Phobos={phobos}: the locomotor's heading"
+        );
+        assert_ne!(flight.current(100), exit);
+    }
+}

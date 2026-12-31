@@ -14,12 +14,22 @@ use crate::app::lan_service::{
     service_transport,
 };
 use crate::app::loading::part::LoadPart;
+use crate::app::match_runtime::frame_pacer;
 use crate::app::match_runtime::session::{NetworkReturnContext, SessionMode};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
+use crate::net::lan_messages::ingame::{TeammateCursorMessage, TeammateSelectionMessage};
 use crate::net::lan_messages::{LanMessage, LanMessageKind, LanPayload};
 use crate::net::reliable::LAN_PRODUCT_ID;
+use crate::ui::pause_menu::InGameMenuState;
+
+/// A teammate cursor is held back while this many side-channel messages
+/// still wait: chat, beacons and kick votes share the queue and come first.
+const MAX_QUEUED_BEFORE_CURSOR: usize = 32;
+/// The most messages one look at the pointer and selection may add, over all
+/// recipients. With the above it leaves a fifth of the send queue free.
+const MAX_CURSOR_SENDS: usize = 96;
 
 pub(crate) mod cooperative;
 mod lobby;
@@ -41,26 +51,39 @@ pub(super) fn local_name(
     )
 }
 
-/// Say why in the dialog's chat and fail the GO handoff.
+/// Say why in the dialog's chat and fail the GO handoff with that exact message.
 pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
-    let session_mode = state.match_state.session_mode();
-    let mut targets = state.frontend.chat_targets();
-    crate::app::shell_lan::append_chat(
-        &state.renderer,
-        &mut targets,
+    let should_append = state
+        .match_state
+        .lan_service
+        .as_mut()
+        .is_none_or(|service| service.remember_mod_mismatch_notice(message));
+    if should_append {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: message.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
+    }
+    let external = crate::app::shell_network_setup::fail_go_handoff_with_message(
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
         &mut state.dialogs,
-        &state.shell_layout,
-        &state.match_state.session,
-        session_mode,
-        crate::ui::lan_shell::LanChatLine {
-            text: message.encode_utf16().collect(),
-            color: u32::MAX,
-        },
+        &state.strings,
+        message.to_owned(),
     );
-    crate::app::online_driver::setup::fail_go(
-        state,
-        crate::app::shell_network_setup::GoFailure::Handoff,
-    );
+    if external {
+        App::fail_external_launch(state, message);
+    }
 }
 
 /// Recheck the agreement with the host; a refusal says why and fails GO.
@@ -427,6 +450,30 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         now,
     );
     maps::poll(state);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if in_setup
+        && mode == Some(SessionMode::Lan)
+        && state.match_state.session.host()
+        && !state.shell_layout.native_controls()
+        && state.frontend.multiplayer_setup.as_ref().is_some()
+        && let Some(notice) = state.match_state.lan_service.as_mut()
+            .and_then(LanService::take_transport_notice)
+    {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_room_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: notice.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
+    }
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();
     }
@@ -678,6 +725,32 @@ fn receive(
                 rules,
                 message.record(),
             ));
+        }
+        return Ok(());
+    }
+    if let Some(message) = TeammateCursorMessage::decode(&incoming.payload) {
+        let matched = &mut state.match_state;
+        if matched.live_network.is_some()
+            && let Some(source) = matched.session.network_endpoint_source(incoming.source)
+        {
+            matched.match_presentation.teammate_cursors_mut().receive(
+                source,
+                incoming.sequence,
+                message,
+                frame_pacer::wall_clock_ms(),
+            );
+        }
+        return Ok(());
+    }
+    if let Some(message) = TeammateSelectionMessage::decode(&incoming.payload) {
+        let matched = &mut state.match_state;
+        if matched.live_network.is_some()
+            && let Some(source) = matched.session.network_endpoint_source(incoming.source)
+        {
+            matched
+                .match_presentation
+                .teammate_cursors_mut()
+                .receive_selection(source, message, frame_pacer::wall_clock_ms());
         }
         return Ok(());
     }
@@ -1590,16 +1663,20 @@ fn receive_campaign_control(
                 match_state.live_network.is_some(),
                 match_state.match_diagnostics.is_replay_playback(),
             ) {
-                let from_host = lan_service::campaign_host_source(
-                    match_state.lan_service.as_ref(),
-                    &match_state.session,
-                ) == Some(source);
-                let is_host = match_state.session.host();
-                let playing = match_state.session.network_connected_source_indices();
-                match_state
+                let answer = match_state
                     .match_presentation
                     .effects_mut().narrative_sync_mut()
-                    .receive_signal(is_host, from_host, playing, source, record.signal);
+                    .receive_signal(source, record.signal);
+                if let Some(answer) = answer {
+                    // The player asks again, should this not get through.
+                    let _ = lan_service::send_campaign_control(
+                        match_state.lan_service.as_mut(),
+                        match_state.live_network.as_mut(),
+                        &match_state.session,
+                        &[source],
+                        answer,
+                    );
+                }
             }
         }
         Signal::StageVote(_)
@@ -1650,4 +1727,84 @@ pub(super) fn drain_match_requests(state: &mut AppState) {
                 .name
         },
     );
+}
+
+/// Send the local battlefield pointer and selection to the players sharing the local House
+/// (`app::match_runtime::teammate_cursors`), while the option is on.
+pub(crate) fn send_teammate_cursor(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    matched: &mut crate::app::match_runtime::state::MatchState,
+) {
+    use crate::app::match_runtime::teammate_cursors;
+    let pointer_over_chrome = matched.pointer_over_chrome();
+    let now_ms = frame_pacer::wall_clock_ms();
+    let Some(live) = matched.live_network.as_mut() else {
+        return;
+    };
+    if live.queued_global_sends() >= MAX_QUEUED_BEFORE_CURSOR
+        || !matched
+            .match_presentation
+            .teammate_cursors_mut()
+            .look_due(now_ms)
+    {
+        return;
+    }
+    let recipients = teammate_cursors::recipients(&matched.session, &matched.sim_runtime);
+    if recipients.is_empty() {
+        return;
+    }
+    let shares =
+        settings.teammate_cursors() && matched.menus.in_game_menu() == InGameMenuState::Closed;
+    let point = shares
+        .then(|| {
+            crate::app::input::camera::spawn_pointer_world_point(
+                platform,
+                renderer,
+                screen,
+                &matched.input,
+                matched.match_presentation.sidebar_layout_spec(),
+                settings,
+                pointer_over_chrome,
+                &matched.sim_runtime,
+            )
+        })
+        .flatten()
+        .map(|(x, y)| [x.round() as i32, y.round() as i32]);
+    let mut selected = if settings.teammate_cursors() {
+        crate::app::input::dispatch::selected_in_order(
+            &matched.input,
+            &matched.sim_runtime,
+            matched.sim_runtime.rules(),
+        )
+    } else {
+        Vec::new()
+    };
+    // Many recipients get a shorter selection, so that all get it whole.
+    let parts = (MAX_CURSOR_SENDS / recipients.len()).saturating_sub(1).max(1);
+    selected.truncate(parts * TeammateSelectionMessage::PART_IDS);
+    let cursors = matched.match_presentation.teammate_cursors_mut();
+    let mut payloads: Vec<Vec<u8>> = cursors
+        .due(point, now_ms)
+        .map(|message| message.encode().to_vec())
+        .into_iter()
+        .collect();
+    payloads.extend(
+        cursors
+            .selection_due(selected, now_ms)
+            .iter()
+            .map(TeammateSelectionMessage::encode),
+    );
+    if payloads.is_empty() {
+        return;
+    }
+    for source in recipients {
+        if let Some(endpoint) = matched.session.network_endpoint(source) {
+            for payload in &payloads {
+                live.send_global(payload, false, direct(endpoint));
+            }
+        }
+    }
 }

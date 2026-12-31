@@ -223,8 +223,68 @@ pub(super) struct ReceivedOrderEvent {
 
 /// Original UDP port data at841F30/841F38. The alternate socket is a separate
 /// receive path; it does not change the default destination port.
+/// Default port of the LAN primary UDP socket (`0x841F30`).
 pub const DEFAULT_LAN_PORT: u16 = 1234;
 pub const DEFAULT_ALTERNATE_PORT: u16 = 1236;
+/// Virtual IPv4 subnet reserved for pluggable Wasm `[NetTransport]` peers.
+pub const VIRTUAL_NET_PREFIX_A: u8 = 10;
+pub const VIRTUAL_NET_PREFIX_B: u8 = 200;
+
+/// This IPv4 range belongs to the virtual route only while a bridge is attached.
+pub fn is_virtual_net_addr(addr: SocketAddr) -> bool {
+    matches!(
+        addr,
+        SocketAddr::V4(v4)
+            if v4.ip().octets()[0] == VIRTUAL_NET_PREFIX_A
+                && v4.ip().octets()[1] == VIRTUAL_NET_PREFIX_B
+    )
+}
+
+/// One raw VERA20K datagram traversing a pluggable Wasm network transport.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualPacket {
+    pub peer: Ipv4Addr,
+    pub src_port: u16,
+    pub dst_port: u16,
+    pub payload: Vec<u8>,
+}
+
+/// Non-blocking datagram I/O interface bridging `UdpIo` directly with a
+/// pluggable Wasm network transport worker (`10.200.0.0/16`).
+pub trait VirtualTransportIo: Send + Sync + std::fmt::Debug {
+    fn try_send(&self, packet: VirtualPacket) -> io::Result<()>;
+    fn try_recv(&self) -> Option<VirtualPacket>;
+}
+
+/// Non-blocking channel pair bridging `UdpIo` with a `net.wasm` transport worker.
+pub struct VirtualTransportBridge {
+    pub outbound: std::sync::mpsc::SyncSender<VirtualPacket>,
+    pub inbound: Mutex<std::sync::mpsc::Receiver<VirtualPacket>>,
+}
+
+impl std::fmt::Debug for VirtualTransportBridge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VirtualTransportBridge").finish_non_exhaustive()
+    }
+}
+
+impl VirtualTransportIo for VirtualTransportBridge {
+    fn try_send(&self, packet: VirtualPacket) -> io::Result<()> {
+        match self.outbound.try_send(packet) {
+            Ok(()) => Ok(()),
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                Err(io::Error::from(io::ErrorKind::WouldBlock))
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                Err(io::Error::from(io::ErrorKind::ConnectionAborted))
+            }
+        }
+    }
+
+    fn try_recv(&self) -> Option<VirtualPacket> {
+        self.inbound.lock().ok()?.try_recv().ok()
+    }
+}
 /// Original recvfrom7B3EDD supplies a640-byte datagram buffer.
 pub const UDP_DATAGRAM_CAPACITY: usize = 640;
 // A relay must carry every datagram the send queue admits.
@@ -357,6 +417,7 @@ impl AddressFamily {
 struct SocketSet {
     // The requested family comes first when available.
     sockets: Vec<(AddressFamily, UdpSocket)>,
+    virtual_bridge: Option<Arc<dyn VirtualTransportIo>>,
 }
 
 impl SocketSet {
@@ -374,6 +435,7 @@ impl SocketSet {
         let family = AddressFamily::of(address);
         let single = |addr, socket| Self {
             sockets: vec![(AddressFamily::of(addr), socket)],
+            virtual_bridge: None,
         };
         if !address.ip().is_unspecified() {
             return Ok(single(address, bind(address)?));
@@ -400,6 +462,7 @@ impl SocketSet {
                 Ok(socket) => {
                     return Ok(Self {
                         sockets: vec![(family, primary), (AddressFamily::of(companion), socket)],
+                        virtual_bridge: None,
                     });
                 }
                 Err(error) if family_unavailable(&error) => {
@@ -419,6 +482,7 @@ impl SocketSet {
         let socket = UdpSocket::bind(address, channel)?;
         Ok(Self {
             sockets: vec![(AddressFamily::V4, socket)],
+            virtual_bridge: None,
         })
     }
 
@@ -469,11 +533,35 @@ impl SocketSet {
         None
     }
 
+    fn virtual_route(&self, endpoint: SocketAddr) -> Option<&dyn VirtualTransportIo> {
+        self.virtual_bridge.as_deref().filter(|_| is_virtual_net_addr(endpoint))
+    }
+
     fn send_to(&self, bytes: &[u8], endpoint: SocketAddr) -> io::Result<usize> {
+        if let Some(bridge) = self.virtual_route(endpoint) {
+            let SocketAddr::V4(v4) = endpoint else {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput));
+            };
+            let src_port = self
+                .local_addr()
+                .map(|addr| addr.port())
+                .unwrap_or(DEFAULT_LAN_PORT);
+            let packet = VirtualPacket {
+                peer: *v4.ip(),
+                src_port,
+                dst_port: v4.port(),
+                payload: bytes.to_vec(),
+            };
+            bridge.try_send(packet)?;
+            return Ok(bytes.len());
+        }
         self.socket_for(endpoint)?.send_to(bytes, endpoint)
     }
 
     fn take_error_for(&self, endpoint: SocketAddr) -> io::Result<Option<io::Error>> {
+        if self.virtual_route(endpoint).is_some() {
+            return Ok(None);
+        }
         match self.socket_for(endpoint) {
             Ok(socket) => socket.take_error(),
             Err(_) => Ok(None),
@@ -993,6 +1081,38 @@ impl LanUdpTransport {
         self.write(|io| &io.global, |io| &mut io.global)
     }
 
+    /// The primary UDP socket's bound local port, if available.
+    pub fn primary_port(&self) -> Option<u16> {
+        self.lock()
+            .primary
+            .local_addr()
+            .ok()
+            .map(|addr| addr.port())
+    }
+
+    pub fn has_virtual_bridge(&self) -> bool {
+        self.lock().primary.virtual_bridge.is_some()
+    }
+
+    /// Attach a pluggable Wasm `[NetTransport]` virtual bridge (`10.200.0.0/16`).
+    pub fn attach_virtual_bridge(&mut self, bridge: Arc<dyn VirtualTransportIo>) {
+        let mut io = self.lock();
+        io.retire_virtual_route();
+        io.primary.virtual_bridge = Some(Arc::clone(&bridge));
+        io.alternate.virtual_bridge = Some(bridge);
+    }
+
+    /// Detach any pluggable Wasm `[NetTransport]` virtual bridge.
+    pub fn detach_virtual_bridge(&mut self) {
+        let mut io = self.lock();
+        if io.primary.virtual_bridge.is_none() {
+            return;
+        }
+        io.retire_virtual_route();
+        io.primary.virtual_bridge = None;
+        io.alternate.virtual_bridge = None;
+    }
+
     /// Send a last notification on the current LAN scope or relay route
     /// before its owner resets the match. Unlike waking the I/O worker, this
     /// returns after each socket write has been attempted.
@@ -1172,6 +1292,24 @@ impl LanUdpTransport {
         let route =
             active_relay(&mut io.relay).ok_or_else(|| io::Error::other("no relay route"))?;
         route.session.set_federation(roster).map_err(relay_io_error)
+    }
+
+    /// Whether the relay starts the others without this game when it cannot
+    /// hear it, and keeps its place as during play (relay README "Missing
+    /// players"): one relay does with three or more players. Linked relays and
+    /// two players start together or not at all.
+    pub fn relay_keeps_place(&self) -> bool {
+        let io = self.lock();
+        io.relay.as_ref().is_some_and(|route| {
+            let players = route
+                .ordering_certificate
+                .as_deref()
+                .and_then(|bytes| OrderingCertificate::parse(bytes).ok())
+                .map_or(0, |certificate| certificate.sources_mask.count_ones());
+            players > 2
+                && !route.session.is_federated()
+                && route.session.watch_delay_seconds().is_none()
+        })
     }
 
     pub fn ordering_certificate(&self) -> Option<Vec<u8>> {
@@ -1421,11 +1559,19 @@ impl LanUdpTransport {
         self.wake();
     }
 
-    /// The match on this relay route cannot begin here. `farewell`, a global
-    /// message, goes to every other player at once: the relay tells nobody
-    /// who still loads that a player left. The Leave follows, also for a
-    /// player who never reported ready, whose place [`Self::retire_relay`]
-    /// gives up without a word.
+    /// The player leaves the match this game has loaded, or loads again after
+    /// a crash. The relay hears it also from one it had no Ready from, as
+    /// after a lost connection.
+    pub fn leave_relay(&mut self) {
+        self.lock().leave_relay(None);
+        self.wake();
+    }
+
+    /// The match on this relay route will not begin here: its start failed, or
+    /// the player closed the game. `farewell`, a global message, goes to every
+    /// other player at once: the relay tells nobody who still loads that a
+    /// player left. The Leave follows, also for a player who never reported
+    /// ready, whose place [`Self::retire_relay`] gives up without a word.
     pub fn abandon_start(&mut self, farewell: &[u8]) {
         self.lock().abandon_start(farewell);
         self.wake();
@@ -1944,6 +2090,11 @@ impl UdpIo {
             .global
             .terminal_frame(farewell)
             .map(|frame| [&udp_checksum(&frame).to_le_bytes()[..], &frame].concat());
+        self.leave_relay(farewell);
+    }
+
+    /// End this route's traffic with a Leave if the relay ever let it in.
+    fn leave_relay(&mut self, farewell: Option<Vec<u8>>) {
         let admitted = self
             .relay
             .as_ref()
@@ -2087,6 +2238,22 @@ impl UdpIo {
     /// the active settings instead of reinstating lobby defaults.
     fn retry_timing(&self) -> super::reliable::RetryTiming {
         self.connections.retry_timing()
+    }
+
+    /// Never deliver a queued LAN packet through a new network mod or
+    /// send a delayed mod retry out of a physical socket after leaving.
+    /// Called under the same lock that changes both sockets' routes.
+    fn retire_virtual_route(&mut self) {
+        self.global.retire_virtual_route();
+        for queue in [&mut self.primary_send, &mut self.alternate_send] {
+            queue.pending.retain(|packet| !is_virtual_net_addr(packet.endpoint));
+        }
+        let retired: Vec<_> = self.connections.peers()
+            .filter_map(|(id, endpoint)| is_virtual_net_addr(endpoint).then_some(id))
+            .collect();
+        for id in retired {
+            self.connections.remove_peer(id);
+        }
     }
 
     /// Interface7B1D10 clears both raw send FIFOs. This does not reset the
@@ -2404,6 +2571,23 @@ impl UdpIo {
                 report.received_datagrams - before
             });
         }
+        if self.relay.is_none()
+            && let Some(bridge) = self.primary.virtual_bridge.clone()
+        {
+            drain_virtual_bridge(
+                bridge.as_ref(),
+                &self.primary,
+                &mut self.relay,
+                &mut self.primary_send,
+                self.lan_scope,
+                self.retired_lan_receipts.as_ref(),
+                &mut self.connections,
+                &mut self.global,
+                &self.broadcast_targets,
+                receive_budget,
+                &mut report,
+            );
+        }
         // Manager542197 services the global channel first, discarding failed
         // global sends through5402D0 while continuing every private channel.
         if !self.global.service(now_ticks, &mut |destination, frame| {
@@ -2536,7 +2720,7 @@ fn drain_socket(
             }
         };
         report.received_datagrams += 1;
-        let (datagram, source, received_scope) = if let Some(route) = relay.as_mut() {
+        if let Some(route) = relay.as_mut() {
             if source != route.address || length > vera20k_relay_protocol::MAX_DATAGRAM {
                 report.malformed_datagrams += 1;
                 continue;
@@ -2646,7 +2830,21 @@ fn drain_socket(
                         report.malformed_datagrams += 1;
                         continue;
                     };
-                    (bytes, source, None)
+                    handle_scoped_datagram(
+                        bytes,
+                        source,
+                        None,
+                        ack_socket,
+                        relay,
+                        ack_queue,
+                        lan_scope,
+                        retired_lan_receipts,
+                        connections,
+                        global,
+                        broadcast_targets,
+                        report,
+                    );
+                    continue;
                 }
                 Ok(ServerEvent::Ready) => {
                     route.last_response = Some(now_ticks);
@@ -2677,139 +2875,245 @@ fn drain_socket(
                 }
             }
         } else {
-            let datagram = &bytes[..length];
-            if datagram.starts_with(LAN_SCOPE_MAGIC) {
-                if lan_scope.is_none() {
-                    // Retired match bytes never enter plain lobby receive state.
-                    report.malformed_datagrams += 1;
-                    continue;
-                }
-                if datagram.len() < LAN_SCOPE_HEADER_LEN + CHECKSUM_LEN
-                    || datagram.len() > UDP_DATAGRAM_CAPACITY
-                {
-                    report.malformed_datagrams += 1;
-                    continue;
-                }
-                let Some(scope) =
-                    SessionScope::decode(&datagram[LAN_SCOPE_MAGIC.len()..LAN_SCOPE_HEADER_LEN])
-                else {
-                    report.malformed_datagrams += 1;
-                    continue;
-                };
-                (&datagram[LAN_SCOPE_HEADER_LEN..], source, Some(scope))
-            } else {
-                (datagram, source, None)
-            }
-        };
-        let Some((checksum, frame)) = datagram
-            .split_first_chunk::<CHECKSUM_LEN>()
-            .filter(|_| datagram.len() <= UDP_DATAGRAM_CAPACITY)
-        else {
-            report.malformed_datagrams += 1;
-            continue;
-        };
-        let checksum = u32::from_le_bytes(*checksum);
-        //7B3F82..7B3FB9 validates this before publishing to the manager.
-        if checksum != udp_checksum(frame) {
-            report.malformed_datagrams += 1;
-            continue;
-        }
-        if let Some(scope) = received_scope
-            && Some(scope) != lan_scope.map(LanScopeState::scope)
-        {
-            let acknowledged = retired_lan_receipts
-                .filter(|retired| retired.scope == scope)
-                .is_some_and(|retired| {
-                    global.acknowledge_retired_receipt(
-                        source,
-                        frame,
-                        &retired.received,
-                        |destination, ack| {
-                            send_global_frame(
-                                ack_socket,
-                                relay,
-                                Some(scope),
-                                UdpChannel::Primary,
-                                ack_queue,
-                                destination,
-                                broadcast_targets,
-                                ack,
-                                report,
-                            );
-                        },
-                    )
-                });
-            if !acknowledged {
+            // Replies to this subnet go to the module while it is active.
+            // Accept those peers only from the same route.
+            if ack_socket.virtual_route(source).is_some() {
                 report.malformed_datagrams += 1;
+                continue;
             }
-            continue;
-        }
-        //541820 demultiplexes the first word before private endpoint lookup;
-        //otherwise discovery and Join from unknown sources never reach BB.
-        let is_global = frame.get(..2).is_some_and(|bytes| {
-            u16::from_le_bytes([bytes[0], bytes[1]]) == global.discriminator()
-        });
-        let admitted = match lan_scope {
-            // No private connections belong to the new match until loading
-            // installs gameplay. In particular a late old plain packet must
-            // not initialize a fresh private receive sequence during loading.
-            Some(LanScopeState::Prepared(_)) => is_global,
-            Some(LanScopeState::ContinuationLoading(_)) => is_global && received_scope.is_some(),
-            Some(LanScopeState::Active(scope)) if received_scope.is_none() => {
-                // A peer may still be loading after we received its100. Its
-                // retry stays plain until it promotes the same route. Only
-                // reliable progress carrying the exact application scope may
-                // reach global dedup/ACK here; never plain ACKs or commands.
-                is_global
-                    && frame.get(2) == Some(&0)
-                    && frame.get(GLOBAL_HEADER_LEN..).is_some_and(|payload| {
-                        LoadingProgressMessage::decode_scoped(payload, scope).is_ok()
-                    })
-            }
-            _ => true,
-        };
-        if !admitted {
-            report.malformed_datagrams += 1;
-            continue;
-        }
-        if is_global {
-            //7B4038..408C stores a zero-port endpoint and the recvfrom port
-            //separately;5418FB passes that override to53FCB0.
-            let mut endpoint = source;
-            endpoint.set_port(0);
-            if let Err(error) =
-                global.receive(endpoint, source.port(), frame, &mut |destination, ack| {
-                    send_global_frame(
-                        ack_socket,
-                        relay,
-                        received_scope,
-                        UdpChannel::Primary,
-                        ack_queue,
-                        destination,
-                        broadcast_targets,
-                        ack,
-                        report,
-                    );
-                })
-            {
-                report.rejected_global += 1;
-                report.last_global_rejection = Some(error);
-            }
-        } else if let Err(error) = connections.receive(source, frame, &mut |endpoint, ack| {
-            send_frame(
+            let datagram = &bytes[..length];
+            handle_lan_datagram(
+                datagram,
+                source,
                 ack_socket,
                 relay,
-                received_scope,
-                UdpChannel::Primary,
                 ack_queue,
-                endpoint,
-                ack,
+                lan_scope,
+                retired_lan_receipts,
+                connections,
+                global,
+                broadcast_targets,
                 report,
             );
-        }) {
-            report.rejected_connections += 1;
-            report.last_rejection = Some(error);
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drain_virtual_bridge(
+    bridge: &dyn VirtualTransportIo,
+    ack_socket: &SocketSet,
+    relay: &mut Option<RelayRoute>,
+    ack_queue: &mut UdpSendQueue,
+    lan_scope: Option<LanScopeState>,
+    retired_lan_receipts: Option<&RetiredLanReceipts>,
+    connections: &mut LanConnections,
+    global: &mut GlobalChannel,
+    broadcast_targets: &[SocketAddr],
+    receive_budget: usize,
+    report: &mut UdpServiceReport,
+) {
+    for _ in 0..receive_budget {
+        let Some(packet) = bridge.try_recv() else {
+            break;
+        };
+        report.received_datagrams += 1;
+        let source = SocketAddr::from((packet.peer, packet.src_port));
+        if !is_virtual_net_addr(source) {
+            report.malformed_datagrams += 1;
+            continue;
+        }
+        handle_lan_datagram(
+            &packet.payload,
+            source,
+            ack_socket,
+            relay,
+            ack_queue,
+            lan_scope,
+            retired_lan_receipts,
+            connections,
+            global,
+            broadcast_targets,
+            report,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_lan_datagram(
+    datagram: &[u8],
+    source: SocketAddr,
+    ack_socket: &SocketSet,
+    relay: &mut Option<RelayRoute>,
+    ack_queue: &mut UdpSendQueue,
+    lan_scope: Option<LanScopeState>,
+    retired_lan_receipts: Option<&RetiredLanReceipts>,
+    connections: &mut LanConnections,
+    global: &mut GlobalChannel,
+    broadcast_targets: &[SocketAddr],
+    report: &mut UdpServiceReport,
+) {
+    let (datagram, source, received_scope) = if datagram.starts_with(LAN_SCOPE_MAGIC) {
+        if lan_scope.is_none() {
+            // Retired match bytes never enter plain lobby receive state.
+            report.malformed_datagrams += 1;
+            return;
+        }
+        if datagram.len() < LAN_SCOPE_HEADER_LEN + CHECKSUM_LEN
+            || datagram.len() > UDP_DATAGRAM_CAPACITY
+        {
+            report.malformed_datagrams += 1;
+            return;
+        }
+        let Some(scope) =
+            SessionScope::decode(&datagram[LAN_SCOPE_MAGIC.len()..LAN_SCOPE_HEADER_LEN])
+        else {
+            report.malformed_datagrams += 1;
+            return;
+        };
+        (&datagram[LAN_SCOPE_HEADER_LEN..], source, Some(scope))
+    } else {
+        (datagram, source, None)
+    };
+    handle_scoped_datagram(
+        datagram,
+        source,
+        received_scope,
+        ack_socket,
+        relay,
+        ack_queue,
+        lan_scope,
+        retired_lan_receipts,
+        connections,
+        global,
+        broadcast_targets,
+        report,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_scoped_datagram(
+    datagram: &[u8],
+    source: SocketAddr,
+    received_scope: Option<SessionScope>,
+    ack_socket: &SocketSet,
+    relay: &mut Option<RelayRoute>,
+    ack_queue: &mut UdpSendQueue,
+    lan_scope: Option<LanScopeState>,
+    retired_lan_receipts: Option<&RetiredLanReceipts>,
+    connections: &mut LanConnections,
+    global: &mut GlobalChannel,
+    broadcast_targets: &[SocketAddr],
+    report: &mut UdpServiceReport,
+) {
+    let Some((checksum, frame)) = datagram
+        .split_first_chunk::<CHECKSUM_LEN>()
+        .filter(|_| datagram.len() <= UDP_DATAGRAM_CAPACITY)
+    else {
+        report.malformed_datagrams += 1;
+        return;
+    };
+    let checksum = u32::from_le_bytes(*checksum);
+    //7B3F82..7B3FB9 validates this before publishing to the manager.
+    if checksum != udp_checksum(frame) {
+        report.malformed_datagrams += 1;
+        return;
+    }
+    if let Some(scope) = received_scope
+        && Some(scope) != lan_scope.map(LanScopeState::scope)
+    {
+        let acknowledged = retired_lan_receipts
+            .filter(|retired| retired.scope == scope)
+            .is_some_and(|retired| {
+                global.acknowledge_retired_receipt(
+                    source,
+                    frame,
+                    &retired.received,
+                    |destination, ack| {
+                        send_global_frame(
+                            ack_socket,
+                            relay,
+                            Some(scope),
+                            UdpChannel::Primary,
+                            ack_queue,
+                            destination,
+                            broadcast_targets,
+                            ack,
+                            report,
+                        );
+                    },
+                )
+            });
+        if !acknowledged {
+            report.malformed_datagrams += 1;
+        }
+        return;
+    }
+    //541820 demultiplexes the first word before private endpoint lookup;
+    //otherwise discovery and Join from unknown sources never reach BB.
+    let is_global = frame.get(..2).is_some_and(|bytes| {
+        u16::from_le_bytes([bytes[0], bytes[1]]) == global.discriminator()
+    });
+    let admitted = match lan_scope {
+        // No private connections belong to the new match until loading
+        // installs gameplay. In particular a late old plain packet must
+        // not initialize a fresh private receive sequence during loading.
+        Some(LanScopeState::Prepared(_)) => is_global,
+        Some(LanScopeState::ContinuationLoading(_)) => is_global && received_scope.is_some(),
+        Some(LanScopeState::Active(scope)) if received_scope.is_none() => {
+            // A peer may still be loading after we received its100. Its
+            // retry stays plain until it promotes the same route. Only
+            // reliable progress carrying the exact application scope may
+            // reach global dedup/ACK here; never plain ACKs or commands.
+            is_global
+                && frame.get(2) == Some(&0)
+                && frame.get(GLOBAL_HEADER_LEN..).is_some_and(|payload| {
+                    LoadingProgressMessage::decode_scoped(payload, scope).is_ok()
+                })
+        }
+        _ => true,
+    };
+    if !admitted {
+        report.malformed_datagrams += 1;
+        return;
+    }
+    if is_global {
+        //7B4038..408C stores a zero-port endpoint and the recvfrom port
+        //separately;5418FB passes that override to53FCB0.
+        let mut endpoint = source;
+        endpoint.set_port(0);
+        if let Err(error) =
+            global.receive(endpoint, source.port(), frame, &mut |destination, ack| {
+                send_global_frame(
+                    ack_socket,
+                    relay,
+                    received_scope,
+                    UdpChannel::Primary,
+                    ack_queue,
+                    destination,
+                    broadcast_targets,
+                    ack,
+                    report,
+                );
+            })
+        {
+            report.rejected_global += 1;
+            report.last_global_rejection = Some(error);
+        }
+    } else if let Err(error) = connections.receive(source, frame, &mut |endpoint, ack| {
+        send_frame(
+            ack_socket,
+            relay,
+            received_scope,
+            UdpChannel::Primary,
+            ack_queue,
+            endpoint,
+            ack,
+            report,
+        );
+    }) {
+        report.rejected_connections += 1;
+        report.last_rejection = Some(error);
     }
 }
 
@@ -3091,5 +3395,115 @@ mod close_tests {
                 .kind(),
             io::ErrorKind::WouldBlock
         );
+    }
+
+    #[test]
+    fn virtual_bridge_routes_10_200_subnet_only() {
+        assert!(is_virtual_net_addr(SocketAddr::from((
+            Ipv4Addr::new(10, 200, 0, 1),
+            1234
+        ))));
+        assert!(!is_virtual_net_addr(SocketAddr::from((
+            Ipv4Addr::new(10, 20, 0, 1),
+            1234
+        ))));
+        assert!(!is_virtual_net_addr(SocketAddr::from((
+            Ipv4Addr::new(192, 168, 1, 10),
+            1234
+        ))));
+
+        let (out_tx, out_rx) = std::sync::mpsc::sync_channel(8);
+        let (in_tx, in_rx) = std::sync::mpsc::sync_channel(8);
+        let bridge = Arc::new(VirtualTransportBridge {
+            outbound: out_tx,
+            inbound: Mutex::new(in_rx),
+        });
+        let (mut wire, sink, _binds, _) = queued_departure();
+        wire.stop_io_pump();
+        wire.attach_virtual_bridge(bridge);
+        let peer = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 7), DEFAULT_LAN_PORT));
+        assert!(wire.lock().primary.virtual_route(peer).is_some());
+        assert!(wire.lock().primary.virtual_route(sink.local_addr().unwrap()).is_none());
+        let sent = wire.lock().primary.send_to(b"ping", peer).unwrap();
+        assert_eq!(sent, 4);
+        let pkt = out_rx.try_recv().unwrap();
+        assert_eq!(pkt.peer, Ipv4Addr::new(10, 200, 0, 7));
+        assert_eq!(pkt.dst_port, DEFAULT_LAN_PORT);
+        assert_eq!(pkt.payload, b"ping");
+        // An ordinary IPv4 address cannot arrive through the module.
+        let mut payload = Vec::new();
+        wire.global_mut().service(32, &mut |_, frame| {
+            payload.extend_from_slice(&udp_checksum(frame).to_le_bytes());
+            payload.extend_from_slice(frame);
+        });
+        assert!(!payload.is_empty());
+        for (peer, rejected) in [(Ipv4Addr::LOCALHOST, 1), (pkt.peer, 0)] {
+            in_tx.send(VirtualPacket {
+                peer,
+                src_port: DEFAULT_LAN_PORT,
+                dst_port: DEFAULT_LAN_PORT,
+                payload: payload.clone(),
+            }).unwrap();
+            assert_eq!(wire.service(32).malformed_datagrams, rejected);
+        }
+        assert_eq!(wire.global().queued_receive_count(), 1);
+        assert_eq!(wire.global().peek_received(0).unwrap().source, peer);
+        wire.detach_virtual_bridge();
+        // Check the selected socket without sending a packet to a private LAN.
+        let io = wire.lock();
+        assert!(io.primary.virtual_route(peer).is_none());
+        assert!(io.primary.socket_for(peer).is_ok());
+    }
+
+    #[test]
+    fn switching_bridges_retires_only_traffic_that_would_change_routes() {
+        let (mut wire, sink, _, _) = queued_departure();
+        wire.stop_io_pump();
+        let plain = sink.local_addr().unwrap();
+        let virtual_peer = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 7), DEFAULT_LAN_PORT));
+        let (outbound, _out) = std::sync::mpsc::sync_channel(8);
+        let (_in, inbound) = std::sync::mpsc::sync_channel(8);
+        let bridge = Arc::new(VirtualTransportBridge {
+            outbound,
+            inbound: Mutex::new(inbound),
+        });
+        for attach in [true, false] {
+            let before = {
+                let mut io = wire.lock();
+                if attach {
+                    io.connections.add_peer(1, plain).unwrap();
+                    assert!(io.global.send(b"plain", GlobalDestination::direct(plain), Delivery::Reliable, 0));
+                }
+                io.connections.add_peer(2, virtual_peer).unwrap();
+                assert!(io.global.send(
+                    b"queued", GlobalDestination::direct(virtual_peer), Delivery::Reliable, 0,
+                ));
+                let queued = |endpoint| PendingDatagram {
+                    endpoint,
+                    bytes: [0; UDP_DATAGRAM_CAPACITY],
+                    length: 0,
+                    failed_attempts: 0,
+                };
+                if attach {
+                    io.primary_send.pending.push_back(queued(plain));
+                }
+                io.primary_send.pending.push_back(queued(virtual_peer));
+                io.alternate_send.pending.push_back(queued(virtual_peer));
+                io.global.next_send_sequence()
+            };
+            if attach {
+                wire.attach_virtual_bridge(bridge.clone());
+            } else {
+                wire.detach_virtual_bridge();
+            }
+            let io = wire.lock();
+            assert_eq!(io.global.next_send_sequence(), before);
+            // The pending broadcast and ordinary direct send both survive.
+            assert_eq!(io.global.queued_send_count(), 2);
+            assert_eq!(io.connections.peers().collect::<Vec<_>>(), vec![(1, plain)]);
+            assert_eq!(io.primary_send.pending.len(), 1);
+            assert_eq!(io.primary_send.pending[0].endpoint, plain);
+            assert!(io.alternate_send.pending.is_empty());
+        }
     }
 }

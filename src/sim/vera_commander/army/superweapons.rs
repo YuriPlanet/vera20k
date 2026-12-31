@@ -25,6 +25,15 @@ mod forecast;
 pub(super) use forecast::prepare;
 mod relocation;
 use relocation::{removal, sea_transfer};
+
+pub(super) fn imminent_sphere(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
+    find_ready_super(sim, rules, owner, SuperWeaponKind::ChronoSphere).is_some()
+        || sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 180)
+}
+
+pub(super) fn staging(order: &LastOrder, frame: u32) -> bool {
+    grid::staging(order, frame)
+}
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
 use crate::map::entities::EntityCategory;
@@ -33,7 +42,7 @@ use crate::rules::superweapon_type::SuperWeaponKind;
 pub(in crate::sim::vera_commander) mod allied;
 
 /// Minimum vehicle cluster worth before launching Iron Curtain or Chronosphere.
-const MIN_CLUSTER_VALUE: i64 = 2400;
+pub(super) const MIN_CLUSTER_VALUE: i64 = 2400;
 /// Minimum friendly vehicles in a Chronosphere backdoor drop.
 const MIN_CHRONO_DROP_UNITS: usize = 3;
 /// Minimum friendly vehicles in an Iron Curtain armored push.

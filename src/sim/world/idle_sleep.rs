@@ -45,11 +45,10 @@
 //! It marks plain buildings (no weapon, factory, super weapon or sound of
 //! their own, empty, at full health, on Guard) and standing infantry (on
 //! Guard or Area Guard, at full health, standing ready with no target,
-//! order or fear). Everything else stays awake. A game where an extension
-//! plays marks nothing ([`Simulation::extension_steps_unsorted`]): its
-//! per-visit steps are not sorted yet.
-//! A campaign marks nothing either (`TechnoClass` vt+0x4A0's shroud prelude
-//! runs every visit there).
+//! order or fear). Everything else stays awake, and so does every object an
+//! extension's per-visit step can act on ([`extension_ai_acts`]). A campaign
+//! marks nothing (`TechnoClass` vt+0x4A0's shroud prelude runs every visit
+//! there).
 //!
 //! [`Simulation::check_idle_sleep`] runs every turn the pass would skip and
 //! panics if it changed anything but the visit counters: the object, the
@@ -141,6 +140,9 @@ pub(super) struct SleepCheck {
     /// The object's low-bridge tube column value the turn must leave.
     expected_low_bridge_tube_state:
         Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    /// The object's kratos aircraft-attitude column value the turn must leave.
+    expected_kratos_aircraft_attitude:
+        Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The state hash's parts with the visit counted, if asked.
@@ -476,6 +478,10 @@ impl Simulation {
                 .substrate
                 .entities
                 .low_bridge_tube_state(id),
+            expected_kratos_aircraft_attitude: self
+                .substrate
+                .entities
+                .kratos_aircraft_attitude(id),
             expected_gattling,
             hash,
             scenario_rng: self.scenario_rng.state(),
@@ -536,6 +542,7 @@ pub(super) fn finish_sleep_check(
         check.expected_berserk,
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
+        check.expected_kratos_aircraft_attitude.as_ref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -548,6 +555,7 @@ pub(super) fn finish_sleep_check(
         store.berserk_at(slot),
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
+        store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -647,7 +655,13 @@ pub(super) fn extension_ai_acts(
     if entity.seldom.ares.bounty_display.has_pending() {
         return true;
     }
-    if rules.kratos() && object.kratos_freeze().frozen() {
+    // Kratos `AttachEffect::OnUpdate` counts its object's visits: an effect
+    // that runs, or one its type still has to give it.
+    if rules.kratos()
+        && (object.kratos_freeze().frozen()
+            || !object.kratos_attach_effect().is_empty()
+            || !entity.kratos_attach_effects().is_empty())
+    {
         return true;
     }
     if rules.phobos()
@@ -723,6 +737,7 @@ fn building_sleep(
         && !object.infantry_absorb
         && !object.overpowerable
         && !object.gap_generator
+        && !object.cloak_generator
         && !object.gate
         && !object.cloakable
         && object.powers_unit.is_none()

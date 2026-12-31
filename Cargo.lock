@@ -4205,8 +4205,10 @@ dependencies = [
  "vera20k-skirmish-launch",
  "vera20k-ui",
  "vera20k-util",
+ "vera20k-wasm-net",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wat",
  "webpki-roots",
 ]
 
@@ -5008,6 +5010,17 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "vera20k-values",
+]
+
+[[package]]
+name = "vera20k-wasm-net"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "log",
+ "wasmparser 0.245.1",
+ "wasmtime",
+ "wat",
 ]
 
 [[package]]

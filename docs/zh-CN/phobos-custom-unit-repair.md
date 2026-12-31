@@ -37,6 +37,18 @@ VERA 在 `sim/docking/airfield_reload.rs::periodic_unit_repairs` 实现该循环
 
 `0x44B8F1`（Hospital）和 `0x44BD38`（UnitRepair）把原版规则字段的加载改成 `Units.RepairRate.Get(原版值)`；VERA 在 `sim/docking/hospital.rs` 与 `sim/docking/building_dock.rs` 使用同一值计算服务阈值。`0x44BAFA`（Armory）原版加载 `[General] IRepairRate`；VERA 按需求说明也对其应用 `Units.RepairRate`（Phobos 本身只挂钩了 Hospital 分支）。Ares 路径下 `DockReloadTimers` 仍保留各机位飞机自身的弹药 `ReloadRate`，仅由周期分支按 `Units.RepairRate` 驱动维修（负值禁用维修但不影响装弹）。
 
+## 停放的飞机
+
+Phobos 的 `BuildingClass_Mission_Guard_UnitReload`（钩子 `0x44985B`）让处于
+Guard 任务的机场为每一架已建立无线电联系、停在地面的飞机服务。原版扫描只接受处于
+Enter 任务且距离在 64 lepton 以内的联系对象，它的装弹询问也只问第一个联系对象的弹药和
+目标。因此弹药已满、停在机位上受损的飞机会一直保持受损。VERA 在
+`sim/world/techno_ai/building_missions.rs::mission_guard` 中实现。
+
+机场的 Repair 任务会让持有目标的飞机进入休眠。Phobos 的
+`AircraftClass_ReceiveCommand_QueryPreparedness`（钩子 `0x41915D`）让机场在弹药装满后
+放出以小队焦点为目标而休眠的飞机（`sim/docking/airfield_reload.rs`）。
+
 ## 付费维修
 
 `0x6F4D1A`（`TechnoClass_ReceiveCommand_Repair`）在发送方是设置了 `Units.RepairRate` 的 `UnitReload` 建筑、且 `SeparateRepair` 为假时，直接跳过普通 `REPAIR_TICK` 的效果。否则读取 `Units.RepairStep.Get(原版步长)`、`Units.RepairPercent.Get(RepairPercent)` 和 `Units.UseRepairCost.Get(兵种 != 步兵)`，计算

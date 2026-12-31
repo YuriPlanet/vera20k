@@ -482,6 +482,22 @@ struct SpyGains {
     building_veterancy: bool,
 }
 
+impl SpyGains {
+    fn gain_lab(&mut self, planning_side: i32) {
+        match planning_side {
+            0 => self.allied_tech = true,
+            1 => self.soviet_tech = true,
+            _ => self.third_tech = true,
+        }
+    }
+
+    fn meets(self, obj: &crate::rules::object_type::ObjectType) -> bool {
+        (!obj.requires_stolen_allied_tech || self.allied_tech)
+            && (!obj.requires_stolen_soviet_tech || self.soviet_tech)
+            && (!obj.requires_stolen_third_tech || self.third_tech)
+    }
+}
+
 // The five native bytes fold as a derive would; the Ares bytes only once
 // one is set, so a house in a game without Ares folds what it always did.
 impl std::hash::Hash for SpyGains {
@@ -1498,6 +1514,22 @@ impl HouseState {
 
     pub(crate) fn strategy_emergency_mut(&mut self) -> &mut HouseStrategyEmergencyState {
         &mut self.strategy_emergency
+    }
+
+    /// Exercise native statistics callbacks without exposing mutable stats.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_kill_for_test(&mut self, category: crate::map::entities::EntityCategory) {
+        self.stats_mut().record_kill(category);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_loss_for_test(&mut self, category: crate::map::entities::EntityCategory) {
+        self.stats_mut().record_loss(category);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn steal_tech_for_test(&mut self, planning_side: i32) {
+        self.steal_tech(planning_side);
     }
 
     pub(crate) fn stats_mut(&mut self) -> &mut MatchStatistics {
@@ -2643,7 +2675,7 @@ impl HouseState {
     }
 
     /// The cell the house's nuclear missile flies to (`HouseClass+0x5784`).
-    pub(crate) fn nuke_target(&self) -> (u16, u16) {
+    pub fn nuke_target(&self) -> (u16, u16) {
         self.super_weapon_targets.nuke_target
     }
 
@@ -2653,7 +2685,7 @@ impl HouseState {
     }
 
     /// The cell the house's EMP cannons fire at (`HouseClass+0x5780`).
-    pub(crate) fn emp_target(&self) -> (u16, u16) {
+    pub fn emp_target(&self) -> (u16, u16) {
         self.super_weapon_targets.emp_target
     }
 
@@ -2664,7 +2696,7 @@ impl HouseState {
     }
 
     /// House+54EC, separate from the scripted offensive target cell.
-    pub(crate) fn preferred_super_weapon_target_kind(&self) -> i32 {
+    pub fn preferred_super_weapon_target_kind(&self) -> i32 {
         self.super_weapon_targets.preferred_kind
     }
 
@@ -2675,7 +2707,7 @@ impl HouseState {
     }
 
     /// House+54F0, shared by AI superweapon target consumers.
-    pub(crate) fn preferred_super_weapon_target(&self) -> (u16, u16) {
+    pub fn preferred_super_weapon_target(&self) -> (u16, u16) {
         self.super_weapon_targets.preferred_target
     }
 
@@ -2704,7 +2736,7 @@ impl HouseState {
 
     /// The last super weapon alert's defence cell and frame (`+0x54F4`,
     /// `+0x54FC`).
-    pub(crate) fn super_weapon_defense(&self) -> ((u16, u16), i32) {
+    pub fn super_weapon_defense(&self) -> ((u16, u16), i32) {
         (
             self.super_weapon_targets.defense_cell,
             self.super_weapon_targets.defense_frame,
@@ -2831,30 +2863,33 @@ impl HouseState {
     /// accepted infiltration then requests House+1FC, even if already gained.
     /// Native execution: tools/spy_infiltration_oracle.md.
     pub(crate) fn steal_tech(&mut self, planning_side: i32) {
-        match planning_side {
-            0 => self.spy_gains.allied_tech = true,
-            1 => self.spy_gains.soviet_tech = true,
-            _ => self.spy_gains.third_tech = true,
-        }
+        self.spy_gains.gain_lab(planning_side);
         self.request_tech_recheck();
     }
 
     /// The planning side of a lab determines which technology it grants.
     pub fn has_lab_technology(&self, side: i32) -> bool {
-        match side {
-            0 => self.spy_gains.allied_tech,
-            1 => self.spy_gains.soviet_tech,
-            _ => self.spy_gains.third_tech,
-        }
+        let mut projected = self.spy_gains;
+        projected.gain_lab(side);
+        projected == self.spy_gains
     }
 
     /// `HouseClass::CanBuild`'s `RequiresStolen*Tech=` gates
     /// (`0x004F7976..0x004F79E2`): whether this house has stolen what
     /// `obj` requires.
     pub(crate) fn has_stolen_tech_for(&self, obj: &crate::rules::object_type::ObjectType) -> bool {
-        (!obj.requires_stolen_allied_tech || self.spy_gains.allied_tech)
-            && (!obj.requires_stolen_soviet_tech || self.spy_gains.soviet_tech)
-            && (!obj.requires_stolen_third_tech || self.spy_gains.third_tech)
+        self.spy_gains.meets(obj)
+    }
+
+    /// Project only the lab reward. No house state or tech notifications change.
+    pub(crate) fn lab_completes_tech(
+        &self,
+        side: i32,
+        product: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        let mut projected = self.spy_gains;
+        projected.gain_lab(side);
+        !self.spy_gains.meets(product) && projected.meets(product)
     }
 
     /// Infiltrate's factory arm on a `Factory=InfantryType` building
@@ -3595,6 +3630,21 @@ impl HouseState {
         self.allow_win_timer
     }
 
+    /// Remaining frames on the House+298 AllowWin countdown for the
+    /// StandardPlayer own-house projection: -1 when no outcome is accepted
+    /// (both stored result flags false) or the timer is paused/stopped;
+    /// otherwise the signed frame-domain frames left, clamped at zero.
+    pub fn outcome_timer_left(&self, current_frame: i32) -> i32 {
+        if self.outcome().is_none() {
+            return -1;
+        }
+        let timer = self.allow_win_timer;
+        if timer.start_frame() == crate::sim::timer::PAUSED_START_FRAME {
+            return -1;
+        }
+        timer.remaining(current_frame).max(0)
+    }
+
     /// Numeric state block4FC9EE..4FCA59. The complete Flag_To_Win port
     /// (including input/audio effects) belongs to world::house_defeat.
     /// Pending Flag_To_Die+1F6 blocks victory at4FCA04.
@@ -3658,10 +3708,41 @@ impl HouseState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn supply_result_flags_for_test(&mut self, won: bool, lost: bool, timer: CdTimer) {
+    pub fn supply_result_flags_for_test(&mut self, won: bool, lost: bool, timer: CdTimer) {
         self.has_won = won;
         self.has_lost = lost;
         self.allow_win_timer = timer;
+    }
+
+    /// Fixture write of the retained super-weapon targeting/alert block.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_super_weapon_targets_for_test(
+        &mut self,
+        nuke: (u16, u16),
+        emp: (u16, u16),
+        preferred: (u16, u16),
+        preferred_kind: i32,
+        defense: (u16, u16),
+        defense_frame: i32,
+    ) {
+        self.super_weapon_targets = HouseSuperWeaponTargets {
+            nuke_target: nuke,
+            emp_target: emp,
+            preferred_target: preferred,
+            preferred_kind,
+            defense_cell: defense,
+            defense_frame,
+        };
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_left_game_for_test(&mut self) {
+        self.mark_left_game();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn flag_to_die_for_test(&mut self, frame: i32) -> bool {
+        self.flag_to_die(frame)
     }
 
     pub fn new(
