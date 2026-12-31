@@ -774,11 +774,16 @@ unsafe extern "system" fn vectored_exception_handler(info: *mut ExceptionPointer
     // handler off the main thread avoids capturing exceptions that a frame
     // handler recovers from.
     #[cfg(target_env = "msvc")]
-    if current_tid() as u32 == MAIN_THREAD_ID.load(Ordering::Acquire) {
+    if on_main_thread() {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     unsafe { capture_exception(info) };
     EXCEPTION_CONTINUE_SEARCH
+}
+
+#[cfg(target_env = "msvc")]
+fn on_main_thread() -> bool {
+    current_tid() as u32 == MAIN_THREAD_ID.load(Ordering::Acquire)
 }
 
 /// The filter that `SetUnhandledExceptionFilter` returned, for the exceptions
@@ -790,7 +795,8 @@ static PREVIOUS_FILTER: OnceLock<ExceptionHandler> = OnceLock::new();
 /// handler and `__except` frame has declined the exception, and never under a
 /// debugger, so exceptions that a frame recovers from stay out of the crash
 /// pipeline. `EXCEPTION_EXECUTE_HANDLER` ends the process with the exception's
-/// own code after the report is written.
+/// own code after the report is written. The vectored handler has already
+/// captured a worker thread's fault, which goes on to Windows' own reporting.
 ///
 /// Defining the C runtime's `_seh_filter_exe` instead works only with the
 /// runtime's DLL: the released game links it statically, and the symbol would
@@ -798,7 +804,7 @@ static PREVIOUS_FILTER: OnceLock<ExceptionHandler> = OnceLock::new();
 #[cfg(target_env = "msvc")]
 unsafe extern "system" fn unhandled_exception_filter(info: *mut ExceptionPointers) -> i32 {
     let (code, _) = exception_details(info);
-    if is_fatal_exception(code) {
+    if on_main_thread() && is_fatal_exception(code) {
         unsafe { capture_exception(info) };
         return EXCEPTION_EXECUTE_HANDLER;
     }
