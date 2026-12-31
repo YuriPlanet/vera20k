@@ -2,6 +2,7 @@
 """Build the opt-in browser client and package its host page and game resources."""
 import argparse
 import html
+import json
 import os
 from pathlib import Path
 import shutil
@@ -113,6 +114,15 @@ def package_dropship_scenes(destination):
         shutil.copyfile(source, destination / source.name)
 
 
+def package_identity(destination, layout):
+    """Write `pkg/engine.json`: what a website needs to tell which recordings this engine plays. A
+    recording names the commit of its release (`VERA20K_COMMIT`), or else has only its layout."""
+    version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
+    commit = os.environ.get('VERA20K_COMMIT') or subprocess.check_output(
+        ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    destination.write_text(json.dumps({'version': version, 'commit': commit, 'layout': int(layout)}) + '\n', encoding='utf-8')
+
+
 def wasm_archiver():
     """The `llvm-ar` of the Rust toolchain's llvm-tools component on macOS, else None."""
     if sys.platform != 'darwin':
@@ -153,7 +163,8 @@ def main():
     features = 'wasm-lan' if args.lan else 'wasm-net' if args.network else 'wasm'
     threads = ['-Z', 'build-std=std,panic_abort'] if args.threads else []
     target = owned_target(ROOT, build_store(ROOT)[1])
-    env = {**os.environ, 'VERA20K_SNAPSHOT_LAYOUT': snapshot_layout(target)}
+    layout = snapshot_layout(target)
+    env = {**os.environ, 'VERA20K_SNAPSHOT_LAYOUT': layout}
     if args.threads:
         env |= {'RUSTUP_TOOLCHAIN': THREADS_TOOLCHAIN, 'RUSTFLAGS': THREADS_RUSTFLAGS}
     # The replay reader's zstd is C. macOS's own `ar` writes no symbol index for Wasm objects.
@@ -177,6 +188,7 @@ def main():
         shutil.copytree(stage / 'pkg', destination / 'pkg', dirs_exist_ok=True)
         package_fonts(destination / 'pkg' / 'fonts')
         package_dropship_scenes(destination / 'pkg' / 'dropship')
+        package_identity(destination / 'pkg' / 'engine.json', layout)
     serve = 'python3 tools/wasm/serve.py' if args.threads else 'python3 -m http.server 8000 --bind 127.0.0.1 --directory target/wasm-dist'
     print(f'Browser build: {destination}\nServe with: {serve}')
 

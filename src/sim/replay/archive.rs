@@ -5,7 +5,9 @@
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use super::player::ReplayPlayback;
-use super::player::{ReplayArchive, ReplayLog, ReplayMinutes, ReplayStartup, ReplayTick};
+use super::player::{
+    ReplayArchive, ReplayLog, ReplayMetadata, ReplayMinutes, ReplayStartup, ReplayTick,
+};
 use crate::sim::command_queue::{CHECKSUM_HISTORY_LEN, FrameChecksumState};
 use crate::sim::runtime::SimRuntime;
 use crate::sim::scenario_session::ScenarioGameMode;
@@ -243,6 +245,10 @@ struct Directory {
     /// The recording's replay format, as in the journal's header.
     version: u32,
     mode: ScenarioGameMode,
+    /// The journal's provenance again, for a program that picks the version to
+    /// play it with. Recordings from before it name none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metadata: Option<ReplayMetadata>,
     layout: u32,
     records: usize,
     interval: usize,
@@ -689,6 +695,7 @@ impl ReplayLog {
             map_name: startup.map_name().to_owned(),
             version: self.header.version,
             mode: startup.recorded_game_mode(),
+            metadata: self.metadata.clone(),
             layout: crate::sim::snapshot::snapshot_layout(),
             records,
             interval,
@@ -810,6 +817,7 @@ mod tests {
             map_name: "islands.map".to_owned(),
             version: 9,
             mode: ScenarioGameMode::Skirmish,
+            metadata: None,
             layout: crate::sim::snapshot::snapshot_layout(),
             records: 901,
             interval: 900,
@@ -834,6 +842,10 @@ mod tests {
             file.rewind().unwrap();
             Directory::read(&mut file).is_ok()
         };
+        let unnamed = serde_json::to_vec(&index).unwrap();
+        assert!(!String::from_utf8_lossy(&unnamed).contains("metadata"));
+        assert!(valid(&encode(&unnamed)));
+        index.metadata = Some(ReplayMetadata::current());
         let mut file = encode(&serde_json::to_vec(&index).unwrap());
         assert!(valid(&file));
         for length in [0, 7, PREFIX - 1, PREFIX, file.len() - 1] {
