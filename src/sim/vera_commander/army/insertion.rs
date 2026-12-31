@@ -1682,7 +1682,9 @@ fn two_available_kits_stay_home_for_three_damaged_ships() {
         v.seen.push(Seen{id,cell,kind:Kind::Building,owner:v.enemies[0],type_id:ty("WAR"),
             hp:1000,on_bridge:false,invulnerable:false,cargo:vec![]});
     }
-    for (damaged,raids) in [(0,2),(1,1),(3,0)] {
+    // Even a healthy surface group retains one crew. A second crew
+    // stays only when there is a real backlog.
+    for (damaged,raids) in [(0,1),(1,1),(3,0)] {
         for u in v.own.iter_mut().skip(4).take(damaged) {u.hp=120;}
         let mut state=ArmyState::default();
         let mut orders=Orders::new(v.owner,1,v.frame);

@@ -15,8 +15,7 @@ impl Exposure {
     fn new(sim: &Simulation, view: &View, profiles: &Profiles, car: &Own, hull: &Profile) -> Self {
         let protected = sim
             .entities()
-            .get(car.id)
-            .and_then(|e| e.invulnerability())
+            .invulnerability(car.id)
             .map_or(0, |s| {
                 i64::from(s.timer().remaining(sim.session().binary_frame() as i32)).max(0)
             });

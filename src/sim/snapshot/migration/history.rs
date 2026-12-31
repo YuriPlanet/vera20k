@@ -1453,6 +1453,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x8167_B52C, 0xC0F5_D3D6],
         adds: &[],
     },
+    // Older commanders start without dedicated collectors or pending requests.
+    Writer {
+        layout: 0xC4A5_1C89,
+        after: &[0xB899_E74A],
+        adds: &[Fields("ArmyState", &["collectors", "collector_orders"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

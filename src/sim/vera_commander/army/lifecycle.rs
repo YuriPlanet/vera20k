@@ -121,6 +121,7 @@ fn compatible(jobs: &Jobs, id: u64, duty: Duty) -> bool {
         Evade => true,
         Service => jobs.accepts(id, Job::Service),
         Engage => jobs.accepts(id, Job::Raid),
+        Objective => jobs.accepts(id, Job::Collection),
         _ => jobs.owner(id).is_none(),
     }
 }
@@ -268,6 +269,10 @@ impl Schedule {
 
     pub(super) fn protect_patient(&mut self, id: u64) {
         self.jobs.claim(id, Job::Service);
+    }
+
+    pub(super) fn collecting(&self, id: u64) -> bool {
+        self.jobs.owner(id) == Some(Job::Collection)
     }
 
     pub(super) fn available_for(&self, id: u64, duty: Duty) -> bool {
@@ -660,4 +665,21 @@ fn a_confirmed_defense_remains_assigned_without_extra_clicks() {
         assert_eq!(s.tasks[&4].since, 10);
         assert_eq!(o.groups().is_empty(), frame != 10);
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn assigned_collector_keeps_the_same_job_when_scheduling_starts() {
+    use super::tests::{engineer_at, huts_view};
+    let u = engineer_at(4, (90, 99));
+    let view = huts_view(10, vec![u.clone()], vec![]);
+    let mut orders = Orders::new(view.owner, 0, 10);
+    let mut state = ArmyState::default();
+    assert!(orders.jobs.claim(u.id, Job::Collection));
+    assert!(orders.collecting(u.id));
+    orders.start_tasks(&mut state, &view, false);
+    assert!(orders.collecting(u.id));
+    assert!(orders.available_for(u.id, Objective));
+    assert!(!orders.available_for(u.id, Engage));
+    assert!(!orders.collecting(5));
 }

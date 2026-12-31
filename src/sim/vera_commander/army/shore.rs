@@ -286,8 +286,11 @@ fn a_free_shore_pair_precedes_a_reachable_paid_yard_and_scales_with_damage() {
     assert!(repair_need(&v, &profiles, &tuning, &ArmyState::default()).unwrap().unstaffed);
     assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,3);
     for u in v.own.iter_mut().filter(|u|u.kind==Kind::Naval) {u.hp=800;}
+    let standby = repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap();
+    assert_eq!(standby.more,1);
+    assert!(standby.unstaffed);
+    v.own.retain(|u|u.kind != Kind::Naval);
     assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,0);
-    assert!(!repair_need(&v, &profiles, &tuning, &ArmyState::default()).unwrap().unstaffed);
     assert!(!profiles.combat_gunner(ty("FV"),ty("E1")));
     assert!(profiles.combat_gunner(ty("FV"),ty("GGI")));
 }

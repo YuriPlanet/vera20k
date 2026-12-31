@@ -108,6 +108,13 @@ impl<'a> Orders<'a> {
         lifecycle::reconcile(&self.jobs, state);
     }
 
+    pub(super) fn collecting(&self, id: u64) -> bool {
+        self.schedule.as_ref().map_or_else(
+            || self.jobs.owner(id) == Some(super::jobs::Job::Collection),
+            |schedule| schedule.collecting(id),
+        )
+    }
+
     pub(super) fn available_for(&self, id: u64, duty: Duty) -> bool {
         self.schedule.as_ref().is_none_or(|s| s.available_for(id, duty))
     }

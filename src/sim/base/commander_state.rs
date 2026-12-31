@@ -420,6 +420,12 @@ pub struct ArmyState {
     pub step: (u16, u16),
     pub step_frame: u32,
     pub rally: (u16, u16),
+    /// Active pickup specialists and unfilled orders by type and expiry.
+    /// A production object keeps its ID when it leaves the factory.
+    #[serde(default)]
+    pub collectors: BTreeMap<u64, InternedId>,
+    #[serde(default)]
+    pub collector_orders: BTreeMap<InternedId, u32>,
     pub scout: Option<u64>,
     pub scout_cell: (u16, u16),
     pub scout_frame: u32,

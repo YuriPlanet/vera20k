@@ -26,7 +26,7 @@ fn landed(jet: &Own, contact: bool) -> bool {
 
 // A busy bay is still a recovery option. Never reserve it for a waiting jet.
 fn wait_for_bay(hp: i32, strength: i32, busy: bool) -> bool {
-    busy && hp.saturating_mul(2) <= strength
+    hp < strength && (busy || hp.saturating_mul(2) <= strength)
 }
 
 pub(super) fn route(
@@ -209,7 +209,7 @@ pub(super) fn route(
         }
         // A waiting jet occupies its pad, not a repair berth. The shipyard
         // and depot share this queue with their surface patients.
-        if !optional && on_pad && jet.hp.saturating_mul(2) <= ty.strength
+        if !optional && on_pad && jet.hp < ty.strength
             && last.is_none_or(|o| o.kind == ENTER && o.target == pad.id)
         {
             let choice = view.own.iter().filter(|b| {
@@ -288,8 +288,8 @@ pub(super) fn route(
                     && !view.own.iter().any(|u| distance_sq(u.cell, c) <= 4)
                     && !view.contacts().any(|e| distance_sq(e.cell, c) <= 100)
             }) else {
-                // A self-healer can finish recovering here.
-                return !optional;
+                // A critical patient cannot safely take off to stage a repair.
+                return !optional && !wait_for_bay(jet.hp, ty.strength, busy);
             };
             point
         } else {
@@ -527,10 +527,11 @@ mod tests {
     }
 
     #[test]
-    fn only_badly_damaged_jets_wait_for_busy_repairs() {
+    fn a_critical_jet_waits_even_after_losing_the_bay() {
         assert!(wait_for_bay(75, 150, true));
-        assert!(!wait_for_bay(76, 150, true));
-        assert!(!wait_for_bay(25, 150, false));
+        assert!(wait_for_bay(76, 150, true));
+        assert!(wait_for_bay(25, 150, false));
+        assert!(!wait_for_bay(150, 150, true));
     }
 
     #[test]
@@ -622,14 +623,13 @@ mod tests {
         }
         sim.entity_mut_for_test(jet).unwrap().veterancy = Default::default();
         view.own[2].hp = 45;
-        // With the facility gone the jet must be released, even if
-        // it was badly damaged when it joined the queue.
+        // Losing the last repair bay does not make a critical jet fit to fly.
         view.own.remove(1);
         state.orders.clear();
         let mut strike = vec![&view.own[1]];
         let mut orders = Orders::new(view.owner, 1, view.frame);
         route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
-        assert_eq!(strike.len(), 1);
+        assert!(strike.is_empty());
         assert!(orders.into_groups().is_empty());
     }
 

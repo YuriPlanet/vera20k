@@ -43,6 +43,7 @@ mod jet_repair;
 mod sorties;
 mod strikes;
 mod drone_run;
+mod control_screen;
 pub(super) mod fire_team;
 pub(super) mod shipyard;
 mod support;
@@ -1484,6 +1485,9 @@ pub(crate) fn think_keeping(
         orders.hold(ship);
     }
     if tuning.next_gen && !tuning.turtle {
+        if let Some(reserved) = island_ore::retrieve(sim,rules,view,profiles,state,orders,&transports) {
+            transports.retain(|ship|ship.id!=reserved);
+        }
         tech_rides::manage_tech_ride(sim, rules, view, profiles, state, orders);
     }
     state.avoid.retain(|&(_, until)| frame < until);
@@ -1498,6 +1502,11 @@ pub(crate) fn think_keeping(
     };
     if tuning.next_gen && !tuning.turtle {
         evacuation::spread(sim, rules, view, profiles, state, orders, &mut resting);
+    }
+    let mut pickups_left = Vec::new();
+    if tuning.next_gen && !tuning.turtle {
+        pickups_left = pickups::live(sim, rules);
+        pickups::collect_assigned(sim,rules,view,profiles,state,orders,&mut resting,&mut pickups_left);
     }
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
         crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
@@ -1517,6 +1526,9 @@ pub(crate) fn think_keeping(
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, rules, view, profiles, tuning, state, orders, log);
+    }
+    if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
+        control_screen::screen(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         orders.during(Duty::Evade, |orders| sniper::kite(sim, view, profiles, state, orders));
@@ -2522,7 +2534,7 @@ pub(crate) fn think_keeping(
                         && sim.miner(u.id).is_some_and(|m| m.cargo().is_empty())
                         && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()))
                 })),
-            &pickups::live(sim, rules),
+            &pickups_left,
             local || !alarms.is_empty(),
         );
         naval.retain(|ship| !collectors.contains(&ship.id));
@@ -2946,6 +2958,10 @@ pub(crate) fn think_keeping(
     if !tuning.turtle {
         if tuning.next_gen {
             orders.during(Duty::Service, |orders| jet_repair::route(sim, rules, view, state, orders, &mut strike));
+            // A radio disconnect or a wrecked bay must not clear a critical
+            // plane for a fresh sortie. Leave live attack runs alone.
+            strike.retain(|u| u.airborne || profiles.get(u.type_id)
+                .is_none_or(|p| u.hp.saturating_mul(2) > p.hp));
         }
         let mut priority = intruders.clone();
         if tuning.next_gen {
@@ -5161,6 +5177,7 @@ pub(crate) fn repair_need(
         if sites.is_empty() { near(&view.base_center) } else { sites.iter().any(near) }
     };
     let mut patients = 0_i64;
+    let mut surface_fleet = 0_i64;
     let mut local = 0_i64;
     for unit in view.army() {
         let Some(profile) = fighting_profile(profiles, unit) else {
@@ -5183,6 +5200,7 @@ pub(crate) fn repair_need(
                 && kit.repair_range >= 1
                 && (near_site(unit, shore::COAST)
                     || state.repair_queue.contains_key(&unit.id) && near_site(unit, 2 * shore::COAST));
+            surface_fleet += i64::from(surface);
             if unit.kind == Kind::Vehicle {
                 value += i64::from(profile.cost);
             }
@@ -5207,11 +5225,14 @@ pub(crate) fn repair_need(
     // Budget for one active repair and one waiting patient per crew.
     // A damaged surface fleet can justify crews even without a tank column.
     let field = (value / REPAIR_VALUE).min(REPAIRERS_MOST) - have;
-    let home = ((patients + 1) / 2).min(REPAIRERS_MOST) - local;
+    // Keep one shore crew available for a working surface fleet. A bay
+    // finishing its last patient must not cancel a replacement engineer.
+    let standby = surface_fleet >= 3;
+    let home = ((patients + 1) / 2).max(i64::from(standby)).min(REPAIRERS_MOST) - local;
     Some(RepairNeed {
         carrier,
         more: field.max(home).max(0),
-        unstaffed: tuning.next_gen && local == 0 && patients > 0,
+        unstaffed: tuning.next_gen && local == 0 && (patients > 0 || standby),
     })
 }
 

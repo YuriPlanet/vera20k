@@ -69,7 +69,7 @@ fn needs_water_access(sim: &Simulation, cell: Cell) -> bool {
         })
 }
 
-fn on_home_land(sim: &Simulation, base: Cell, cell: Cell) -> bool {
+pub(crate) fn on_home_land(sim: &Simulation, base: Cell, cell: Cell) -> bool {
     let zone = MovementZone::Normal;
     let home =
         reach_at(sim, zone, base).or_else(|| reach_at(sim, zone, zone_cell(sim, zone, base)?));
@@ -287,7 +287,7 @@ pub(super) fn dispatch_collectors<'a>(
             let dedicated = amphibious_runner(p) || p.teleport_move || p.gunner || p.parasite
                 || (u.kind==Kind::Infantry && p.detect_disguise && p.hits_ground)
                 || u.kind==Kind::Transport;
-            if state.mode==Mode::Retreat && !watcher && !(amphibious_runner(p) || u.kind==Kind::Transport) && (d>4 || !matches!(u.mission,
+            if state.mode==Mode::Retreat && !watcher && !(p.teleport_move || amphibious_runner(p) || u.kind==Kind::Transport) && (d>4 || !matches!(u.mission,
                 Some(MissionType::Guard|MissionType::AreaGuard|MissionType::Stop))) {continue;}
             if local_only && !nearby && !continuing && !dedicated {
                 continue;
@@ -350,7 +350,8 @@ pub(super) fn dispatch_collectors<'a>(
                     // leave the post covered unless the pickup is adjacent.
                     if watcher && d > 2 { 6 * 6 + d } else if nearby { d } else { i32::MAX },
                     !continuing,
-                    !preferred,
+                    if amphibious_runner(p) || (p.teleport_move && !water) { 0 }
+                        else if preferred { 1 } else if u.kind == Kind::Transport { 3 } else { 2 },
                     if p.teleport_move { 0 } else { d / p.speed.max(1) },
                     p.cost,
                     u.id,
@@ -369,7 +370,7 @@ pub(super) fn dispatch_collectors<'a>(
     let mut long_trips = 0;
     for ((local_distance, _, _, _, _, _, cell), u) in runs {
         // Only long trips need a dispatch limit.
-        if local_distance == i32::MAX && long_trips >= 2 {
+        if local_distance == i32::MAX && long_trips >= 4 {
             break;
         }
         if sent.contains(&u.id)
@@ -450,13 +451,161 @@ pub(super) fn dispatch_collectors<'a>(
     sent
 }
 
+// A factory job binds once, not to every vehicle with the same type.
+pub(crate) fn staff(
+    sim: &Simulation, rules: &RuleSet, view: &mut View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    if !sim.session().game_options().crates {
+        state.collectors.clear();
+        state.collector_orders.clear();
+        return;
+    }
+    state.collector_orders.retain(|_, until| *until >= view.frame);
+    for (ty, entity) in super::super::supply::orders(sim,view.owner) {
+        if let Some(id) = entity && state.collector_orders.remove(&ty).is_some() {
+            state.collectors.insert(id,ty);
+        }
+    }
+    state.collectors.retain(|&id, ty| {
+        sim.entities().get(id).is_some_and(|e| e.owner()==view.owner && e.type_ref()==*ty)
+            && profiles.get(*ty).is_some_and(|p| {
+                scout_runner(p) || amphibious_runner(p) || (p.kind == Kind::Transport && !p.flies
+                    && super::super::production::crosses_water(p))
+                    || sim.interner().object_type(*ty,rules).is_some_and(|t|jumper(rules,t,p))
+            })
+    });
+    for u in &mut view.own {
+        if state.collectors.contains_key(&u.id) && !u.in_team && u.passengers==0
+            && !u.docked && u.hp>0 && !state.repair_queue.contains_key(&u.id)
+            && profiles.get(u.type_id).is_some_and(|p| u.hp > p.hp/2)
+            && orders.jobs.claim(u.id,jobs::Job::Collection)
+        {
+            // Hide only in the commander's local view, including from
+            // ferry boarding, coastal raids and ordinary reinforcements.
+            u.in_team = true;
+        }
+    }
+}
+
+// Use the current movement type and weapon, never the infantry name.
+// Demolition and bomb specialists remain available to their own planner.
+pub(crate) fn scout_runner(p: &Profile) -> bool {
+    p.kind == Kind::Infantry && !p.teleport_move && p.detect_disguise && p.hits_ground
+        && p.speed >= 6 && !p.flies && !p.spy && !p.c4 && !p.repairs
+}
+
+pub(crate) fn jumper(rules: &RuleSet, ty: &crate::rules::object_type::ObjectType, p: &Profile) -> bool {
+    p.kind == Kind::Infantry && p.teleport_move && p.speed > 0 && !p.flies
+        && !p.spy && !p.c4 && !p.repairs
+        && ty.weapon_at(0).and_then(|id| rules.weapon(id))
+            .and_then(|gun| rules.warhead(gun.warhead.as_deref()?)).is_some_and(|wh| wh.temporal)
+}
+
+fn arrives_before_contact(gap: i32, speed: i32, delay: u32) -> bool {
+    if gap <= 0 { return false; }
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed.max(0));
+    // An order can take a full think after the warp lock expires.
+    i64::from(gap) * 256 > i64::from(step) * (i64::from(delay) + 30)
+}
+
+// Reserve the same two slots in stable unit order even between crate spawns.
+// No overland connection is needed for a teleport. Never jump into live fire.
+pub(super) fn collect_assigned(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, resting: &mut BTreeSet<u64>,
+    cells: &mut Vec<Cell>,
+) {
+    if !sim.session().game_options().crates { return; }
+    let assigned = |u: &&Own| state.collectors.contains_key(&u.id)
+        && orders.collecting(u.id);
+    let crew: Vec<_> = view.own.iter().filter(assigned).map(|u| Own { in_team:false, ..u.clone() }).collect();
+    for u in &crew {
+        if u.kind != Kind::Infantry || u.docked { continue; }
+        let Some(p) = profiles.get(u.type_id).filter(|p| p.teleport_move) else {continue};
+        let Some(ty) = sim.interner().object_type(u.type_id, rules).filter(|t| jumper(rules,t,p)) else {continue};
+        if resting.contains(&u.id) || orders.held(u.id) || state.boarding.contains_key(&u.id)
+            || state.trips.iter().any(|t| t.passengers.contains(&u.id)) { continue; }
+        let safe = |at, delay| !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|gun|
+            gun.rate_vs(p) > 0 && !arrives_before_contact(
+                isqrt(distance_sq(e.cell,at)) - gun.ground_range.max(0) - 1, gun.speed, delay)));
+        let clear = |at| can_step(sim, profiles, u.type_id, at) && !needs_water_access(sim, at)
+            && !orders.blocks_ground_cell(at, true);
+        let escape = |at: Cell| [6i16,12,20].into_iter().find_map(|r| {
+            [(r,0),(-r,0),(0,r),(0,-r),(r,r),(-r,r),(r,-r),(-r,-r)].into_iter()
+                .filter_map(|(dx,dy)| Some((at.0.checked_add_signed(dx)?,at.1.checked_add_signed(dy)?)))
+                .filter(|&c| clear(c) && safe(c,crate::sim::commander_bridge::warp_frames(ty,rules,isqrt(distance_sq(c,at))+1)))
+                .min_by_key(|&c| distance_sq(c,view.base_center))
+        });
+        let goal = cells.iter().copied().filter(|&at| {
+            if !clear(at) || u.cell==at { return false; }
+            let delay = crate::sim::commander_bridge::warp_frames(ty,rules,isqrt(distance_sq(at,u.cell))+1);
+            safe(at,delay) && escape(at).is_some()
+        }).min_by_key(|&at| (state.orders.get(&u.id).is_none_or(|o| o.kind!=MOVE || o.target!=cell_key(at)),
+            distance_sq(at,u.cell),at));
+        let travel = goal.or_else(|| (!safe(u.cell,60)).then(||escape(u.cell)).flatten());
+        if let Some(at) = travel {
+            orders.during(Duty::Objective, |o| o.move_to_exact(state,u,at));
+            if state.orders.get(&u.id).is_some_and(|o| o.kind==MOVE && o.target==cell_key(at)) {
+                cells.retain(|&c| c!=at);
+            }
+        }
+        resting.insert(u.id);
+        orders.hold(u.id);
+    }
+    let mobile: Vec<_> = crew.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| !p.teleport_move)
+        && !resting.contains(&u.id) && !orders.held(u.id)).collect();
+    // A bystander already next to a crate can take it immediately.
+    let distant: Vec<_> = cells.iter().copied().filter(|&cell| !view.own.iter().any(|u|
+        !u.in_team && !u.airborne && !u.docked && distance_sq(cell,u.cell)<=4
+            && can_step(sim,profiles,u.type_id,cell) && !orders.held(u.id))).collect();
+    let sent = orders.during(Duty::Objective, |o| dispatch_collectors(
+        sim, view, profiles, state, o, mobile.iter().copied(), &distant,false));
+    let mut posts = Vec::new();
+    for u in mobile {
+        if sent.contains(&u.id) {
+            cells.retain(|&c| state.orders.get(&u.id).is_none_or(|o| o.target!=cell_key(c)));
+        } else if let Some(p) = profiles.get(u.type_id) {
+            // Pick separated, reachable safe stations around friendly
+            // production sites, without oscillating as other units move.
+            let safe = |at| !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|gun|
+                gun.rate_vs(p)>0 && distance_to_way_sq(e.cell,u.cell,at) <= (gun.ground_range.clamp(0,100)+4).pow(2)));
+            let post = view.own.iter().filter(|b| b.kind.building() && profiles.get(b.type_id)
+                .is_some_and(|q| q.factory.is_some() || q.refinery))
+                .flat_map(|b| [(12,0),(-12,0),(0,12),(0,-12)].into_iter().filter_map(move |(dx,dy)|
+                    Some((b.cell.0.checked_add_signed(dx)?,b.cell.1.checked_add_signed(dy)?))))
+                .filter(|&at| can_step(sim,profiles,u.type_id,at) && !orders.blocks_ground_cell(at,false)
+                    && reach_of(sim,profiles,u).is_some_and(|r|reaches(sim,r,at,0)) && safe(at))
+                .max_by_key(|&at| (posts.iter().map(|&c|distance_sq(c,at)).min().unwrap_or(0),
+                    distance_sq(at,view.base_center),at));
+            if let Some(at)=post {
+                posts.push(at);
+                if distance_sq(u.cell,at)>9 {
+                    orders.during(Duty::Objective, |o| o.move_to_exact(state,u,at));
+                }
+            }
+        }
+        resting.insert(u.id);
+        orders.hold(u.id);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn teleport_exposure_includes_the_exit_order() {
+    assert!(!arrives_before_contact(0,0,0));
+    assert!(arrives_before_contact(6,0,200));
+    assert!(arrives_before_contact(8,6,1));
+    assert!(!arrives_before_contact(8,6,300));
+}
+
 // Only remote land pickups justify training specialists. Keep at most
 // two on the roster and count pending production before requesting more.
-pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles) -> usize {
+pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, blink: bool) -> usize {
     live(sim, rules).into_iter().filter(|&cell| {
         distance_sq(cell, view.base_center) > 16 * 16
             && admits_collector(sim, cell) && !needs_water_access(sim, cell)
-            && on_home_land(sim, view.base_center, cell)
+            && (blink || on_home_land(sim, view.base_center, cell))
             && !view.own.iter().any(|u| distance_sq(cell, u.cell) <= 16)
             && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
                 p.hits_ground && distance_sq(cell, e.cell) <= (p.ground_range.clamp(0,100)+4).pow(2)))

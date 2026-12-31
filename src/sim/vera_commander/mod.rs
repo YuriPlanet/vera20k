@@ -1157,6 +1157,7 @@ fn think_with_cache(
         army::sniper::assign(&view, profiles, &mut orders);
         if !tuning.turtle {
             army::receive_landing(sim, &view, profiles, &mut state.army, &mut orders);
+            army::pickups::staff(sim, rules, &mut view, profiles, &mut state.army, &mut orders);
             orders.begin_jobs(&state.army, &view);
         }
         orders.reconcile_jobs(&mut state.army);
@@ -1627,7 +1628,8 @@ fn think_with_cache(
             })
     }));
     let crate_lift = tuning.next_gen && ordered_ferries == 0 && !tuning.turtle && factories.naval_yards > 0
-        && money >= 2500 && has_yard && !committed_mcv && !early_mcv
+        && money >= 2500 && has_yard && !committed_mcv
+        && !state.army.collectors.values().any(|&id| profiles.get(id).is_some_and(|p| p.kind==model::Kind::Transport || p.kind==model::Kind::Vehicle)) && !early_mcv
         && transports < tuning.ferry_transports.max(1).saturating_add(1)
         && army::pickups::wants_boat(sim, rules, &view, profiles, &state.army);
     let ordered_lift = tuning.next_gen && island_mcv.is_some_and(|mcv| {
@@ -1820,13 +1822,16 @@ fn think_with_cache(
         && army::tech_rides::request_shuttle(
             sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
         );
-    let prepare_spy = spy_window && spy_passenger.is_none();
+    let waiting_spy = tuning.next_gen && has_live_spy && !land_reach && view.own.iter().any(|u|
+        !u.in_team && !u.docked && profiles.get(u.type_id).is_some_and(|p| p.spy)
+            && army::pickups::on_home_land(sim, view.base_center, u.cell));
+    let prepare_spy = waiting_spy || (spy_window && spy_passenger.is_none());
     let prepare_capture = !has_live_spy && free_engineers == 0 && frame >= 3600
         && frame % 4500 < 900 && own_army_value >= 5000 && money >= 2000;
     if raids_enabled && factories.war_factories > 0 && factories.barracks > 0
         && frame >= state.army.insertion_retry && state.army.mode != army::Mode::Retreat
         && state.army.insertions.is_empty() && !situation.incoming_siege && !situation.income_inactive
-        && !situation.lift_wanted && situation.transports_wanted == 0 && situation.repair_carrier.is_none()
+        && (waiting_spy || (!situation.lift_wanted && situation.transports_wanted == 0)) && situation.repair_carrier.is_none()
         && !situation.wants_mcv && !situation.save_for_mcv && !situation.wants_engineer
     {
         let request = |spy| army::insertion::request_carrier(
@@ -2582,6 +2587,7 @@ fn think_with_cache(
         plan.lead[2]=1;
         plan.near[2]=0;
     }
+    let mut pickup_recruit = None;
     if tuning.next_gen && !tuning.turtle && factories.barracks > 0
         && reactor_recruit.is_none() && !situation.wants_engineer && !situation.repair_engineer
         && !situation.wants_spy && situation.detector.is_none()
@@ -2593,22 +2599,34 @@ fn think_with_cache(
         let runner = |p: &model::Profile| p.kind == model::Kind::Infantry
             && (p.teleport_move || (p.detect_disguise && p.hits_ground && p.speed>=6))
             && p.speed > 0 && !p.flies && !p.spy && !p.c4 && !p.repairs;
-        let have = view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(runner)).count();
+        // A dog covers its own land component. It cannot fill the slot
+        // of a collector able to jump to another island.
+        let blink = profiles.production_candidates(UnitChoiceKind::Infantry).iter()
+            .any(|&(_, id, i)| {
+                let p = profiles.profile_at(i);
+                runner(p) && p.teleport_move && sim.interner().object_type(id,rules)
+                    .is_some_and(|ty| army::pickups::jumper(rules,ty,p) && roster.can_build(sim,rules,ty))
+            });
+        let active = |id| profiles.get(id).is_some_and(|p| runner(p) && if blink {
+            sim.interner().object_type(id,rules).is_some_and(|ty| army::pickups::jumper(rules,ty,p))
+        } else { !p.teleport_move });
+        let have = view.own.iter().filter(|u| active(u.type_id)).count();
         if have < 2 && profiles.production_candidates(UnitChoiceKind::Infantry).iter()
             .any(|&(_, _, i)| runner(profiles.profile_at(i)))
-            && have < army::pickups::remote_land(sim, rules, &view, profiles)
-            && !supply::pending(sim, &view).any(|id| profiles.get(id).is_some_and(runner))
+            && have < army::pickups::remote_land(sim, rules, &view, profiles, blink)
+            && !supply::pending(sim, &view).any(active)
             && let Some((_, index)) = profiles
                 .production_candidates(UnitChoiceKind::Infantry)
                 .iter()
                 .filter_map(|&(index, id, i)| {
                     let ty = sim.interner().object_type(id, rules)?;
                     let cost = sim.cost_of(owner, ty, rules);
-                    (runner(profiles.profile_at(i)) && roster.can_build(sim, rules, ty)
+                    (active(id) && roster.can_build(sim, rules, ty)
                         && money.saturating_sub(situation.building_reserve) >= cost.saturating_mul(2))
                         .then_some(((!profiles.profile_at(i).teleport_move,cost), index as i32))
                 }).min()
         {
+            pickup_recruit = Some(index);
             plan.infantry.retain(|&i| i != index);
             plan.infantry.insert(0, index);
             plan.lead[2] = 1;
@@ -2647,6 +2665,32 @@ fn think_with_cache(
             allow,
             &mut orders,
         );
+    }
+    if controls_forces && tuning.next_gen && !tuning.turtle && sim.session().game_options().crates {
+        use crate::rules::object_type::ObjectCategory;
+        // Only tag actual purchasing priorities. A normal combat order
+        // for the same type is not a permanent collection assignment.
+        for (list, category, slot) in [
+            (&plan.infantry,ObjectCategory::Infantry,2),
+            (&plan.unit,ObjectCategory::Vehicle,0),
+            (&plan.naval,ObjectCategory::Vehicle,1),
+        ] {
+            let Some(&index) = list.first().filter(|_| plan.lead[slot] > 0) else {continue};
+            let Some(ty) = rules.type_array_at(category,index) else {continue};
+            let Some(id) = sim.interner().get(&ty.id) else {continue};
+            let Some(p) = profiles.get(id) else {continue};
+            let wanted = match slot {
+                2 if pickup_recruit == Some(index) => army::pickups::remote_land(sim,rules,&view,profiles,p.teleport_move),
+                0 if ty.powered_unit => army::pickups::remote_pickups(sim,rules,&view,profiles,id),
+                1 if crate_lift && !need_lift && !flank_lift && p.kind==model::Kind::Transport => 1,
+                _ => 0,
+            };
+            if state.army.collectors.values().filter(|&&v|v==id).count() < wanted
+                && !supply::orders(sim,owner).any(|(v,_)|v==id)
+            {
+                state.army.collector_orders.insert(id,frame.saturating_add(360));
+            }
+        }
     }
     if log_on && tops(&plan) != tops(&state.plan) {
         log.push(format!("builds {}", notes.join(" ")));

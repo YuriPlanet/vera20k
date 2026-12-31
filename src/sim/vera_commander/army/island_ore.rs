@@ -105,6 +105,68 @@ pub(crate) fn site(
     clippy::too_many_arguments,
     reason = "same inputs as the ground expansion planner"
 )]
+// Collect one stranded vehicle on a quiet, otherwise abandoned component.
+// Once a passenger boards, reserve() handles an MCV and the ferry planner
+// brings other unassigned loads back to base through its normal return leg.
+pub(super) fn retrieve(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, ships: &[&Own],
+) -> Option<u64> {
+    if ships.is_empty() { return None; }
+    let home = zone(sim, MovementZone::Normal, view.base_center)?;
+    let mut best = None;
+    for u in &view.own {
+        if !matches!(u.kind,Kind::Vehicle|Kind::Mcv) || u.in_team || u.docked
+            || u.airborne || u.deployed || u.deploy_transitioning || orders.held(u.id)
+            || u.passengers > 0 || state.repair_queue.contains_key(&u.id)
+            || state.boarding.contains_key(&u.id) || state.trips.iter().any(|t|t.passengers.contains(&u.id))
+            || state.drops.iter().any(|t|t.passengers.contains(&u.id))
+            || insertion::reserved(state,u.id) || reaches(sim,home,u.cell,0)
+            || !matches!(u.mission,Some(MissionType::Guard|MissionType::AreaGuard|MissionType::Enter|MissionType::Stop))
+        { continue; }
+        let Some(p) = profiles.get(u.type_id) else {continue};
+        if p.flies || p.teleport_move || p.deploys_into_refinery || p.repairs()
+            || super::super::production::crosses_water(p) {continue;}
+        let Some(land) = reach_at(sim,MovementZone::Normal,u.cell) else {continue};
+        if view.own.iter().any(|b| b.kind.building() && reaches(sim,land,b.cell,2))
+            || view.contacts().any(|e| (e.kind.building() || e.kind.fights()) && reaches(sim,land,e.cell,2))
+        {continue;}
+        let Some(passenger) = sim.interner().object_type(u.type_id,rules) else {continue};
+        for &ship in ships {
+            if ship.passengers>0 || orders.held(ship.id) || ship.in_team || ship.docked
+                || state.trips.iter().any(|t| t.transport==ship.id)
+                || state.tech_ride.is_some_and(|r|r.carrier==ship.id)
+                || state.boarding.values().any(|&(id,_)|id==ship.id)
+                || insertion::reserved(state,ship.id) {continue;}
+            let Some(hull)=profiles.get(ship.type_id) else {continue};
+            if !sim.interner().object_type(ship.type_id,rules)
+                .is_some_and(|ty|carries(rules,hull,ty,passenger)) {continue;}
+            let Some(r)=reach_of(sim,profiles,ship) else {continue};
+            if !reaches(sim,r,view.base_center,5) || !reaches(sim,r,u.cell,0) {continue;}
+            if view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|q|
+                q.rate_vs(hull)>0 && distance_to_way_sq(e.cell,ship.cell,u.cell)
+                    <= (q.ground_range.clamp(0,100)+2).pow(2))) {continue;}
+            let key=(u.kind!=Kind::Mcv,-p.cost,distance_sq(ship.cell,u.cell),ship.id,u.id);
+            if best.is_none_or(|(k,_,_)| key<k) {best=Some((key,ship,u));}
+        }
+    }
+    let (_,ship,u)=best?;
+    if distance_sq(ship.cell,u.cell)<=16 && sim.can_enter_transport(rules,u.id,ship.id) {
+        orders.enter(state,&[u],ship.id);
+    } else {
+        let land=reach_at(sim,MovementZone::Normal,u.cell)?;
+        let r=reach_of(sim,profiles,ship)?;
+        let dest=[(1,0),(0,1),(-1,0),(0,-1)].into_iter().filter_map(|(dx,dy)|
+            Some((u.cell.0.checked_add_signed(dx)?,u.cell.1.checked_add_signed(dy)?)))
+            .filter(|&c|reaches(sim,land,c,0) && reaches(sim,r,c,0) && !orders.blocks_ground_cell(c,false))
+            .min_by_key(|&c| distance_sq(ship.cell,c))?;
+        orders.move_to_exact(state,ship,dest);
+    }
+    orders.hold(u.id);
+    orders.hold(ship.id);
+    Some(ship.id)
+}
+
 pub(super) fn reserve(
     sim: &Simulation,
     rules: &RuleSet,
