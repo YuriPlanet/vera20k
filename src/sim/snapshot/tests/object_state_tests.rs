@@ -1445,7 +1445,6 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     let entity_id = sim.substrate.allocate_stable_id();
     let mut aircraft =
         crate::sim::game_entity::GameEntity::test_default(entity_id, "ORCA", "AMERICANS", 11, 7);
-    aircraft = aircraft.with_air_spatial_membership_for_test(Some(143), 91);
     aircraft
         .seldom
         .crate_multipliers
@@ -1467,6 +1466,9 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         ),
     ));
     sim.substrate.entities.insert(aircraft);
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(143), 91);
     sim.substrate.entities.set_berserk_for_test(
         entity_id,
         crate::sim::combat::BerserkState::for_test(true, -17),
@@ -1523,26 +1525,17 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
 
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        *entity = entity
-            .clone()
-            .with_air_spatial_membership_for_test(Some(143), 92);
-    }
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(143), 92);
     assert_ne!(sim.state_hash(), expected_hash, "vector order is hashed");
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        *entity = entity
-            .clone()
-            .with_air_spatial_membership_for_test(Some(144), 91);
-    }
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(144), 91);
     assert_ne!(sim.state_hash(), expected_hash, "bucket identity is hashed");
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        *entity = entity
-            .clone()
-            .with_air_spatial_membership_for_test(Some(143), 91);
-    }
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(143), 91);
     assert_eq!(sim.state_hash(), expected_hash);
     sim.substrate
         .entities
@@ -1673,8 +1666,8 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .restore_after_snapshot_load()
         .expect("damage-Smoke pointer resolves through ParticleSystemStore");
     let entity = restored.substrate.entities.get(entity_id).unwrap();
-    assert_eq!(entity.air_spatial_bucket(), Some(143));
-    assert_eq!(entity.air_spatial_enter_order(), 91);
+    assert_eq!(restored.substrate.entities.air_spatial_bucket(entity_id), Some(143));
+    assert_eq!(restored.substrate.entities.air_spatial_enter_order(entity_id), 91);
     assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
     assert!(restored.substrate.entities.berserk_is_active(entity_id));
     assert_eq!(restored.substrate.entities.berserk(entity_id).timer(), -17);

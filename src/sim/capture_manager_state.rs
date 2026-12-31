@@ -341,17 +341,7 @@ impl CaptureManagerState {
         }
         // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
         // authors the table.
-        let &first = table.overload_count.first()?;
-        let count = effective_count.unwrap_or_else(|| self.count());
-        let mut index = 0;
-        if count > first {
-            while index + 1 < table.overload_count.len() {
-                index += 1;
-                if count <= table.overload_count[index] {
-                    break;
-                }
-            }
-        }
+        let index = table.overload_row(effective_count.unwrap_or_else(|| self.count()))?;
         self.overload_countdown = table.overload_frames.get(index).copied().unwrap_or(0);
         let damage = table.overload_damage.get(index).copied().unwrap_or(0);
         if damage <= 0 {

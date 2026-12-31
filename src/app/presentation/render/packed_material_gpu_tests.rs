@@ -536,25 +536,26 @@ fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
             assert_eq!(row["source_unchanged"], true);
             assert_eq!(row["z_unchanged"], true);
             assert_eq!(row["a_unchanged"], true);
-            let mut unit = GameEntity::test_default(1, "MTNK", "Computer1", 50, 48);
+            let unit = GameEntity::test_default(1, "MTNK", "Computer1", 50, 48);
             let berserk = arm["berzerk"].as_bool().unwrap();
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
                 .set_for_test(arm["deactivated"].as_bool().unwrap());
-            unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
+            let invulnerability = Some(InvulnerabilityState::with_tint(
                 CdTimer::from_raw(int(&arm["curtain"][0]), int(&arm["curtain"][1])),
                 InvulnKind::IronCurtain,
                 arm["stage"].as_u64().unwrap() as u8,
                 CdTimer::from_raw(int(&arm["tint"][0]), int(&arm["tint"][1])),
-            )));
-            let record = ObjectRecord::of_test_in_with_hot_and_berserk(
+            ));
+            let record = ObjectRecord::of_test_in_with_hot_and_berserk_and_invulnerability(
                 &unit,
                 crate::sim::movement::FacingClass::default(),
                 status,
                 None,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
                 berserk,
+                invulnerability,
             )
             .with_flashing_frames_for_test(int(&arm["flash"]));
             sim.session_mut_for_test()

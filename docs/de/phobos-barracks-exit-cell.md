@@ -65,3 +65,50 @@ Native Hooks: `BuildingClass_FindExitCell_BarracksExitCell` `0x44EFD8`
 (`SkipGameCode 0x444C7C`);
 `JumpjetLocomotionClass_Ascending_BarracksExitCell` `0x54BC99`
 (`Continue 0x54BCA3`).
+
+## Fahrzeuge, die in einer Waffenfabrik feststecken
+
+Phobos holt auch Fahrzeuge aus einer Waffenfabrik (`WeaponsFactory=yes`). Diese
+Regeln haben keinen Schlüssel und gelten, sobald Phobos an ist. Sie folgen Phobos
+`develop`. Version 0.4.0.2 suchte stattdessen alle 15 Frames nach einem
+feststeckenden Fahrzeug.
+
+- Eine Waffenfabrik im Aufbau lässt kein Fahrzeug heraus (`0x004444A0`). Ein
+  fertiges Fahrzeug fährt aus einer anderen untätigen Waffenfabrik oder wartet.
+  Diese muss vom selben Typ sein. Mit Ares genügt jeder Typ mit gleichem
+  `Factory=` und `Naval=`, wenn das Fahrzeug dort laut `CanBeBuiltAt` gebaut
+  werden darf. Das Original setzt es in das unfertige Gebäude, wo es feststeckt.
+- Hat eine Waffenfabrik nach einer Ausfahrt ihr Tor geschlossen, sucht sie nach
+  einem eigenen ruhenden Fahrzeug zwischen Tor und Ausfahrtzelle (`0x0044E260`).
+  Für das dem Tor nächste öffnet sie das Tor erneut, es fährt an die Vorderkante
+  der Halle, und sie sucht wieder. Im Original bleibt ein Panzer, der vor dem
+  Öffnen des Tors weggeschickt wird, in der Fabrik und befolgt keinen Befehl mehr.
+  Mit Phobos kommt er heraus, aber dieser erste Befehl geht verloren. Bekommt er
+  genau in dem Frame einen Befehl, in dem die Fabrik nachsieht, wartet er auf die
+  nächste Ausfahrt.
+  Ein Chrono Miner bleibt weiterhin in der Fabrik: Sein Antrieb meldet immer ein
+  Ziel, deshalb gilt er der Fabrik nicht als feststeckend.
+- Bleibt das ausfahrende Fahrzeug stehen, solange es noch an die Fabrik gebunden
+  ist, räumt sie die Zelle vor dem Tor erneut und schickt es weiter
+  (`0x0044E202`). Das Original wartet bei offenem Tor.
+- Die Fabrik räumt die Zelle vor ihrem Tor nur für ein Fahrzeug, das gleich
+  darüberfährt (`0x0044955D`): nicht mehr, wenn dieses weggeschickt wurde, und
+  nicht für einen Typ mit `JumpJet=yes` und `BalloonHover=yes`.
+
+Ein feststeckendes Fahrzeug, das zu einem Reparaturdepot oder einer Raffinerie
+geschickt wird, verbindet sich mit diesem Gebäude und lehnt die Verbindung zur
+Fabrik ab. Wie in Phobos öffnet und schließt die Fabrik dann immer wieder ihr Tor
+und liefert nichts aus, bis das Fahrzeug einen Bewegungsbefehl bekommt.
+
+Im [RA2-Modus](ra2-mode.md) bringt die Regel bei `0x0044E202` das Fahrzeug nicht
+in Fahrt: Dort lässt eine Fabrik ihr Fahrzeug nur zur Zelle eine weiter außen.
+
+Wird eine Fabrik beim Öffnen des Tors erobert, gehört das Fahrzeug darin weiter
+dem früheren Besitzer, und Phobos lässt es dort.
+
+VERA20K hält die erste Regel in `sim/production/production_queue.rs` und die
+anderen in `sim/world/techno_ai/building_missions.rs`.
+[Spielfehler des Originals beheben](original-bug-fixes.md) hat eigene
+Korrekturen für unfertige und eroberte Waffenfabriken. Ist beides an, behält eine
+unfertige Fabrik ihr Fahrzeug bis zur Fertigstellung und gibt es an keine andere
+weiter.

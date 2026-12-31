@@ -175,6 +175,7 @@ pub(crate) use vera20k_app_frontend::app::shell_menu;
     target_os = "android"
 ))]
 pub(crate) use vera20k_app_frontend::app::shell_mod_import;
+pub(crate) use vera20k_app_frontend::app::shell_mix_mods;
 pub(crate) use vera20k_app_frontend::app::shell_mods;
 pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
 pub(crate) use vera20k_app_frontend::app::shell_play_profiles;
@@ -253,6 +254,8 @@ pub(crate) use state::{
 /// Top-level application. Implements winit's ApplicationHandler.
 pub struct App {
     state: Option<AppState>,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    discord_presence: handler::discord_presence::Presence,
     /// Armed once `AppState` is installed on the client thread so unattached
     /// canonical writes to the process fallback cell cannot silently diverge
     /// multiplayer state.
@@ -343,6 +346,8 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,
@@ -373,6 +378,8 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,
@@ -405,6 +412,8 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,
@@ -438,6 +447,8 @@ impl App {
     pub fn new_map_picture(request: crate::app::map_picture::MapPictureRequest) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,

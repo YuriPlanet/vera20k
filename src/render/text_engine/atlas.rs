@@ -20,6 +20,8 @@ pub struct GlyphKey {
     pub coords: u16,
     pub glyph: u16,
     pub smooth: bool,
+    /// Drawn with smooth outlines, for VERA's HD art (`super::smooth`).
+    pub hd: bool,
     /// Pixel size in 1/[`SIZE_STEPS`] px.
     pub size: u32,
     /// Horizontal offset in 1/[`SUBPIXEL_STEPS`] px.
@@ -134,6 +136,11 @@ impl GlyphAtlas {
         Arc::downgrade(&self.epoch)
     }
 
+    /// Tell whoever keeps glyph batches to make them again.
+    pub fn renew_epoch(&mut self) {
+        self.epoch = Arc::new(());
+    }
+
     /// Start a frame: after an overflow, empty the atlas, doubling it first
     /// while the device allows.
     pub fn begin_frame(&mut self, gpu: Option<(&wgpu::Device, &BatchRenderer)>) {
@@ -245,6 +252,7 @@ mod tests {
             coords: 0,
             glyph,
             smooth: false,
+            hd: false,
             size: 16 * 16,
             subpixel: 0,
             native: 0,

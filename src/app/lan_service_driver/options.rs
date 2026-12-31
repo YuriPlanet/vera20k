@@ -16,7 +16,7 @@ use crate::net::lan_messages::{SessionScope, game_name_hash};
 
 pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     if let Some(service) = state.match_state.lan_service.as_mut() {
-        service.set_local_mod_order(state.frontend.mods.active_multi().to_vec());
+        service.set_local_mod_order(state.frontend.mods.mix().to_vec());
     }
     let Some(published) = crate::app::shell_network_setup::publish_lan_options(
         state.config.game_config(),

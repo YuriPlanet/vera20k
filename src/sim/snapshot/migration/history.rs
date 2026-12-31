@@ -17,6 +17,7 @@
 use std::sync::OnceLock;
 
 use super::save_codec::PreviousLayout;
+use super::{KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT};
 
 /// A layout that some writer gave its saves.
 struct Writer {
@@ -1225,6 +1226,12 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // Older generators start with an empty field.
+    Writer {
+        layout: 0xEA5B_103E,
+        after: &[0xE780_DEA0],
+        adds: &[Fields("GapGeneratorRuntime", &["cloak_field"])],
+    },
     // The dropship loadout: its settings, each player's picks and what still
     // has to arrive. Older games had none.
     Writer {
@@ -1268,12 +1275,36 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Kratos AttachEffect state: per-object instances and folded status,
+    // animation visibility/translucency, and the processed AE type catalog.
+    // Older saves lack all four fields and convert with empty identity state.
+    Writer {
+        layout: 0x8702_DB0C,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Filled("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+            Filled("AnimObject", "kratos_visibility", &[0]),
+            Filled("AnimDrawRuntime", "kratos_translucent", &[0]),
+            Filled(
+                "NativeRulesRegistryState",
+                "kratos_attach_effect_types",
+                KRATOS_AE_CATALOG_DEFAULT,
+            ),
+        ],
+    },
     // Coordinated assaults. Older armies have no groups in assembly and
     // can consider their first pair of objectives immediately.
     Writer {
         layout: 0x8BDD_67F2,
         after: &[0x8FD1_415D],
         adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
+    },
+    // Phobos InitialStrength retained per reached Rules pass, including its
+    // per-pass clamp against Strength. Older saves keep the flat projection.
+    Writer {
+        layout: 0xCDAE_60BC,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("ProcessedType", &["phobos_initial_strength"])],
     },
     // Allied reports without travel times use the existing distance estimate.
     Writer {
@@ -1334,7 +1365,10 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xC301_EB3F,
         after: &[0x8C1D_CCA7],
-        adds: &[Fields("ArmyState", &["insertions", "spy_goals", "insertion_retry"])],
+        adds: &[Fields(
+            "ArmyState",
+            &["insertions", "spy_goals", "insertion_retry"],
+        )],
     },
     // Older commanders have no pending sales.
     Writer {
@@ -1363,6 +1397,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
     },
+    // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
+    // whether the weapon behind the running rearm timer has DecloakToFire=no.
+    Writer {
+        layout: 0xA322_DF0A,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("Seldom", &["can_cloak_during_rearm"])],
+    },
     // Nobody in an older save has begun to back out of a jam. A vehicle under
     // way then is watched from its next order.
     Writer {
@@ -1376,6 +1417,83 @@ const HISTORY: &[Writer] = &[
         layout: 0x9645_885F,
         after: &[0x9AF0_7497],
         adds: &[Fields("DropshipLoadouts", &["choosing"])],
+    },
+    // New saves record the VERA20K release that wrote them. Older saves have
+    // no stored version and keep relying on their saved layout id.
+    Writer {
+        layout: 0xF88A_2CE0,
+        after: &[0x9645_885F],
+        adds: &[
+            Fields("GameSnapshot", &["build_version"]),
+            Fields("GameSnapshotHeader", &["build_version"]),
+        ],
+    },
+    // Kratos AttachEffect state and the current main branch were added on
+    // separate branches.
+    Writer {
+        layout: 0xAF2F_5E5F,
+        after: &[0x9645_885F, 0x8702_DB0C],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0x97E3_04EA,
+        after: &[0xF88A_2CE0, 0xAF2F_5E5F],
+        adds: &[],
+    },
+    // The cloak field and the later changes on main were saved separately.
+    Writer {
+        layout: 0xC0F5_D3D6,
+        after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
+    },
+    // The build version and main's later writers were added on separate branches.
+    Writer {
+        layout: 0x9B2E_75EB,
+        after: &[0x97E3_04EA, 0xC0F5_D3D6],
+        adds: &[],
+    },
+    // VERA's Computer Takeover: whether a match has it, who a computer stands
+    // in for, when each player last gave a sign that they are here, and the
+    // orders that hand a House over and give that sign. An older save has it
+    // off, nobody stands in, and no sign was given.
+    Writer {
+        layout: 0xE94A_E689,
+        after: &[0xC0F5_D3D6],
+        adds: &[
+            Fields("HouseState", &["stand_in"]),
+            Fields("ScenarioSession", &["player_signs"]),
+            Fields("GameOptions", &["computer_takeover"]),
+            Variant("Command", "HandOver"),
+            Variant("Command", "Presence"),
+        ],
+    },
+    // The build version and Computer Takeover were added on separate branches.
+    Writer {
+        layout: 0xD86A_0673,
+        after: &[0x9B2E_75EB, 0xE94A_E689],
+        adds: &[],
+    },
+    // Phobos InitialStrength and the later main branch were added on separate
+    // branches.
+    Writer {
+        layout: 0x92CD_CCB9,
+        after: &[0xCDAE_60BC, 0xE94A_E689],
+        adds: &[],
+    },
+    // Merges the Phobos InitialStrength branch with the build-version save
+    // branch.
+    Writer {
+        layout: 0xD894_48FC,
+        after: &[0xD86A_0673, 0x92CD_CCB9],
+        adds: &[],
+    },
+    // The Phobos re-cloak-during-rearm field and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xB6DD_0726,
+        after: &[0xD894_48FC, 0xA322_DF0A],
+        adds: &[],
     },
 ];
 

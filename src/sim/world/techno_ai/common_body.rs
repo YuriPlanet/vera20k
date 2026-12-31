@@ -915,9 +915,13 @@ pub(super) fn techno_common_steps(
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
+    // Kratos `AttachEffect::OnUpdate`: lifetime, delays, Next hand-off and the
+    // status cache used by the shared Phobos-compatible getters.
+    sim.update_kratos_attach_effects(id, rules, effects);
     if !ai_alive(&sim.substrate, id) {
         return false;
     }
+
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
@@ -1366,15 +1370,9 @@ pub(super) fn iron_tint_step(
     let building = substrate.entities.category_of(id).is_some_and(|c| c.is_structure());
     let airstrike_active = building && substrate.airstrike_tint_active(id);
     // A quiet unit's curtain is gone or spent (`world::quiet_units`).
+    // Peek-gated: a non-updating curtain is never handed out or woken.
     if !substrate.entities.is_quiet(id)
-        && let Some(curtain) = substrate
-            .entities
-            .get_mut_if(id, |entity| {
-                entity
-                    .invulnerability()
-                    .is_some_and(|curtain| curtain.updates(frame))
-            })
-            .and_then(|entity| entity.invulnerability_mut())
+        && let Some(curtain) = substrate.entities.invulnerability_mut_if(id, frame)
     {
         curtain.update_tint(frame, scenario_rng);
     }
@@ -2318,9 +2316,10 @@ fn behind_indicator_type<'r>(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &GameEntity,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     rules: &'r RuleSet,
 ) -> Option<&'r str> {
-    if entity.behind_anim().is_some()
+    if rare_links.behind_anim.is_some()
         || screen_visual_character(interner, session, fog, alliances, entity, rules) != 0
     {
         return None;
@@ -2360,7 +2359,7 @@ pub(in crate::sim::world) fn behind_indicator_may_act(
         object,
     )
     .and_then(behind_indicator_cell) else {
-        return entity.behind_anim().is_some();
+        return entities.rare_links(id).behind_anim.is_some();
     };
     if hidden_occupation.count(rx, ry) == 1
         && occupancy.listed_layer(rx, ry, id)
@@ -2369,9 +2368,18 @@ pub(in crate::sim::world) fn behind_indicator_may_act(
         return true;
     }
     if hidden_occupation.cell_hides_objects(occupancy, rx, ry) {
-        behind_indicator_type(interner, session, fog, alliances, entity, rules).is_some()
+        behind_indicator_type(
+            interner,
+            session,
+            fog,
+            alliances,
+            entity,
+            entities.rare_links(id),
+            rules,
+        )
+        .is_some()
     } else {
-        entity.behind_anim().is_some()
+        entities.rare_links(id).behind_anim.is_some()
     }
 }
 
@@ -2455,10 +2463,10 @@ pub(super) fn behind_indicator_step(
     let Some(coord) = coord else {
         // A quiet unit holds no Behind anim (`world::quiet_units`).
         if !substrate.entities.is_quiet(id)
-            && let Some(anim) = substrate
-                .entities
-                .get_mut_if(id, |entity| entity.behind_anim().is_some())
-                .and_then(|entity| entity.take_behind_anim())
+            // Admit on a read, as the old `get_mut_if` did: a row with
+            // no Behind anim hands nothing out and wakes nothing.
+            && substrate.entities.rare_links(id).behind_anim.is_some()
+            && let Some(anim) = substrate.entities.take_behind_anim(id)
         {
             destroy_anim(
                 object_placement_scope_depth,
@@ -2490,8 +2498,15 @@ pub(super) fn behind_indicator_step(
         }
         return;
     };
-    let Some(name) = behind_indicator_type(&*interner, session, &*fog, alliances, entity, rules)
-    else {
+    let Some(name) = behind_indicator_type(
+        &*interner,
+        session,
+        &*fog,
+        alliances,
+        entity,
+        substrate.entities.rare_links(id),
+        rules,
+    ) else {
         return;
     };
     let type_name = interner.intern(name);
@@ -2524,9 +2539,8 @@ pub(super) fn behind_indicator_step(
         descriptor,
         coord,
         houses,
-    ) && let Some(entity) = substrate.entities.get_mut(id)
-    {
-        entity.retain_behind_anim(anim);
+    ) {
+        substrate.entities.retain_behind_anim(id, anim);
     }
 }
 
@@ -2643,7 +2657,15 @@ pub fn object_seen_by(
             return false;
         }
     }
-    object_visible_on_known_cell(interner, session, sight.fog(), alliances, entity, rules, viewer)
+    object_visible_on_known_cell(
+        interner,
+        session,
+        sight.fog(),
+        alliances,
+        entity,
+        rules,
+        viewer,
+    )
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer

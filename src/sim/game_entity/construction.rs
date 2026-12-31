@@ -92,6 +92,7 @@ impl GameEntity {
                 ares: Sparse::default(),
                 saved_shield: None,
                 phobos_attach_effects: Sparse::default(),
+                kratos_attach_effects: Sparse::default(),
                 techno_ctor_random_word,
                 object_group: -1,
                 local_control_group: None,
@@ -170,6 +171,7 @@ impl GameEntity {
                 should_be_dead: Default::default(),
                 passenger_deletion_timer: Default::default(),
                 phobos_revert_on_exit_latch: Default::default(),
+                can_cloak_during_rearm: false,
             }),
         };
         (entity, hot)

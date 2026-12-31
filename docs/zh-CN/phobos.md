@@ -50,12 +50,14 @@ lang: zh-CN
 - [弹头自伤](phobos-allow-damage-on-self.md)
 - [建筑类型选择](phobos-building-type-selectable.md)
 - [步兵自动部署](phobos-infantry-auto-deploy.md)
+- [初始生命值与克隆生命值](phobos-initial-strength.md)（科技类型的 `InitialStrength` 与建筑类型的 `InitialStrength.Cloning`）
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)
 - [按类型的空降仓](phobos-drop-pod.md)
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
 - [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay`、`DiskLaser.Radius`、`Bolt.Disable1..3`、`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
 - [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` 与按弹头的 `CombatLightDetailLevel`、`CombatLightDetailLevel.CheckColored`、`CombatLightChance` 和 `CLIsBlack`）
+- [运输机装载](phobos-dropship-loadout.md)（`[Basic] DropshipLoadout.*`，动作 901）
 
 <a id="supported-extensions"></a>
 ## 扩展页面索引
@@ -143,6 +145,7 @@ lang: zh-CN
 - [超时空传送与移动](phobos-chrono-teleport.md)（`ChronoSparkleDisplayDelay`、建筑闪光位置、前后硬直、单位级传送动画列表与 Teleport 延迟键）
 - [自定义兵营出兵格](phobos-barracks-exit-cell.md)（建筑的 `BarracksExitCell` 替换原版首选格偏移，并把 `ExitCoord` 应用到实际选中的停靠格）
 - [建筑变更所属时同步相链接单位](phobos-building-radio-link-sync-owner.md)（`BuildingRadioLink.SyncOwner` 的全局与按建筑开关，控制建筑换主时是否带走停靠或链接的单位）
+- [免排队进出载具或建筑](phobos-no-queue-enter-unload.md)（`NoQueueUpToEnter`/`NoQueueUpToUnload` 让乘客免排队上下运输载具或进出可吸收建筑）
 - [被心控单位的命令](phobos-captive-orders.md)（被心控的单位会继续原来的攻击移动）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
@@ -172,7 +175,7 @@ lang: zh-CN
 - [碾压倾斜与减速](phobos-crush-tilt.md)（`TiltsWhenCrushes.*`、`CrushForwardTiltPerFrame`、`CrushOverlayExtraForwardTilt`、`CrushSlowdownMultiplier` 与 `SkipCrushSlowdown`）
 - [空爆、分裂与碎片](phobos-airburst-splits.md)（`Splits.*`、`Airburst.*`、`ClusterScatter.*`、`BallisticScatter.*` 与 `Shrapnel.*`）
 - [Warhead decloaking](phobos-decloak-damaged-targets.md)（`DecloakDamagedTargets` 每个弹头和全局）
-- 潜艇、海豚和巨型乌贼在攻击途中会重新潜入隐形：`DecloakToFire=no` 的武器在装填期间或目标处于射程内时，都不再让开火者保持现形。雷鸣攻击潜艇使用鱼雷时同样如此。开火者随后隐形时，飞行中的炮弹仍算作它发射的
+- [装填与射程内的重新隐形](phobos-recloak-reload.md)（潜艇、海豚和巨型乌贼在攻击途中会重新潜入隐形：`DecloakToFire=no` 的武器在装填期间或目标处于射程内时，都不再让开火者保持现形。雷鸣攻击潜艇使用鱼雷时同样如此。开火者随后隐形时，飞行中的炮弹仍算作它发射的）
 - [仅在本地视野内屏幕抖动](phobos-local-screen-shake.md)（`ShakeIsLocal` 每个弹头和全局）
 - [弹头碎片动画与数量限制](phobos-warhead-debris-anims.md)（每个弹头的 `DebrisAnims`、`Debris.Conventional`、`DebrisTypes.Limit` 和 `DebrisMinimums`，以及全局 `Debris.Conventional`）
 - [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
@@ -247,6 +250,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 侧边栏 GDI/NOD 位置 - **Belonit**。
 - 步兵自动部署 - **TaranDahl**。
 - 飞摆开关 (`FlyNoWobbles`) - **Noble_Fish**。
+- 运输机装载（未合并的 PR 2270）- **FS-21**。
 - 居中暂停菜单背景 - **Starkku**。
 - 未硬编码的计时器闪烁配色方案 - **Starkku**。
 - 语义运动别名（`Locomotor=Drive` 等）- **Belonit**。

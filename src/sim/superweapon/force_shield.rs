@@ -58,7 +58,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::superweapon::invulnerability::{InvulnKind, techno_iron_curtain};
+use crate::sim::superweapon::invulnerability::InvulnKind;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::AlphaShapes;
@@ -234,17 +234,18 @@ pub(crate) fn launch(
             .collect::<Vec<_>>()
     };
     for &id in &shielded {
-        if let Some(building) = substrate.entities.get_mut(id) {
-            let object = interner.object_type(building.type_ref(), rules);
-            techno_iron_curtain(
-                building,
-                object,
-                frame,
-                general.force_shield_duration,
-                InvulnKind::ForceShield,
-                rules.ares(),
-            );
-        }
+        let object = substrate
+            .entities
+            .get(id)
+            .and_then(|building| interner.object_type(building.type_ref(), rules));
+        substrate.entities.techno_iron_curtain(
+            id,
+            object,
+            frame,
+            general.force_shield_duration,
+            InvulnKind::ForceShield,
+            rules.ares(),
+        );
     }
 
     // `StartSound=` (`0x006CD176`) plays at the deck coordinate

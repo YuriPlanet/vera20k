@@ -42,6 +42,23 @@ pub fn drawn(pack: bool, forced: Option<(bool, bool)>, switch: bool) -> (bool, b
     forced.unwrap_or((switch, false))
 }
 
+static INTERFACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the interface draws from HD art, set at the start and once a frame
+/// (`app::frame`): its text with smooth outlines (`render::text_engine`), the
+/// menus' and loading screens' pictures from their HD twins
+/// (`render::hd_interface`), in all the colours the window has
+/// (`render::shell_surface_present`), and the pointers, pips and markers from
+/// HD pictures (`render::interface_picture`). Returns whether that changed.
+pub fn set_interface(on: bool) -> bool {
+    INTERFACE.swap(on, std::sync::atomic::Ordering::Relaxed) != on
+}
+
+/// [`set_interface`]'s last word.
+pub fn interface() -> bool {
+    INTERFACE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `VERA20K_HD_CAPTURE_ZOOM=<percent>` holds the wheel zoom at that percent
 /// (50 to 400 for HD captures) for this process. Tactical captures have no wheel gesture;
 /// this lets them show the HD art. Presentation only: the camera's zoom never

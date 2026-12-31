@@ -9,6 +9,7 @@ use crate::app::frontend::shell_transition::{self, ShellSlideKind};
 use crate::app::match_runtime::session::NetworkRoomReturn;
 use crate::app::shell_driver::ShellExitThen;
 use crate::app::shell_lan::{self, ChatTargets, LanEffect, LanInput, LanLobbyStep, LanSurface};
+use crate::app::shell_network_setup::{campaign_room, room_notice};
 use crate::app::shell_rules::active_rules;
 use crate::app::ui_sound::play_ui_sounds;
 use crate::app::{App, AppState};
@@ -46,7 +47,8 @@ pub(crate) fn open_lan_lobby(state: &mut AppState) {
 }
 
 /// After a match: a new BB as always, which the host of VERA's room leaves at
-/// once for the same room again, and where its guests wait to join it.
+/// once for the same room again, and where its guests wait to join it. A
+/// campaign mission whose start was called off is chosen in it again.
 pub(crate) fn reopen_lan_room(state: &mut AppState) {
     let rematch = state.match_state.session.take_network_room_return();
     open_lan_lobby(state);
@@ -54,11 +56,13 @@ pub(crate) fn reopen_lan_room(state: &mut AppState) {
         return;
     }
     match rematch {
-        NetworkRoomReturn::LanHost { dropships }
-            if !crate::app::lan_service::unavailable(
-                state.platform.capture.running(),
-                state.match_state.lan_service.as_ref(),
-            ) =>
+        NetworkRoomReturn::LanHost {
+            dropships,
+            campaign,
+        } if !crate::app::lan_service::unavailable(
+            state.platform.capture.running(),
+            state.match_state.lan_service.as_ref(),
+        ) =>
         {
             let observe = state
                 .frontend
@@ -67,6 +71,44 @@ pub(crate) fn reopen_lan_room(state: &mut AppState) {
             leave(state, LanLobbyStep::Create { observe });
             if dropships {
                 state.match_state.session.keep_network_dropships();
+            }
+            let Some(campaign) =
+                campaign.filter(|_| state.match_state.session.network_setup().is_some())
+            else {
+                return;
+            };
+            // The room waits on the mission for its guests, and for its host
+            // to start it. Files that no longer match leave an ordinary room
+            // and say so.
+            let session_mode = state.match_state.session_mode();
+            let route = state.frontend.chrome.shell_route();
+            if let Err(error) = campaign_room::reopen_on(
+                state.config.game_config(),
+                &state.renderer,
+                route,
+                &mut state.frontend.multiplayer_setup,
+                &mut state.frontend.network_setup_protocol,
+                &mut state.frontend.wol,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.match_state.session,
+                session_mode,
+                &state.process_assets,
+                &state.strings,
+                campaign.room,
+            ) {
+                log::warn!("LAN campaign room refused: {error:#}");
+                room_notice(
+                    &state.renderer,
+                    route,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.wol,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.match_state.session,
+                    session_mode,
+                    &crate::i18n::tr("VERA:CampaignRoomUnavailable"),
+                );
             }
         }
         NetworkRoomReturn::LanGuest { host, game_id, .. } => {

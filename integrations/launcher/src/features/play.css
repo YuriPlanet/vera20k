@@ -292,6 +292,9 @@ body:has(#main-stage select[data-dropdown-open], footer select[data-dropdown-ope
 input[type=search]::-webkit-search-cancel-button { cursor:pointer; }
 .filter-empty { display:flex; flex-direction:column; gap:14px; align-items:center; padding:24px; color:#b5d8ff; font-size:14px; }
 .mods-controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; color:#c1def9; font-size:14px; }
+.play-mod-picker { display:flex; align-items:center; gap:9px; color:#abd8ff; font-size:13px; }
+.play-mod-picker select { width:clamp(146px,16vw,236px); text-overflow:ellipsis; }
+.play-mod-picker button { font-size:13px; }
 .mod-play {
   border-radius:4px; background:linear-gradient(90deg,#06162cf7,#03142a82), url('/assets/campaign/theaters/temperate.webp') center / cover;
   border:1px solid #4774a6; padding:22px; color:white;

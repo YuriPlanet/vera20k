@@ -124,6 +124,7 @@ pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresP
 #[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
 mod atlas_world;
+pub(crate) mod cloak_generator;
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::{GapGeneratorRuntime, create_building_gap_on_grand_opening};
@@ -670,13 +671,14 @@ pub(crate) use house_base::house_grinders;
 pub(crate) use house_base::house_occupiables;
 pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
+pub(crate) use house_base::plan_standing_base;
 #[cfg(test)]
 pub(crate) use house_base::trigger_auto_base_building;
 pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
-pub(crate) use house_defeat::house_type_is_civilian;
+pub use house_defeat::house_type_is_civilian;
 pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::only_ai_play;
@@ -898,6 +900,7 @@ pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
 pub(crate) use world_commands::begin_wall_sale;
+pub(crate) use world_commands::command_sender;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]
@@ -925,8 +928,17 @@ pub use world_commands::encode_stop_record;
 pub(crate) use world_commands::house_cheer;
 pub(crate) use world_commands::house_record_command;
 pub(crate) use world_commands::object_deselect;
-#[cfg(test)]
-pub(crate) use world_commands::order_actor_admits;
+/// Narrow public read-only order-admission facade for the separate
+/// `vera20k-sim-ext` crate. It forwards to the same private native predicate
+/// (alive, positive health, not in limbo) used by the synchronized command
+/// path; it does not mutate state, expose internals, or grant command
+/// authority. Keep this signature aligned with standard_reads.rs callers.
+pub fn order_actor_admits(
+    entities: &crate::sim::entity_store::EntityStore,
+    stable_id: u64,
+) -> bool {
+    world_commands::order_actor_admits(entities, stable_id)
+}
 #[cfg(test)]
 pub(crate) use world_commands::order_object_token_admits;
 pub(crate) use world_commands::resolve_event_token;
@@ -935,6 +947,7 @@ pub(crate) use world_commands::techno_select;
 pub(crate) use world_hash::owned_object_counts;
 pub(crate) use world_orders::announce_building_capture;
 pub(crate) use world_orders::control_projection;
+pub use world_orders::engineer_entry_repairs_house;
 #[cfg(test)]
 pub(crate) use world_orders::entry_click_action;
 pub(crate) use world_orders::house_is_human_player;
@@ -947,8 +960,7 @@ pub(crate) use world_orders::techno_is_active;
 pub(crate) use world_orders::techno_player_controllable;
 pub(crate) use world_spawn::building_enter_idle_mode;
 pub(crate) use world_spawn::building_upgrade_host_at;
-#[cfg(test)]
-pub(crate) use world_spawn::can_undeploy_building_runtime;
+pub use world_spawn::can_undeploy_building_runtime;
 pub(crate) use world_spawn::construct_resolved_object_limbo_at_height;
 pub(crate) use world_spawn::construction_yard_redeploy_core_gate;
 pub use world_spawn::entity_object_type;

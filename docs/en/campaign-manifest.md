@@ -108,7 +108,7 @@ Put the series under `campaigns/<series>/` in the game folder or the active mod.
 
 1. Host a LAN room. The mode list includes installed campaigns and custom series. For installed missions, select the campaign and map directly. No `campaign.ini` or map extraction is needed.
 2. Pick the stage and difficulty. **Shared faction** gives everyone control of `[Basic] Player`. For a stage with roles, choose the same role for several players to share its faction and grants. A `+` marks a role another player holds. The room fills unused roles first, then assigns extra players to the first role. Check the assignments before starting.
-3. Start when the room is ready. A missing role, mismatched files or a player count outside the stage limits keeps the match from starting.
+3. Start when the room is ready. A missing role, mismatched files or a player count outside the stage limits keeps the match from starting. If a start is called off before the mission begins, for example because one PC could not load it, the room comes back on the same stage with the same difficulty and carried-over state. The host can then start it again.
 
 Internet rooms require a WOL lobby advertising `campaign_rooms` and forwarding the campaign options at admission, at start and to watchers. Use LAN if the Internet lobby reports that campaign rooms are unavailable. [Networking reference](Networking.md#multiplayer-campaign-rooms)
 

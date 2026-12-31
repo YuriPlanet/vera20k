@@ -1071,6 +1071,18 @@ fn retail_specialists_yuri_production() {
         .ai_rules(AiProfile::Adaptive)
         .vera_brain_tuning()
         .unwrap();
+    let mut lifter = rules.object("TELE").unwrap().clone();
+    lifter.id = "MobileSupport".into();
+    let can_lift = |ty: &ObjectType, name, count| {
+        let (sim, view) = read(name, count);
+        specialist_for_group(rules, &sim, ty, &model::Profile::of(ty, rules), &view, &profiles)
+    };
+    assert!(can_lift(&lifter, "MTNK", 4));
+    assert!(!can_lift(&lifter, "MTNK", 3));
+    assert!(!can_lift(&lifter, "E1", 12));
+    let mut ordinary = rules.object("MTNK").unwrap().clone();
+    ordinary.id = lifter.id.clone();
+    assert!(!can_lift(&ordinary, "MTNK", 12));
     for (id, opponent, cat) in [
         ("VIRUS", "E1", ObjectCategory::Infantry),
         ("MIND", "MTNK", ObjectCategory::Vehicle),
@@ -1493,6 +1505,100 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         "RelativeDamage=yes\nRelativeDamage.Infantry=100",
         true
     ));
+}
+
+#[test]
+fn spare_carriers_lose_priority_until_ground_armor_catches_up() {
+    assert_eq!(balance_armor(1, 0, true, false), 100);
+    assert!(balance_armor(8, 4, true, false) < 100);
+    assert!(balance_armor(8, 4, false, true) > 100);
+    assert_eq!(balance_armor(8, 4, false, false), 100);
+}
+
+#[test]
+fn armor_mix_follows_the_effective_vehicle_capabilities() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return };
+    let rules = &data.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 23, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let mut support = profiles.get(id("FV")).unwrap().clone();
+    assert!(gun_carrier(&support));
+    support.hits_air = false;
+    assert!(!gun_carrier(&support));
+    let profile = profiles.get(id("MGTK")).unwrap();
+    let mut unit = sim.interner().object_type(id("MGTK"), rules).unwrap().clone();
+    unit.id = "AmbushCopy".into();
+    assert!(ambush_vehicle(profile, &unit));
+    unit.disguise_when_still = false;
+    assert!(!ambush_vehicle(profile, &unit));
+    assert!(line_vehicle(profiles.get(id("MTNK")).unwrap()));
+}
+
+#[test]
+fn nearby_wings_count_together_but_distant_rivals_do_not() {
+    assert_eq!(air_pressure(8000,8000,0),8000);
+    assert_eq!(air_pressure(8000,2000,0),3200);
+    assert_eq!(air_pressure(8000,2000,6000),6000);
+}
+
+#[test]
+fn two_siege_signals_keep_the_stronger_weight_once() {
+    for (defenses, expected) in [(3500, 200), (5000, 220)] {
+        let weighted = siege_weight(defenses, 10);
+        assert_eq!(siege_opportunity(weighted, weighted), expected);
+    }
+    assert_eq!(siege_opportunity(150, 100), 300);
+    assert_eq!(siege_opportunity(270, 135), 400);
+    assert_eq!(siege_opportunity(330, 220), 330);
+    assert_eq!(siege_weight(5000, 32), 150);
+}
+
+#[test]
+fn an_ambush_is_a_close_option_only_against_a_vulnerable_shorter_gun() {
+    let (rules, sim, _) = arena_with(
+        5000,
+        "[VehicleTypes]\n6=HiddenGun\n[HiddenGun]\nStrength=200\nSpeed=5\n\
+         Primary=BigGun\nDisguiseWhenStill=yes\n",
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let p = profiles.get(id("HiddenGun")).unwrap();
+    let mut ty = rules.object("HiddenGun").unwrap().clone();
+    assert!(ambush_vehicle(p, &ty));
+    ty.disguise_when_still = false;
+    assert!(!ambush_vehicle(p, &ty));
+    let short = profiles.get(id("CHEAP")).unwrap();
+    assert!(ambush_target(p, short));
+    assert!(!ambush_target(p, profiles.get(id("GOOD")).unwrap()));
+    let mut ineffective = p.clone();
+    ineffective.vs_ground[short.armor] = 0;
+    ineffective.vs_plain[short.armor] = 0;
+    assert!(!ambush_target(&ineffective, short));
+    assert_eq!(ambush_choice(0, 101), 0);
+    assert_eq!(ambush_choice(1, 101), 91);
+    assert_eq!(ambush_choice(122, 101), 122);
+}
+
+#[test]
+fn an_ambusher_cannot_borrow_range_from_an_ineffective_rifle() {
+    let (rules, sim, _) = arena_with(
+        5000,
+        "[VehicleTypes]\n6=SplitGun\n[SplitGun]\nStrength=200\nSpeed=5\n\
+         Primary=PeaGun\nSecondary=LongRifle\nDisguiseWhenStill=yes\n\
+         [LongRifle]\nDamage=50\nROF=30\nRange=9\nWarhead=SA\nProjectile=SHELL\n",
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let get = |name| profiles.get(sim.interner().get(name).unwrap()).unwrap();
+    let gun = get("SplitGun");
+    let tank = get("GOOD");
+    assert_eq!(gun.ground_range, 9);
+    assert_eq!(gun.damaging_range[tank.armor], 4);
+    assert!(gun.rate_vs(tank) > 0);
+    assert!(!ambush_target(gun, tank));
 }
 
 #[test]

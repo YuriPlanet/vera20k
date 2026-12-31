@@ -311,6 +311,18 @@ impl<'a> FireSubject<'a> {
         }
         let warhead = preselected_warhead.or_else(|| self.rules.weapon_warhead(weapon));
         let projectile = self.rules.weapon_projectile(weapon);
+        // Kratos `NoMoneyNoTalkState` supplies the weapon's `NoMoneyNoTalk`
+        // when the weapon itself leaves the key at 0 (`CanFireCheck.cpp:15..18`).
+        let ae_no_money = if self.rules.kratos() {
+            self.firer.kratos_ae_stats().no_money_no_talk
+        } else {
+            0
+        };
+        let no_money_no_talk = if weapon.no_money_no_talk != 0 {
+            weapon.no_money_no_talk
+        } else {
+            ae_no_money
+        };
         WeaponFacts {
             damage: weapon.damage,
             ambient_damage: weapon.ambient_damage,
@@ -328,7 +340,7 @@ impl<'a> FireSubject<'a> {
             fire_in_transport: weapon.fire_in_transport,
             area_fire: weapon.area_fire,
             is_mag_beam: weapon.is_mag_beam,
-            no_money_no_talk: weapon.no_money_no_talk,
+            no_money_no_talk,
             dont_need_money: weapon.dont_need_money,
             warhead: warhead.map(|warhead| WarheadFacts {
                 mind_control: warhead.mind_control,
@@ -677,27 +689,15 @@ impl<'a> FireSubject<'a> {
                 (Some(entity), Some(target_obj)) => {
                     let target_status = resolved.status;
                     let category = entity.category();
-                    let (sinking, iron_curtained, parasite_lock_until) = if entity.has_attachments()
-                    {
-                        (
-                            entity.sinking().is_active(),
-                            crate::sim::superweapon::invulnerability::is_invulnerable(
-                                entity.invulnerability(),
-                                frame,
-                            ),
-                            self.entities
-                                .parasite(entity.stable_id())
-                                .launch_lock() as i32,
-                        )
-                    } else {
-                        (
-                            false,
-                            false,
-                            self.entities
-                                .parasite(entity.stable_id())
-                                .launch_lock() as i32,
-                        )
-                    };
+                    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
+                        self.entities.invulnerability(entity.stable_id()).as_ref(),
+                        frame,
+                    );
+                    let sinking = entity.has_attachments() && entity.sinking().is_active();
+                    let parasite_lock_until = self
+                        .entities
+                        .parasite(entity.stable_id())
+                        .launch_lock() as i32;
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
@@ -1040,6 +1040,30 @@ impl FireQuery for WorldQuery<'_, '_> {
             return false;
         }
         true
+    }
+
+    #[inline]
+    fn kratos_target_refuses_fire(&mut self, weapon_index: i32) -> bool {
+        let Some(target) = self.target.entity else {
+            return false;
+        };
+        let Some(immune) = target.kratos_ae_stats().immune.as_ref() else {
+            return false;
+        };
+        if !immune.enabled() {
+            return false;
+        }
+        let Some(weapon) = self.slot_weapon_only(weapon_index) else {
+            return false;
+        };
+        let warhead = self
+            .selected_at(weapon_index)
+            .map(|selected| selected.warhead)
+            .or_else(|| self.subject.rules.weapon_warhead(weapon));
+        let Some(warhead) = warhead else {
+            return false;
+        };
+        immune.blocks_fire(&warhead.id, warhead.temporal, warhead.is_locomotor)
     }
 
     fn in_range(&mut self) -> bool {

@@ -536,6 +536,7 @@ impl Simulation {
             {
                 retained.store(true, Ordering::Relaxed);
             }
+            let foot_air = slot.foot_air();
             Some(entity_digest(
                 entity,
                 slot,
@@ -545,6 +546,9 @@ impl Simulation {
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
                 slot.kratos_aircraft_attitude(),
+                slot.rare_links(),
+                slot.invulnerability(),
+                foot_air,
                 slot.parasite(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
@@ -1173,6 +1177,12 @@ fn hash_houses<'a>(
             house.player_control().hash(hasher);
         }
         (house.difficulty() as i32).hash(hasher);
+        // VERA's stand-in for a player, folded only while there is one.
+        if let Some(stand_in) = house.stand_in() {
+            b"house-stand-in-v1".hash(hasher);
+            (stand_in.difficulty() as i32).hash(hasher);
+            stand_in.player_left().hash(hasher);
+        }
         // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
         // without it hashes as before.
         match house.ai_profile() {
@@ -1602,6 +1612,9 @@ fn entity_digest(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    foot_air: vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
@@ -1620,6 +1633,9 @@ fn entity_digest(
         low_bridge_tube_state,
         gattling,
         kratos_aircraft_attitude,
+        rare_links,
+        invulnerability,
+        &foot_air,
         parasite,
         slave_managers,
         spawn_managers,

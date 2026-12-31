@@ -440,15 +440,15 @@ pub struct TerrainCollectionView<'a> {
 impl AoEDamageResult {
     fn check_isolation(
         &mut self,
-        target: &crate::sim::game_entity::GameEntity,
         core: crate::sim::entity_store::HotCore,
         distance: i32,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) {
         if !self.isolation_armed
             && let Some(frame) = self.isolation_frame
         {
             self.isolation_armed =
-                super::receiver_call::arms_ic_isolation(target, core, distance, frame);
+                super::receiver_call::arms_ic_isolation(core, distance, frame, invulnerability);
         }
     }
 
@@ -938,9 +938,8 @@ impl AoECollector {
                     terrain_inserted = true;
                 }
                 if self.skips_airborne
-                    && entities
-                        .get(occupant.entity_id)
-                        .is_some_and(|entity| entity.air_tracker_cell() != NATIVE_NULL_CELL)
+                    && entities.get(occupant.entity_id).is_some()
+                    && entities.air_tracker_cell(occupant.entity_id) != NATIVE_NULL_CELL
                 {
                     continue;
                 }
@@ -1381,7 +1380,7 @@ fn push_airborne_aoe_damage(
 
     // Tracked aircraft must be in range. Protection sees the full distance
     // even when the damage receiver gets half.
-    result.check_isolation(entity, core, raw_distance_leptons);
+    result.check_isolation(core, raw_distance_leptons, entities.invulnerability(entity_id));
 
     // Apply_area_damage stores the raw 3D distance in its airborne receiver
     // record, then halves that captured signed integer only for a true
@@ -1504,7 +1503,7 @@ fn push_entity_aoe_damage(
     // The primary ground or deck cell can cancel the entire blast before
     // the distance filter decides whether this occupant gets a damage call.
     if center_cell {
-        result.check_isolation(entity, core, distance_leptons);
+        result.check_isolation(core, distance_leptons, entities.invulnerability(entity_id));
     }
     if i64::from(distance_leptons) > spread_leptons {
         return;

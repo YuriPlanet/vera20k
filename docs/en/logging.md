@@ -194,10 +194,20 @@ subtract `image_bias` from `rip` before passing it to `addr2line` or
 directly with `128 + signal`, so these caught signals do not go through the
 system's default core-dump path.
 
-Outside the Windows native crash window, a fatal error or startup failure shows
-an error dialog with the log and crash directory paths and asks whether to
-export a diagnostics package now; choosing export shows where the package was
-saved. The command-line export below is always available as well.
+On Windows, a fatal error (including a Rust panic) or startup failure uses the
+same self-drawn window layout as the native crash dialog: the first message
+paragraph as the subtitle, the remaining details wrapped in the panel, the crash
+folder row with Copy and Open crash folder when a crash folder exists, Export
+diagnostics and Close buttons, and the Project homepage link. The window keeps
+the same fixed size as the native crash dialog; a message taller than the panel
+scrolls with the mouse wheel, arrow keys, or Page Up/Page Down instead of being
+cut off.
+Choosing export shows the archive path and size in the same window. On other
+platforms, or when
+the Windows window cannot be created, an error dialog shows the log and crash
+directory paths and asks whether to export a diagnostics package now; choosing
+export shows where the package was saved. The command-line export below is
+always available as well.
 
 ## Line format
 

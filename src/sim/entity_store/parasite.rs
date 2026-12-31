@@ -27,6 +27,7 @@
 
 use super::{Columns, EntitySlot, EntityStore, GameEntity, HotMut};
 use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
+#[cfg(any(test, feature = "test-support"))]
 use crate::sim::timer::CdTimer;
 
 /// The parasite facts a `&mut GameEntity`-only helper needs, captured by

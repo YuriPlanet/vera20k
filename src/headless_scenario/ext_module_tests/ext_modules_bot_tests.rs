@@ -10,7 +10,7 @@ use super::tests::{
 use super::{ACTION_ADD_MONEY, BotHelp, ModuleSource, PreparedExtModules, SimExtModulesExt, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
-use crate::skirmish_launch::{AiDifficulty, BotSeat, LaunchCountry};
+use crate::skirmish_launch::{AiDifficulty, BotSeat, BotSeatPolicy, LaunchCountry};
 
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
@@ -1906,4 +1906,413 @@ fn a_bot_seat_attacks_its_own_and_its_allys_units() {
             "and never fires (Forces claimed: {map_forces})"
         );
     }
+}
+
+/// The retail Battle with `file`'s bot bytes on Computer1 under
+/// [`BotSeatPolicy::StandardPlayer`] and a native computer of each
+/// `computers` difficulty on the following seats; `None` without the retail
+/// files, `Some(Err)` when the launch does not load.
+fn standard_bot_battle(
+    file: &str,
+    bytes: &[u8],
+    difficulty: AiDifficulty,
+    computers: &[AiDifficulty],
+) -> Option<Result<HeadlessScenario, String>> {
+    let (retail, _) = crate::rules::retail_ini_fixture::retail_assets()?;
+    let _folder = BOTS_FOLDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().expect("bots folder");
+    std::fs::write(dir.path().join(file), bytes).expect("bot file");
+    crate::bot_files::set_bots_dir(Some(dir.path().to_owned()));
+    let opponents: Vec<_> = std::iter::once((LaunchCountry::Russia, difficulty))
+        .chain(computers.iter().map(|&difficulty| (LaunchCountry::Russia, difficulty)))
+        .collect();
+    let mut launch = crate::headless_scenario::battle_session(MAP, &opponents);
+    launch.humans[0].set_observer(true);
+    launch.humans[0].slot.color_index = crate::rules::skirmish_colors::OBSERVER_PRIORITY;
+    launch
+        .set_bot_seats(vec![BotSeat {
+            raw_slot_index: 1,
+            file: file.to_owned(),
+            sha256: crate::util::sha256::sha256_hex(bytes),
+            policy: BotSeatPolicy::StandardPlayer,
+        }])
+        .expect("the bot seat");
+    let loaded = MatchLaunchDescriptor::from_resolved(launch)
+        .map_err(|error| error.to_string())
+        .and_then(|launch| {
+            crate::headless_scenario::load_with_launch(&retail, MAP, SEED, launch)
+        });
+    crate::bot_files::set_bots_dir(None);
+    Some(loaded)
+}
+
+/// One house's living on-map objects, as gameplay observation sees them.
+#[derive(Clone, Default, Debug)]
+struct HouseSnapshot {
+    structures: usize,
+    units: usize,
+    health: i64,
+    /// Object id -> (type name, is structure).
+    kinds: std::collections::BTreeMap<u64, (String, bool)>,
+    positions: std::collections::BTreeMap<u64, (u16, u16)>,
+    hp: std::collections::BTreeMap<u64, i64>,
+}
+
+fn house_snapshot(scene: &HeadlessScenario, name: &str) -> HouseSnapshot {
+    let sim = scene.sim();
+    let Some(owner) = sim.interner().get(name) else {
+        return HouseSnapshot::default();
+    };
+    let mut snap = HouseSnapshot::default();
+    for (id, entity) in sim.entities().iter_sorted() {
+        if entity.owner() != owner || !sim.entities().is_object_alive(id) {
+            continue;
+        }
+        let ty = sim.interner().resolve(entity.type_ref()).to_owned();
+        let structure = entity.category().is_structure();
+        snap.kinds.insert(id, (ty, structure));
+        snap.positions.insert(id, (entity.position.rx(), entity.position.ry()));
+        let hp = i64::from(sim.entities().health(id).map_or(0, |health| health.current()));
+        snap.health += hp;
+        snap.hp.insert(id, hp);
+        if structure {
+            snap.structures += 1;
+        } else {
+            snap.units += 1;
+        }
+    }
+    snap
+}
+
+/// Real Host gameplay integration: the rebuilt SkyLyn Bot WASM named by
+/// `VERA20K_SKYLYN_BOT_WASM` plays Computer1 under `StandardPlayer` on the
+/// retail Battle against a native computer. Ticks the match and asserts
+/// observable guest effects with no trap.
+///
+/// Run with the retail assets and the Bot artifact path:
+/// `RA2_DIR=<retail> VERA20K_REQUIRE_RETAIL_ASSETS=1 \`
+/// `VERA20K_SKYLYN_BOT_WASM=<path to skylyn_bot.wasm> \`
+/// `python -m tools.cargo_run -- test --locked -p vera20k-headless --lib \`
+/// `  --features test-focus,tests-sim-ext-modules -- real_skylyn_bot_ --ignored --nocapture`
+const REAL_BOT_FRAMES: usize = 9000;
+
+#[test]
+#[ignore = "requires RA2_DIR and the rebuilt skylyn_bot.wasm"]
+fn real_skylyn_bot_plays_a_retail_battle() {
+    let Some(bot_path) = std::env::var_os("VERA20K_SKYLYN_BOT_WASM").map(std::path::PathBuf::from)
+    else {
+        eprintln!("SKIPPED: set VERA20K_SKYLYN_BOT_WASM to the rebuilt skylyn_bot.wasm");
+        return;
+    };
+    let bytes = std::fs::read(&bot_path)
+        .unwrap_or_else(|error| panic!("read real bot {}: {error}", bot_path.display()));
+    let digest = crate::util::sha256::sha256_hex(&bytes);
+    println!(
+        "REAL BOT artifact: {} ({} bytes, sha256 {digest})",
+        bot_path.display(),
+        bytes.len()
+    );
+    let Some(loaded) = standard_bot_battle("skylyn_bot.wasm", &bytes, AiDifficulty::Normal, &[AiDifficulty::Vera]) else {
+        eprintln!("SKIPPED: retail assets are not available");
+        return;
+    };
+    let mut scene = loaded.unwrap_or_else(|error| panic!("the real bot battle loads: {error}"));
+    let frames: usize = std::env::var("VERA20K_BOT_LIVE_FRAMES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(REAL_BOT_FRAMES);
+    let bot = house_index(&scene, "Computer1");
+    let enemy = house_index(&scene, "Computer2");
+    let owner_bot = scene.sim().houses().order()[bot];
+    let owner_enemy = scene.sim().houses().order()[enemy];
+    let initial_bot = house_snapshot(&scene, "Computer1");
+    let initial_enemy = house_snapshot(&scene, "Computer2");
+    let initial_money = money(&scene, "Computer1");
+    let mut prev_bot = initial_bot.clone();
+    let mut prev_enemy = initial_enemy.clone();
+    let mut ever_bot_types: std::collections::BTreeSet<String> =
+        initial_bot.kinds.values().map(|(ty, _)| ty.clone()).collect();
+    let mut new_structures: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut new_units: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut moved_bot_units: std::collections::BTreeMap<u64, String> = Default::default();
+    let mut bot_lost: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut enemy_lost: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut bot_logs: Vec<String> = Vec::new();
+    let mut ops_max = 0u64;
+    let mut ops_total = 0u64;
+    let mut producing_frames = 0usize;
+    let mut first_producing: Option<usize> = None;
+    let mut first_income: Option<usize> = None;
+    let mut first_new_structure: Option<usize> = None;
+    let mut first_new_unit: Option<usize> = None;
+    let mut first_damage: Option<usize> = None;
+    let mut first_move: Option<usize> = None;
+    let mut income_events = 0usize;
+    let mut income_total = 0i64;
+    let mut credits_min = initial_money;
+    let mut credits_max = initial_money;
+    let mut spent_max = 0i32;
+    let mut score_max = 0i32;
+    let mut damage_to_bot = 0i64;
+    let mut damage_to_enemy = 0i64;
+    let mut stopped: Option<(usize, String)> = None;
+    let mut prev_money = initial_money;
+    let mut frames_run = 0usize;
+    for frame in 1..=frames {
+        scene.tick();
+        frames_run = frame;
+        let lines = scene.runtime.simulation.ext_modules_mut().take_log();
+        for line in lines {
+            if bot_logs.len() < 4000 {
+                bot_logs.push(format!("frame {frame}: {line}"));
+            }
+        }
+        let status = scene.sim().ext_modules().status();
+        let slot = status
+            .iter()
+            .position(|(source, _)| *source == ModuleSource::Bot(1));
+        if let Some(reason) = slot.and_then(|slot| status[slot].1.clone()) {
+            stopped = Some((frame, reason));
+            break;
+        }
+        let ops = scene
+            .sim()
+            .ext_modules()
+            .last_frame_ops()
+            .get(slot.unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or(0);
+        ops_max = ops_max.max(ops);
+        ops_total += ops;
+        let is_producing = producing(&scene, bot);
+        if is_producing {
+            producing_frames += 1;
+            first_producing.get_or_insert(frame);
+        }
+        let bot_snap = house_snapshot(&scene, "Computer1");
+        let enemy_snap = house_snapshot(&scene, "Computer2");
+        {
+            let sim = scene.sim();
+            let house = &sim.houses()[&owner_bot];
+            let (credits, spent, score) = (
+                house.economy().available_money(),
+                house.economy().spent_credits(),
+                house.economy().score(),
+            );
+            if credits > prev_money {
+                income_events += 1;
+                income_total += i64::from(credits - prev_money);
+                first_income.get_or_insert(frame);
+            }
+            prev_money = credits;
+            credits_min = credits_min.min(credits);
+            credits_max = credits_max.max(credits);
+            spent_max = spent_max.max(spent);
+            score_max = score_max.max(score);
+        }
+        for (id, (ty, structure)) in &bot_snap.kinds {
+            if !prev_bot.kinds.contains_key(id) {
+                ever_bot_types.insert(ty.clone());
+                if *structure {
+                    *new_structures.entry(ty.clone()).or_default() += 1;
+                    first_new_structure.get_or_insert(frame);
+                } else {
+                    *new_units.entry(ty.clone()).or_default() += 1;
+                    first_new_unit.get_or_insert(frame);
+                }
+            }
+            if let Some(before) = prev_bot.positions.get(id)
+                && bot_snap.positions.get(id).is_some_and(|after| after != before)
+            {
+                moved_bot_units.entry(*id).or_insert_with(|| ty.clone());
+                first_move.get_or_insert(frame);
+            }
+        }
+        for (id, (ty, _)) in &prev_bot.kinds {
+            match bot_snap.hp.get(id) {
+                Some(&now) => {
+                    let before = prev_bot.hp.get(id).copied().unwrap_or(now);
+                    if now < before {
+                        damage_to_bot += before - now;
+                        first_damage.get_or_insert(frame);
+                    }
+                }
+                None => *bot_lost.entry(ty.clone()).or_default() += 1,
+            }
+        }
+        for (id, (ty, _)) in &prev_enemy.kinds {
+            match enemy_snap.hp.get(id) {
+                Some(&now) => {
+                    let before = prev_enemy.hp.get(id).copied().unwrap_or(now);
+                    if now < before {
+                        damage_to_enemy += before - now;
+                        first_damage.get_or_insert(frame);
+                    }
+                }
+                None => *enemy_lost.entry(ty.clone()).or_default() += 1,
+            }
+        }
+        if (frame + 298) % 300 == 0 || frame == 1 {
+            println!(
+                "frame {frame}: ops={ops} ops_max={ops_max} bot structs={} units={} money={} spent={} score={} producing={is_producing} newS={:?} newU={:?} moved={} income_events={income_events} damage=({damage_to_bot},{damage_to_enemy}) lost=({:?},{:?}) logs={}",
+                bot_snap.structures,
+                bot_snap.units,
+                money(&scene, "Computer1"),
+                scene.sim().houses()[&owner_bot].economy().spent_credits(),
+                scene.sim().houses()[&owner_bot].economy().score(),
+                new_structures,
+                new_units,
+                moved_bot_units.len(),
+                bot_lost.values().sum::<usize>(),
+                enemy_lost.values().sum::<usize>(),
+                bot_logs.len(),
+            );
+        }
+        prev_bot = bot_snap;
+        prev_enemy = enemy_snap;
+    }
+    let final_bot = house_snapshot(&scene, "Computer1");
+    let final_enemy = house_snapshot(&scene, "Computer2");
+    let rules = &scene.runtime.resources.rules;
+    let deployed_from_initial_mcv: Vec<String> = initial_bot
+        .kinds
+        .values()
+        .filter_map(|(ty, _)| {
+            rules
+                .object(ty.as_str())
+                .and_then(|object| object.undeploys_into.clone())
+        })
+        .collect();
+    let produced_structures: Vec<&String> = new_structures
+        .keys()
+        .filter(|ty| !deployed_from_initial_mcv.contains(ty))
+        .collect();
+    let has_economy_building = ever_bot_types
+        .iter()
+        .filter_map(|ty| rules.object(ty.as_str()))
+        .any(|object| object.refinery || object.resource_destination);
+    let has_harvester = ever_bot_types
+        .iter()
+        .filter_map(|ty| rules.object(ty.as_str()))
+        .any(|object| object.harvester || object.resource_gatherer);
+    let bot_stats = scene.sim().houses()[&owner_bot].stats();
+    let enemy_stats = scene.sim().houses()[&owner_enemy].stats();
+    let (bot_kills, bot_units_lost, bot_buildings_lost) =
+        (bot_stats.units_killed(), bot_stats.units_lost(), bot_stats.buildings_lost());
+    let (enemy_kills, enemy_units_lost, enemy_buildings_lost) =
+        (enemy_stats.units_killed(), enemy_stats.units_lost(), enemy_stats.buildings_lost());
+    let _ = (&owner_enemy, &enemy, &final_enemy);
+    println!("REAL BOT artifact sha256 {digest}");
+    println!("REAL BOT summary: frames_run={frames_run} stopped={stopped:?} initial_money={initial_money}");
+    println!(
+        "  opening/base: initial structures={} units={} types={:?}; final structures={} units={} types={:?}",
+        initial_bot.structures,
+        initial_bot.units,
+        initial_bot.kinds.values().map(|(t, _)| t.clone()).collect::<Vec<_>>(),
+        final_bot.structures,
+        final_bot.units,
+        final_bot.kinds.values().map(|(t, _)| t.clone()).collect::<Vec<_>>(),
+    );
+    println!(
+        "  production: producing_frames={producing_frames} first_producing={first_producing:?} first_new_structure={first_new_structure:?} first_new_unit={first_new_unit:?} new_structures={new_structures:?} produced_structures={produced_structures:?} new_units={new_units:?}"
+    );
+    println!(
+        "  economy: credits_min={credits_min} credits_max={credits_max} income_events={income_events} income_total={income_total} first_income={first_income:?} spent_max={spent_max} score_max={score_max} has_refinery={has_economy_building} has_harvester={has_harvester}"
+    );
+    println!(
+        "  strategy/orders: moved_bot_units={} first_move={first_move:?} ops_max={ops_max} ops_total={ops_total} bot_log_count={}",
+        moved_bot_units.len(),
+        bot_logs.len()
+    );
+    println!(
+        "  combat: damage_to_bot={damage_to_bot} damage_to_enemy={damage_to_enemy} first_damage={first_damage:?} bot_kills={bot_kills} bot_lost_units={bot_units_lost} bot_lost_bld={bot_buildings_lost} enemy_kills={enemy_kills} enemy_lost_units={enemy_units_lost} enemy_lost_bld={enemy_buildings_lost} vanished_bot={bot_lost:?} vanished_enemy={enemy_lost:?}"
+    );
+    println!("REAL BOT logs ({} lines):", bot_logs.len());
+    for line in bot_logs.iter().take(60) {
+        println!("  {line}");
+    }
+    // The module stayed alive and playing throughout.
+    assert!(
+        stopped.is_none(),
+        "the real bot stopped at frame {:?}: {}\nlogs: {bot_logs:#?}",
+        stopped.as_ref().map(|(frame, _)| *frame),
+        stopped.as_ref().map(|(_, reason)| reason.as_str()).unwrap_or("")
+    );
+    let final_status = scene.sim().ext_modules().status();
+    let final_slot = final_status
+        .iter()
+        .find(|(source, _)| *source == ModuleSource::Bot(1))
+        .expect("the bot slot");
+    assert!(final_slot.1.is_none(), "the bot module has a stop reason: {:?}", final_slot.1);
+    assert_eq!(scene.sim().ext_modules().claims().bot_house(1), Some(bot));
+    assert_eq!(
+        scene.sim().ext_modules().claims().bot_policy_of_seat(1),
+        Some(BotSeatPolicy::StandardPlayer)
+    );
+    assert_eq!(scene.sim().ext_modules().claims().mask(bot), DOMAIN_ALL);
+    let help = scene.sim().ext_modules().bot_help();
+    let bot_cheats = help
+        .iter()
+        .find(|(source, _)| *source == ModuleSource::Bot(1))
+        .map(|(_, help)| *help)
+        .unwrap_or_default();
+    assert_eq!(
+        (bot_cheats.add_money, bot_cheats.ignore_prerequisites, bot_cheats.instant_production),
+        (0, 0, 0),
+        "the real bot used no host cheat actions: {bot_cheats:?}"
+    );
+    // StandardPlayer hides the sim-only Bot* house metadata from its own
+    // reads (BotSeat/BotStatus are Refused by design), so the Host slot
+    // status and frame operations are the liveness evidence here.
+    assert!(ops_max > 0 && ops_total > 0, "the bot used no frame operations");
+
+    // Opening/MCV or base: the MCV deployed and a base structure stands.
+    assert!(
+        final_bot.structures > initial_bot.structures,
+        "the real bot built no base structure: initial={} final={} new={new_structures:?}",
+        initial_bot.structures,
+        final_bot.structures
+    );
+    // Production of buildings and units: a factory ran, a building beyond the
+    // MCV's own deployment was placed, and a unit was produced.
+    assert!(producing_frames > 0, "the real bot never ran a production factory");
+    assert!(
+        !produced_structures.is_empty(),
+        "the real bot produced no building: new={new_structures:?} produced={produced_structures:?}"
+    );
+    assert!(!new_units.is_empty(), "the real bot produced no unit: new={new_units:?}");
+    // Economy: real spending, real income (ore/mining, no cheat actions).
+    assert!(spent_max > 0, "the real bot never spent credits");
+    assert!(
+        income_events > 0 && income_total > 0,
+        "the real bot's credits never rose: initial={initial_money} min={credits_min} max={credits_max} spent={spent_max}"
+    );
+    assert!(
+        has_economy_building && has_harvester,
+        "the real bot built no refinery/harvester economy: refinery={has_economy_building} harvester={has_harvester} types={ever_bot_types:?}"
+    );
+    // Strategy/orders: units moved and module logs came from the real guest.
+    assert!(
+        !moved_bot_units.is_empty(),
+        "no bot unit moved under orders in {frames_run} frames"
+    );
+    assert!(
+        bot_logs.iter().any(|line| line.contains("skylyn")),
+        "the real bot wrote no module log line: {bot_logs:?}"
+    );
+    // Combat: real damage or recorded kills/losses, not MCV deployment or
+    // buildings vanishing from the map through a sale or conversion.
+    let combat_damage = damage_to_bot + damage_to_enemy;
+    let combat_recorded = bot_kills
+        + enemy_kills
+        + bot_units_lost
+        + bot_buildings_lost
+        + enemy_units_lost
+        + enemy_buildings_lost;
+    assert!(
+        combat_damage > 0 || combat_recorded > 0,
+        "no real combat damage/kills/losses in {frames_run} frames (damage bot={damage_to_bot} enemy={damage_to_enemy}; kills bot={bot_kills} enemy={enemy_kills}; losses bot units={bot_units_lost} bld={bot_buildings_lost} enemy units={enemy_units_lost} bld={enemy_buildings_lost}; vanished bot={bot_lost:?} enemy={enemy_lost:?})"
+    );
 }

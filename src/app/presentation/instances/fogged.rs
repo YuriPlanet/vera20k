@@ -1,6 +1,6 @@
 //! Static building pictures drawn separately from live buildings.
-//! Campaigns use saved records. In a match, an unseen civilian house
-//! always shows its original exterior, independent of any occupants.
+//! Campaigns use saved records. Matches remember enemy sites and show
+//! unseen civilian houses in their original, unoccupied colours.
 
 use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -91,10 +91,9 @@ pub(crate) fn build_fogged_instances(
     let window = frozen_building_window(sim.resolved_terrain(), camera, viewport);
     if sim.session().uses_match_fog() {
         // The hidden garrison has no live draw, flag, health or occupant pips.
-        // Render only the original civilian shell, even during a sight change
-        // before a saved picture exists. Never replay a lost enemy contact.
+        // Render only the original civilian shell, even during a sight change.
         let skips = renderer.unit_frame.zshape_skips();
-        let exteriors = frame
+        let mut pictures: Vec<_> = frame
             .into_iter()
             .flat_map(|frame| frame.structures())
             .filter_map(|building| {
@@ -116,8 +115,43 @@ pub(crate) fn build_fogged_instances(
                     skips,
                 );
                 Some((building.stable_id(), pieces))
-            });
-        return lower_fogged_object_pieces(exteriors);
+            })
+            .collect();
+        let sight = sim.fog().client_sight(viewer);
+        for (id, site) in presentation.fog_memory().ghosts(viewer) {
+            let (x, y) = site.cell;
+            if !window.contains(x, y)
+                || !input
+                    .interner
+                    .object_type(site.kind, input.rules)
+                    .is_some_and(|kind| {
+                        sight.shows_foundation(site.cell, &kind.foundation, false, input.terrain)
+                    })
+            {
+                continue;
+            }
+            let level = site.location.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+            let pieces = building_picture_pieces(
+                &input,
+                site.owner,
+                site.location,
+                level,
+                BuildingPicture::LastSeen(site),
+                skips,
+            );
+            pictures.push((id, pieces));
+        }
+        for (id, at, contact) in presentation.radar_coverage().echoes(viewer) {
+            let (x, y) = (at[0] as u16, at[1] as u16);
+            if !window.contains(x, y) || !sight.shows_objects_at(x, y, false, input.terrain) {
+                continue;
+            }
+            pictures.push((
+                id,
+                mobile_picture(&input, presentation.atlases().unit_atlas(), at, contact),
+            ));
+        }
+        return lower_fogged_object_pieces(pictures);
     }
     // Testing a rejected picture must not consume any of the visible slots.
     let near_view = |draw: &FrozenBuilding| {
@@ -265,8 +299,11 @@ fn frozen_building_pieces(
 
 enum BuildingPicture<'a> {
     Civilian(InternedId),
+    LastSeen(&'a crate::app::presentation::fog_memory::Site),
     Saved(&'a [crate::sim::vision::FoggedDrawRecord]),
 }
+
+const LAST_SEEN_ALPHA: f32 = 0.72;
 
 fn building_picture_pieces(
     input: &FrozenDrawInputs<'_>,
@@ -279,6 +316,9 @@ fn building_picture_pieces(
     let mut pieces = Vec::new();
     let (type_ref, frame, no_zshape, animations) = match picture {
         BuildingPicture::Civilian(id) => (id, 0, false, &[][..]),
+        BuildingPicture::LastSeen(site) => {
+            (site.kind, site.body, false, site.super_frame.as_slice())
+        }
         BuildingPicture::Saved([body, rest @ ..]) if body.kind == FoggedDrawKind::Building => {
             let Ok(frame) = u16::try_from(body.frame) else {
                 return pieces;
@@ -350,16 +390,27 @@ fn building_picture_pieces(
     });
     // The live body and its shadow are stored under the ordinary object key.
     // A separate saved frame in the civilian scheme may never have existed.
-    let body_key = ShpSpriteKey {
+    let last_seen = matches!(picture, BuildingPicture::LastSeen(_));
+    let construction = matches!(picture, BuildingPicture::LastSeen(site) if site.construction);
+    let mut body_key = ShpSpriteKey {
         palette_context: match picture {
-            BuildingPicture::Civilian(_) => ShpPaletteContext::Legacy,
+            BuildingPicture::Civilian(_) | BuildingPicture::LastSeen(_) => {
+                ShpPaletteContext::Legacy
+            }
             BuildingPicture::Saved(_) => building_palette,
         },
-        type_id: name.into(),
+        type_id: if construction {
+            smol_str::format_smolstr!("{name}_MAKE")
+        } else {
+            name.into()
+        },
         facing: 0,
         frame,
         house_color,
     };
+    if last_seen && input.atlas.get(&body_key).is_none() {
+        body_key.frame = 0;
+    }
     if let Some(entry) = input.atlas.get(&body_key) {
         let mut instance = sprite(entry, [x, y], depth, palette);
         let foundation = object.foundation.dimensions();
@@ -368,8 +419,7 @@ fn building_picture_pieces(
             .filter(|_| !no_zshape)
             .zip(picture_mask_anchor(
                 foundation.0,
-                matches!(picture, BuildingPicture::Civilian(_))
-                    || input.rules.fixes_original_bugs(),
+                !matches!(picture, BuildingPicture::Saved(_)) || input.rules.fixes_original_bugs(),
             ));
         let normal_z = if no_zshape {
             0
@@ -397,6 +447,9 @@ fn building_picture_pieces(
             let skip = native_z::zshape_lead_skip(input.view_left, instance.position[0]);
             instance.draw_state.fx_params[3] = skips.slot(input.atlas, &body_key, entry, skip);
         }
+        if last_seen {
+            instance.alpha = LAST_SEEN_ALPHA;
+        }
         pieces.push(piece(entry, instance, RenderZPolicy::ReadWrite));
         if let Some(pad) = super::helpers::yard_pad_overlay(
             &instance,
@@ -410,12 +463,17 @@ fn building_picture_pieces(
             pieces.push(piece(entry, pad, RenderZPolicy::ReadOnly));
         }
     }
+    // Only use a frozen animation when it supplies the entire building.
+    if last_seen && (!pieces.is_empty() || construction) {
+        return pieces;
+    }
     //4D1FCB..4D200A always attempts frame + image-frame-count/2. It does
     // not ask the live Techno shadow/visual-state predicate (705E00).
-    if let Some(shadow_frame) = input
-        .atlas
-        .object_shp_frame_count(name)
-        .and_then(|count| frame.checked_add(count / 2))
+    if !last_seen
+        && let Some(shadow_frame) = input
+            .atlas
+            .object_shp_frame_count(name)
+            .and_then(|count| frame.checked_add(count / 2))
     {
         let shadow_key = ShpSpriteKey {
             frame: shadow_frame,
@@ -440,7 +498,8 @@ fn building_picture_pieces(
             });
         }
     }
-    if let Some(art) = art
+    if !last_seen
+        && let Some(art) = art
         && let Some(bib) = art.bib_shape.as_deref()
     {
         let key = ShpSpriteKey {
@@ -457,6 +516,20 @@ fn building_picture_pieces(
             pieces.push(piece(entry, instance, RenderZPolicy::ReadWrite));
         }
     }
+    for body in 0..pieces.len() {
+        let ObjectPieceInstance {
+            target,
+            render_z,
+            ref instance,
+        } = pieces[body];
+        if let Some(instance) = super::helpers::soft_edge(input.atlas, target, render_z, instance) {
+            pieces.push(ObjectPieceInstance {
+                target,
+                render_z: RenderZPolicy::ReadOnly,
+                instance,
+            });
+        }
+    }
     for record in animations {
         if record.kind != FoggedDrawKind::Animation {
             continue;
@@ -469,17 +542,31 @@ fn building_picture_pieces(
         let Ok(frame) = u16::try_from(record.frame) else {
             continue;
         };
-        let context = crate::render::sprite_atlas::frozen_anim_palette_context(config);
+        let (context, key_color) = if last_seen {
+            crate::render::sprite_atlas::building_anim_palette_key(
+                config,
+                input.rules.phobos(),
+                Some(input.rules),
+                house_color,
+                HouseColorIndex(0),
+            )
+        } else {
+            let context = crate::render::sprite_atlas::frozen_anim_palette_context(config);
+            (
+                context,
+                if context == ShpPaletteContext::AnimPalette {
+                    HouseColorIndex(0)
+                } else {
+                    house_color
+                },
+            )
+        };
         let key = ShpSpriteKey {
             palette_context: context,
             type_id: name.into(),
             facing: 0,
             frame,
-            house_color: if context == ShpPaletteContext::AnimPalette {
-                HouseColorIndex(0)
-            } else {
-                house_color
-            },
+            house_color: key_color,
         };
         let Some(entry) = input.atlas.get(&key) else {
             continue;
@@ -520,6 +607,9 @@ fn building_picture_pieces(
             palette,
         );
         instance.z_adjust = super::lifted_z_adjust(lift, record.z_adjust.wrapping_sub(2));
+        if last_seen {
+            instance.alpha = LAST_SEEN_ALPHA;
+        }
         instance.z_gradient = pack_z_gradient(
             if config.is_some_and(|config| config.flat) {
                 ZGradient::Flat
@@ -529,6 +619,109 @@ fn building_picture_pieces(
             false,
         ) | native_z::shp_frame_flag(entry.extended);
         pieces.push(piece(entry, instance, RenderZPolicy::ReadOnly));
+    }
+    pieces
+}
+
+/// A half-strength impression at the same point as the radar icon. Only
+/// previously identified art and the radar estimate reach this draw.
+fn mobile_picture(
+    input: &FrozenDrawInputs<'_>,
+    voxels: Option<&crate::render::unit_atlas::UnitAtlas>,
+    [x, y, z]: [f32; 3],
+    contact: crate::app::presentation::radar_coverage::RadarShape,
+) -> Vec<ObjectPieceInstance> {
+    use crate::render::unit_atlas::{UnitSpriteKey, VxlLayer, canonical_turret_facing};
+    use crate::sim::animation;
+    let name = input.interner.resolve(contact.kind);
+    let anchor = crate::render::radar_coverage::world_point([x, y], z);
+    let lift = crate::util::native_x87::adjust_for_z_standard(z.round() as i32);
+    let depth = super::compute_sprite_depth_params_lifted(
+        input.axis.origin_y,
+        input.axis.world_height,
+        anchor[1],
+        lift,
+    );
+    let palette = PaletteLight::color_scheme(input.lighting.color_scheme_rgb(), 1000);
+    let remap_row = super::units::house_color_to_remap_row(contact.color);
+    let mut pieces = Vec::new();
+    if contact.voxel {
+        let Some(atlas) = voxels else { return pieces };
+        let layers = if atlas.frame_count(name, VxlLayer::Body, 0).is_some() {
+            &[VxlLayer::Body, VxlLayer::Turret, VxlLayer::Barrel][..]
+        } else {
+            &[VxlLayer::Composite][..]
+        };
+        for &layer in layers {
+            let key = UnitSpriteKey {
+                type_id: name.into(),
+                facing: canonical_turret_facing(contact.heading),
+                layer,
+                turret_index: 0,
+                frame: 0,
+                slope_type: 0,
+                barrel_pitch: 0,
+            };
+            let Some(entry) = atlas.get(&key) else {
+                continue;
+            };
+            let instance = SpriteInstance {
+                position: [anchor[0] + entry.offset_x, anchor[1] + entry.offset_y],
+                size: entry.pixel_size,
+                uv_origin: entry.uv_origin,
+                uv_size: entry.uv_size,
+                depth,
+                palette_light: palette,
+                draw_state: crate::render::draw_state::DrawState {
+                    remap_row,
+                    ..Default::default()
+                },
+                tint: [1.; 3],
+                alpha: 0.5,
+                z_adjust: super::lifted_z_adjust(lift, -2),
+                z_gradient: pack_z_gradient(ZGradient::Vertical, false),
+                ..Default::default()
+            };
+            pieces.push(ObjectPieceInstance {
+                target: ObjectTexture::UnitAtlasPage(entry.page),
+                render_z: RenderZPolicy::ReadOnly,
+                instance,
+            });
+        }
+    } else {
+        let facing = (contact.heading >> 8) as u8;
+        let frame = input
+            .rules
+            .animation_sequence_in_category(contact.category.into(), name)
+            .and_then(|set| {
+                let n = if contact.category.is_infantry() {
+                    animation::resolve_shp_frame(set.infantry_action(0)?, facing, 0)
+                } else {
+                    animation::resolve_shp_frame(
+                        set.get(&animation::SequenceKind::Stand)?,
+                        facing,
+                        0,
+                    )
+                };
+                u16::try_from(n).ok()
+            })
+            .unwrap_or(0);
+        let key = ShpSpriteKey {
+            palette_context: ShpPaletteContext::Legacy,
+            type_id: name.into(),
+            facing: 0,
+            frame,
+            house_color: contact.color,
+        };
+        if let Some(entry) = input.atlas.get(&key) {
+            let mut instance = sprite(entry, anchor, depth, palette);
+            instance.draw_state.remap_row = remap_row;
+            instance.alpha = 0.5;
+            instance.z_adjust = super::lifted_z_adjust(lift, -2);
+            instance.z_gradient = pack_z_gradient(ZGradient::Vertical, false)
+                | native_z::shp_frame_flag(entry.extended);
+            pieces.push(piece(entry, instance, RenderZPolicy::ReadOnly));
+        }
     }
     pieces
 }
@@ -571,6 +764,63 @@ mod tests {
     }
 
     #[test]
+    fn radar_silhouettes_draw_at_the_reported_position_without_a_live_unit() {
+        use crate::app::presentation::radar_coverage::RadarShape;
+        use crate::map::entities::EntityCategory;
+        use crate::render::unit_atlas::{UnitAtlas, UnitSpriteKey, VxlLayer};
+        let mut types = StringInterner::new();
+        let kind = types.intern("JET");
+        let key = UnitSpriteKey {
+            type_id: "JET".into(),
+            layer: VxlLayer::Composite,
+            facing: 64,
+            frame: 0,
+            slope_type: 0,
+            barrel_pitch: 0,
+            turret_index: 0,
+        };
+        let voxels = UnitAtlas::from_test_pixel_sprites(vec![(key, vec![17; 16], 4, 4)]);
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[AircraftTypes]\n0=JET\n[JET]\nStrength=200\n",
+        ))
+        .unwrap();
+        let atlas = SpriteAtlas::from_test_entries(Default::default());
+        let input = FrozenDrawInputs {
+            interner: &types,
+            rules: &rules,
+            terrain: None,
+            atlas: &atlas,
+            lighting: &CellLightGrid::new(),
+            house_colors: &HouseColorMap::default(),
+            axis: DepthAxis {
+                origin_y: 0.,
+                world_height: 1000.,
+            },
+            building_zshape: None,
+            view_left: 0,
+            detail_level: 2,
+            high_terrain: HighTerrainLift::Native,
+            smooth_lighting: false,
+        };
+        let shape = RadarShape {
+            kind,
+            category: EntityCategory::Aircraft,
+            voxel: true,
+            color: HouseColorIndex(1),
+            heading: 64 << 8,
+        };
+        let at = [20.25, 23.75, 520.];
+        let pieces = mobile_picture(&input, Some(&voxels), at, shape);
+        assert_eq!(pieces.len(), 1);
+        let p = &pieces[0];
+        assert_eq!(p.render_z, RenderZPolicy::ReadOnly);
+        assert_eq!(p.instance.alpha, 0.5);
+        let anchor = crate::render::radar_coverage::world_point([at[0], at[1]], at[2]);
+        assert_eq!(p.instance.position, anchor.map(|v| v - 2.));
+        assert!(mobile_picture(&input, None, at, shape).is_empty());
+    }
+
+    #[test]
     fn saved_draw_records_keep_body_shadow_bib_and_anim_without_a_live_building() {
         check_saved_building("");
         check_saved_building("Palette=brick");
@@ -580,12 +830,13 @@ mod tests {
         let mut interner = StringInterner::new();
         let owner = interner.intern("A");
         let building = interner.intern("TEST");
+        let silo = interner.intern("SILO");
         let anim = interner.intern("FLAME");
         let art = IniFile::from_str(&format!(
             "[TEST]\n{palette}\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nXDrawOffset=-7\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
         ));
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str("[BuildingTypes]\n0=TEST\n[TEST]\nStrength=100\nNoShadow=yes\n[Animations]\n0=FLAME\n"),
+            &IniFile::from_str("[BuildingTypes]\n0=TEST\n1=SILO\n[SILO]\nStrength=100\n[TEST]\nStrength=100\nNoShadow=yes\n[Animations]\n0=FLAME\n"),
             &art,
         )
         .unwrap();
@@ -692,6 +943,29 @@ mod tests {
             high_terrain: HighTerrainLift::Native,
             smooth_lighting: false,
         };
+        // A missile silo has no body sprite. Only its observed slot frame
+        // survives, even when neither the building nor the anim still exists.
+        let site = crate::app::presentation::fog_memory::Site {
+            owner,
+            kind: silo,
+            cell: (7, 8),
+            location: frozen.location,
+            body: 0,
+            construction: false,
+            super_frame: Some(frozen.records[1]),
+            observed: 1,
+        };
+        let silo_pieces = building_picture_pieces(
+            &input,
+            owner,
+            site.location,
+            frozen.level,
+            BuildingPicture::LastSeen(&site),
+            &mut Default::default(),
+        );
+        assert_eq!(silo_pieces.len(), 1);
+        assert_eq!(silo_pieces[0].target, ObjectTexture::ShpPage(3));
+        assert_eq!(silo_pieces[0].instance.alpha, LAST_SEEN_ALPHA);
         let record = FoggedObjectFootprintRecord {
             id: 1,
             viewer: owner,

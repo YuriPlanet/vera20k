@@ -849,6 +849,9 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.dropship_loadout = !rules.dropship_loadout;
         }
+        crate::ui::multiplayer_setup::COMPUTER_TAKEOVER => {
+            options.computer_takeover = !options.computer_takeover;
+        }
         VERA_PATHFINDING => {
             let rules = &mut options.host_rules;
             rules.retail_pathfinding = !rules.retail_pathfinding;
@@ -1829,7 +1832,10 @@ pub fn prepare_commit_start(
             }
         }
     } else if dialog.host {
-        NetworkRoomReturn::LanHost { dropships }
+        NetworkRoomReturn::LanHost {
+            dropships,
+            campaign: None,
+        }
     } else {
         crate::app::lan_service::admitted_host_room(lan_service)
             .map(|(host, game_id)| NetworkRoomReturn::LanGuest {

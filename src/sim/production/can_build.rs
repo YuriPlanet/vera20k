@@ -1471,6 +1471,32 @@ impl Simulation {
             require_can_build,
         )
     }
+
+    /// Native `Observation::eligible_producers` / `eligible_factories`: every
+    /// own factory the 5F7900 scan admits for `obj`, in native house building
+    /// order, with skip_busy_airfield=false, require_online=true and
+    /// require_can_build=true (mirrors production::available_factories).
+    /// External adapters must restrict the queried owner to the authorised
+    /// house; this returns native candidates, not a strategic factory choice.
+    pub fn eligible_factories(&self, rules: &RuleSet, owner: InternedId, obj: &ObjectType) -> Vec<u64> {
+        available_factories(
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.production,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            &self.trigger_runtime,
+            &self.ext_modules,
+            rules,
+            owner,
+            obj,
+            false,
+            true,
+            true,
+        )
+    }
 }
 
 /// ObjectClass::FindFactory5F5C20 resolves this object's actual type and owner,
@@ -2234,7 +2260,7 @@ pub(crate) fn available_factories(
 /// Naval byte (`0x004480DD..0x00448102`, `0x004481D3..0x004481F2`). Raw
 /// Unit1 and UnitType40 are distinct groups although FindFactory accepts
 /// neither as the other's exact Type.
-fn same_primary_group(a: &ObjectType, b: &ObjectType) -> bool {
+pub fn same_primary_group(a: &ObjectType, b: &ObjectType) -> bool {
     a.factory_rtti() == b.factory_rtti() && a.naval == b.naval
 }
 

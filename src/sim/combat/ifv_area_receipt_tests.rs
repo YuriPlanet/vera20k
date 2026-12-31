@@ -83,13 +83,18 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
             target.position.set_sub_y_for_test(SimFixed::from_num(128));
             target.position.set_exact_z_leptons_for_test(Some(624));
             target_health.set_for_test(input["receiver_health"].as_i64().unwrap() as i32);
-            target.set_invulnerability(Some(InvulnerabilityState::new(
-                crate::sim::timer::CdTimer::started(
-                    input["ic_start"].as_u64().unwrap() as i32,
-                    input["ic_duration"].as_u64().unwrap() as i32,
-                ),
-                InvulnKind::IronCurtain,
-            )));
+            drop(target);
+            drop(target_health);
+            world.substrate.entities.set_invulnerability(
+                id,
+                Some(InvulnerabilityState::new(
+                    crate::sim::timer::CdTimer::started(
+                        input["ic_start"].as_u64().unwrap() as i32,
+                        input["ic_duration"].as_u64().unwrap() as i32,
+                    ),
+                    InvulnKind::IronCurtain,
+                )),
+            );
             Some(id)
         } else {
             None
@@ -357,19 +362,24 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             status
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-            entity.set_invulnerability((input["ic"] == true).then(|| {
-                InvulnerabilityState::new(
-                    crate::sim::timer::CdTimer::started(
-                        input["start"].as_u64().unwrap() as i32,
-                        input["duration"].as_u64().unwrap() as i32,
-                    ),
-                    if input["ic_kind"] == 0 {
-                        InvulnKind::IronCurtain
-                    } else {
-                        InvulnKind::ForceShield
-                    },
-                )
-            }));
+            drop(entity);
+            drop(hot);
+            world.substrate.entities.set_invulnerability(
+                id,
+                (input["ic"] == true).then(|| {
+                    InvulnerabilityState::new(
+                        crate::sim::timer::CdTimer::started(
+                            input["start"].as_u64().unwrap() as i32,
+                            input["duration"].as_u64().unwrap() as i32,
+                        ),
+                        if input["ic_kind"] == 0 {
+                            InvulnKind::IronCurtain
+                        } else {
+                            InvulnKind::ForceShield
+                        },
+                    )
+                }),
+            );
             Some(id)
         };
         intern_rule_type_ids(&mut world.interner, &rules);
@@ -532,11 +542,16 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             target.position.set_sub_y_for_test(SimFixed::from_num(128));
             target.position.set_exact_z_leptons_for_test(Some(624));
             target_health.set_for_test(100);
+            drop(target);
+            drop(target_health);
             if primary == protected_primary {
-                target.set_invulnerability(Some(InvulnerabilityState::new(
-                    crate::sim::timer::CdTimer::started(100, 10),
-                    InvulnKind::IronCurtain,
-                )));
+                world.substrate.entities.set_invulnerability(
+                    id,
+                    Some(InvulnerabilityState::new(
+                        crate::sim::timer::CdTimer::started(100, 10),
+                        InvulnKind::IronCurtain,
+                    )),
+                );
             }
             ids.push((id, primary));
         }
@@ -638,7 +653,8 @@ fn iron_curtain_isolation_precedes_ground_range_and_aircraft_damage_scaling() {
                 .set_sub_x_for_test(SimFixed::from_num(x % 256));
             actor.position.set_sub_y_for_test(SimFixed::from_num(128));
             actor.position.set_exact_z_leptons_for_test(Some(z));
-            assert_eq!(actor.air_spatial_bucket().is_some(), air);
+            drop(actor);
+            assert_eq!(world.substrate.entities.air_spatial_bucket(id).is_some(), air);
             if air {
                 world.add_entity_occupancy(id);
             }
@@ -646,15 +662,13 @@ fn iron_curtain_isolation_precedes_ground_range_and_aircraft_damage_scaling() {
         };
         let protected = place(2808 - distance);
         let neighbor = place(2828);
-        world
-            .substrate
-            .entities
-            .get_mut(protected)
-            .unwrap()
-            .set_invulnerability(Some(InvulnerabilityState::new(
+        world.substrate.entities.set_invulnerability(
+            protected,
+            Some(InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(100, 10),
                 kind,
-            )));
+            )),
+        );
         intern_rule_type_ids(&mut world.interner, rules);
         world.resolve_type_handles(rules);
         let wh = rules.warhead(warhead).unwrap();
@@ -723,10 +737,14 @@ fn protected_primary_outside_the_radius_cancels_even_without_receivers() {
     let actor = world.substrate.entities.get_mut(id).unwrap();
     actor.position.set_sub_x_for_test(SimFixed::from_num(128));
     actor.position.set_sub_y_for_test(SimFixed::from_num(128));
-    actor.set_invulnerability(Some(InvulnerabilityState::new(
-        crate::sim::timer::CdTimer::started(100, 10),
-        InvulnKind::IronCurtain,
-    )));
+    drop(actor);
+    world.substrate.entities.set_invulnerability(
+        id,
+        Some(InvulnerabilityState::new(
+            crate::sim::timer::CdTimer::started(100, 10),
+            InvulnKind::IronCurtain,
+        )),
+    );
     intern_rule_type_ids(&mut world.interner, rules);
     world.resolve_type_handles(rules);
     let origin = (RAD_NO_ATTACKER, None, world.interner.intern("AP"));

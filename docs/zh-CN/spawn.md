@@ -151,11 +151,14 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 | `NumPlayers` | 2 至 120；超过 30 人的地图仅能离线游玩 |
 | `Seed` | 0 至 65535；必填 |
 | `MapType` | 0 群岛、1 大陆、2 团队大陆、3 内陆、4 山地 |
-| `Theater` | 0 温带、1 雪地 |
+| `Theater` | 0 温带、1 雪地、2 都市、3 沙漠 |
 | `VeraFair` | `yes` 表示公平起始 |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | 可选，与对话框的滑块一致 |
+| `VeraUrban`, `UrbanPresence` | `yes` 与 0–100，对应“建筑物”滑块（城市存在感） |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | 可选，0–100，与“中立”页滑块一致 |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | 可选，与[额外项](random-map-extras.md)的选择一致；省略或为 0 即关闭或原始 |
 
-超出范围的数字会像对话框那样被限制。其他地形、城市存在感（`VeraUrban`）和[额外项](random-map-extras.md)目前会被拒绝，无法安置所有玩家的地图也会被拒绝。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机地图，生成会报告模式 ID 并拒绝请求。
+超出范围的数字会像对话框那样被限制。0 至 3 之外的气候，以及无法安置所有玩家的地图会被拒绝。对话框提供的全部选项与额外项都按相同含义接受；生成不会读取 Ares 的“城市区域”复选框，因为选项来自共享代码而非 Ares。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机地图，生成会报告模式 ID 并拒绝请求。
 
 它把地图写入 `--output`，只有新文件完整后才替换该文件：一张名为 `Random Map <seed>` 的多人地图，带预览和起始标头。随后打印
 

@@ -66,11 +66,9 @@ pub fn validate_ares_state_for_load(
     unit_deliveries: &UnitDeliveryState,
     ares: bool,
 ) -> Result<(), SnapshotRestoreError> {
-    for (_, entity) in entities.iter_sorted() {
-        entity
-            .validate_ares_compatibility(ares)
-            .map_err(SnapshotRestoreError::InvalidUnitDelivery)?;
-    }
+    entities
+        .validate_ares_compatibility(ares)
+        .map_err(SnapshotRestoreError::InvalidUnitDelivery)?;
     unit_deliveries
         .validate_ares_compatibility(ares)
         .map_err(SnapshotRestoreError::InvalidUnitDelivery)?;
