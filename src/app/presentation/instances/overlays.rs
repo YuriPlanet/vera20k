@@ -1534,7 +1534,11 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         bodies.push(super::CellBody {
             cell: (entry.rx, entry.ry),
             draw: super::CellBodyDraw {
-                atlas: super::CellBodyAtlas::Overlay,
+                atlas: if spr.page == 1 {
+                    super::CellBodyAtlas::Overlay4x
+                } else {
+                    super::CellBodyAtlas::Overlay
+                },
                 render_z: body_z.render_z,
             },
             instance,
@@ -1933,11 +1937,16 @@ pub(crate) fn build_overlay_instances(
         let pieces = [(TerrainPiece::Body, body), (TerrainPiece::Shadow, shadow)]
             .into_iter()
             .filter_map(|(piece, sprite)| {
+                let sprite = sprite?;
                 Some(ObjectPieceInstance {
-                    target: ObjectTexture::TerrainShp(piece),
+                    target: if sprite.page == 1 {
+                        ObjectTexture::TerrainShp4x(piece)
+                    } else {
+                        ObjectTexture::TerrainShp(piece)
+                    },
                     render_z,
                     instance: native_terrain_instance(
-                        sprite?,
+                        sprite,
                         piece,
                         point,
                         lift_px,
@@ -3206,6 +3215,7 @@ mod tests {
             offset_y: 0.0,
             draw_point_offset: [0, 0],
             extended: false,
+            page: 0,
         };
         let mut entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry> = Default::default();
         entries.insert(

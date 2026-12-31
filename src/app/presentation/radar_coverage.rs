@@ -1566,7 +1566,7 @@ fn update(state: &GameRenderCtx<'_>, coverage: &mut RadarCoverage, clock_ms: u64
         return false;
     };
     if world.presentation_paused(state.frontend.screen)
-        || (state.platform.focus.pauses_on_focus_loss() && !state.platform.focus.window_active())
+        || (state.platform.focus.pauses_on_focus_loss() && !state.platform.focus.application_active())
     {
         // Keep the last picture and discard paused wall time, including a
         // pause that received no redraws between its start and its end.

@@ -50,6 +50,7 @@ lang: zh-CN
 - [弹头自伤](phobos-allow-damage-on-self.md)
 - [建筑类型选择](phobos-building-type-selectable.md)
 - [步兵自动部署](phobos-infantry-auto-deploy.md)
+- [初始生命值与克隆生命值](phobos-initial-strength.md)（科技类型的 `InitialStrength` 与建筑类型的 `InitialStrength.Cloning`）
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)
 - [按类型的空降仓](phobos-drop-pod.md)
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
@@ -144,6 +145,7 @@ lang: zh-CN
 - [超时空传送与移动](phobos-chrono-teleport.md)（`ChronoSparkleDisplayDelay`、建筑闪光位置、前后硬直、单位级传送动画列表与 Teleport 延迟键）
 - [自定义兵营出兵格](phobos-barracks-exit-cell.md)（建筑的 `BarracksExitCell` 替换原版首选格偏移，并把 `ExitCoord` 应用到实际选中的停靠格）
 - [建筑变更所属时同步相链接单位](phobos-building-radio-link-sync-owner.md)（`BuildingRadioLink.SyncOwner` 的全局与按建筑开关，控制建筑换主时是否带走停靠或链接的单位）
+- [免排队进出载具或建筑](phobos-no-queue-enter-unload.md)（`NoQueueUpToEnter`/`NoQueueUpToUnload` 让乘客免排队上下运输载具或进出可吸收建筑）
 - [被心控单位的命令](phobos-captive-orders.md)（被心控的单位会继续原来的攻击移动）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
@@ -173,7 +175,7 @@ lang: zh-CN
 - [碾压倾斜与减速](phobos-crush-tilt.md)（`TiltsWhenCrushes.*`、`CrushForwardTiltPerFrame`、`CrushOverlayExtraForwardTilt`、`CrushSlowdownMultiplier` 与 `SkipCrushSlowdown`）
 - [空爆、分裂与碎片](phobos-airburst-splits.md)（`Splits.*`、`Airburst.*`、`ClusterScatter.*`、`BallisticScatter.*` 与 `Shrapnel.*`）
 - [Warhead decloaking](phobos-decloak-damaged-targets.md)（`DecloakDamagedTargets` 每个弹头和全局）
-- 潜艇、海豚和巨型乌贼在攻击途中会重新潜入隐形：`DecloakToFire=no` 的武器在装填期间或目标处于射程内时，都不再让开火者保持现形。雷鸣攻击潜艇使用鱼雷时同样如此。开火者随后隐形时，飞行中的炮弹仍算作它发射的
+- [装填与射程内的重新隐形](phobos-recloak-reload.md)（潜艇、海豚和巨型乌贼在攻击途中会重新潜入隐形：`DecloakToFire=no` 的武器在装填期间或目标处于射程内时，都不再让开火者保持现形。雷鸣攻击潜艇使用鱼雷时同样如此。开火者随后隐形时，飞行中的炮弹仍算作它发射的）
 - [仅在本地视野内屏幕抖动](phobos-local-screen-shake.md)（`ShakeIsLocal` 每个弹头和全局）
 - [弹头碎片动画与数量限制](phobos-warhead-debris-anims.md)（每个弹头的 `DebrisAnims`、`Debris.Conventional`、`DebrisTypes.Limit` 和 `DebrisMinimums`，以及全局 `Debris.Conventional`）
 - [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
@@ -203,6 +205,7 @@ lang: zh-CN
 - [自定义电弧](phobos-electric-bolt.md)（`Bolt.Disable1/2/3`、`Bolt.Arcs`、`Bolt.Duration`、`Bolt.FollowFLH`，以及全局和按武器的 `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`）
 - [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）
 - [被心控单位的自动攻击延迟](phobos-mind-control-threat-delay.md)（`[General]` 与按弹头的 `MindControl.ThreatDelay`）
+- [心灵控制增强、自定义过载与变形重置](phobos-mind-control.md)（`MindControlRangeLimit`、`MindControlSize`、`MindControl.IgnoreSize`、`MindControlLink.VisibleToHouse`、`MultiMindControl.ReleaseVictim`、弹头 `MindControl.Anim`、`Overload.*` 与 `Convert.ResetMindControl`）
 - [Nonprovocative 弹头](phobos-nonprovocative-warheads.md)（`[Warhead] Nonprovocative`）
 - 桥上防空：高桥上的单位可以射击同一座桥上空的飞行单位。原版不允许开火
 - [对友军施加狂暴](phobos-allow-berzerk-on-allies.md)（`[CombatDamage] AllowBerzerkOnAllies`）
@@ -212,6 +215,7 @@ lang: zh-CN
 - [动画色盘与光照增强](phobos-anim-palette.md)（`AltPalette` 所属方/默认配色、`NO_REMAP` 与迷雾层级、格子抽屉判定优先于 `AltPalette`、`AltPalette.ApplyLighting=`、`[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`、建筑槽与 `TheaterPalette=`）
 - [Tiled 动画间距与对齐](phobos-tiled-anim.md)（`Tiled.Interval=`、`Tiled.AlignToCenter=` 与 Tiled `CustomPalette=` 色盘钩子）
 - [隐形附着动画透明度与关键帧](phobos-cloaked-translucency.md)（`Translucency.Cloaked=`、`Translucency`/`Translucency.Cloaked` 关键帧、`Absolute=` 延迟解析、建筑槽帧与插值）
+- [运输乘客、开顶射击与共享弹药](phobos-transport-passengers.md)（`PassengerDeletion.*`、`OpenTopped.*`/`OpenTransport.*` 覆盖键、`Ammo.Shared*`、`Passengers.SyncOwner*` 与 `ReloadInTransport`）
 - [上了运输工具的伊文仍保有炸弹](ares-ivan-bomb-abductor.md)（安放者登车后仍记击杀；没有对应的键）
 
 <a id="reference-only"></a>

@@ -483,13 +483,19 @@ impl SaveRepository {
         }))
     }
 
+    /// Whether an ordinary player load can upgrade this save in memory to the
+    /// current layout without writing a converted slot.
+    pub fn can_load_older(header: &GameSnapshotHeader) -> bool {
+        migration::supports(header)
+    }
+
     pub fn can_migrate(header: &GameSnapshotHeader) -> bool {
         // The browser host's memory write does not confirm IndexedDB persistence.
         !cfg!(all(
             feature = "wasm",
             target_arch = "wasm32",
             target_os = "unknown"
-        )) && migration::supports(header)
+        )) && Self::can_load_older(header)
     }
 
     pub fn migrate_to_slot(

@@ -14,7 +14,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
-use super::GameSnapshotHeader;
+use super::{GameSnapshot, GameSnapshotHeader};
 use crate::util::save_codec;
 
 /// Placed right after the plaintext header of a compressed save. A save whose
@@ -74,7 +74,7 @@ pub fn encode(bytes: &[u8], mode: StorageMode) -> Result<Vec<u8>, Error> {
 /// Restore a stored save to the bincode stream the loader expects. Plain saves,
 /// older layouts and foreign files have no marker and are returned byte-for-byte.
 pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
-    let Ok((_, rest)) = save_codec::deserialize_with_remainder::<GameSnapshotHeader>(bytes) else {
+    let Ok((_, rest)) = GameSnapshot::read_stored_header(bytes) else {
         return Ok(bytes.to_vec());
     };
     if !rest.starts_with(COMPRESSED_MARKER) {

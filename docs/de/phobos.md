@@ -67,6 +67,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Gebäudetypauswahl](phobos-building-type-selectable.md)
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode` global und im Client sowie `WeaponGroupAsN` je Fahrzeug)
 - [Infanterie-Auto-Deploy](phobos-infantry-auto-deploy.md)
+- [Startleben und Klon-Leben](phobos-initial-strength.md) (`InitialStrength` an TechnoTypes und `InitialStrength.Cloning` an BuildingTypes)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md)
 - [Fallschirme pro Typ](phobos-drop-pod.md)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` und `MissileSpawnAttackCell`)
@@ -151,6 +152,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Chronosphäre: Teleport und Bewegung](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, Funkenpositionen am Gebäude, Vor-/Nachverzögerungen, Warp-Animationslisten pro Typ und Teleport-Verzögerungsschlüssel)
 - [Eigene Ausrückzelle für Kasernen](phobos-barracks-exit-cell.md) (`BarracksExitCell` je Gebäudetyp ersetzt die originalen bevorzugten Zellversätze und setzt `ExitCoord` auf die gewählte Dockzelle)
 - [Eigentümerwechsel der Funkverbindung](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` global und je Gebäudetyp steuert, ob ein Gebäude seine angedockten und verbundenen Einheiten beim Eigentümerwechsel mitnimmt)
+- [Ein- und Aussteigen ohne Warteschlange](phobos-no-queue-enter-unload.md) (`NoQueueUpToEnter`/`NoQueueUpToUnload` lassen Passagiere Transporter oder Absorber ohne die originale Warteschlange betreten und verlassen)
 - [Befehle einer übernommenen Einheit](phobos-captive-orders.md) (eine per Gedankenkontrolle übernommene Einheit setzt ihre Angriffsbewegung fort)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` leert und tötet die Kinder eines abgeschalteten Spawners; `MissileSpawnAttackCell` zielt auf die Zelle des Ziels)
 - V3-Raketenwerfer, Dreadnoughts, Boomer und Flugzeugträger neben einer hohen Brücke: Bei einem Angriffsbefehl fahren sie auf eine Zelle abseits der Brücke und feuern. Im Original bleiben sie stehen
@@ -183,7 +185,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Überrollneigung und -verlangsamung](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` und `SkipCrushSlowdown`)
 - [Airburst, Splits und Shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` und `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` pro Sprengkopf und weltweit)
-- U-Boote, Delfine und Riesenkraken tauchen auch während eines Angriffs wieder ab: Eine Waffe mit `DecloakToFire=no` hält den Schützen weder beim Nachladen noch durch ein Ziel in Reichweite sichtbar. Das Boomer-U-Boot tut das mit seinen Torpedos. Ein Geschoss im Flug zählt weiter für einen Schützen, der sich inzwischen tarnt
+- [Tarnen während Nachladen und in Reichweite](phobos-recloak-reload.md) (U-Boote, Delfine und Riesenkraken tauchen auch während eines Angriffs wieder ab: Eine Waffe mit `DecloakToFire=no` hält den Schützen weder beim Nachladen noch durch ein Ziel in Reichweite sichtbar. Das Boomer-U-Boot tut das mit seinen Torpedos. Ein Geschoss im Flug zählt weiter für einen Schützen, der sich inzwischen tarnt)
 - [Screen-Shake nur lokal](phobos-local-screen-shake.md) (`ShakeIsLocal` pro Sprengkopf und weltweit)
 - [Trümmeranimationen und -grenzen für Sprengköpfe](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` und `DebrisMinimums` pro Sprengkopf sowie global `Debris.Conventional`)
 - [Kippamplituden für Sprengköpfe](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` und `Rocker.AmplitudeOverride` pro Sprengkopf)
@@ -213,6 +215,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual]` und pro Sprengkopf `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, dazu `CombatLightChance` und `CLIsBlack`)
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
 - [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)
+- [Gedankenkontroll-Verstärkungen, benutzerdefinierte Überlast und Umwandlungs-Reset](phobos-mind-control.md) (`MindControlRangeLimit`, `MindControlSize`, `MindControl.IgnoreSize`, `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`, Warhead `MindControl.Anim`, `Overload.*` und `Convert.ResetMindControl`)
 - [Nonprovocative-Warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
 - Flugabwehr auf Brücken: Eine Einheit auf einer hohen Brücke kann Flugzeuge über derselben Brücke beschießen. Das Original verweigert den Schuss
 - [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
@@ -222,6 +225,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Animationspaletten und Beleuchtung](phobos-anim-palette.md) (`AltPalette` Besitzer-/Standardschema, `NO_REMAP` und Nebelschicht, Vorrang des Zellzeichners, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, Gebäudeslots und `TheaterPalette=`)
 - [Tiled-Animationsabstand und -ausrichtung](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` und der Tiled-`CustomPalette=`-Palettenhook)
 - [Transparenz getarnter Anhänge und Keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, Keyframes für `Translucency`/`Translucency.Cloaked`, verzögerte `Absolute=`-Auflösung, Gebäudeslot-Frames und Interpolation)
+- [Transportpassagiere, offene Feuerluken und geteilte Munition](phobos-transport-passengers.md) (`PassengerDeletion.*`, Overrides für `OpenTopped.*`/`OpenTransport.*`, `Ammo.Shared*`, `Passengers.SyncOwner*` und `ReloadInTransport`)
 - [Ein Ivan im Transporter behält seine Bomben](ares-ivan-bomb-abductor.md) (wer einsteigt, bekommt die Abschüsse weiter gutgeschrieben; kein Schlüssel)
 
 <a id="reference-only"></a>

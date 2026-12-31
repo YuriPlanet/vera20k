@@ -35,7 +35,7 @@ impl RuleSet {
         self.source_ini_hash.hash(&mut hasher);
         // OFF must preserve every old digest. The approved profile belongs
         // to the deterministic Rules identity, not the controller's state.
-        if let Some(profile)=self.match_cheat() {
+        if let Some(profile) = self.match_cheat() {
             b"vera-match-cheat-v1".hash(&mut hasher);
             profile.hash(&mut hasher);
         }
@@ -3128,8 +3128,7 @@ impl RuleSet {
             &self.general.empulse_warhead,
         )
             .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             if !self.mind_control.mind_control_ignore_size
                 || self.mind_control.mind_control_link_visible_to_house
                     != crate::rules::phobos_shields::AffectedHouse::ALL
@@ -3605,8 +3604,7 @@ impl RuleSet {
                 self.phobos_warhead_anim.hash(&mut hasher);
             }
         }
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             let control_anims =
                 Self::by_upper_id(self.warhead_entries().filter_map(|(name, wh)| {
                     wh.mind_control_anim

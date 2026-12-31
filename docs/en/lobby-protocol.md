@@ -1051,6 +1051,10 @@ as long. The way back ends when they create or join another room, enter Quick Ma
 out. The `finish` they send when they leave next counts in place of the first one. Any other
 `finish` is final, so a game that fell out of sync brings nobody back.
 
+On a bad connection that first `finish` can arrive after the player is back, and the lobby
+then counts them as gone again. So a game whose `renew_relay` is refused with `unknown_match`
+asks for `GET /v1/match/resume` before its ticket runs out.
+
 The lobby has no other part in it. That a player is there, that the computer plays their
 base and that they are back are orders of the match, which its relays carry like any other.
 
@@ -1225,12 +1229,24 @@ The lobby keeps a session's last three reports per relay for 30 minutes. They he
 the player's federation home and watch relay. Room pings show 9999 if the player could
 not reach the selected relay. A single miss cannot move a shared match. After two full
 checks fail at one relay while another answers, the lobby can choose an alternative
-that answered every player's latest check. The change must stay within 20 ms of the
-original route's score for each player without repeated failures. A reply ends the
-failure streak. Matches already in progress keep their routes. A request from
-another country than the last report, or 200 km or more from it, clears the session's
-reports; unless that request was the report, the lobby then sends the session
-`relay_probes_cleared`, and the game probes again without showing it.
+that answered every player's latest check. Normally this adds at most 20 ms to the
+score of any player without repeated failures. A reply ends the failure streak.
+Matches already in progress keep their routes.
+
+The lobby can request an early recheck with `relay_probes_cleared` when at least
+two independent networks miss a relay while reaching others. All current misses
+must be in one country and the relay must answer elsewhere. The lobby keeps
+the first reading. If a player repeatedly misses the selected relay and the
+regional problem persists, a new unranked match with at least two players and
+no observers can exceed the 20 ms limit as a last resort. The lobby picks the
+verified alternative that minimizes the slowest player's score, including the
+delay between linked relays. Each player's latest check of their proposed
+relay must include at least ten attempts and replies to at least half of them.
+A recent connection timeout also rules that route out.
+
+A request from a different country or at least 200 km from the last report clears
+the session's reports. Unless the request itself carried a report, the lobby sends
+`relay_probes_cleared` and the game checks again in the background.
 
 A player's network seems to block the game when no relay answered any of their reports of
 the last 30 minutes, at least two relays each missed a full check, and one of those answered

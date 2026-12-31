@@ -28,8 +28,8 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_parser::ini_value::PartialIntPair;
 pub use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
+use crate::rules::ini_parser::ini_value::{PartialDoublePair, PartialIntPair};
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::terrain_rules::LandType;
@@ -44,6 +44,18 @@ pub use phobos_drop_pod::PhobosDropPod;
 pub use phobos_drop_pod::ResolvedDropPod;
 
 use crate::rules::threat_coefficients;
+
+/// Phobos `Math::clamp(value, 1, maximum)` (`YRMath.h:76..85`): compares in
+/// order, so a maximum below one still follows the native branches.
+pub fn clamp_initial_strength(value: i32, maximum: i32) -> i32 {
+    if value < 1 {
+        1
+    } else if maximum < value {
+        maximum
+    } else {
+        value
+    }
+}
 
 /// ObjectTypeClass::ReadINI5F95DC..5F9616 reads fixed ART under its retained
 /// ImageFile. Missing/invalid values preserve each current constructor/read byte.
@@ -686,6 +698,10 @@ pub struct ObjectType {
     pub not_human: bool,
     /// Hit points (health). 0 = invincible or not applicable.
     pub strength: i32,
+    /// Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`): the
+    /// constructor's starting health, clamped to the current `Strength` after
+    /// every reached rules pass. `None` keeps the stock type `Strength`.
+    pub initial_strength: Option<i32>,
     /// `DontScore=` — this object's destruction is invisible to the end-of-match
     /// score. gamemd's kill-record step returns on this byte before ANY
     /// bookkeeping, so the victim contributes no kill, no loss and no points.
@@ -836,6 +852,47 @@ pub struct ObjectType {
     /// (`OpenTransport.DamageMultiplier=` on the passenger); `None` inherits
     /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
     open_transport_damage_multiplier: Option<f32>,
+    /// Phobos `TechnoTypeExt::ReloadInTransport` (`ReloadInTransport=`),
+    /// `None` inherits `[General] ReloadInTransport`.
+    reload_in_transport: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_RangeBonus`
+    /// (`OpenTopped.RangeBonus=`); `None` inherits
+    /// `[CombatDamage] OpenToppedRangeBonus=`.
+    open_topped_range_bonus: Option<i32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_WarpDistance`
+    /// (`OpenTopped.WarpDistance=`); `None` inherits
+    /// `[CombatDamage] OpenToppedWarpDistance=`.
+    open_topped_warp_distance: Option<i32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_IgnoreRangefinding`; `None` inherits
+    /// `[General] OpenTopped.IgnoreRangefinding`.
+    open_topped_ignore_rangefinding: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfDeactivated`; `None`
+    /// inherits `[General] OpenTopped.AllowFiringIfDeactivated`.
+    open_topped_allow_firing_if_deactivated: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfAttackedByLocomotor`;
+    /// `None` inherits `[General] OpenTopped.AllowFiringIfAttackedByLocomotor`.
+    open_topped_allow_firing_if_attacked_by_locomotor: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_ShareTransportTarget`; `None`
+    /// inherits `[General] OpenTopped.ShareTransportTarget`.
+    open_topped_share_transport_target: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`; `None` inherits
+    /// `[General] OpenTopped.DecloakToFire`.
+    open_topped_decloak_to_fire: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`
+    /// (`OpenTransport.RangeBonus=` on the passenger); `None` inherits
+    /// `[CombatDamage] OpenTransport.RangeBonus=`.
+    open_transport_range_bonus: Option<i32>,
+    /// Phobos `TechnoTypeExt::Ammo_Shared` (`Ammo.Shared=`), default `no`.
+    ammo_shared: bool,
+    /// Phobos `TechnoTypeExt::Ammo_Shared_Group` (`Ammo.Shared.Group=`),
+    /// default `-1` (wildcard). Stored as `Some` only when the key is present.
+    ammo_shared_group: Option<i32>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner`; `None` inherits
+    /// `[General] Passengers.SyncOwner`.
+    passengers_sync_owner: Option<bool>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner_RevertOnExit`; `None`
+    /// inherits `[General] Passengers.SyncOwner.RevertOnExit`.
+    passengers_sync_owner_revert_on_exit: Option<bool>,
     /// Phobos `BuildingTypeExt::PlacementPreview` (`PlacementPreview=`),
     /// default true. The preview also needs the rules global and the client
     /// switch.
@@ -1201,9 +1258,19 @@ pub struct ObjectType {
     pub phobos_skip_crush_slowdown: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
-    /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
-    /// not ported.
+    /// with, and the NoQueueUpToEnter admission rewrite's by-size test.
     pub phobos_passengers_by_size: bool,
+    /// Phobos `NoQueueUpToEnter=` (`Nullable<bool>`): this type's
+    /// no-queue boarding override; `None` inherits the class-specific
+    /// `[General]` fallback (`.Buildings` for a BuildingType).
+    pub phobos_no_queue_up_to_enter: Option<bool>,
+    /// Phobos `NoQueueUpToUnload=` (`Nullable<bool>`): this type's no-queue
+    /// unloading override; `None` inherits `[General]` (`.Buildings` for a
+    /// BuildingType).
+    pub phobos_no_queue_up_to_unload: Option<bool>,
+    /// Phobos `NoQueueUpToEnter.BoardDistance=` (`Nullable<int>`): this
+    /// transport type's boarding radius; `None` inherits `[General]`.
+    pub phobos_no_queue_up_to_enter_board_distance: Option<i32>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):
@@ -1631,6 +1698,11 @@ pub struct ObjectType {
     /// operational before `BuildingExt::KickOutClone` produces a copy. False
     /// keeps only the source's alive/limbo/warped-out checks.
     pub cloning_powered: bool,
+    /// Phobos `BuildingTypeExt::InitialStrength_Cloning` (Building only,
+    /// default `{1.0}`): range of percentages applied to an infantry's
+    /// starting health when it exits a `Cloning=yes` building at
+    /// `BuildingClass_ExitObject` (`0x443C81`).
+    pub initial_strength_cloning: PartialDoublePair,
     /// TechnoTypeExt Experience.* and Promote.* (TypeExt+17B..+1B0,
     /// +503..+540), projected from the retained rules reader
     /// (`rules::ares_veterancy`).
@@ -2423,24 +2495,41 @@ pub struct ObjectType {
     /// Phobos `MindControlRangeLimit=` (`Valueable<Leptons>`): a controlled
     /// unit farther than this planar distance from its controller is freed.
     /// The constructor's `Leptons` value is 0, which disables the check.
-    #[cfg(feature = "phobos")]
     pub mind_control_range_limit: i32,
     /// Phobos `MindControl.IgnoreSize=` (`Nullable<bool>`); `None` inherits
     /// `[General] MindControl.IgnoreSize` (constructor true).
-    #[cfg(feature = "phobos")]
     pub mind_control_ignore_size: Option<bool>,
     /// Phobos `MindControlSize=` (`Valueable<int>`, constructor 1): the
     /// control slots this type consumes while controlled.
-    #[cfg(feature = "phobos")]
     pub mind_control_size: i32,
     /// Phobos `MindControlLink.VisibleToHouse=` (`Nullable<AffectedHouse>`);
     /// `None` inherits `[General] MindControlLink.VisibleToHouse` (All).
-    #[cfg(feature = "phobos")]
     pub mind_control_link_visible_to_house: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// Phobos `MultiMindControl.ReleaseVictim=` (`Nullable<bool>`); `None`
     /// inherits `[General] MultiMindControl.ReleaseVictim` (constructor false).
-    #[cfg(feature = "phobos")]
     pub multi_mind_control_release_victim: Option<bool>,
+    /// Phobos `Overload.Count=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadCount`.
+    pub overload_count: Option<Vec<i32>>,
+    /// Phobos `Overload.Damage=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadDamage`.
+    pub overload_damage: Option<Vec<i32>>,
+    /// Phobos `Overload.Frames=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadFrames`.
+    pub overload_frames: Option<Vec<i32>>,
+    /// Phobos `Overload.DeathSound=` (`NullableIdx<VocClass>`): outer `None`
+    /// inherits `[AudioVisual] MasterMindOverloadDeathSound`; `Some(None)`
+    /// explicitly silences the cue.
+    pub overload_death_sound: Option<Option<String>>,
+    /// Phobos `Overload.ParticleSys=` (`Nullable<ParticleSystemTypeClass*>`):
+    /// `None` inherits `[CombatDamage] DefaultSparkSystem`.
+    pub overload_particle_sys: Option<String>,
+    /// Phobos `Overload.ParticleSysCount=` (`Nullable<int>`); `None` inherits
+    /// `[CombatDamage] Overload.ParticleSysCount` (constructor 5).
+    pub overload_particle_sys_count: Option<i32>,
+    /// Phobos `Convert.ResetMindControl=` (`Nullable<bool>`); `None` inherits
+    /// `[General] Convert.ResetMindControl` (constructor false).
+    pub convert_reset_mind_control: Option<bool>,
     /// PsychicDamage immunity. Buildings default true natively.
     pub immune_to_psionic_weapons: bool,
     /// Poison-warhead immunity.

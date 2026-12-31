@@ -2692,7 +2692,11 @@ fn visit_live_object(
             // count would skip, so he wakes and takes it
             // (`parallel_ai::counted_infantry_candidate`).
             if matches!(stage, TurnStage::PreMovement { .. })
-                && sim.substrate.entities.category_of(stable_id).is_some_and(|c| c.is_infantry())
+                && sim
+                    .substrate
+                    .entities
+                    .category_of(stable_id)
+                    .is_some_and(|c| c.is_infantry())
                 && sim.substrate.entities.sleeps_until(stable_id).is_some()
             {
                 sim.substrate.entities.wake(stable_id);
@@ -3258,6 +3262,16 @@ impl Simulation {
         };
         let quiet = |sim: &Simulation| entered_quiet && sim.quiet(stable_id);
         'post: {
+            // Phobos 0x4DA8A0: NoQueueUpToEnter fast boarding / NearbyLocation
+            // after the foot's locomotor process and before its tail.
+            if sim.no_queue_after_locomotor_enter(stable_id, rules, &mut object_ctx.effects) {
+                // The passenger was limboed into the transport this tick.
+                // Phobos's hook returns to the native Foot tail; VERA stops
+                // here so edge-sound, scatter, piggyback and weapon tails do
+                // not run against a newly limboed entity (documented residual
+                // in phobos-no-queue-enter-unload.md).
+                break 'post;
+            }
             sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
 
             // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.
@@ -3387,16 +3401,21 @@ impl Simulation {
                 // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
                 // The shared Techno owner supplies count/clock semantics; the
                 // Unit-only MobileFire pause is deliberately not used here.
+                let frame = sim.session.binary_frame() as i32;
                 if rules.ares()
-                    && let Some((entity, _)) = sim
+                    && sim
                         .substrate
                         .entities
-                        .get_mut_if_with_status(stable_id, |_, status| {
-                            status.is_object_alive() && !status.in_limbo()
-                        })
-                    && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
+                        .get_with_status(stable_id)
+                        .is_some_and(|(_, status)| status.is_object_alive() && !status.in_limbo())
                 {
-                    entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares());
+                    crate::sim::transport_reloaders::reload_techno_ammo_with_shared(
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        rules,
+                        stable_id,
+                        frame,
+                    );
                 }
                 //51BCA4..51BDCF follows the entire FootAI, including Process and
                 // its tails. A successful Scatter invokes Process a second time
@@ -3564,27 +3583,22 @@ impl Simulation {
                 // no corresponding ordinary Reload dispatch here. The native
                 // post-Foot alive gate precedes firing; no second gate is added.
                 let now = sim.session.binary_frame() as i32;
-                if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
-                    entity.category().is_unit()
-                        && sim
-                            .interner
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|obj| {
-                                entity.reload_unit_ammo_writes(
-                                    obj,
-                                    now,
-                                    crate::sim::movement::motion_query::is_moving,
-                                )
-                            })
-                }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
-                {
-                    entity
-                        .reload_unit_ammo(
-                            obj,
-                            sim.session.binary_frame() as i32,
-                            rules.ares(),
-                            crate::sim::movement::motion_query::is_moving,
-                        )
+                let unit_reload_writes =
+                    sim.substrate.entities.get(stable_id).is_some_and(|entity| {
+                        entity.category().is_unit()
+                            && sim
+                                .interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|obj| {
+                                    entity.reload_unit_ammo_writes(
+                                        obj,
+                                        now,
+                                        crate::sim::movement::motion_query::is_moving,
+                                    )
+                                })
+                    });
+                if unit_reload_writes {
+                    sim.reload_unit_ammo_with_shared(stable_id, rules, now)
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),

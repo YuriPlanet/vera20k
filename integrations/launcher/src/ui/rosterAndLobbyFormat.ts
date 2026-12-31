@@ -385,8 +385,6 @@ export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
         : `${ch.max_users}P`;
   const locked = Boolean(ch.flags & CHANNEL_KEYED);
   const ranked = ch.tournament > 0;
-  const liveRttMs = state.online.stats?.rttMs;
-  const ping = ch.ping > 0 ? ch.ping : liveRttMs != null && liveRttMs > 0 ? liveRttMs : null;
   const title = ch.name || rawMap || `Room ${ch.id.slice(0, 6)}`;
   const isMyActiveRoom =
     state.online.room.inRoom &&
@@ -471,7 +469,8 @@ export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
     mode: ranked ? 'Ranked' : 'Battle',
     users: ch.users,
     maxUsers: ch.max_users || 8,
-    ping,
+    // Only the room list estimates the gameplay route. Stats time the lobby's HTTP request.
+    ping: ch.ping > 0 ? ch.ping : null,
     region: 'VERA',
     locked,
     ranked,
@@ -548,10 +547,7 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
     maxWatchers: m.max_watchers ?? 16,
     delaySeconds: m.delay_seconds ?? 0,
     elapsed: formatElapsedFromEpoch(m.since),
-    ping:
-      state.online.stats?.rttMs != null && state.online.stats.rttMs > 0
-        ? state.online.stats.rttMs
-        : null,
+    ping: null,
     region: 'VERA',
     locked: Boolean(m.keyed),
     ranked: false,
@@ -725,10 +721,7 @@ export function buildStandingBotLobby(): RoomSummary {
     mode: 'Battle',
     users: 1,
     maxUsers: maxPlayers,
-    ping:
-      state.online.stats?.rttMs != null && state.online.stats.rttMs > 0
-        ? state.online.stats.rttMs
-        : null,
+    ping: null,
     region: 'VERA',
     locked: false,
     ranked: true,

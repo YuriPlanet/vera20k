@@ -115,6 +115,8 @@ pub(super) enum LoadingTarget {
 pub enum InGameMenuTarget {
     /// Escape opens the match actions with no settings attached.
     Menu,
+    /// Open the panel through the sidebar, optionally close it, then return with Esc.
+    CheatMenu(bool),
     Controls,
     Display,
     Gameplay,
@@ -132,7 +134,7 @@ impl InGameMenuTarget {
     fn state(self) -> crate::ui::pause_menu::InGameMenuState {
         use crate::ui::pause_menu::InGameMenuState;
         match self {
-            Self::Menu => InGameMenuState::Menu,
+            Self::Menu | Self::CheatMenu(_) => InGameMenuState::Menu,
             Self::Controls
             | Self::Display
             | Self::Gameplay
@@ -281,6 +283,7 @@ pub(super) struct SkirmishCapture {
     menu_input: Option<super::movies::abort_return::AbortReturnInput>,
     /// The menu presented and the route opened its dialog.
     menu_opened: bool,
+    cheat_menu_clicks: u8,
     /// Frames that dialog has presented since.
     menu_frames: u32,
     deploy_sent: bool,
@@ -2697,7 +2700,30 @@ impl SkirmishCapture {
                     && layout.internet.is_none(),
                 "settings visible on the opening pause menu"
             );
-            if target != Target::Menu {
+            if let Target::CheatMenu(want_open) = target {
+                let open = self.cheat_menu_clicks == 1;
+                ensure!(
+                    host.owners().match_state.menus.pause_cheat_menu() == Some(open)
+                        && host.owners().match_state.cheat_panel.is_open() == open,
+                    "Cheat Menu does not reflect the panel after Escape"
+                );
+                let rect = layout.button(PauseMenuButton::CheatMenu).context("missing Cheat Menu")?;
+                if self.cheat_menu_clicks == 0 || open != want_open {
+                    let point = super::movies::click_in_game(host, rect);
+                    self.cheat_menu_clicks += 1;
+                    ensure!(
+                        !host.owners().match_state.menus.is_open()
+                            && host.owners().match_state.cheat_panel.is_open() != open,
+                        "Cheat Menu did not toggle the panel and resume"
+                    );
+                    self.route.push(json!({"frame": frame, "action": "Cheat Menu", "point": point,
+                        "open": !open}));
+                    // Give the battle a frame before pressing Escape again.
+                    self.in_game_frames = 0;
+                    self.phase = Phase::Starting;
+                    return Ok(());
+                }
+            } else if target != Target::Menu {
                 host.owners_mut()
                     .settings
                     .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);

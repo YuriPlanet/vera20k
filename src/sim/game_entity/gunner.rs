@@ -81,6 +81,10 @@ impl GameEntity {
     /// negative/wrapped as Phobos' `size_t` sees it) replaces +2F8 and starts
     /// `ChargeTurretTimer` when positive. A zero or negative entry leaves +2F8
     /// at the rearm duration and leaves the timer as it was.
+    ///
+    /// Phobos `TechnoExt::CanCloakDuringRearm` (`Ext/Techno/Body.h:49`,
+    /// `0x6FCFE0`): `can_cloak_during_rearm` is `!weapon.decloak_to_fire` for
+    /// the weapon whose shot starts this rearm timer.
     pub fn rearm_after_fire(
         &mut self,
         rearm_timer: &mut crate::sim::combat::rof::RearmTimer,
@@ -88,7 +92,9 @@ impl GameEntity {
         duration: i32,
         charge_turret_delays: &[i32],
         burst_slot: i32,
+        can_cloak_during_rearm: bool,
     ) {
+        self.seldom.can_cloak_during_rearm = can_cloak_during_rearm;
         let selection = &mut self.seldom.turret_selection;
         selection.rearm_charge(duration);
         if !charge_turret_delays.is_empty() {

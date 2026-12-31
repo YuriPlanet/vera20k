@@ -749,7 +749,12 @@ pub(crate) fn plan_with_cache(
                     .entities()
                     .get(unit.id)
                     .and_then(|entity| entity.capture_manager())
-                    .is_some_and(|manager| manager.is_full(manager.count()))
+                    .is_some_and(|manager| {
+                        let count = sim
+                            .capture_effective_count(unit.id, rules)
+                            .unwrap_or_else(|| manager.count());
+                        manager.is_full(count)
+                    })
         })
         .collect();
     // A detector still leaving the producer covers one vacancy,

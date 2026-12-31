@@ -246,6 +246,11 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
             weapons_disabled: false,
             module_weapons_disabled: false,
             transporter_weapons_disabled: false,
+            transporter_deactivated: false,
+            transporter_attacked_by_locomotor: false,
+            transporter_allow_firing_if_deactivated: true,
+            transporter_allow_firing_if_attacked_by_locomotor: true,
+            transporter_decloak_to_fire: false,
             transporter_gunner_open_topped: false,
             transporter_cloaked: false,
             emp_remaining: int(&f["emp_remaining"]),
@@ -533,6 +538,30 @@ fn evaluate(input: &Value, ares: bool) -> (i32, Vec<&'static str>) {
     };
     let code = get_fire_error(&facts, &mut query, check_range) as i32;
     (code, query.calls)
+}
+
+/// A row evaluated with an explicit Phobos switch, after changing the
+/// resolved facts.
+fn evaluate_with_phobos(input: &Value, phobos: bool, edit: impl FnOnce(&mut FireFacts)) -> i32 {
+    let mut facts = facts(input, false);
+    facts.phobos = phobos;
+    edit(&mut facts);
+    let mut query = RowQuery {
+        input,
+        weapons: input["weapons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|slot| weapon(slot, input))
+            .collect(),
+        calls: Vec::new(),
+    };
+    get_fire_error(&facts, &mut query, true) as i32
+}
+
+/// A row evaluated as a Phobos game, after changing the resolved facts.
+fn evaluate_phobos(input: &Value, edit: impl FnOnce(&mut FireFacts)) -> i32 {
+    evaluate_with_phobos(input, true, edit)
 }
 
 /// `tools/spatial_oracle/fire_error.json`: the original class entries run
@@ -920,4 +949,86 @@ fn kratos_no_money_no_talk_gates_the_shot() {
     // A game that does not play Kratos keeps the original answer.
     input["kratos"] = false.into();
     assert_eq!(evaluate(&input, false).0, FireError::Ok as i32);
+}
+
+/// Phobos `TechnoClass_CanFire_OpenTopped` (`Hooks.Firing.cpp:484-532`,
+/// hook `0x6FC5C7`) and the `0x6FCA26` cloak override: the transport's
+/// deactivated, locomotor-held, weapons-disabled and decloak options decide
+/// an open-topped passenger's answer.
+#[test]
+fn phobos_open_topped_fire_options_gate_the_shot() {
+    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/fire_error.json",
+    ))
+    .unwrap();
+    let row = corpus["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["name"] == "T32.twin.fire_in_transport.infantry")
+        .unwrap();
+    let input = resolve(&corpus["defaults"], &row["input"]);
+    assert_eq!(evaluate(&input, false).0, FireError::Ok as i32);
+    assert_eq!(evaluate_phobos(&input, |_| {}), FireError::Ok as i32);
+
+    // A deactivated transport blocks the passenger only when its resolved
+    // option is false (default true).
+    assert_eq!(
+        evaluate_phobos(&input, |f| f.firer.transporter_deactivated = true),
+        FireError::Ok as i32
+    );
+    assert_eq!(
+        evaluate_phobos(&input, |f| {
+            f.firer.transporter_deactivated = true;
+            f.firer.transporter_allow_firing_if_deactivated = false;
+        }),
+        FireError::Illegal as i32
+    );
+
+    // A transport held by an IsLocomotor warhead follows the same option.
+    assert_eq!(
+        evaluate_phobos(&input, |f| {
+            f.firer.transporter_attacked_by_locomotor = true;
+            f.firer.transporter_allow_firing_if_attacked_by_locomotor = false;
+        }),
+        FireError::Illegal as i32
+    );
+
+    // Disabled transport weapons return OutOfRange after T32/T33.
+    assert_eq!(
+        evaluate_phobos(&input, |f| f.firer.transporter_weapons_disabled = true),
+        FireError::Range as i32
+    );
+
+    // DecloakToFire=yes on the transport skips its cloak check; without it
+    // the passenger's own cloak blocks a DecloakToFire weapon.
+    assert_eq!(
+        evaluate_phobos(&input, |f| {
+            f.firer.cloak_state = 1;
+        }),
+        FireError::Cloaked as i32
+    );
+    assert_eq!(
+        evaluate_phobos(&input, |f| {
+            f.firer.cloak_state = 1;
+            f.firer.transporter_decloak_to_fire = true;
+        }),
+        FireError::Ok as i32
+    );
+
+    // With `[General] Phobos=no`, the new options do not affect the stock
+    // T32/T33 answer even when the resolved facts carry type-derived values.
+    assert_eq!(
+        evaluate_with_phobos(&input, false, |f| {
+            f.firer.transporter_deactivated = true;
+            f.firer.transporter_allow_firing_if_deactivated = false;
+            f.firer.transporter_attacked_by_locomotor = true;
+            f.firer.transporter_allow_firing_if_attacked_by_locomotor = false;
+            f.firer.transporter_weapons_disabled = true;
+            f.firer.transporter_decloak_to_fire = true;
+            f.firer.cloak_state = 1;
+        }),
+        FireError::Cloaked as i32,
+        "Phobos off keeps only the stock T32/T33 checks"
+    );
 }

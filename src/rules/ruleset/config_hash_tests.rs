@@ -414,6 +414,57 @@ fn phobos_anim_damage_and_attach_fields_enter_the_config_hash() {
 }
 
 #[test]
+fn phobos_initial_strength_fields_join_the_digest_only_when_non_stock() {
+    let infantry = |extra: &str| {
+        format!("[General]\nPhobos=yes\n[InfantryTypes]\n0=INF\n[INF]\nStrength=100\n{extra}")
+    };
+    let base = folded_digest(&infantry(""));
+    assert_eq!(
+        base,
+        folded_digest(&infantry("InitialStrength=100\n")),
+        "an authored value equal to Strength leaves the stock digest"
+    );
+    assert_ne!(
+        base,
+        folded_digest(&infantry("InitialStrength=35\n")),
+        "a different starting health changes the simulation digest"
+    );
+
+    let building = |extra: &str| {
+        format!(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=VAT\n\
+             [VAT]\nStrength=500\nCloning=yes\n{extra}"
+        )
+    };
+    let base = folded_digest(&building(""));
+    assert_eq!(
+        base,
+        folded_digest(&building("InitialStrength.Cloning=1\n")),
+        "an authored single 1.0 leaves the stock digest"
+    );
+    assert_ne!(
+        base,
+        folded_digest(&building("InitialStrength.Cloning=0.5\n"))
+    );
+    assert_ne!(
+        base,
+        folded_digest(&building("InitialStrength.Cloning=0.5, 0.75\n"))
+    );
+
+    let non_cloning = |extra: &str| {
+        format!(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=VAT\n\
+             [VAT]\nStrength=500\nCloning=no\n{extra}"
+        )
+    };
+    assert_eq!(
+        folded_digest(&non_cloning("")),
+        folded_digest(&non_cloning("InitialStrength.Cloning=0.5\n")),
+        "a Cloning=no building never applies the percentage"
+    );
+}
+
+#[test]
 fn kratos_attach_effect_standalone_fields_enter_the_config_hash() {
     let hash = |warhead_extra: &str, object_extra: &str, weapon_extra: &str| {
         let ini = IniFile::from_str(&format!(
