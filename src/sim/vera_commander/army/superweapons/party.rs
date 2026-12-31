@@ -130,6 +130,20 @@ pub(in crate::sim::vera_commander) fn mark(
     state.curtain_party = Some(party);
 }
 
+fn funded(spare: i32, cost: i32, have: usize, wanted: u8) -> bool {
+    spare >= cost.saturating_mul(i32::from(wanted.saturating_sub(have.min(MAX) as u8)))
+}
+
+#[test]
+fn siege_reserve_shrinks_after_each_recruit() {
+    for have in 0..MAX {
+        let balance = (MAX - have) as i32 * 500;
+        assert!(funded(balance, 500, have, MAX as u8));
+        assert!(!funded(balance - 1, 500, have, MAX as u8));
+    }
+    assert!(funded(2500, 500, 0, 5));
+}
+
 // Budget a full charge group and one occupied production slot. Use the
 // rules' nominal build time since bonus factories can be lost on approach.
 fn preparation(build: i32, speed: i32, cells: i32) -> i32 {
@@ -162,7 +176,8 @@ pub(in crate::sim::vera_commander) fn train(
     let urgent = situation.wants_mcv
         || situation.save_for_mcv
         || situation.income_inactive;
-    if !sim.session().game_options().super_weapons
+    if (urgent && state.curtain_party.is_none())
+        || !sim.session().game_options().super_weapons
         || module_claims(
             sim.houses(),
             sim.ext_modules(),
@@ -203,15 +218,10 @@ pub(in crate::sim::vera_commander) fn train(
     };
     let Some(p) = profiles.get(ty) else { return };
     let spare = money.saturating_sub(situation.building_reserve);
-    // Under siege keep cash for ordinary reinforcements. A funded charge
-    // can itself break a column of vehicles approaching the base.
-    let defer = urgent || (situation.incoming_siege && spare < cost.saturating_mul(MAX as i32));
-    if defer && state.curtain_party.is_none() {
-        return;
-    }
     let Some(product) = sim.interner().object_type(ty, rules) else { return };
     let build = crate::sim::production::type_build_time(product, rules, sim.production().live_rules());
-    if state.curtain_party.is_none() && left > preparation(build, p.speed, 256) {
+    let across_map = i32::from(view.map_size.0) + i32::from(view.map_size.1);
+    if state.curtain_party.is_none() && left > preparation(build, p.speed, across_map) {
         return;
     }
     let targets: Vec<_> = view
@@ -270,6 +280,13 @@ pub(in crate::sim::vera_commander) fn train(
             || left > preparation(build, p.speed,
                 view.contact(goal).map_or(0, |e| isqrt(distance_sq(e.cell, view.base_center)))))
     {
+        return;
+    }
+    // Under siege fund the missing members only. Let an unfunded partial
+    // group time out through mark() rather than renew its claim forever.
+    let have = state.curtain_party.as_ref().map_or(0, |team| team.members.len());
+    let defer = urgent || (situation.incoming_siege && !funded(spare, cost, have, wanted));
+    if defer && have < MIN {
         return;
     }
     let party = state.curtain_party.get_or_insert_with(|| CurtainParty {
