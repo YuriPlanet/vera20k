@@ -71,6 +71,7 @@ fn hd_page(
         width: SIDE,
         height: SIDE,
         own_cover: false,
+        hd: None,
     }
 }
 

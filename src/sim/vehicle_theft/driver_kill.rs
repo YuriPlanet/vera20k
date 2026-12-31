@@ -408,7 +408,7 @@ pub(crate) fn ares_can_kill_driver(
         && (kind.airport_bound || !kind.dock.is_empty())
         || status.is_warped_out()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            actor.invulnerability(),
+            entities.invulnerability(id).as_ref(),
             binary_frame,
         )
     {

@@ -818,11 +818,7 @@ fn a_building_behind_a_deploying_yard_sleeps_only_holding_its_indicator() {
                 asleep_hidden += usize::from(sim.substrate.entities.sleeps_until(uplink).is_some());
             }
         }
-        let holds = sim
-            .substrate
-            .entities
-            .get(uplink)
-            .is_some_and(|entity| entity.behind_anim().is_some());
+        let holds = sim.substrate.entities.rare_links(uplink).behind_anim.is_some();
         (frames, asleep_as_it_came_up, asleep_hidden, holds)
     };
     for (rules, art) in [(&fixture.rules, false), (&bound, true)] {
@@ -887,12 +883,7 @@ fn defense_turrets_behind_a_yard_take_the_marker_only_with_the_fix() {
                     "{kind}"
                 );
                 assert_eq!(
-                    sim.substrate
-                        .entities
-                        .get(turret)
-                        .unwrap()
-                        .behind_anim()
-                        .is_some(),
+                    sim.substrate.entities.rare_links(turret).behind_anim.is_some(),
                     marked,
                     "{kind}, fix={fix}, count={count}"
                 );
@@ -1103,10 +1094,7 @@ CanBeHidden=False
             frames.push(sim.state_hash());
         }
         let has_behind = |sim: &Simulation, id: u64| {
-            sim.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.behind_anim().is_some())
+            sim.substrate.entities.rare_links(id).behind_anim.is_some()
         };
         let before = (
             has_behind(&sim, hidden_gatling),

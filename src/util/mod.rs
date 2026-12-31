@@ -29,6 +29,8 @@ pub mod device_identity;
 pub mod diagnostics;
 pub mod direction;
 pub mod direction_tables;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub mod discord_ipc;
 pub mod display_insets;
 pub mod extension_setting;
 pub mod fixed_math;

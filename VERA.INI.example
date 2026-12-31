@@ -24,6 +24,8 @@ Profile=yr
 ;TheaterSuffix=md
 
 [VERA]
+; Desktop only. Share game mode, map, player count and elapsed time with Discord.
+DiscordPresence=yes
 TranslucentFog=no
 HighTerrainBuildingLift=no
 InputDelayTicks=15

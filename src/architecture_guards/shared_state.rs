@@ -337,6 +337,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          subprocess pipe readers only read external command output",
     ),
     (
+        "util/discord_ipc.rs",
+        1,
+        "the Discord worker sleeps between nonblocking reads of a local reply and never reads the map or any cell",
+    ),
+    (
         "util/logging.rs",
         17,
         "never looks a cell up: the log-writer thread formats lines and rolls the \

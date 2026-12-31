@@ -99,7 +99,7 @@ Launch
     ├─ Options (6 pages, see the table below)
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
     │   ├─ Mods (not in the web build): list of mods and mixes, Play【VERA.INI [Paths] Mod, [MultiMod]; restarts】, Delete;
-    │   │   Mix Mods → Add to Mix or Remove from Mix, Create Mix【[ModMix1]…】, Back;
+    │   │   Mix Mods / Edit Mix → Add to Mix or Remove from Mix, Move Up, Move Down, Create Mix / Save Mix【[ModMix1]…】, Back;
     │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download or Uninstall, Back;
     │   │   Add Mod → import ZIPs or folders, or Make Your Own; Open Mods Folder
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)

@@ -1448,9 +1448,11 @@ fn phobos_weapon_detonation_uses_cached_house_for_ares_callback_with_anim_projec
         .set_owner_for_test(target_house);
     phobos_visit_at(&mut live, anim, 1);
     let frame = live.sim.session.binary_frame();
-    let victim = live.sim.entities().get(live.target).unwrap();
     assert!(
-        !crate::sim::superweapon::invulnerability::is_invulnerable(victim.invulnerability(), frame),
+        !crate::sim::superweapon::invulnerability::is_invulnerable(
+            live.sim.entities().invulnerability(live.target).as_ref(),
+            frame,
+        ),
         "a live invoker's later Russian owner decides the Ares callback even with \
          projectile_id set to the AnimId"
     );
@@ -1479,9 +1481,11 @@ fn phobos_weapon_detonation_uses_cached_house_for_ares_callback_with_anim_projec
     );
     phobos_visit_at(&mut dead, anim, 1);
     let frame = dead.sim.session.binary_frame();
-    let victim = dead.sim.entities().get(dead.target).unwrap();
     assert!(
-        crate::sim::superweapon::invulnerability::is_invulnerable(victim.invulnerability(), frame),
+        crate::sim::superweapon::invulnerability::is_invulnerable(
+            dead.sim.entities().invulnerability(dead.target).as_ref(),
+            frame,
+        ),
         "a dead invoker falls back to the cached American house for the Ares callback \
          even though the synthetic detonation's projectile_id is the AnimId"
     );

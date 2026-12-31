@@ -344,7 +344,7 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/presentation/state.rs", 3, SHARED_DRAW),
     ("app/presentation/unit_motion.rs", 2, SHARED_DRAW),
     ("app/state/platform/hardware_cursor.rs", 2, SHARED_DRAW),
-    ("render/batch.rs", 4, SHARED_CAMERA),
+    ("render/batch.rs", 5, SHARED_CAMERA),
     ("render/bit_font.rs", 11, SHARED_FONT),
     ("render/screenshot.rs", 2, SHELL_COMPOSITION),
     ("render/unit_atlas.rs", 3, FIRST_USE_PICTURES),
@@ -393,8 +393,9 @@ const SHARED_DRAW: Why = Why(
 );
 const SHARED_CAMERA: Why = Why(
     "SHARED_CAMERA",
-    "the batch camera's last upload, which every shell, loading and match pass writes through \
-     the `&BatchRenderer` it draws with; a map load's progress repaints write it while the \
+    "the batch camera's last upload, with VERA's HD art beside it (the soft edges' mode and \
+     the interface pages that have an HD twin), which every shell, loading and match pass \
+     writes through the `&BatchRenderer` it draws with; a map load's progress repaints write it while the \
      load holds the same renderer for its uploads (`FreshMapLoadServices`)",
 );
 const SHARED_FONT: Why = Why(
@@ -588,6 +589,7 @@ const STATICS_TO_REMOVE: &[(&str, &str, usize, Why)] = &[
     ("i18n/mod.rs", "Atomic*", 3, PLAY_STATE), // `Strings`
     ("i18n/mod.rs", "LazyLock", 1, PLAY_STATE), // `Strings`
     ("render/hd_art.rs", "Atomic*", 1, OWNER_COPY), // PACK_AVAILABLE: `ProcessAssets` (the mod folder)
+    ("render/hd_switch.rs", "Atomic*", 1, OWNER_COPY), // INTERFACE: `RetailOptionsProfile` (`HdArtWithPack=`)
 ];
 
 // Reasons to keep a static.

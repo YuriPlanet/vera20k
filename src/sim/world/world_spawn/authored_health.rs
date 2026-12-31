@@ -104,6 +104,7 @@ impl Simulation {
             voxel_recoil,
             rules,
             &mut super::FrameEffects::default(),
+            None,
         );
         // A map infantry row consumes its constructor identity even on a
         // missing cell. Real cells outside the playable area remain legal.

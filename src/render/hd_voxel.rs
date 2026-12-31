@@ -6,11 +6,11 @@
 //! the pack's `voxels/<hash>.png` in place of its voxel raster, and the
 //! turret and barrel on it from one picture of both
 //! (`app::presentation::instances::hd_units`). The simulation, the shadow,
-//! the light and the depth stay the voxel's. A unit on a slope draws a
-//! picture of it tilted, made from its level ones (`render::hd_tilt`), and
-//! until that is ready its level picture leaned to the ground. A pitched
-//! Rocket, a tunnelling unit and every unit until all its pictures are ready
-//! keep their voxel rasters.
+//! the light and the depth stay the voxel's. A unit on a slope or a pitched
+//! Rocket draws a picture of it tilted, made from its level ones
+//! (`render::hd_tilt`), and until that is ready its nearest ready picture
+//! leaned the rest of the way. A tunnelling unit and every unit until all its
+//! pictures are ready keep their voxel rasters.
 //!
 //! The picture is an APNG (or animated WebP) of [`HEADINGS`] frames (or a
 //! positive multiple of [`HEADINGS`] for multi-frame HVA animations, with each
@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use smol_str::SmolStr;
 
 use super::batch::{BatchRenderer, BatchTexture};
-use super::hd_tilt::{LevelCache, Shape, TiltedFrames};
+use super::hd_tilt::{LevelCache, Shape, TiltOrientation, TiltedFrames};
 use super::picture_atlas::{
     GamePictureFrames, HdSource, PICTURE_HOUSE, PictureBytes, PictureFile, PictureFrameId,
 };
@@ -178,16 +178,48 @@ fn read(dir: &Path, name: &str) -> Result<Option<Found>, String> {
     }))
 }
 
-/// A ground tilt a unit has its own pictures for.
+/// A ground tilt or body pitch a unit has its own pictures for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tilt {
     /// Standing on a slope type; 0, level ground, is the pack's own picture.
     Slope(u8),
     /// Halfway from one slope type to another.
     Between(u8, u8),
+    /// Body pitch in quantized steps of [`Self::PITCH_STEP`] radians (`-30..=30`
+    /// covering `-90°..=+90°` in 3° steps; 0 normalizes to `Slope(0)`).
+    /// Positive raises the nose (matching `RocketLocomotionClass`).
+    Pitch(i8),
 }
 
 impl Tilt {
+    /// Pitch steps per quarter turn (3° per step: exact hits at 15°, 30°,
+    /// 45°, 60°, 75°, and 90°). Fine enough that slow 60-frame launch raises
+    /// stay sub-pixel smooth even head-on toward the 30° isometric camera.
+    pub const PITCH_STEPS: i8 = 30;
+    /// Radians per pitch step (`π / 60` = 3°).
+    pub const PITCH_STEP: f32 = std::f32::consts::FRAC_PI_2 / Self::PITCH_STEPS as f32;
+
+    /// Quantized pitch tilt from a signed step (`-30..=30`), normalizing 0 to
+    /// the level picture [`Self::Slope`]`(0)`.
+    pub fn from_pitch_step(step: i8) -> Self {
+        let step = step.clamp(-Self::PITCH_STEPS, Self::PITCH_STEPS);
+        if step == 0 {
+            Self::Slope(0)
+        } else {
+            Self::Pitch(step)
+        }
+    }
+
+    /// The pitch in radians represented by this tilt when it is level or a
+    /// [`Self::Pitch`], `None` for ground slopes.
+    pub fn pitch_radians(self) -> Option<f32> {
+        match self {
+            Self::Slope(0) => Some(0.0),
+            Self::Pitch(step) => Some(f32::from(step) * Self::PITCH_STEP),
+            _ => None,
+        }
+    }
+
     /// Slope row `slope` by the first row with the same tilt, 0 for level
     /// ground (`voxel_slope::SLOPE_MATRICES`).
     pub fn same_slope(slope: u8) -> u8 {
@@ -211,16 +243,25 @@ impl Tilt {
                     phase_den: 2,
                 }),
             ),
+            Self::Pitch(_) => (0, None),
         }
     }
 
-    /// The tilt, in world space.
+    /// The ground slope tilt, in world space.
     pub fn matrix(self) -> glam::Mat3 {
         let (slope, blend) = self.pose();
         glam::Mat3::from_mat4(blend.map_or_else(
             || crate::util::voxel_pose::compute_slope_rotation(slope),
             crate::util::voxel_pose::compute_slope_blend_rotation,
         ))
+    }
+
+    /// How this tilt rotates the model relative to its heading.
+    pub(super) fn orientation(self) -> TiltOrientation {
+        match self {
+            Self::Pitch(step) => TiltOrientation::Body(f32::from(step) * Self::PITCH_STEP),
+            Self::Slope(_) | Self::Between(_, _) => TiltOrientation::World(self.matrix()),
+        }
     }
 }
 
@@ -281,7 +322,7 @@ fn prepare(job: TiltJob) -> Option<Tilted> {
         source: job.source,
         levels: job.levels,
         shapes,
-        slope: job.tilt.matrix(),
+        orientation: job.tilt.orientation(),
     };
     let rects = (0..job.banks * HEADINGS)
         .map(|frame| frames.rect(frame))
