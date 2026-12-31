@@ -3173,21 +3173,22 @@ pub(crate) fn shore_yard_site(
         let z = map.zone_at(u16::try_from(x).ok()?, u16::try_from(y).ok()?, MovementLayer::Ground);
         (z != 0).then_some(z)
     };
-    let mut covered = BTreeSet::new();
+    let mut yards = BTreeMap::new();
     for (e, status) in test.substrate.entities.values_of_category_with_status(EntityCategory::Structure) {
         if e.owner() != owner || status.in_limbo() || status.is_dying() { continue; }
         if let Some(b) = test.interner.object_type(e.type_ref(), rules)
             && b.naval && b.factory_type() == Some(FactoryType::UnitType)
         {
             let (w,h) = crate::sim::ai_base_site::foundation_size(b);
-            if let Some(z) = zone(i32::from(e.position.rx()) + w/2, i32::from(e.position.ry()) + h/2) {
-                covered.insert(z);
+            let center = (i32::from(e.position.rx()) + w/2, i32::from(e.position.ry()) + h/2);
+            if let Some(z) = zone(center.0, center.1) {
+                yards.entry(z).or_insert_with(Vec::new).push(center);
             }
         }
     }
     // Extend along a shore only with a regular utility building, after
     // the first yard ran out of legal sites. Never expose a reactor.
-    if !ty.naval && (!covered.is_empty() || !house.base_plan().nodes().iter().any(|n|
+    if !ty.naval && (!yards.is_empty() || !house.base_plan().nodes().iter().any(|n|
         n.retry_count > 0 && rules.building_type_at(n.type_or_control).is_some_and(|b| b.naval)))
     { return None; }
     let size = crate::sim::ai_base_site::foundation_size(ty);
@@ -3238,9 +3239,20 @@ pub(crate) fn shore_yard_site(
                 };
                 // A power plant only bridges the way to a sea worth sailing.
                 if !ty.naval && !targets.contains(&z) { continue; }
-                let useful = targets.contains(&z) && !covered.contains(&z);
+                let useful = targets.contains(&z) && !yards.contains_key(&z);
                 let home = (cx-i32::from(origin.0)).abs()+(cy-i32::from(origin.1)).abs();
-                let active = ty.naval && targets.contains(&z) && covered.contains(&z);
+                // A second repair and production site should remain usable
+                // when the first shore comes under fire. Beyond two siege
+                // ranges, prefer proximity to home over extra separation.
+                let distance = if ty.naval {
+                    let gap = 2 * crate::sim::ai_tower_caps::SIEGE_RANGE + size.0.max(size.1);
+                    yards.get(&z).into_iter().flatten().map(|&(a, b)| {
+                        (gap * gap - (cx - a).pow(2) - (cy - b).pow(2)).max(0)
+                    }).max().unwrap_or(0)
+                } else {
+                    distance
+                };
+                let active = ty.naval && targets.contains(&z) && yards.contains_key(&z);
                 let rank = if useful { 0 } else if active { 1 } else { 2 };
                 choices.insert((exposed,rank,distance,home,site), useful || capacity && active);
             }

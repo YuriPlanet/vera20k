@@ -556,3 +556,30 @@ fn a_derrick_can_open_a_different_sea_from_the_first_yard() {
     assert_ne!(plan(false), Some(true));
     assert_eq!(plan(true), Some(true));
 }
+
+#[test]
+fn a_second_yard_covers_a_different_shore_of_the_same_sea() {
+    let rules = island_rules();
+    let (mut sim, owner, enemy) = island_arena(&rules, AiProfile::Adaptive, 10000, Some(true));
+    // A peninsula with connected water on both sides. The first yard is
+    // closer to the base than the far shore, even after leaving room for a dock.
+    crate::sim::arena_fixture::flood(
+        &mut sim, &rules, 64,
+        (0..64u16).flat_map(|y| (0..64u16).filter(move |&x| x < 11 || x > 22 || y < 5)
+            .map(move |x| (x, y))),
+    );
+    sim.spawn_object("GAYARD", "Russians", 24, 32, 0, &rules).unwrap();
+    sim.spawn_object("CAOILD", "Russians", 11, 32, 0, &rules).unwrap();
+    remember(&mut sim, owner, enemy, 900, "DEST", (45, 48), 0);
+    let yard = rules.object("GAYARD").unwrap();
+    let choose = |sim: &Simulation| {
+        let test = sim.open_site_test(&rules, owner, yard).unwrap();
+        let memory = &sim.houses.get(&owner).unwrap().vera_commander().unwrap().memory;
+        shore_yard_site(&test, true, Some(memory)).unwrap()
+    };
+    let (at, useful) = choose(&sim);
+    assert!(useful && at.0 < 11, "second yard should spread out, got {at:?}");
+    remember(&mut sim, owner, enemy, 901, "DEST", (7, 32), 0);
+    let (at, _) = choose(&sim);
+    assert!(at.0 > 22, "keep the safe site if the other shore is under fire, got {at:?}");
+}
