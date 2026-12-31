@@ -770,7 +770,10 @@ fn restore_save_file(
             // match intact until those checks pass, then free its textures
             // before uploading the incoming map's terrain.
             crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
-            state.match_state.match_presentation.drop_outgoing_match_gpu();
+            state
+                .match_state
+                .match_presentation
+                .drop_outgoing_match_gpu();
             state.renderer.unit_frame.reset_world_art();
             state.renderer.terrain_picture.clear();
             state.shell_art.release_chrome();
@@ -823,6 +826,7 @@ fn log_prepared_load_error(
         | PreparedLoadError::MissingMapHash
         | PreparedLoadError::MissingTerrainTemplate => log::error!("Load: {error}"),
         PreparedLoadError::Snapshot(source) => log::error!("Load: {source}"),
+        PreparedLoadError::Migration(source) => log::error!("Load: converting old save: {source}"),
         PreparedLoadError::Restore(source) => {
             log::error!("Load: restoration validation failed: {source}")
         }

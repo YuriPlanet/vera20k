@@ -5,9 +5,10 @@
 //! saves that read it differently do not start or load together. A new key
 //! takes its declaration, its reader and one [`DigestPart`] at the end of
 //! [`LATER_PARTS`]. Everything else follows from that entry: the digest folds
-//! it, and a save written before it existed still loads (see
-//! [`RuleSet::matches_save_without_newest_parts`]). The inline parts stay
-//! where they are: moving one would change every digest.
+//! it, and a save written before it existed still loads; an ordinary
+//! single-player load keeps the save's retained processed rules even when the
+//! recorded digest differs. The inline parts stay where they are: moving one
+//! would change every digest.
 
 use std::hash::{Hash, Hasher};
 
@@ -88,6 +89,18 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_multi_weapon,
     },
+    DigestPart {
+        tag: "phobos-no-queue-up-to-enter-unload-v1",
+        under: 0x8FD1_415D,
+        keys: &[
+            "NoQueueUpToEnter",
+            "NoQueueUpToEnter.Buildings",
+            "NoQueueUpToEnter.BoardDistance",
+            "NoQueueUpToUnload",
+            "NoQueueUpToUnload.Buildings",
+        ],
+        fold: fold_phobos_no_queue,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -152,6 +165,37 @@ fn fold_phobos_multi_weapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     if !entries.is_empty() {
+        entries.hash(hasher);
+    }
+}
+
+/// Phobos `NoQueueUpToEnter`/`NoQueueUpToUnload` global and per-type keys.
+fn fold_phobos_no_queue(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let general = &rules.general;
+    let globals = (
+        general.phobos_no_queue_up_to_enter,
+        general.phobos_no_queue_up_to_enter_buildings,
+        general.phobos_no_queue_up_to_enter_board_distance,
+        general.phobos_no_queue_up_to_unload,
+        general.phobos_no_queue_up_to_unload_buildings,
+    );
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        let fields = (
+            object.phobos_no_queue_up_to_enter,
+            object.phobos_no_queue_up_to_unload,
+            object.phobos_no_queue_up_to_enter_board_distance,
+        );
+        if fields != (None, None, None) {
+            entries.push((object.id.to_ascii_uppercase(), fields));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if globals != (false, None, 384, false, None) || !entries.is_empty() {
+        globals.hash(hasher);
         entries.hash(hasher);
     }
 }
