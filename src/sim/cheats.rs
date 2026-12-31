@@ -1327,7 +1327,7 @@ mod tests {
     #[test]
     fn invincibility_and_damage_scale_apply_at_receiver_without_timer_writes() {
         use crate::sim::combat::{EntityDamageEvent, Health, ReceiverCallFlags};
-        use crate::sim::superweapon::invulnerability::{InvulnKind, apply_invulnerability};
+        use crate::sim::superweapon::invulnerability::InvulnKind;
         let rules=crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nArmor=none\n[Warheads]\n0=SA\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n")).unwrap();
         let (mut sim, owner) = offline();
         let other = sim.interner.intern("Enemy");
@@ -1380,7 +1380,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sim.entities().health(1).unwrap().current(), 100);
-        assert!(sim.entities().get(1).unwrap().invulnerability().is_none());
+        assert!(sim.entities().invulnerability(1).is_none());
         sim.commit_direct_damage_receiver(
             &rules,
             None,
@@ -1388,17 +1388,17 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sim.entities().health(2).unwrap().current(), 70);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        apply_invulnerability(entity, 0, 300, InvulnKind::IronCurtain);
-        let original =
-            crate::util::save_codec::serialize(&entity.invulnerability().copied()).unwrap();
+        sim.substrate
+            .entities
+            .apply_invulnerability(1, 0, 300, InvulnKind::IronCurtain);
+        let original = crate::util::save_codec::serialize(
+            &sim.substrate.entities.invulnerability(1),
+        )
+        .unwrap();
         sim.apply_debug_tools(&rules);
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
         assert_eq!(
-            crate::util::save_codec::serialize(
-                &sim.entities().get(1).unwrap().invulnerability().copied(),
-            )
-            .unwrap(),
+            crate::util::save_codec::serialize(&sim.entities().invulnerability(1)).unwrap(),
             original
         );
     }

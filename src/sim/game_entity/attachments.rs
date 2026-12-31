@@ -8,13 +8,11 @@ impl Attachments {
     const EMPTY: Self = Self {
         emp: Sparse::EMPTY,
         foot_air: None,
-        rare_links: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
         cloak: None,
         capture_manager: None,
         parasite: FootParasite::UNLINKED,
-        invulnerability: None,
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
@@ -31,9 +29,9 @@ impl Default for Attachments {
 
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
-    /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, cloak, passenger role, lift, temporal, EMP,
-    /// fall) is guaranteed to hold its default value.
+    /// When `false`, every attachment-backed state (sinking, parasite, cloak,
+    /// passenger role, lift, temporal, EMP, fall) is guaranteed to hold its
+    /// default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()
@@ -80,32 +78,6 @@ impl GameEntity {
     #[inline]
     pub fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
         self.parasite_if_stored_mut()?.class_mut()
-    }
-
-    /// The curtain state ([`is_invulnerable`]).
-    ///
-    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
-    #[inline]
-    pub fn invulnerability(&self) -> Option<&InvulnerabilityState> {
-        self.attachments.as_deref()?.invulnerability.as_ref()
-    }
-
-    #[inline]
-    pub fn invulnerability_mut(&mut self) -> Option<&mut InvulnerabilityState> {
-        self.attachments.as_deref_mut()?.invulnerability.as_mut()
-    }
-
-    /// Install or remove the curtain state. Removing it from an object
-    /// without attachments allocates nothing.
-    pub fn set_invulnerability(&mut self, state: Option<InvulnerabilityState>) {
-        if state.is_some() || self.attachments.is_some() {
-            self.attachments_mut().invulnerability = state;
-        }
-    }
-
-    /// The curtain slot itself, for a writer that installs a state in it.
-    pub fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
-        &mut self.attachments_mut().invulnerability
     }
 
     /// The approach pitch.

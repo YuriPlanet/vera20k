@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 
 use super::{
     CampaignResult, ConnectionWatcher, LanRoomRejoin, MatchSession, NetworkPhase,
-    NetworkReturnContext, NetworkRoomReturn,
+    NetworkReturnContext, NetworkRoomReturn, WayBack,
 };
 
 /// VERA: who a Multiplayer Campaign waits for where its games wait for each
@@ -329,6 +329,20 @@ impl MatchSession {
         }
     }
 
+    /// VERA: whether the player at this machine can come back to the match
+    /// once they have left it.
+    pub fn way_back(&self) -> WayBack {
+        self.network
+            .as_ref()
+            .map_or(WayBack::None, |network| network.way_back)
+    }
+
+    pub fn set_way_back(&mut self, way_back: WayBack) {
+        if let Some(network) = self.network.as_mut() {
+            network.way_back = way_back;
+        }
+    }
+
     /// Match exit or failed loading returns to the active service lobby while
     /// retaining its connection/return context. A later setup is a new admission.
     /// A campaign mission whose start was called off stays chosen for the room.
@@ -353,6 +367,7 @@ impl MatchSession {
         network.local_random_map_preview = None;
         network.proposed_seed = None;
         network.max_ahead_frames = None;
+        network.way_back = WayBack::None;
         Some(network.return_context)
     }
 

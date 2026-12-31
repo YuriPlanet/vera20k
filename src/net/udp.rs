@@ -1567,6 +1567,14 @@ impl LanUdpTransport {
         self.wake();
     }
 
+    /// The player leaves this game but not their match, which they may come
+    /// back to. Nothing tells the relay, so it holds their place as long as it
+    /// does any silent player's.
+    pub fn drop_relay(&mut self) {
+        self.lock().retire_route(false, None);
+        self.wake();
+    }
+
     /// The match on this relay route will not begin here: its start failed, or
     /// the player closed the game. `farewell`, a global message, goes to every
     /// other player at once: the relay tells nobody who still loads that a

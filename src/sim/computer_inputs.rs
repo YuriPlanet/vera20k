@@ -19,6 +19,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::{FrameEffects, Simulation};
+use crate::skirmish_launch::AiDifficulty;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -366,16 +367,25 @@ impl Simulation {
                 .houses
                 .get_mut(id)
                 .ok_or_else(|| anyhow::anyhow!("unknown house"))?;
+            // A player's seat has a computer only while one stands in there
+            // (`crate::sim::stand_in`), whatever it has in the fresh world.
+            let level = house.stand_in_level();
             ensure!(
                 house.vera_commander().is_none()
-                    && fresh
-                        .houses
-                        .get(id)
-                        .is_some_and(|h| h.recorded_commander().is_some() == stance.is_some()),
+                    && fresh.houses.get(id).is_some_and(|fresh| {
+                        let commanded = if house.is_player_seat() {
+                            level == Some(AiDifficulty::Vera)
+                        } else {
+                            fresh.recorded_commander().is_some()
+                        };
+                        fresh.is_player_seat() == house.is_player_seat()
+                            && commanded == stance.is_some()
+                    }),
                 "computer identity differs"
             );
             if let Some(active) = stance {
-                let crate_entry = fresh.houses[id].commander_allows_crate_entry();
+                let crate_entry =
+                    level.is_some() || fresh.houses[id].commander_allows_crate_entry();
                 house.start_recorded_commander(active, crate_entry);
             }
         }

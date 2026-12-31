@@ -260,13 +260,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
                     assert_eq!(instance.charge_drain_state(), 2);
                     assert_eq!(instance.charge_duration(), 299);
                     assert_eq!(instance.fade(), (425, [2688, 2688, 0]));
-                    assert!(
-                        sim.entities()
-                            .get(self.provider)
-                            .unwrap()
-                            .invulnerability()
-                            .is_none()
-                    );
+                    assert!(sim.entities().invulnerability(self.provider).is_none());
                     assert!(!events.iter().any(|event| matches!(event,
                         SimSoundEvent::SuperWeaponLaunched { owner, sw_type, .. }
                             if *owner == self.owner && *sw_type == self.id)));
@@ -332,13 +326,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
         1
     );
     assert_eq!(invoke_count(&sim), 1);
-    let curtain = sim
-        .substrate
-        .entities
-        .get(provider)
-        .unwrap()
-        .invulnerability()
-        .unwrap();
+    let curtain = sim.substrate.entities.invulnerability(provider).unwrap();
     assert_eq!(curtain.kind(), InvulnKind::ForceShield);
     assert_eq!(curtain.timer().remaining(5001), 500);
     assert_eq!(sim.power_states[&owner].blackout_remaining(5001), 1000);
@@ -407,9 +395,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
     assert_eq!(
         sim.substrate
             .entities
-            .get(provider)
-            .unwrap()
-            .invulnerability()
+            .invulnerability(provider)
             .unwrap()
             .timer()
             .remaining(5101),
@@ -452,9 +438,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
     assert_eq!(
         sim.substrate
             .entities
-            .get(provider)
-            .unwrap()
-            .invulnerability()
+            .invulnerability(provider)
             .unwrap()
             .timer()
             .remaining(5366),

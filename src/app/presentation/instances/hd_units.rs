@@ -313,6 +313,86 @@ pub(super) fn slope_affine(
     offset.iter().any(|v| v.abs() > 1e-3).then_some(offset)
 }
 
+/// The quantized pitch tilts eligible to draw a Rocket at `pitch` radians
+/// above the horizon, nearest first. Keeps every fallback within two pitch
+/// steps (~6°) so a pitched launch never snaps from a flat level picture.
+pub(super) fn rocket_pitches(pitch: f32) -> [Tilt; 4] {
+    let clamped = pitch.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    let exact = clamped / Tilt::PITCH_STEP;
+    let nearest = exact.round() as i8;
+    let frac = exact - f32::from(nearest);
+    let dir: i8 = if frac >= 0.0 { 1 } else { -1 };
+    let mut steps = [
+        nearest,
+        (nearest + dir).clamp(-Tilt::PITCH_STEPS, Tilt::PITCH_STEPS),
+        (nearest - dir).clamp(-Tilt::PITCH_STEPS, Tilt::PITCH_STEPS),
+        (nearest + 2 * dir).clamp(-Tilt::PITCH_STEPS, Tilt::PITCH_STEPS),
+    ];
+    // Never pick a fallback more than two steps (~6°) away from the actual pitch.
+    for step in &mut steps[1..] {
+        if (f32::from(*step) - exact).abs() > 2.1 {
+            *step = nearest;
+        }
+    }
+    steps.sort_by(|&a, &b| {
+        (f32::from(a) - exact)
+            .abs()
+            .total_cmp(&(f32::from(b) - exact).abs())
+    });
+    steps.map(Tilt::from_pitch_step)
+}
+
+/// Lookahead pitch tilts to pre-warm off the render thread without making
+/// them eligible as draw fallbacks: covers upward launch raises (+3°..+12°)
+/// starting from `STATE_PAUSE` as well as downward cruise/dive arcs.
+pub(super) fn rocket_prewarm(pitch: f32) -> [Tilt; 6] {
+    let clamped = pitch.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    let nearest = (clamped / Tilt::PITCH_STEP).round() as i8;
+    let offsets: [i8; 6] = if clamped < 0.0 {
+        [-1, -2, -3, -4, 1, 2]
+    } else {
+        [1, 2, 3, 4, -1, -2]
+    };
+    offsets.map(|off| Tilt::from_pitch_step(nearest.saturating_add(off)))
+}
+
+/// The residual screen-space lean of a Rocket pitched at `pitch` radians from
+/// its projected picture in `drawn`: the 2x2 map that takes the pictured body
+/// to the continuous pitch (least squares over a slender rocket-shaped spread
+/// of points), as [`SpriteInstance::affine`]'s offset from identity. `None`
+/// when `drawn` already matches `pitch`, is too far to lean cleanly, or sits
+/// near a view-axis singularity where a 2x2 shear would distort the body.
+pub(super) fn rocket_affine(drawn: Tilt, pitch: f32, body_facing: u8) -> Option<[f32; 4]> {
+    let pictured = drawn.pitch_radians()?;
+    let target = pitch.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    if (target - pictured).abs() < 1e-3 || (target - pictured).abs() > 2.2 * Tilt::PITCH_STEP {
+        return None;
+    }
+    let view = glam::Mat3::from_mat4(crate::render::vxl_raster::voxel_camera_view());
+    let facing = glam::Mat3::from_mat4(crate::util::voxel_pose::voxel_body_facing(
+        crate::render::vxl_raster::voxel_facing_step(body_facing),
+    ));
+    let body = |angle: f32| view * facing * glam::Mat3::from_rotation_y(-angle);
+    let (t, l) = (body(target), body(pictured));
+    let rows = |m: glam::Mat3| [m.row(0), -m.row(1)];
+    let ([t0, t1], [l0, l1]) = (rows(t), rows(l));
+    // Slender rocket spread (~4:1 length-to-diameter): prioritizes the nose-to-tail
+    // axis so foreshortened south/north headings track smoothly across steps.
+    let spread = glam::Vec3::new(1.0, 0.06, 0.06);
+    let dot = |a: glam::Vec3, b: glam::Vec3| (a * spread * b).element_sum();
+    let lsl = glam::Mat2::from_cols_array(&[dot(l0, l0), dot(l1, l0), dot(l0, l1), dot(l1, l1)]);
+    let tsl = glam::Mat2::from_cols_array(&[dot(t0, l0), dot(t1, l0), dot(t0, l1), dot(t1, l1)]);
+    if lsl.determinant().abs() < 1e-5 {
+        return None;
+    }
+    let a = tsl * lsl.inverse();
+    let offset = [a.x_axis.x - 1.0, a.y_axis.x, a.x_axis.y, a.y_axis.y - 1.0];
+    if offset.iter().any(|v| !v.is_finite() || v.abs() > 0.35) {
+        return None;
+    }
+    offset.iter().any(|v| v.abs() > 1e-3).then_some(offset)
+}
+
 /// Draw `picture` at the draw point `center` with everything but its place
 /// and texels as the voxel image `voxel` it stands for. `voxel.affine` (a
 /// [`slope_affine`] lean, or zero) shapes the picture about the draw point.
@@ -450,6 +530,61 @@ mod tests {
         for facing in (0..=255u8).step_by(8) {
             assert_eq!(lean(standing, None, facing), 0.0);
             assert_eq!(lean(between, Some(blend(8)), facing), 0.0);
+        }
+    }
+
+    /// A pitched Rocket steps cleanly through its 3° pitch buckets (exact at
+    /// 15°, 30°, 45°, 60°, 75°, and 90°), never falling back to a flat picture
+    /// during a V3 or vertical launch, pre-warming ahead along the raise/dive,
+    /// with tiny residual screen-space leans between buckets across all 32 headings.
+    #[test]
+    fn a_pitched_rocket_goes_through_its_pitch_tilts() {
+        let level = Tilt::Slope(0);
+        assert_eq!(rocket_pitches(0.0)[0], level);
+        assert_eq!(
+            rocket_pitches(std::f32::consts::FRAC_PI_4)[0],
+            Tilt::Pitch(15)
+        );
+        assert_eq!(
+            rocket_pitches(std::f32::consts::FRAC_PI_2)[0],
+            Tilt::Pitch(30)
+        );
+        assert_eq!(
+            rocket_pitches(-std::f32::consts::FRAC_PI_2)[0],
+            Tilt::Pitch(-30)
+        );
+        // V3 initial raise (18.9°) and vertical launch (90°) never fall back to level (0°).
+        assert!(!rocket_pitches(18.9f32.to_radians()).contains(&level));
+        assert!(!rocket_pitches(std::f32::consts::FRAC_PI_2).contains(&level));
+        // Pre-warm from level pause warms the upward launch raise ahead.
+        let warm0 = rocket_prewarm(0.0);
+        for step in 1..=4 {
+            assert!(warm0.contains(&Tilt::Pitch(step)), "missing +{step} warm");
+        }
+        let warm_dive = rocket_prewarm(-30.0f32.to_radians());
+        assert!(warm_dive.contains(&Tilt::Pitch(-14)));
+        // Exact bucket pitch needs no residual lean.
+        for facing in (0..=255u8).step_by(8) {
+            assert_eq!(
+                rocket_affine(Tilt::Pitch(15), std::f32::consts::FRAC_PI_4, facing),
+                None
+            );
+            assert_eq!(
+                rocket_affine(Tilt::Pitch(30), std::f32::consts::FRAC_PI_2, facing),
+                None
+            );
+            // Midpoints around the 30° isometric camera elevation (28.5°, 31.5°):
+            // tiny bounded residual lean across all 32 headings including straight South.
+            for deg in [28.5f32, 31.5f32, 43.5f32] {
+                let drawn = rocket_pitches(deg.to_radians())[0];
+                if let Some(m) = rocket_affine(drawn, deg.to_radians(), facing) {
+                    let max = m.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+                    assert!(
+                        max < 0.15,
+                        "deg {deg} facing {facing}: excessive lean {max}"
+                    );
+                }
+            }
         }
     }
 

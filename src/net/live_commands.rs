@@ -405,6 +405,13 @@ impl LiveCommandSession {
         self.transport
     }
 
+    /// [`Self::into_transport`] for a player who may come back to the match
+    /// ([`LanUdpTransport::drop_relay`]).
+    pub fn into_transport_keeping_place(mut self) -> LanUdpTransport {
+        self.transport.drop_relay();
+        self.transport
+    }
+
     /// The player closes the game that has loaded and waits for the start. The
     /// relay calls it off for those who wait too, but tells nobody who is still
     /// on the loading screen: `farewell`, a global message, does
@@ -412,13 +419,18 @@ impl LiveCommandSession {
     /// player on the way back to it, this does nothing: the relay's word alone
     /// ends such a player's part.
     pub fn abandon_start(&mut self, farewell: &[u8]) {
-        if self.uses_sequenced_lockstep()
+        if self.awaits_relay_start() {
+            self.transport.abandon_start(farewell);
+        }
+    }
+
+    /// Whether this player's game waits for its relay to start the match,
+    /// which can still be called off.
+    pub fn awaits_relay_start(&self) -> bool {
+        self.uses_sequenced_lockstep()
             && self.startup_pending()
             && !self.restoring_match()
             && !self.is_watching()
-        {
-            self.transport.abandon_start(farewell);
-        }
     }
 
     pub fn uses_sequenced_lockstep(&self) -> bool {
@@ -671,6 +683,22 @@ impl LiveCommandSession {
             .is_some_and(|session| session.restoring())
     }
 
+    /// VERA: whether this game should say again, at `frame`, that its player
+    /// is here ([`crate::sim::stand_in`]): once every so many frames, in a
+    /// match that plays on without a player who drops out. Not while it only
+    /// runs through what it missed, nor once its player leaves.
+    pub fn sign_due(&self, frame: u32, every: u32) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.sign_due(frame, every))
+    }
+
+    pub fn note_signed(&mut self, frame: u32) {
+        if let Some(session) = self.sequenced.as_mut() {
+            session.note_signed(frame);
+        }
+    }
+
     /// VERA: this game watches the match instead of playing in it
     /// (Networking.md, Watching). It follows the local House and sends
     /// nothing into the match.
@@ -693,6 +721,14 @@ impl LiveCommandSession {
         self.sequenced
             .as_ref()
             .is_some_and(|session| session.exit_requested())
+    }
+
+    /// Whether the relay has every order of a player who leaves, so that the
+    /// others hear them even if this game closes now.
+    pub fn exit_delivered(&self) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.exit_delivered())
     }
 
     pub fn recovery_status(

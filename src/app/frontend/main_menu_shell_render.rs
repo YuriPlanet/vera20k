@@ -80,6 +80,8 @@ pub struct Ra2tsMovieSessionIdentity {
     owner: Ra2tsDialogOwner,
     base: MainMenuMovieBase,
     yr_original_style: bool,
+    /// Whether VERA's HD art draws the interface, the movie's HD copy with it.
+    hd: bool,
 }
 
 impl Ra2tsMovieSessionIdentity {
@@ -87,11 +89,13 @@ impl Ra2tsMovieSessionIdentity {
         owner: Ra2tsDialogOwner,
         base: MainMenuMovieBase,
         yr_original_style: bool,
+        hd: bool,
     ) -> Self {
         Self {
             owner,
             base,
             yr_original_style,
+            hd,
         }
     }
 
@@ -581,8 +585,9 @@ pub fn ensure_movie_for_current_layout(
 ) -> Result<()> {
     let layout = shell_layout::main_menu_layout(&renderer.gpu, options_profile.wide_main_menu());
     let yr_original_style = options_profile.plays_yr_original_style();
+    let hd = crate::render::hd_switch::interface();
     let requested_identity =
-        Ra2tsMovieSessionIdentity::new(requested_owner, layout.movie_base, yr_original_style);
+        Ra2tsMovieSessionIdentity::new(requested_owner, layout.movie_base, yr_original_style, hd);
     if ra2ts_movie_session_is_reusable(
         main_menu.movie().is_some(),
         main_menu.movie_identity().copied(),
@@ -597,6 +602,24 @@ pub fn ensure_movie_for_current_layout(
         return Ok(());
     };
     let load_movie = |bytes: &[u8], source: &str| {
+        // VERA's HD art: the movie's HD copy, when the pack has one that plays.
+        let copy = hd.then(|| crate::render::hd_interface::movie(bytes));
+        if let Some(media) = copy.flatten() {
+            let movie = BinkMovieSurface::from_media(
+                &renderer.gpu,
+                &renderer.batch_renderer,
+                media,
+                source.to_string(),
+                true,
+                wgpu::FilterMode::Linear,
+            )
+            .map_err(anyhow::Error::from)
+            .and_then(|movie| Ok(movie.decode_ahead()?));
+            match movie {
+                Ok(movie) => return Ok(movie),
+                Err(err) => log::warn!("HD art: the menu movie's copy does not play: {err:#}"),
+            }
+        }
         BinkMovieSurface::from_bytes(
             &renderer.gpu,
             &renderer.batch_renderer,

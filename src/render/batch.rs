@@ -761,6 +761,24 @@ pub struct BatchTexture {
     /// bring their own outline (`hd_terrain::RgbaTwin::own_cover`), so that
     /// `source_indices` no longer says which pixels a sprite covers.
     pub own_cover: bool,
+    /// The HD twin of a page of interface art (`render::hd_interface`), with
+    /// an HD art pack.
+    pub hd: Option<std::sync::Arc<crate::render::hd_interface::HdPage>>,
+}
+
+/// A page as a draw binds it ([`BatchRenderer::page_art`]): its own pixels or
+/// its HD twin's.
+#[derive(Clone)]
+pub struct PageArt {
+    binding: wgpu::BindGroup,
+    hd: bool,
+}
+
+#[cfg(test)]
+impl PageArt {
+    pub fn twin(binding: wgpu::BindGroup) -> Self {
+        Self { binding, hd: true }
+    }
 }
 
 /// A reusable GPU instance buffer entry. Tracks the wgpu buffer and its current
@@ -1409,6 +1427,10 @@ pub struct BatchRenderer {
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
+    /// The same direct store from a page's HD twin (`fs_shell_hd`).
+    hd_chrome_pipeline: wgpu::RenderPipeline,
+    /// The pages that may have one ([`Self::follow_hd_interface`]).
+    hd_pages: std::cell::RefCell<Vec<std::sync::Weak<crate::render::hd_interface::HdPage>>>,
     /// VERA (`render::ui_pictures`): the client modules' layers through the
     /// composition's encoded view, `[fs_ui_encoded, fs_ui_picture]`; `None`
     /// on the WebGL fallback, which cannot reinterpret an sRGB target, and
@@ -1915,6 +1937,8 @@ impl BatchRenderer {
             "vs_main",
             "fs_shell_smooth",
         );
+        let hd_chrome_pipeline =
+            passthrough("Batch Pipeline (HD Chrome)", "vs_main", "fs_shell_hd");
         // A pass on the composition's encoded (unorm) view: no depth, its
         // own target format, the stored bytes blended as they are.
         let ui_encoded_pipelines =
@@ -2500,6 +2524,8 @@ impl BatchRenderer {
             overlay_passthrough_pipeline,
             frame_passthrough_pipeline,
             smooth_chrome_pipeline,
+            hd_chrome_pipeline,
+            hd_pages: Default::default(),
             ui_encoded_pipelines,
             surface_store_pipeline,
             stroke_pipeline,
@@ -2679,6 +2705,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -2916,6 +2943,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -3083,6 +3111,7 @@ impl BatchRenderer {
                 width,
                 height,
                 own_cover: false,
+                hd: None,
             },
             indices,
         )
@@ -3116,6 +3145,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -3250,6 +3280,96 @@ impl BatchRenderer {
             twin,
             &self.default_source_ramps,
         )
+    }
+
+    /// VERA's HD art: what the draws of a page of interface art bind to read
+    /// its HD `twin` (`fs_shell_hd`), beside the 1x `page`, whose size tells
+    /// the twin's scale.
+    pub fn create_hd_interface_binding(
+        &self,
+        device: &wgpu::Device,
+        twin: &wgpu::TextureView,
+        page: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        self.hd_binding(
+            device,
+            "HD interface binding",
+            twin,
+            &self.default_source_indices,
+            page,
+            &self.default_source_ramps,
+        )
+    }
+
+    /// Give `texture`, a page of interface art, its HD twin.
+    pub fn keep_hd_page(
+        &self,
+        texture: &mut BatchTexture,
+        page: Option<std::sync::Arc<crate::render::hd_interface::HdPage>>,
+    ) {
+        if let Some(page) = &page {
+            self.hd_pages
+                .borrow_mut()
+                .push(std::sync::Arc::downgrade(page));
+        }
+        texture.hd = page;
+    }
+
+    /// Called once a frame, before anything draws: while HD art is on
+    /// (`hd_switch::interface`), keep the HD twins of the interface's pages at
+    /// the window's size. With `wait` a page's first one is ready when this
+    /// returns.
+    pub fn follow_hd_interface(&self, gpu: &GpuContext, wait: bool) {
+        let mut pages = self.hd_pages.borrow_mut();
+        pages.retain(|page| page.strong_count() > 0);
+        if !crate::render::hd_switch::interface() {
+            return;
+        }
+        for page in pages.iter().filter_map(std::sync::Weak::upgrade) {
+            let height = gpu.config().height;
+            page.follow(gpu.device(), gpu.queue(), self, height, wait);
+        }
+    }
+
+    /// The binding of `texture`'s HD twin while HD art draws the interface.
+    fn hd_interface(&self, texture: &BatchTexture) -> Option<wgpu::BindGroup> {
+        let page = texture.hd.as_ref()?;
+        crate::render::hd_switch::interface()
+            .then(|| page.binding())
+            .flatten()
+    }
+
+    /// What a draw from `texture` binds now, to keep past this frame's draw.
+    pub fn page_art(&self, texture: &BatchTexture) -> PageArt {
+        let twin = self.hd_interface(texture);
+        PageArt {
+            hd: twin.is_some(),
+            binding: twin.unwrap_or_else(|| texture.bind_group.clone()),
+        }
+    }
+
+    /// Draw `instances` of `buffer` from `art` in submission order, straight
+    /// to the frame, with `camera`.
+    pub fn draw_page_art(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        art: &PageArt,
+        buffer: &wgpu::Buffer,
+        camera: &wgpu::BindGroup,
+        instances: std::ops::Range<u32>,
+    ) {
+        if instances.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(if art.hd {
+            &self.hd_chrome_pipeline
+        } else {
+            &self.overlay_passthrough_pipeline
+        });
+        render_pass.set_bind_group(0, camera, &[]);
+        render_pass.set_bind_group(1, &art.binding, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, instances);
     }
 
     fn hd_binding(
@@ -3983,6 +4103,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -4236,7 +4357,7 @@ impl BatchRenderer {
         count: u32,
         smooth: bool,
     ) {
-        if !smooth {
+        if !smooth || self.hd_interface(texture).is_some() {
             self.draw_with_buffer_passthrough(render_pass, texture, buffer, count);
             return;
         }
@@ -4629,13 +4750,8 @@ impl BatchRenderer {
         start: u32,
         count: u32,
     ) {
-        self.draw_passthrough_group(
-            render_pass,
-            &texture.bind_group,
-            buffer,
-            camera,
-            start..start + count,
-        );
+        let art = self.page_art(texture);
+        self.draw_page_art(render_pass, &art, buffer, camera, start..start + count);
     }
 
     /// Whether a client module layer can be drawn through the composition's
@@ -4667,25 +4783,6 @@ impl BatchRenderer {
         render_pass.set_pipeline(&pipelines[usize::from(picture)]);
         render_pass.set_bind_group(0, &self.ui_camera_bind_group, &[]);
         render_pass.set_bind_group(1, &texture.bind_group, &[]);
-        render_pass.set_vertex_buffer(0, buffer.slice(..));
-        render_pass.draw(0..6, instances);
-    }
-
-    /// [`Self::draw_passthrough_range_bound`] with a texture's bind group.
-    pub fn draw_passthrough_group(
-        &self,
-        render_pass: &mut wgpu::RenderPass<'_>,
-        texture: &wgpu::BindGroup,
-        buffer: &wgpu::Buffer,
-        camera: &wgpu::BindGroup,
-        instances: std::ops::Range<u32>,
-    ) {
-        if instances.is_empty() {
-            return;
-        }
-        render_pass.set_pipeline(&self.overlay_passthrough_pipeline);
-        render_pass.set_bind_group(0, camera, &[]);
-        render_pass.set_bind_group(1, texture, &[]);
         render_pass.set_vertex_buffer(0, buffer.slice(..));
         render_pass.draw(0..6, instances);
     }

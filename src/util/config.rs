@@ -199,6 +199,9 @@ impl ModMix {
 pub enum MixChange {
     /// Keep this mix, or give the one with its mods its name.
     Keep(ModMix),
+    /// Replace the saved mix of `from` folders and order with `to`, keeping
+    /// its place in the list; a mix that is gone falls back to [`Self::Keep`].
+    Edit { from: Vec<String>, to: ModMix },
     /// Forget the mix of these mods.
     Drop(Vec<String>),
     /// A mod's folder has the name `to` now, or is gone. A mix that has one mod
@@ -2194,6 +2197,97 @@ mod tests {
         for kept in ["[ModMix3]\n0=A\n", "[ModMix]\n0=A\n1=B\n", "[ModMix07]\n0=E\n1=F\n"] {
             assert!(fewer.contains(kept), "{fewer}");
         }
+    }
+
+    #[test]
+    fn editing_a_mix_rewrites_it_in_place() {
+        let start = b"[Paths]\nMod=A\n[VERA]\nTooltips=yes\n";
+        let mixes = [
+            mix("First", &["A", "B"]),
+            mix("Second", &["C", "D"]),
+            mix("Third", &["E", "F"]),
+        ];
+        let mut saved = start.to_vec();
+        for saved_mix in &mixes {
+            saved = changed(&saved, MixChange::Keep(saved_mix.clone()));
+        }
+        let order = |folders: &[&str]| -> Vec<String> {
+            folders.iter().map(|folder| (*folder).to_owned()).collect()
+        };
+        let edit = |ini: Vec<u8>, from: &[&str], to: ModMix| {
+            changed(
+                &ini,
+                MixChange::Edit {
+                    from: order(from),
+                    to,
+                },
+            )
+        };
+        let edited = edit(saved.clone(), &["A", "B"], mix("First", &["B", "A"]));
+        assert_eq!(
+            read_mod_mixes(&edited),
+            [
+                mix("First", &["B", "A"]),
+                mixes[1].clone(),
+                mixes[2].clone()
+            ]
+        );
+        let text = String::from_utf8(edited.clone())
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(text.contains("[ModMix1]\nName=First\n0=B\n1=A"), "{text}");
+        // Shrinking the first mix must discard the old last key without
+        // disturbing its number or the other named mixes.
+        let longer = edit(saved.clone(), &["A", "B"], mix("First", &["A", "B", "G"]));
+        let shorter = edit(longer, &["A", "B", "G"], mixes[0].clone());
+        assert_eq!(read_mod_mixes(&shorter), mixes);
+        assert!(!String::from_utf8_lossy(&shorter).contains("2=G"));
+
+        // Its own name may change without moving or adding a mix.
+        let renamed = edit(edited.clone(), &["B", "A"], mix("Renamed", &["B", "A"]));
+        assert_eq!(
+            read_mod_mixes(&renamed),
+            [
+                mix("Renamed", &["B", "A"]),
+                mixes[1].clone(),
+                mixes[2].clone()
+            ]
+        );
+        // Edited to the mods of another mix, the edited section goes and that
+        // mix goes on with the new name.
+        let merged = edit(edited, &["B", "A"], mix("Together", &["C", "D"]));
+        assert_eq!(
+            read_mod_mixes(&merged),
+            [mix("Together", &["C", "D"]), mixes[2].clone()]
+        );
+        assert!(!String::from_utf8_lossy(&merged).contains("First"));
+        // A mix that is gone falls back to keeping by the new mods: by name
+        // for mods that are a mix already, else as a new one.
+        let renamed_other = edit(saved.clone(), &["Gone", "One"], mix("New", &["C", "D"]));
+        assert_eq!(
+            read_mod_mixes(&renamed_other),
+            [mixes[0].clone(), mix("New", &["C", "D"]), mixes[2].clone()]
+        );
+        let fresh = edit(saved, &["Gone", "One"], mix("New", &["X", "Y"]));
+        assert_eq!(
+            read_mod_mixes(&fresh),
+            [
+                mixes[0].clone(),
+                mixes[1].clone(),
+                mixes[2].clone(),
+                mix("New", &["X", "Y"])
+            ]
+        );
+        assert!(
+            change_mod_mixes(
+                start,
+                Some(&MixChange::Edit {
+                    from: order(&["A", "B"]),
+                    to: mix("a\nb", &["A", "B"]),
+                })
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -922,7 +922,14 @@ mod tests {
                 false
             )
         );
-        assert_eq!(top_and_bottom(ShellSlideKind::MixMods), (2, true, false));
+        assert_eq!(
+            top_and_bottom(ShellSlideKind::MixMods),
+            (
+                crate::ui::mix_mods_shell::PAGE.stacked.len() as u32,
+                true,
+                false
+            )
+        );
         assert_eq!(top_and_bottom(ShellSlideKind::GetMods), (1, true, false));
         assert_eq!(
             top_and_bottom(ShellSlideKind::PlayProfiles),

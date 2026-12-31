@@ -705,6 +705,55 @@ fn two_player_match(seed: u64) -> (Value, Value) {
     (game_started, host_options)
 }
 
+/// The computer plays the base of a player who quits a match with Computer Takeover, so their
+/// game may leave them the way back. Every other launch stays as it was.
+#[test]
+fn only_a_match_with_computer_takeover_keeps_the_place_of_a_player_who_quits() {
+    let (gs, off) = two_player_match(42);
+    let mut on = off.clone();
+    on["launch"]["options"]["computer_takeover"] = json!(true);
+    let room = || RelayRoomKeys {
+        room: true,
+        cursor: Some(4096),
+        back_to_room: true,
+    };
+    for (opts, keys) in [
+        (&off, "BackToRoom=Yes\nCursor=4096\n"),
+        (&on, "BackToRoom=Yes\nLeaveKeepsPlace=Yes\nCursor=4096\n"),
+    ] {
+        let ini = build_player_relay_spawn_ini_with_resume(
+            &gs,
+            opts,
+            "p0",
+            "Host",
+            "https://lobby.vera20k.org",
+            "tok",
+            None,
+            room(),
+        )
+        .unwrap();
+        assert!(ini.contains(keys), "{ini}");
+    }
+    let watch = build_watch_spawn_ini_with_scenario(
+        &json!({
+            "match_id": gs["match_id"],
+            "seed": gs["seed"],
+            "version": gs["version"],
+            "rules_digest": gs["rules_digest"],
+            "relay": gs["relay"],
+            "users": gs["users"],
+            "options": on,
+        }),
+        "watcher-1",
+        "https://lobby.vera20k.org",
+        "tok",
+        None,
+        room(),
+    )
+    .unwrap();
+    assert!(!watch.contains("LeaveKeepsPlace="));
+}
+
 #[test]
 fn relay_spawn_ini_names_the_room_file_and_where_the_launcher_stopped_reading() {
     let (gs, opts) = two_player_match(42);

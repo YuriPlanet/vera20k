@@ -1386,14 +1386,21 @@ pub(crate) fn unit_visitor<'a>(
                         crate::render::vxl_raster::voxel_facing_step_u16(render_pose.body) * 8;
                 }
                 // VERA-only: HD art's pictures (`hd_units`). A unit on a slope
-                // has pictures of its own there; the nearest one ready leans
-                // the rest of the way to the ground. A tunnelling dig tilt
-                // keeps its voxel.
+                // or a pitched Rocket has pictures of its own there; the
+                // nearest one ready leans the rest of the way. A tunnelling
+                // dig tilt or banked airplane keeps its voxel.
                 let level =
                     ground_pose.is_none() && matches!(slope_state, UnitRenderSlopeState::Stable(0));
+                let rocket_pitch = match body {
+                    BodyDraw::Pose(PoseTilt::Rocket(pitch)) if pitch.is_finite() => Some(pitch),
+                    _ => None,
+                };
                 let use_pictures = model.body_pictures.is_some()
-                    && ground_pose.is_none_or(|pose| pose.tunnel_tilt.is_none());
-                let tilts = if use_pictures {
+                    && ground_pose.is_none_or(|pose| pose.tunnel_tilt.is_none())
+                    && (!matches!(body, BodyDraw::Pose(_)) || rocket_pitch.is_some());
+                let tilts = if let Some(pitch) = rocket_pitch.filter(|_| use_pictures) {
+                    super::hd_units::rocket_pitches(pitch)
+                } else if use_pictures {
                     super::hd_units::picture_tilts(
                         stable_slope_for_key(slope_state),
                         slope_blend_for_render_state(slope_state),
@@ -1440,6 +1447,17 @@ pub(crate) fn unit_visitor<'a>(
                 let body_picture =
                     |tilt| picture(model.body_pictures, tilt, 0, body_step, anim_frame);
                 let body_ready = super::hd_units::nearest_ready(tilts, body_picture);
+                if use_pictures
+                    && !crate::render::hd_art::read_at_once()
+                    && let Some(prewarm_pitch) = rocket_pitch.or_else(|| {
+                        matches!(entity.details().motion, Some(Motion::Rocket { .. }))
+                            .then_some(0.0)
+                    })
+                {
+                    for tilt in super::hd_units::rocket_prewarm(prewarm_pitch) {
+                        let _ = body_picture(tilt);
+                    }
+                }
                 // A declared model or replacement picture can use an SHP
                 // shader. Only the voxel vertex path reads terrain pages.
                 let pages = if declared_model.is_none() && body_ready.is_none() {
@@ -1733,9 +1751,31 @@ pub(crate) fn unit_visitor<'a>(
                         sprite: key.clone(),
                         extra,
                     });
+                    let rocket_picture = rocket_pitch.and_then(|pitch| {
+                        let (picture, drawn_tilt) = body_ready?;
+                        let affine = super::hd_units::rocket_affine(drawn_tilt, pitch, body_facing)
+                            .unwrap_or_default();
+                        Some((picture, affine))
+                    });
+                    pictured = rocket_picture.is_some();
                     emit_pose_sprite(
-                        scene, poses, images, &geometry, unit_depth, pieces, entity, drawer, image,
-                        &key, tilt, body_point, interp_z, body_tint, body_light, draw_state,
+                        scene,
+                        poses,
+                        images,
+                        &geometry,
+                        unit_depth,
+                        pieces,
+                        entity,
+                        drawer,
+                        image,
+                        &key,
+                        tilt,
+                        rocket_picture,
+                        body_point,
+                        interp_z,
+                        body_tint,
+                        body_light,
+                        draw_state,
                     );
                 } else if ground_pose.is_some() || matches!(body, BodyDraw::Turret { .. }) {
                     let (turret_facing, barrel_elevation) = match body {
@@ -2668,6 +2708,7 @@ fn emit_pose_sprite(
     image: Option<VoxelImageKey>,
     key: &UnitSpriteKey,
     tilt: crate::render::unit_atlas::PoseTilt,
+    picture: Option<(ShpSpriteEntry, [f32; 4])>,
     [center_x, center_y]: [f32; 2],
     z: u8,
     tint: [f32; 3],
@@ -2746,26 +2787,37 @@ fn emit_pose_sprite(
     } else {
         draw_state
     };
-    pieces.push(ObjectPieceInstance {
-        target: ObjectTexture::UnitPosePage(entry.page),
-        render_z: RenderZPolicy::ReadOnly,
-        instance: SpriteInstance {
-            affine: [0.0; 4],
-            position: [center_x + entry.offset_x, center_y + entry.offset_y],
-            size: entry.pixel_size,
-            uv_origin: entry.uv_origin,
-            uv_size: entry.uv_size,
-            source_palette: 0,
-            depth,
-            tint,
-            palette_light,
-            alpha: 1.0,
-            draw_state: body_draw_state,
-            z_adjust: voxel_adjust,
-            z_gradient,
-            zshape_origin: composite_rect,
-        },
-    });
+    let sprite = SpriteInstance {
+        affine: [0.0; 4],
+        position: [center_x + entry.offset_x, center_y + entry.offset_y],
+        size: entry.pixel_size,
+        uv_origin: entry.uv_origin,
+        uv_size: entry.uv_size,
+        source_palette: 0,
+        depth,
+        tint,
+        palette_light,
+        alpha: 1.0,
+        draw_state: body_draw_state,
+        z_adjust: voxel_adjust,
+        z_gradient,
+        zshape_origin: composite_rect,
+    };
+    match picture {
+        Some((picture, affine)) => {
+            super::hd_units::push_picture(
+                picture,
+                SpriteInstance { affine, ..sprite },
+                [center_x, center_y],
+                pieces,
+            );
+        }
+        None => pieces.push(ObjectPieceInstance {
+            target: ObjectTexture::UnitPosePage(entry.page),
+            render_z: RenderZPolicy::ReadOnly,
+            instance: sprite,
+        }),
+    }
 }
 
 fn atlas_pool_bytes(presentation: &MatchPresentationState, key: &UnitSpriteKey) -> u32 {
@@ -3440,27 +3492,28 @@ mod tests {
             if ares && row["deactivated"].as_bool().unwrap() {
                 continue;
             }
-            let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
+            let unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
             let berserk = row["berzerk"].as_bool().unwrap();
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
                 .set_for_test(row["deactivated"].as_bool().unwrap());
-            unit.set_invulnerability(Some(
+            let invulnerability = Some(
                 crate::sim::superweapon::invulnerability::InvulnerabilityState::with_tint(
                     CdTimer::from_raw(int(&row["curtain"][0]), int(&row["curtain"][1])),
                     crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
                     u8::try_from(int(&row["stage"])).unwrap(),
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
-            ));
-            let record = ObjectRecord::of_test_in_with_hot_and_berserk(
+            );
+            let record = ObjectRecord::of_test_in_with_hot_and_berserk_and_invulnerability(
                 &unit,
                 crate::sim::movement::FacingClass::default(),
                 status,
                 None,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
                 berserk,
+                invulnerability,
             )
             .with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);

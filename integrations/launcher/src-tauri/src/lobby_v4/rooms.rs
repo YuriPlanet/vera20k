@@ -883,22 +883,56 @@ impl LobbyManager {
             mod_folder: mod_folder.map(String::from),
             back_to_room: back_to_room.unwrap_or(game_started["official_ruleset"].is_object()),
         };
-        if let Some((id, _)) = resume {
-            self.refresh_player_grant(app, &mut launch, id).await?;
+        if let Some((id, pings)) = resume {
+            return self
+                .return_player(
+                    app,
+                    running,
+                    vera_bin,
+                    ra2_dir,
+                    &mut launch,
+                    id,
+                    pings,
+                    false,
+                )
+                .await;
         }
-        self.spawn_player(
-            app,
-            running,
-            vera_bin,
-            ra2_dir,
-            &mut launch,
-            resume.map(|(_, pings)| pings),
-            false,
-        )
-        .await
+        self.spawn_player(app, running, vera_bin, ra2_dir, &mut launch, None, false)
+            .await
     }
 
-    pub(super) async fn refresh_player_grant(
+    /// Brings a player back into the match they left or lost.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn return_player(
+        &self,
+        app: &AppHandle,
+        running: &RunningEngine,
+        vera_bin: &str,
+        ra2_dir: &str,
+        launch: &mut PlayerLaunch,
+        match_id: &str,
+        pings: &[u32],
+        from_disk: bool,
+    ) -> Result<LaunchResponse, String> {
+        self.refresh_player_grant(app, launch, match_id).await?;
+        let game = self
+            .spawn_player(
+                app,
+                running,
+                vera_bin,
+                ra2_dir,
+                launch,
+                Some(pings),
+                from_disk,
+            )
+            .await;
+        if game.is_err() {
+            self.away(launch).await;
+        }
+        game
+    }
+
+    async fn refresh_player_grant(
         &self,
         app: &AppHandle,
         launch: &mut PlayerLaunch,
@@ -936,7 +970,7 @@ impl LobbyManager {
     /// Fresh starts, in-memory retries and restarts all use the same map,
     /// room and spawn preparation.
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn spawn_player(
+    async fn spawn_player(
         &self,
         app: &AppHandle,
         running: &RunningEngine,

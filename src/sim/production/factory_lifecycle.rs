@@ -674,7 +674,19 @@ pub(crate) fn abandon_house_factories(
     owner: InternedId,
     effects: &mut FrameEffects<'_>,
 ) {
-    for holder in sim.production.factories().owner_holders_last_first(owner) {
+    let holders = sim.production.factories().owner_holders_last_first(owner);
+    abandon_factories(sim, rules, owner, &holders, effects);
+}
+
+/// The passes of [`abandon_house_factories`] over these of `owner`'s factories.
+pub(crate) fn abandon_factories(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    holders: &[FactoryHolder],
+    effects: &mut FrameEffects<'_>,
+) {
+    for &holder in holders {
         abandon_production(
             &mut sim.substrate.call_follow_ups,
             &sim.production,
@@ -711,15 +723,7 @@ pub fn abandon_uncommanded_house_queues(
                     .is_some_and(|factory| !factory.object().is_some_and(|o| o.commander_order))
         })
         .collect();
-    for &holder in &holders {
-        abandon_production(
-            &mut sim.substrate.call_follow_ups,
-            &sim.production,
-            holder,
-            owner,
-        );
-        sim.apply_call_follow_ups(rules, effects);
-    }
+    abandon_factories(sim, rules, owner, &holders, effects);
     !holders.is_empty()
 }
 

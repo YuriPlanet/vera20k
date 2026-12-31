@@ -807,6 +807,7 @@ mod tests {
                 width: SIDE,
                 height: SIDE,
                 own_cover: own,
+                hd: None,
             };
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             let white = wgpu::LoadOp::Clear(wgpu::Color::WHITE);

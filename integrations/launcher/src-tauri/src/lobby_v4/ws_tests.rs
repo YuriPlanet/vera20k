@@ -16,7 +16,7 @@ fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: V
 }
 
 /// As `lobby`, for an `answer` that also reads each request's body.
-fn lobby_reading(
+pub(super) fn lobby_reading(
     mut answer: impl FnMut((String, Value)) -> Option<(u16, Value)> + Send + 'static,
     news: Value,
 ) -> String {
