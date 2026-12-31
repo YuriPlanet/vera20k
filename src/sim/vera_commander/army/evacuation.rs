@@ -132,7 +132,10 @@ pub(crate) fn prepare<'a>(
         }
         let building = u.kind.building();
         let infantry = u.category == EntityCategory::Infantry;
-        if !infantry && (blasts.is_empty() || (!building && u.category != EntityCategory::Unit)) {
+        // The live radiation receiver handles vehicles as well as infantry.
+        // Only buildings stop needing evacuation checks after impact.
+        let mobile = infantry || u.category == EntityCategory::Unit;
+        if !mobile && (!building || blasts.is_empty()) {
             continue;
         }
         // A worker attached to its miner cannot receive player orders.
@@ -144,14 +147,14 @@ pub(crate) fn prepare<'a>(
         {
             continue;
         }
-        let on_path = field.as_mut().filter(|_| infantry).and_then(|field| {
+        let on_path = field.as_mut().filter(|_| mobile).and_then(|field| {
             let p = profiles
                 .get(u.type_id)
                 .filter(|p| p.speed > 0 && !p.flies)?;
             field.watch(u, p);
             field.navigation(u.id)
         });
-        let hot = |c| infantry && field.as_ref().is_some_and(|f| f.hot(u.id, c));
+        let hot = |c| mobile && field.as_ref().is_some_and(|f| f.hot(u.id, c));
         let exposed = hot(u.cell);
         let trip = state.orders.get(&u.id).filter(|o| {
             o.kind == EVACUATE

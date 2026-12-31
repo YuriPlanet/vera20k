@@ -21,6 +21,8 @@ fn scene(phobos: bool) -> (RuleSet, Simulation, Profiles, InternedId) {
          [SHIELDED]\nSpeed=5\nStrength=125\nImmuneToRadiation=yes\n\
          [OTHER]\nSpeed=5\nStrength=125\nImmuneToRadiation=no\nDeployer=yes\nDeployFire=yes\n\
          [PLATED]\nSpeed=5\nStrength=125\nArmor=plate\n\
+         [VehicleTypes]\n0=TRACKED\n1=SEALED\n[TRACKED]\nSpeed=6\nStrength=500\nArmor=heavy\n\
+         [SEALED]\nSpeed=6\nStrength=500\nArmor=heavy\nImmuneToRadiation=yes\n\
          [Warheads]\n0=FIELD\n1=ZERO\n[ZERO]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n[FIELD]\nAffectsAllies=no\nRadiation=yes\n\
          Verses=100%,100%,0%,50%,10%,10%,0%,0%,0%,100%,100%\n\
          [Radiation]\nRadApplicationDelay=16\nRadDurationMultiple=1\nRadLevelMax=500\n\
@@ -49,6 +51,27 @@ fn contaminate(sim: &mut Simulation, rules: &RuleSet) {
         },
         "TEMPERATE",
         rules,
+    );
+}
+
+#[test]
+fn fallout_moves_vulnerable_vehicles_and_blocks_new_trips_through_it() {
+    let (rules, mut sim, profiles, owner) = arena();
+    let tank = sim.spawn_object("TRACKED", "Russians", 24, 24, 0, &rules).unwrap();
+    let sealed = sim.spawn_object("SEALED", "Russians", 25, 24, 0, &rules).unwrap();
+    let arriving = sim.spawn_object("TRACKED", "Russians", 17, 24, 0, &rules).unwrap();
+    contaminate(&mut sim, &rules);
+    let view = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+    let state = ArmyState::default();
+    let response = prepare(&sim, &rules, &profiles, &view, &state, false);
+    assert!(response.assigned.contains(&tank));
+    assert!(!response.assigned.contains(&sealed));
+    let field = response.field.as_ref().unwrap();
+    assert!(field.blocks(arriving, &Command::Move { entity_id: arriving, target_rx: 31, target_ry: 24 }));
+    assert!(!field.blocks(sealed, &Command::Move { entity_id: sealed, target_rx: 22, target_ry: 24 }));
+    assert!(
+        response.emergency.iter().any(|e| matches!(e.payload, Command::Move {entity_id,target_rx,target_ry}
+        if entity_id == tank && !field.hot(tank,(target_rx,target_ry))))
     );
 }
 
