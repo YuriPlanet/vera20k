@@ -118,6 +118,18 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's active shield, once a producer has created it.
+    #[inline]
+    pub fn shield(&self) -> Option<&crate::sim::shield_state::ShieldState> {
+        self.store.shield_at(self.slot)
+    }
+
+    /// The object's parked shield, once a producer has created it.
+    #[inline]
+    pub fn saved_shield(&self) -> Option<&crate::sim::shield_state::ShieldState> {
+        self.store.saved_shield_at(self.slot)
+    }
 }
 
 impl EntityStore {

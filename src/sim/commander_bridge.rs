@@ -2184,7 +2184,7 @@ impl IncomingImpact<'_> {
         if ty.immune
             || ty.laser_fence
             || id == self.source
-            || e.shield().is_some()
+            || sim.entities().shield(id).is_some()
             || sim.session().no_damage()
             || (!self.warhead.affects_allies
                 && sim.entities().get(self.source).is_some_and(|s| {

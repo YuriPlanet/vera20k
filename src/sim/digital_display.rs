@@ -59,7 +59,7 @@ pub fn values_for_display(
             (value, maximum)
         }
         DigitalInfoType::Shield => {
-            let shield = entity.shield()?;
+            let shield = sim.entities().shield(entity.stable_id())?;
             let ty = rules.shield_type(shield.type_name())?;
             if shield.broken_non_respawning(ty, sim.session().binary_frame() as i32) {
                 return None;

@@ -812,7 +812,11 @@ pub fn unit_repair_action_with(
         rules,
     );
     let damaged = !target_core.health().is_full(target_type.strength)
-        || crate::sim::shield::shield_blocks_healing_target(rules, target, heal_warhead);
+        || crate::sim::shield::shield_blocks_healing_target(
+            rules,
+            entities.shield(target.stable_id()),
+            heal_warhead,
+        );
     if rules.ares() {
         return ares_unit_heal_arm(
             occupancy,
@@ -1211,7 +1215,11 @@ pub fn infantry_heal_action_with(
         rules,
     );
     let damaged = !target_core.health().is_full(target_type.strength)
-        || crate::sim::shield::shield_blocks_healing_target(rules, target, heal_warhead);
+        || crate::sim::shield::shield_blocks_healing_target(
+            rules,
+            entities.shield(target.stable_id()),
+            heal_warhead,
+        );
     let infantry = target.category().is_infantry();
     if rules.ares() {
         if damaged && !keys.force_move && heal_verses_positive(target_type, heal_warhead) {

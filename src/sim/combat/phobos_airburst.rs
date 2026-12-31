@@ -1393,7 +1393,13 @@ fn allowed_splits_target(
     if !object.legal_target {
         return false;
     }
-    let armor = crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead);
+    let armor = crate::sim::shield::warhead_armor_for_target(
+        interner,
+        rules,
+        entity,
+        entities.shield(target),
+        warhead,
+    );
     if f64::from_bits(warhead.interaction(armor).multiplier().bits()) == 0.0 {
         return false;
     }

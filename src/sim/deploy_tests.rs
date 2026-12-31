@@ -320,26 +320,25 @@ fn an_mcv_deploy_moves_the_shield_onto_the_building() {
     let mcv = sim
         .spawn_object("AMCV", "Player", 20, 22, 128, &rules)
         .expect("spawn MCV");
-    sim.substrate
-        .entities
-        .get_mut(mcv)
-        .expect("MCV")
-        .seldom
-        .shield = Some(Box::new(ShieldState::new("TestShield".to_owned(), 40, 100)));
+    sim.substrate.entities.set_shield_for_test(
+        mcv,
+        Some(Box::new(ShieldState::new("TestShield".to_owned(), 40, 100))),
+    );
     assert!(sim.deploy_mcv(
         mcv,
         &rules,
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    let building = sim
+    let building_id = sim
         .substrate
         .entities
         .values_of_category(EntityCategory::Structure)
         .next()
-        .expect("deployed construction yard");
+        .expect("deployed construction yard")
+        .stable_id();
     assert_eq!(
-        building.seldom.shield.as_ref().map(|shield| shield.hp()),
+        sim.substrate.entities.shield(building_id).map(|shield| shield.hp()),
         Some(40),
         "the constructor's full shield must be replaced by the MCV's points"
     );

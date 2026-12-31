@@ -529,9 +529,10 @@ pub(super) fn shield_divisors(
     rules: &RuleSet,
     target_id: u64,
 ) -> Option<damage::DefenceDivisors> {
-    let target = entities
-        .get_if_object_alive(target_id)
-        .filter(|target| target.seldom.shield.is_some())?;
+    if entities.shield(target_id).is_none() {
+        return None;
+    }
+    let target = entities.get_if_object_alive(target_id)?;
     Some(super::super::receiver_divisors(
         target,
         interner.object_type(target.type_ref(), rules),

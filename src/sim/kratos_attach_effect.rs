@@ -6069,7 +6069,12 @@ impl Simulation {
             return false;
         };
         let armor =
-            crate::sim::shield::warhead_versus_armor(target, rules, selected.warhead, target_obj);
+            crate::sim::shield::warhead_versus_armor(
+                self.substrate.entities.shield(target.stable_id()),
+                rules,
+                selected.warhead,
+                target_obj,
+            );
         if !selected.warhead.interaction(armor).can_fire() {
             return false;
         }

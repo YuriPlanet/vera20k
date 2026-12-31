@@ -447,6 +447,7 @@ pub(crate) fn calculate_threat_score_prepared(
         frame,
         rules,
         interner,
+        entities.shield(candidate_id),
     );
     let scorer_weapon = resolve_selected_weapon(
         rules,
@@ -547,6 +548,7 @@ fn threat_score(
                 frame,
                 rules,
                 interner,
+                entities.shield(scorer.scorer.stable_id()),
             ),
         };
         if let Some(selected) = resolve_selected_weapon(
@@ -570,6 +572,7 @@ fn threat_score(
                         interner,
                         rules,
                         scorer,
+                        entities.shield(scorer.stable_id()),
                         &selected.warhead,
                     ))
                     .multiplier(),
@@ -606,6 +609,7 @@ fn threat_score(
                     interner,
                     rules,
                     candidate,
+                    entities.shield(candidate.stable_id()),
                     &selected.warhead,
                 ))
                 .multiplier(),
@@ -1407,7 +1411,11 @@ impl ScanContext<'_> {
         let Some(warhead) = self.healing_warhead() else {
             return false;
         };
-        crate::sim::shield::shield_blocks_healing_target(self.rules, candidate, Some(warhead))
+        crate::sim::shield::shield_blocks_healing_target(
+            self.rules,
+            self.entities.shield(candidate.stable_id()),
+            Some(warhead),
+        )
     }
 
     /// The cell walk's arms (`0x006F8A30..0x006F8B3C`): whether it stops at
@@ -1500,7 +1508,7 @@ impl ScanContext<'_> {
             && warhead.is_some_and(|warhead| {
                 crate::sim::shield::shield_blocks_healing_target(
                     self.rules,
-                    candidate,
+                    self.entities.shield(candidate.stable_id()),
                     Some(warhead),
                 )
             });
@@ -2142,6 +2150,7 @@ pub(crate) fn greatest_threat(
         frame,
         rules,
         interner,
+        entities.shield(scanner.stable_id()),
     );
     let ctx = ScanContext {
         entities,
@@ -2611,6 +2620,7 @@ fn phobos_greatest_threat(
             ctx.frame,
             ctx.rules,
             ctx.interner,
+            ctx.entities.shield(candidate.stable_id()),
         );
         let weapon_index = what_weapon_should_i_use(
             ctx.rules,
@@ -2662,6 +2672,7 @@ fn phobos_greatest_threat(
                     ctx.interner,
                     ctx.rules,
                     candidate,
+                    ctx.entities.shield(candidate.stable_id()),
                     warhead,
                 );
                 if super::combat_weapon::verses_is_zero(Some(warhead), armor) {
@@ -4235,6 +4246,7 @@ fn select_candidate_weapon<'a>(
                 ctx.frame,
                 ctx.rules,
                 ctx.interner,
+                ctx.entities.shield(candidate.stable_id()),
             );
             let target = Some(super::TargetKind::Entity(candidate.stable_id()));
             let check_index = what_weapon_should_i_use(
@@ -4271,6 +4283,7 @@ fn select_candidate_weapon<'a>(
             ctx.frame,
             ctx.rules,
             ctx.interner,
+            ctx.entities.shield(candidate.stable_id()),
         );
         let cell_land = match candidate_facts {
             crate::sim::combat::combat_weapon::TargetFacts::Techno { cell_land_type, .. } => {
@@ -4441,6 +4454,7 @@ fn admit_weapon_and_state_gates(
                 ctx.interner,
                 ctx.rules,
                 candidate,
+                ctx.entities.shield(candidate.stable_id()),
                 &selected.warhead,
             ))
             .can_passively_acquire()

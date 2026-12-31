@@ -14,12 +14,21 @@ fn parked_shield_state_roundtrips_and_hashes() {
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("TEST");
     let id = sim.substrate.allocate_stable_id();
-    let mut entity =
+    let entity =
         crate::sim::game_entity::GameEntity::test_default(id, "TEST", "Americans", 0, 0);
+    let mut entity = entity;
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
-    entity.set_saved_shield_for_test("TestShield", 40, 100);
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_with_shield_for_test(
+        entity,
+        crate::sim::entity_store::HotRow::constructed(0, 100),
+        None,
+        Some(Box::new(crate::sim::shield_state::ShieldState::new(
+            "TestShield".to_owned(),
+            40,
+            100,
+        ))),
+    );
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let before = sim.state_hash();
 
@@ -33,9 +42,7 @@ fn parked_shield_state_roundtrips_and_hashes() {
     let saved = restored
         .substrate
         .entities
-        .get(id)
-        .unwrap()
-        .saved_shield_for_test()
+        .saved_shield(id)
         .expect("parked shield survives save/load");
     assert_eq!(saved.type_name(), "TestShield");
     assert_eq!(saved.hp(), 40);

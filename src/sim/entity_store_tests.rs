@@ -404,6 +404,10 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
+                    // This store never installed a shield.
+                    None,
+                    // This store never parked a shield.
+                    None,
                 ),
             )
         })
@@ -1699,7 +1703,13 @@ fn insert_with_recoil(
     id: u64,
     recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
 ) {
-    store.insert_with_hot_and_voxel_recoil(make_entity(id), HotRow::constructed(0, 100), recoil);
+    store.insert_with_hot_and_voxel_recoil(
+        make_entity(id),
+        HotRow::constructed(0, 100),
+        recoil,
+        None,
+        None,
+    );
 }
 
 #[test]
@@ -3355,4 +3365,126 @@ fn phobos_air_query_reads_the_whole_square_once() {
     assert_eq!(near_origin, [0, 20]);
     let far_corner: Vec<u16> = phobos_air_query_bucket_order((19, 19), 1, 21, 21).collect();
     assert_eq!(far_corner, [378, 379, 398, 399]);
+}
+
+fn shield_for_test(hp: i32, strength: i32) -> Option<Box<crate::sim::shield_state::ShieldState>> {
+    Some(Box::new(crate::sim::shield_state::ShieldState::new(
+        "TestShield".to_owned(),
+        hp,
+        strength,
+    )))
+}
+
+#[test]
+fn shield_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    store.insert(make_entity(42));
+    assert!(store.shield(1).is_none());
+    assert!(store.shield(5).is_none());
+    assert!(store.shield(42).is_none());
+    store.set_shield(1, shield_for_test(40, 100));
+    store.set_saved_shield(5, shield_for_test(60, 100));
+    assert_eq!(store.shield(1).unwrap().hp(), 40);
+    assert!(store.shield(5).is_none());
+    assert_eq!(store.saved_shield(5).unwrap().hp(), 60);
+    let slot = store.slot_of(1).unwrap();
+    assert_eq!(store.shield_at(slot).unwrap().hp(), 40);
+    assert!(store.saved_shield_at(slot).is_none());
+    assert_eq!(store.shield_slot_at(slot).as_deref().unwrap().hp(), 40);
+
+    store.insert(make_entity(3));
+    store.set_shield(3, shield_for_test(20, 100));
+    assert_eq!(store.shield(1).unwrap().hp(), 40);
+    assert_eq!(store.shield(3).unwrap().hp(), 20);
+    assert_eq!(store.saved_shield(5).unwrap().hp(), 60);
+}
+
+#[test]
+fn shield_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(4));
+    store.set_shield(1, shield_for_test(40, 100));
+    store.set_saved_shield(1, shield_for_test(60, 100));
+    store.set_shield(4, shield_for_test(80, 100));
+    store.remove(1);
+    assert!(store.shield(1).is_none());
+    assert!(store.saved_shield(1).is_none());
+    assert_eq!(store.shield(4).unwrap().hp(), 80);
+    store.compact();
+    assert!(store.shield(1).is_none());
+    assert_eq!(store.shield(4).unwrap().hp(), 80);
+}
+
+#[test]
+fn shield_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_shield(1, shield_for_test(40, 100));
+    let mut clone = store.clone();
+    clone.set_shield(1, shield_for_test(50, 100));
+    clone.set_saved_shield(2, shield_for_test(60, 100));
+    assert_eq!(store.shield(1).unwrap().hp(), 40);
+    assert_eq!(clone.shield(1).unwrap().hp(), 50);
+    assert!(store.saved_shield(2).is_none());
+    assert_eq!(clone.saved_shield(2).unwrap().hp(), 60);
+}
+
+#[test]
+fn shield_round_trips_some_and_none_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    store.set_shield(1, shield_for_test(40, 100));
+    store.set_saved_shield(2, shield_for_test(60, 100));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.shield(1).map(|state| state.hp()), Some(40));
+    assert!(restored.saved_shield(1).is_none());
+    assert!(restored.shield(2).is_none());
+    assert_eq!(restored.saved_shield(2).map(|state| state.hp()), Some(60));
+    assert!(restored.shield(3).is_none());
+    assert!(restored.saved_shield(3).is_none());
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn shield_writes_wake_ungated_and_reads_do_not() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(store.shield(1).is_none());
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    store.set_shield(1, shield_for_test(40, 100));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "set_shield wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    // Paired hand-out is one wake for both rows.
+    {
+        let (shield, saved_shield) = store.get_mut_with_shields(1).unwrap();
+        *shield = shield_for_test(50, 100);
+        *saved_shield = shield_for_test(60, 100);
+    }
+    assert_eq!(store.hand_outs(), hand_outs + 1, "paired hand-out wakes once");
+    assert_eq!(store.shield(1).unwrap().hp(), 50);
+    assert_eq!(store.saved_shield(1).unwrap().hp(), 60);
+
+    // Absent ids are no-ops.
+    store.set_shield(42, shield_for_test(40, 100));
+    store.set_saved_shield(42, shield_for_test(40, 100));
+    assert!(store.get_mut_with_shields(42).is_none());
+    assert_eq!(store.hand_outs(), hand_outs + 1, "absent ids do nothing");
 }

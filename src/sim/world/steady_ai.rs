@@ -614,7 +614,7 @@ impl Resting<'_> {
         let id = entity.stable_id();
         if object.deploys_into.is_some()
             || object.ambient_sound.is_some()
-            || extension_ai_acts(entity, hp, object, self.rules)
+            || extension_ai_acts(entities.shield_at(slot).is_some(), entity, hp, object, self.rules)
             || health <= 0
             || health > object.strength
             || (health < object.strength

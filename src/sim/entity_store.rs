@@ -55,6 +55,7 @@ mod mut_views;
 mod records;
 mod rest;
 mod rocking;
+mod shield;
 mod turn;
 mod views;
 mod voxel_recoil;
@@ -196,6 +197,15 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// Phobos shield points, slot-aligned with `slots.ids()`. `None`
+    /// until a producer's first write materialises a `Box`; `Some` is
+    /// a real saved/hash state, distinct from `None`. `insert`
+    /// installs `None` and a load transfers the wire's value by move.
+    shield: Vec<Option<Box<crate::sim::shield_state::ShieldState>>>,
+    /// Shield state parked while the object's type has no shield,
+    /// slot-aligned with `slots.ids()`. Same presence rules as
+    /// `shield`; the pair is moved together by the shield owner.
+    saved_shield: Vec<Option<Box<crate::sim::shield_state::ShieldState>>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

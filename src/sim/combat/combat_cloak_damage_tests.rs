@@ -100,13 +100,16 @@ fn store(attacker_type: &str, attacker_owner: &str) -> EntityStore {
 
 fn store_with_shield(attacker_type: &str, attacker_owner: &str) -> EntityStore {
     let mut store = store(attacker_type, attacker_owner);
-    let (victim, victim_health) = store.get_mut_with_health(2).expect("victim");
+    let (_, victim_health) = store.get_mut_with_health(2).expect("victim");
     victim_health.set_for_test(600);
-    victim.seldom.shield = Some(Box::new(ShieldState::new(
-        "TestShield".to_owned(),
-        100,
-        100,
-    )));
+    store.set_shield_for_test(
+        2,
+        Some(Box::new(ShieldState::new(
+            "TestShield".to_owned(),
+            100,
+            100,
+        ))),
+    );
     store
 }
 

@@ -274,7 +274,7 @@ impl ObjectDetails {
         {
             details.construction_control = control;
         }
-        if let Some(state) = entity.shield()
+        if let Some(state) = sim.entities().shield(entity.stable_id())
             && let Some(ty) = at.rules.shield_type(state.type_name())
         {
             details.shield = Some(Shield {

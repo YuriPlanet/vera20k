@@ -1262,7 +1262,13 @@ pub fn engage_check(
                     })
             },
             |warhead| {
-                crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead)
+                crate::sim::shield::warhead_armor_for_target(
+                    interner,
+                    rules,
+                    entity,
+                    entities.shield(target),
+                    warhead,
+                )
             },
         )
     });

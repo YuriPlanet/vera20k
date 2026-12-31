@@ -711,10 +711,11 @@ pub struct Seldom {
     /// Kratos `AttachEffectTypes` instances, delay timers and status cache.
     #[serde(default)]
     kratos_attach_effects: Sparse<crate::sim::kratos_attach_effect_state::KratosAeState>,
-    /// Phobos ShieldClass state: shield points and their recovery timers.
-    /// Boxed: few objects have a shield, and a box saves as its contents.
-    #[serde(default)]
-    pub shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+    /// The serialized position of the shield column. The live value sits
+    /// in the `EntityStore` shield column; this slot carries its bytes
+    /// through the released save order.
+    #[serde(default, rename = "shield")]
+    wire_shield: save_order::ShieldSlot,
     /// Phobos `TechnoExt::AutoDeathTimer` (`Ext/Techno/Body.h:43`), a
     /// `CDTimerClass` whose constructor leaves StartTime -1 / TimeLeft 0.
     /// `sim::auto_death` starts it with `AutoDeath.AfterDelay=`;
@@ -1093,12 +1094,11 @@ pub struct Seldom {
     /// of line and only once Ares code writes it.
     #[serde(default)]
     pub ares: Sparse<AresPart>,
-    /// Shield state parked while the object's current TechnoType has no
-    /// `ShieldType=`: deploy/undeploy and type conversion keep the original
-    /// shield data until a type with a shield takes it back. The active
-    /// [`Self::shield`] is absent meanwhile.
-    #[serde(default)]
-    pub saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+    /// The serialized position of the parked shield column. The live value
+    /// sits in the `EntityStore` saved-shield column; this slot carries
+    /// its bytes through the released save order.
+    #[serde(default, rename = "saved_shield")]
+    wire_saved_shield: save_order::SavedShieldSlot,
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt
@@ -1301,12 +1301,6 @@ impl GameEntity {
     /// The type's signed `Sight=` in cells, as this object carries it.
     pub fn sight_range(&self) -> i32 {
         self.seldom.sight.range()
-    }
-
-    /// Read-only Phobos shield state for presentation. Construction and the
-    /// shield owner retain simulation-side mutation authority.
-    pub fn shield(&self) -> Option<&crate::sim::shield_state::ShieldState> {
-        self.seldom.shield.as_deref()
     }
 
     /// Phobos `TechnoExt::AutoDeathTimer`; an unstarted clock reads as

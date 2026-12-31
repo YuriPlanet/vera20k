@@ -1631,7 +1631,7 @@ fn techno_ai_early_update(
             .map_or((false, false, false), |entity| {
                 let object = sim.interner.object_type(entity.type_ref(), rules);
                 (
-                    entity.shield().is_some(),
+                    sim.substrate.entities.shield(id).is_some(),
                     object.is_some_and(|object| object.phobos_passenger_deletion().is_some()),
                     object.is_some_and(|object| object.phobos_auto_death().behavior.is_some()),
                 )

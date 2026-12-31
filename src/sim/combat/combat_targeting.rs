@@ -211,6 +211,7 @@ pub(crate) fn retaliation_weapon_index(
         binary_frame as i32,
         rules,
         interner,
+        entities.shield(source.stable_id()),
     );
     what_weapon_should_i_use(
         rules,
@@ -562,7 +563,11 @@ pub(crate) fn should_retaliate(
             // with the independently retained Retaliate flag.
             warhead
                 .interaction(crate::sim::shield::warhead_armor_for_target(
-                    interner, rules, source, warhead,
+                    interner,
+                    rules,
+                    source,
+                    entities.shield(source.stable_id()),
+                    warhead,
                 ))
                 .can_retaliate()
         })
@@ -729,7 +734,11 @@ pub(crate) fn slave_miner_should_return_fire(
         .is_none_or(|warhead| {
             warhead
                 .interaction(crate::sim::shield::warhead_armor_for_target(
-                    interner, rules, source, warhead,
+                    interner,
+                    rules,
+                    source,
+                    entity_store.shield(source.stable_id()),
+                    warhead,
                 ))
                 .can_retaliate()
         });

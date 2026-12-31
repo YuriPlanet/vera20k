@@ -721,12 +721,13 @@ pub fn warhead_armor_for_target(
     interner: &crate::sim::intern::StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
     entity: &crate::sim::game_entity_state::GameEntity,
+    shield: Option<&ShieldState>,
     warhead: &crate::rules::warhead_type::WarheadType,
 ) -> crate::rules::armor::ArmorId {
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return crate::rules::armor::ArmorId::NONE;
     };
-    let Some(state) = entity.shield() else {
+    let Some(state) = shield else {
         return object.armor_id();
     };
     let Some(ty) = rules.shield_type(state.type_name()) else {

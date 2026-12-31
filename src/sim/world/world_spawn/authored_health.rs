@@ -82,6 +82,7 @@ impl Simulation {
         entity: GameEntity,
         hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        shield: Option<Box<crate::sim::shield_state::ShieldState>>,
         authored: i32,
         check_infantry_cell: bool,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -102,6 +103,7 @@ impl Simulation {
             entity,
             hot,
             voxel_recoil,
+            shield,
             rules,
             &mut super::FrameEffects::default(),
         );

@@ -104,6 +104,8 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
+    saved_shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -246,11 +248,11 @@ pub(super) fn hash_entity(
         b"phobos-techno-placement-v1".hash(hasher);
         entity.seldom.phobos_placement.hash(hasher);
     }
-    if let Some(shield) = &entity.seldom.shield {
+    if let Some(shield) = shield {
         b"phobos-shield-v1".hash(hasher);
         shield.hash(hasher);
     }
-    if let Some(shield) = &entity.seldom.saved_shield {
+    if let Some(shield) = saved_shield {
         b"phobos-shield-saved-v1".hash(hasher);
         shield.hash(hasher);
     }

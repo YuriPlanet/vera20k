@@ -63,11 +63,14 @@ fn repair_scan_with_target(
         grizzly_health.set_for_test(grizzly_health.current() / 2);
     }
     if let Some(hp) = shield_hp {
-        grizzly.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
-            "TestShield".to_owned(),
-            hp,
-            100,
-        )));
+        sim.substrate.entities.set_shield_for_test(
+            tank,
+            Some(Box::new(crate::sim::shield::ShieldState::new(
+                "TestShield".to_owned(),
+                hp,
+                100,
+            ))),
+        );
     }
     let frame = sim.session.binary_frame();
     sim.substrate

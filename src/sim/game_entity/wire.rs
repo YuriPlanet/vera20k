@@ -148,6 +148,8 @@ impl<'a> GameEntityWireRef<'a> {
         kratos_aircraft_attitude: Option<
             &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
         >,
+        shield: Option<&'a crate::sim::shield_state::ShieldState>,
+        saved_shield: Option<&'a crate::sim::shield_state::ShieldState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -231,7 +233,13 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            seldom: save_order::SavedCold(
+                &entity.seldom,
+                hot.rearm_timer(),
+                hot.is_selected(),
+                shield,
+                saved_shield,
+            ),
             kratos_aircraft_attitude,
         }
     }
@@ -425,6 +433,8 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Option<Box<crate::sim::shield_state::ShieldState>>,
+        Option<Box<crate::sim::shield_state::ShieldState>>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -559,6 +569,8 @@ impl GameEntityWire {
             self.low_bridge_tube_state,
             self.gattling,
             self.kratos_aircraft_attitude,
+            self.seldom.3,
+            self.seldom.4,
         )
     }
 }
@@ -583,13 +595,15 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                None,
+                None,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -642,12 +656,14 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                None,
+                None,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -836,5 +852,43 @@ mod tests {
 
         store.clear_kratos_aircraft_attitude(17);
         assert!(store.kratos_aircraft_attitude(17).is_none());
+    }
+
+    #[test]
+    fn shields_round_trip_through_the_entity_store_columns() {
+        use crate::sim::entity_store::EntityStore;
+        use crate::sim::shield_state::ShieldState;
+
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "MTNK", "Americans", 8, 8));
+        store.insert(GameEntity::test_default(18, "MTNK", "Americans", 9, 8));
+        assert!(store.shield(17).is_none());
+        assert!(store.saved_shield(17).is_none());
+        assert!(!store.get(17).unwrap().has_attachments());
+
+        store.set_shield(
+            17,
+            Some(Box::new(ShieldState::new("TestShield".to_owned(), 40, 100))),
+        );
+        store.set_saved_shield(
+            18,
+            Some(Box::new(ShieldState::new("TestShield".to_owned(), 60, 100))),
+        );
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(
+            restored.shield(17).map(|state| (state.type_name(), state.hp())),
+            Some(("TestShield", 40))
+        );
+        assert!(restored.saved_shield(17).is_none());
+        assert_eq!(
+            restored.saved_shield(18).map(|state| (state.type_name(), state.hp())),
+            Some(("TestShield", 60))
+        );
+        assert!(restored.shield(18).is_none());
+        // A shield-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert!(!restored.get(18).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
     }
 }

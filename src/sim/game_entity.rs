@@ -537,6 +537,8 @@ mod mission_shadow_tests {
             None,
             &crate::util::sparse::Sparse::EMPTY,
             None,
+            None,
+            None,
         );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
@@ -544,7 +546,7 @@ mod mission_shadow_tests {
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _, _, _, _, _, _, _) = restored.into_parts();
+        let (_, restored_hot, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

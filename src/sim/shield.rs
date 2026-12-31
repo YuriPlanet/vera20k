@@ -10,7 +10,8 @@
 //! start of each object's own AI turn, which is where [`tick`] runs.
 //!
 //! One owner: this module owns shield points and their timers; the Rules
-//! catalog owns the type values. `GameEntity::shield` is the only copy. The
+//! catalog owns the type values. The `EntityStore` shield columns are the
+//! only copy. The
 //! warhead shield-modifier detonation arm
 //! (`WarheadTypeExt::ApplyShieldModifiers`, `src/Ext/WarheadType/Detonate.cpp:368..465`)
 //! also mutates shield state here, called per target from
@@ -247,26 +248,20 @@ pub(crate) fn pre_receive_damage(
         divisors,
     )?;
     let mut emissions = result.emissions;
-    if let Some(target) = world.substrate.entities.get_mut(event.target_id) {
-        target.seldom.shield = Some(Box::new(result.state));
-    }
+    world
+        .substrate
+        .entities
+        .set_shield(event.target_id, Some(Box::new(result.state)));
     // `BreakShield`'s `KillAnim` runs before the break animation is created.
     if world
         .substrate
         .entities
-        .get(event.target_id)
-        .and_then(|target| target.seldom.shield.as_ref())
+        .shield(event.target_id)
         .is_some_and(|state| state.hp() <= 0)
-        && let Some(mut state) = world
-            .substrate
-            .entities
-            .get_mut(event.target_id)
-            .and_then(|target| target.seldom.shield.take())
+        && let Some(mut state) = world.substrate.entities.take_shield(event.target_id)
     {
         kill_idle_anim(world, &mut state);
-        if let Some(target) = world.substrate.entities.get_mut(event.target_id) {
-            target.seldom.shield = Some(state);
-        }
+        world.substrate.entities.set_shield(event.target_id, Some(state));
     }
     emissions.spawn_anims(world, rules);
     if let Some(base_size) = result.hit_flash_size {
@@ -310,7 +305,7 @@ fn shield_stage(
         return None;
     }
     let (target, target_status) = entities.get_with_status(event.target_id)?;
-    let mut state = target.seldom.shield.clone()?;
+    let mut state = entities.shield(event.target_id)?.clone();
     let target_type = interner.object_type(target.type_ref(), rules)?;
     let warhead = interner.warhead_type(event.warhead_ref, rules)?;
     let frame = session.binary_frame() as i32;
@@ -607,7 +602,7 @@ fn shield_stage(
         restart_armor(rules, &state, ty, warhead, target_type),
     );
     Some(finish_stage(
-        state,
+        Box::new(state),
         ty,
         frame,
         remaining,
@@ -626,10 +621,10 @@ fn shield_stage(
 /// / `ImmuneToBerserk`).
 pub(crate) fn shield_blocks_healing_target(
     rules: &RuleSet,
-    target: &crate::sim::game_entity::GameEntity,
+    shield: Option<&ShieldState>,
     warhead: Option<&crate::rules::warhead_type::WarheadType>,
 ) -> bool {
-    let Some(state) = target.shield() else {
+    let Some(state) = shield else {
         return false;
     };
     if !state.is_active() {
@@ -647,14 +642,12 @@ pub(crate) fn shield_blocks_healing_target(
 /// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)`'s armor for a live
 /// target: [`restart_armor`] when it carries a shield, else its type's armor.
 pub(crate) fn warhead_versus_armor(
-    target: &crate::sim::game_entity::GameEntity,
+    shield: Option<&ShieldState>,
     rules: &RuleSet,
     warhead: &crate::rules::warhead_type::WarheadType,
     target_type: &crate::rules::object_type::ObjectType,
 ) -> crate::rules::armor::ArmorId {
-    match target
-        .shield()
-        .and_then(|state| Some((state, rules.shield_type(state.type_name())?)))
+    match shield.and_then(|state| Some((state, rules.shield_type(state.type_name())?)))
     {
         Some((state, ty)) => restart_armor(rules, state, ty, warhead, target_type),
         None => target_type.armor_id(),
@@ -922,25 +915,7 @@ pub(crate) fn enter_temporal(
     target: u64,
     frame: i32,
 ) {
-    let Some(state) = substrate
-        .entities
-        .get_mut_if(target, |entity| {
-            entity
-                .seldom
-                .shield
-                .as_ref()
-                .is_some_and(|shield| !shield.temporal())
-        })
-        .and_then(|entity| entity.seldom.shield.as_deref_mut())
-    else {
-        return;
-    };
-    state.enter_temporal();
-    if state.hp() <= 0 {
-        state.pause_track(ShieldTrack::Respawn, frame);
-    } else {
-        state.pause_track(ShieldTrack::SelfHealing, frame);
-    }
+    substrate.entities.enter_temporal_shield(target, frame);
 }
 
 /// Applies `ShieldClass::ConvertCheck`'s type decision to one shield state.
@@ -975,7 +950,7 @@ fn apply_convert_check(
 /// allows `AllowTransfer.Convert` survives unchanged; otherwise it retypes
 /// to the destination's shield type, scaling HP and the running recovery
 /// timer. When the destination type has no shield, the old state is parked in
-/// `Seldom::saved_shield` until a type with a shield converts it back through
+/// the saved-shield column until a type with a shield converts it back through
 /// the same `AllowTransfer.Convert` decision. A destination type with a shield
 /// takes the parked state back (retyped or kept by `AllowTransfer.Convert`) or
 /// creates its own initial shield when none was parked. A removed active
@@ -992,28 +967,30 @@ pub(crate) fn convert_shield_for_type_change(
         .and_then(|name| rules.shield_type(name))
         .filter(|ty| ty.strength() > 0)
         .cloned();
-    let actor = entities.get_mut(id)?;
+    let Some((shield, saved_shield)) = entities.get_mut_with_shields(id) else {
+        return None;
+    };
 
-    if let Some(mut state) = actor.seldom.shield.take() {
+    if let Some(mut state) = shield.take() {
         let old_name = state.type_name().to_owned();
         let Some(old_ty) = rules.shield_type(&old_name).cloned() else {
             return state.idle_anim();
         };
         let Some(new_ty) = destination_ty else {
             let idle_anim = state.take_idle_anim();
-            actor.seldom.saved_shield = Some(state);
+            *saved_shield = Some(state);
             return idle_anim;
         };
         let allow_transfer = old_ty.allow_transfer_convert(state.is_attached());
         apply_convert_check(&mut state, Some(&old_ty), &new_ty, allow_transfer, frame);
-        actor.seldom.shield = Some(state);
-        actor.seldom.saved_shield = None;
+        *shield = Some(state);
+        *saved_shield = None;
         return None;
     }
 
-    if let Some(mut state) = actor.seldom.saved_shield.take() {
+    if let Some(mut state) = saved_shield.take() {
         let Some(new_ty) = destination_ty else {
-            actor.seldom.saved_shield = Some(state);
+            *saved_shield = Some(state);
             return None;
         };
         let old_ty = rules.shield_type(state.type_name()).cloned();
@@ -1021,12 +998,12 @@ pub(crate) fn convert_shield_for_type_change(
             .as_ref()
             .is_some_and(|ty| ty.allow_transfer_convert(state.is_attached()));
         apply_convert_check(&mut state, old_ty.as_ref(), &new_ty, allow_transfer, frame);
-        actor.seldom.shield = Some(state);
+        *shield = Some(state);
         return None;
     }
 
     if let Some(new_ty) = destination_ty {
-        actor.seldom.shield = Some(Box::new(ShieldState::new(
+        *shield = Some(Box::new(ShieldState::new(
             new_ty.name().to_owned(),
             new_ty.initial_strength(),
             new_ty.strength(),
@@ -1043,7 +1020,7 @@ pub(crate) fn convert_shield_for_type_change(
 /// receiving shield's existing `Attached` flag, false when it had no shield;
 /// the source's `Attached` is copied only afterward), or replaces it with the
 /// destination type's own shield. When the destination type has no shield,
-/// the original state is parked in `Seldom::saved_shield` until a conversion
+/// the original state is parked in the saved-shield column until a conversion
 /// back restores it. The source Building drops both its active and parked
 /// shield; a source Unit is about to be uninitialized.
 pub(crate) fn sync_shield_to_another(
@@ -1055,14 +1032,8 @@ pub(crate) fn sync_shield_to_another(
     rules: &RuleSet,
 ) {
     let Some(mut state) = entities
-        .get(from)
-        .and_then(|entity| {
-            entity
-                .seldom
-                .shield
-                .as_deref()
-                .or(entity.seldom.saved_shield.as_deref())
-        })
+        .shield(from)
+        .or_else(|| entities.saved_shield(from))
         .cloned()
     else {
         return;
@@ -1073,10 +1044,8 @@ pub(crate) fn sync_shield_to_another(
     let Some(destination_entity) = entities.get(to) else {
         return;
     };
-    let destination_attached = destination_entity
-        .seldom
-        .shield
-        .as_deref()
+    let destination_attached = entities
+        .shield(to)
         .is_some_and(ShieldState::is_attached);
     let destination_type = interner
         .object_type(destination_entity.type_ref(), rules)
@@ -1089,13 +1058,13 @@ pub(crate) fn sync_shield_to_another(
     if let Some(new_ty) = destination_type {
         let allow_transfer = old_ty.allow_transfer(destination_attached);
         apply_convert_check(&mut state, Some(&old_ty), &new_ty, allow_transfer, frame);
-        if let Some(entity) = entities.get_mut(to) {
-            entity.seldom.shield = Some(Box::new(state));
-            entity.seldom.saved_shield = None;
+        if let Some((shield, saved_shield)) = entities.get_mut_with_shields(to) {
+            *shield = Some(Box::new(state));
+            *saved_shield = None;
         }
-    } else if let Some(entity) = entities.get_mut(to) {
-        entity.seldom.shield = None;
-        entity.seldom.saved_shield = Some(Box::new(state));
+    } else if let Some((shield, saved_shield)) = entities.get_mut_with_shields(to) {
+        *shield = None;
+        *saved_shield = Some(Box::new(state));
     }
     clear_source_building_shield(entities, from);
 }
@@ -1128,9 +1097,9 @@ fn clear_source_building_shield(entities: &mut crate::sim::entity_store::EntityS
     if !is_building {
         return;
     }
-    if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.shield = None;
-        entity.seldom.saved_shield = None;
+    if let Some((shield, saved_shield)) = entities.get_mut_with_shields(id) {
+        *shield = None;
+        *saved_shield = None;
     }
 }
 
@@ -1201,7 +1170,7 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
     };
     let status = core.status();
     let health = core.health();
-    let Some(mut state) = entity.shield().cloned() else {
+    let Some(mut state) = world.substrate.entities.shield(id).cloned() else {
         return ShieldEmissions::default();
     };
     let Some(ty) = rules.shield_type(state.type_name()) else {
@@ -1218,12 +1187,7 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
         if !health.is_alive() || !status.is_object_alive() || entity.sinking().is_active() {
             // The shield pointer is gone; its attached idle animation still
             // belongs to this object's animation owner until `UnInit`.
-            if let Some(mut dropped) = world
-                .substrate
-                .entities
-                .get_mut(id)
-                .and_then(|entity| entity.seldom.shield.take())
-            {
+            if let Some(mut dropped) = world.substrate.entities.take_shield(id) {
                 kill_idle_anim(world, &mut dropped);
             }
         }
@@ -1254,9 +1218,10 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
             state.pause_track(ShieldTrack::SelfHealing, frame);
         }
         apply_temporal_idle_action(world, ty, &mut state);
-        if let Some(entity) = world.substrate.entities.get_mut(id) {
-            entity.seldom.shield = Some(Box::new(state));
-        }
+        world
+            .substrate
+            .entities
+            .set_shield(id, Some(Box::new(state)));
         return ShieldEmissions::default();
     }
 
@@ -1359,9 +1324,10 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
         &context,
     );
 
-    if let Some(entity) = world.substrate.entities.get_mut(id) {
-        entity.seldom.shield = Some(Box::new(state));
-    }
+    world
+        .substrate
+        .entities
+        .set_shield(id, Some(Box::new(state)));
     // `AnimExt::CreateRandomAnim`'s owner house is the shield object's own,
     // `WeaponTypeExt::DetonateAt(weapon, pThis, pThis)` the break/respawn
     // weapon; the object turn commits through its own effects handle.
@@ -1714,8 +1680,9 @@ pub(crate) fn apply_shield_modifiers(
     let mut state = world
         .substrate
         .entities
-        .get(target_id)
-        .and_then(|target| target.seldom.shield.clone());
+        .shield(target_id)
+        .cloned()
+        .map(Box::new);
     let mut shots = Vec::new();
 
     // Remove shield (`Detonate.cpp:375..388`): `IndexOf` over the parsed
@@ -1959,9 +1926,7 @@ pub(crate) fn apply_shield_modifiers(
         }
     }
 
-    if let Some(target) = world.substrate.entities.get_mut(target_id) {
-        target.seldom.shield = state;
-    }
+    world.substrate.entities.set_shield(target_id, state);
     shots
 }
 

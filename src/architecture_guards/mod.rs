@@ -1433,6 +1433,65 @@ fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Shield state lives only in the `Columns` shield columns
+/// (`sim/entity_store/shield.rs`). `Seldom` keeps only the
+/// `wire_shield` / `wire_saved_shield` slot placeholders at their
+/// released positions, and no production file reads the old fields
+/// directly. `walks.rs` `LiveSlot::shield` / `LiveSlot::saved_shield`
+/// are delegates to the column.
+#[test]
+fn shield_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "architecture_guards/mod.rs" {
+            continue;
+        }
+        assert!(
+            !production.contains(".seldom.shield")
+                && !production.contains(".seldom.saved_shield"),
+            "{} reads a shield field directly instead of through the EntityStore column",
+            file.rel
+        );
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    shield:")
+                    && !production.contains("\n    saved_shield:"),
+                "{} still carries a shield field",
+                file.rel
+            );
+        }
+        if file.rel.as_str() != "sim/entity_store/shield.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            // `app/ui_modules/field.rs` `fn shield` is a UI field, not the column.
+            && file.rel.as_str() != "app/ui_modules/field.rs"
+        {
+            for accessor in [
+                "fn shield(",
+                "fn saved_shield(",
+                "fn set_shield(",
+                "fn set_saved_shield(",
+                "fn shield_at(",
+                "fn saved_shield_at(",
+                "fn shield_slot_at(",
+                "fn saved_shield_slot_at(",
+                "fn get_mut_with_shields(",
+                "fn enter_temporal_shield(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();
@@ -4096,6 +4155,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              takes one prepare_actor_edit hand-out and clears the column inside the \
              same borrow as the type write and refresh_after_type_store, so a \
              separate clear would double-wake",
+        ),
+        (
+            "sim/entity_store/shield.rs",
+            "get_mut_with_shields",
+            "the entity store owns the shield columns; type conversion and shield sync \
+             move the pair inside one prepare_actor_edit hand-out, so separate writers \
+             would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),

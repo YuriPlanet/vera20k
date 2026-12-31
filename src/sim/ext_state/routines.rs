@@ -874,7 +874,15 @@ fn weapon_reach_against(
     let warhead = rules.weapon_warhead(weapon);
     let armor = warhead.map_or_else(
         || target_obj.armor_id(),
-        |wh| crate::sim::shield::warhead_armor_for_target(interner, rules, target, wh),
+        |wh| {
+            crate::sim::shield::warhead_armor_for_target(
+                interner,
+                rules,
+                target,
+                entities.shield(target_id),
+                wh,
+            )
+        },
     );
     if combat_weapon::verses_is_zero(warhead, armor) {
         return None;

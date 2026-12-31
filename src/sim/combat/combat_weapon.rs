@@ -213,6 +213,7 @@ pub enum TargetFlight<'a> {
         terrain: Option<&'a ResolvedTerrainGrid>,
         rules: &'a RuleSet,
         interner: &'a StringInterner,
+        shield: Option<&'a crate::sim::shield_state::ShieldState>,
     },
     InQuery {
         entity: &'a GameEntity,
@@ -220,6 +221,7 @@ pub enum TargetFlight<'a> {
         cells: &'a NativeCellQuery<'a>,
         rules: &'a RuleSet,
         interner: &'a StringInterner,
+        shield: Option<&'a crate::sim::shield_state::ShieldState>,
     },
     #[cfg(any(test, feature = "test-support"))]
     Supplied { high: bool },
@@ -438,15 +440,17 @@ impl TargetFacts<'_> {
                         entity,
                         rules,
                         interner,
+                        shield,
                         ..
                     }
                     | TargetFlight::InQuery {
                         entity,
                         rules,
                         interner,
+                        shield,
                         ..
                     } => crate::sim::shield_state::warhead_armor_for_target(
-                        interner, rules, entity, warhead,
+                        interner, rules, entity, *shield, warhead,
                     ),
                     #[cfg(any(test, feature = "test-support"))]
                     TargetFlight::Supplied { .. } => obj.armor_id(),
@@ -1732,6 +1736,7 @@ pub fn techno_target_facts<'a>(
     frame: i32,
     rules: &'a RuleSet,
     interner: &'a StringInterner,
+    shield: Option<&'a crate::sim::shield_state::ShieldState>,
 ) -> TargetFacts<'a> {
     let cell_land_type = terrain
         .and_then(|grid| grid.hot_cell_at(target.position.rx(), target.position.ry()))
@@ -1746,6 +1751,7 @@ pub fn techno_target_facts<'a>(
             terrain,
             rules,
             interner,
+            shield,
         },
         on_bridge: target_status.on_bridge(),
         cell_land_type,
@@ -2030,6 +2036,7 @@ fn select_weapon_index_against_in_query_resolved(
                     binary_frame as i32,
                     rules,
                     interner,
+                    entities.shield(target_id),
                 );
                 if let Some(cells) = cells
                     && let TargetFacts::Techno { flight, .. } = &mut facts
@@ -2040,6 +2047,7 @@ fn select_weapon_index_against_in_query_resolved(
                         cells,
                         rules,
                         interner,
+                        shield: entities.shield(target_id),
                     };
                 }
                 Some(facts)
@@ -2537,6 +2545,7 @@ mod tests {
             terrain: None,
             rules: &rules,
             interner: &interner,
+            shield: None,
         };
         unit.set_owner_for_test(owner);
         let target = flight(&unit);

@@ -143,6 +143,9 @@ pub(super) struct SleepCheck {
     /// The object's kratos aircraft-attitude column value the turn must leave.
     expected_kratos_aircraft_attitude:
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+    /// The object's shield column values the turn must leave.
+    expected_shield: Option<crate::sim::shield_state::ShieldState>,
+    expected_saved_shield: Option<crate::sim::shield_state::ShieldState>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The state hash's parts with the visit counted, if asked.
@@ -482,6 +485,8 @@ impl Simulation {
                 .substrate
                 .entities
                 .kratos_aircraft_attitude(id),
+            expected_shield: self.substrate.entities.shield(id).cloned(),
+            expected_saved_shield: self.substrate.entities.saved_shield(id).cloned(),
             expected_gattling,
             hash,
             scenario_rng: self.scenario_rng.state(),
@@ -543,6 +548,8 @@ pub(super) fn finish_sleep_check(
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
         check.expected_kratos_aircraft_attitude.as_ref(),
+        check.expected_shield.as_ref(),
+        check.expected_saved_shield.as_ref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -556,6 +563,8 @@ pub(super) fn finish_sleep_check(
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+        store.shield_slot_at(slot).as_deref(),
+        store.saved_shield_slot_at(slot).as_deref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -633,6 +642,7 @@ pub(super) fn power_note(power_states: &PowerStates, binary_frame: u32, owner: I
 /// (`object`) in this game, so this single object must not skip its full AI
 /// visit (never gating a whole phase on a rules flag).
 pub(super) fn extension_ai_acts(
+    has_shield: bool,
     entity: &GameEntity,
     health: crate::sim::combat::Health,
     object: &ObjectType,
@@ -641,7 +651,7 @@ pub(super) fn extension_ai_acts(
     // Phobos `TechnoExt::OnEarlyUpdate` per-visit hooks (`techno_ai.rs`):
     // shield tick, passenger deletion, auto-death, Phobos attach effects, and
     // (when enabled) mind-control range limit.
-    if entity.shield().is_some()
+    if has_shield
         || object.phobos_passenger_deletion().is_some()
         || object.phobos_auto_death().behavior.is_some()
         || !entity.phobos_attach_effects().is_empty()
@@ -813,7 +823,7 @@ fn building_sleep(
             rules,
             world.interner,
         )
-        && !extension_ai_acts(entity, health_val, object, rules)
+        && !extension_ai_acts(entities.shield_at(slot).is_some(), entity, health_val, object, rules)
         && (!rules.ares()
             || (!entity.seldom.ares.radar_jam.is_jammed()
                 && (object.ammo == -1
@@ -971,7 +981,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && entity.airstrike_link().is_none()
         && entity.invulnerability().is_none()
         && !view.object_custom_sounds.contains_key(&id)
-        && !extension_ai_acts(entity, health_val, object, rules)
+        && !extension_ai_acts(entities.shield_at(slot).is_some(), entity, health_val, object, rules)
         && (!rules.ares()
             || object.ammo == -1
             || entity.ammo().is_none_or(|a| a.current() >= object.ammo))

@@ -1001,7 +1001,11 @@ impl FireQuery for WorldQuery<'_, '_> {
             return true;
         };
         let warhead = self.subject.rules.weapon_warhead(weapon);
-        !crate::sim::shield::shield_blocks_healing_target(self.subject.rules, target, warhead)
+        !crate::sim::shield::shield_blocks_healing_target(
+            self.subject.rules,
+            self.subject.entities.shield(target.stable_id()),
+            warhead,
+        )
     }
 
     /// Phobos `TechnoClass_CanFire` (`0x6FC339`): the cell arm gates the firer
@@ -1197,6 +1201,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                     subject.session.binary_frame() as i32,
                     subject.rules,
                     subject.interner,
+                    subject.entities.shield(entity.stable_id()),
                 )
             })
             .or_else(|| {

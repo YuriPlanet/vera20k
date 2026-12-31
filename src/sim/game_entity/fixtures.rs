@@ -103,19 +103,6 @@ impl GameEntity {
         .0
     }
 
-    /// Install a parked Phobos shield snapshot fixture.
-    pub fn set_saved_shield_for_test(&mut self, type_name: &str, hp: i32, strength: i32) {
-        self.seldom.saved_shield = Some(Box::new(crate::sim::shield_state::ShieldState::new(
-            type_name.to_owned(),
-            hp,
-            strength,
-        )));
-    }
-
-    pub fn saved_shield_for_test(&self) -> Option<&crate::sim::shield_state::ShieldState> {
-        self.seldom.saved_shield.as_deref()
-    }
-
     pub fn tracking_facts_mut_for_test(
         &mut self,
     ) -> &mut crate::sim::house_tracking_state::TrackingFacts {

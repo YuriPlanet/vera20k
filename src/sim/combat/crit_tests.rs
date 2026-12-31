@@ -1168,30 +1168,17 @@ fn receive_damage_refusal_skips_shield_and_keeps_one_point_floor() {
         "[ShieldTypes]\n0=TestShield\n[TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n",
         "Russians",
     );
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .seldom
-        .shield = Some(Box::new(crate::sim::shield::ShieldState::new(
-        "TestShield".to_owned(),
-        100,
-        100,
-    )));
+    sim.substrate.entities.set_shield_for_test(
+        target,
+        Some(Box::new(crate::sim::shield::ShieldState::new(
+            "TestShield".to_owned(),
+            100,
+            100,
+        ))),
+    );
     direct_damage(&mut sim, &rules, firer, target, 100);
     assert_eq!(health(&sim, target), 499);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(target)
-            .unwrap()
-            .seldom
-            .shield
-            .as_ref()
-            .unwrap()
-            .hp(),
-        100
-    );
+    assert_eq!(sim.substrate.entities.shield(target).unwrap().hp(), 100);
 }
 
 /// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget` run for every

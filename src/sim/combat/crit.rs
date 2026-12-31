@@ -434,7 +434,16 @@ fn can_detonate_on(
     ) {
         return false;
     }
-    can_affect_target(interner, session, terrain, rules, warhead, target, status)
+    can_affect_target(
+        interner,
+        session,
+        terrain,
+        rules,
+        warhead,
+        target,
+        status,
+        entities.shield(target_id),
+    )
 }
 
 /// `WarheadTypeExt::CanAffectTarget` (`WarheadType/Body.cpp:37..57`) past
@@ -450,6 +459,7 @@ fn can_affect_target(
     warhead: &WarheadType,
     target: &crate::sim::game_entity::GameEntity,
     target_status: crate::sim::entity_store::HotStatus,
+    shield: Option<&crate::sim::shield_state::ShieldState>,
 ) -> bool {
     if !warhead.effects_require_verses {
         return true;
@@ -466,7 +476,7 @@ fn can_affect_target(
     let Some(target_type) = interner.object_type(target.type_ref(), rules) else {
         return false;
     };
-    let armor = crate::sim::shield::warhead_versus_armor(target, rules, warhead, target_type);
+    let armor = crate::sim::shield::warhead_versus_armor(shield, rules, warhead, target_type);
     let verses = warhead.interaction(armor).multiplier();
     if rules.ares() {
         f64::from_bits(verses.bits()) != 0.0
@@ -615,7 +625,7 @@ fn crit_admits(
     }) {
         return false;
     }
-    if target.seldom.shield.as_ref().is_some_and(|state| {
+    if entities.shield(target_id).is_some_and(|state| {
         state.is_active()
             && rules
                 .shield_type(state.type_name())
