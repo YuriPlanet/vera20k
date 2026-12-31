@@ -247,7 +247,9 @@ impl Simulation {
             return false;
         };
         if house.stand_in().is_some() {
-            let waited_for = house.player_may_return();
+            // One the other side has beaten meanwhile is gone already.
+            let waited_for =
+                house.player_may_return() && !house.is_defeated() && !house.is_to_die();
             house.mark_stand_in_player_left();
             if !waited_for {
                 return true;

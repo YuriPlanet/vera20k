@@ -997,6 +997,32 @@ fn a_player_who_stays_away_loses_their_place() {
     }
 }
 
+/// A base that was destroyed while its player was away is nobody's any more:
+/// no line says that the computer plays it when the player's time is over.
+#[test]
+fn a_base_beaten_meanwhile_is_not_announced() {
+    let rules = rules();
+    for order in [Command::ExitMatch, Command::RemovePlayer { source: 0 }] {
+        let (mut sim, [ann, bob, cat]) = online(&rules, 1);
+        frame(&mut sim, &rules, &[]);
+        let leaves = leaving_for_now(&sim);
+        let output = frame(&mut sim, &rules, &[(ann, leaves)]);
+        assert_eq!(handed_over(&output), [(ann, PlayedBy::ComputerUntilBack)]);
+        sim.flag_house_to_die(ann);
+        assert_eq!(play_on(&mut sim, &rules, 3, &[bob, cat]), []);
+        assert!(sim.houses[&ann].is_defeated());
+
+        // Coming back gives them nothing: the base is gone.
+        let back = here(&sim);
+        assert_eq!(handed_over(&frame(&mut sim, &rules, &[(ann, back)])), []);
+        assert_eq!(handed_over(&frame(&mut sim, &rules, &[(ann, order)])), []);
+        assert_eq!(play_on(&mut sim, &rules, 3, &[bob, cat]), []);
+        let house = &sim.houses[&ann];
+        assert!(house.is_defeated() && house.left_game() && !house.player_may_return());
+        assert!(!sim.houses[&bob].is_defeated() && !sim.houses[&bob].is_to_die());
+    }
+}
+
 /// A teammate who is away still holds the place of one who left, and loses it
 /// with their own.
 #[test]
