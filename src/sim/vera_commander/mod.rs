@@ -1497,7 +1497,24 @@ fn think_with_cache(
     // expansion. Another factory must not order the same replacement MCV.
     let mut vehicle_busy = false;
     let mut ship_busy = false;
-    let replace_yard = tuning.next_gen && !has_yard && !has_mcv && factories.war_factories > 0;
+    // A captured construction yard can keep the building queue alive
+    // without providing the prerequisites of the owner's native tree.
+    let native = house_mcv(sim, rules, owner);
+    let lost_tree = tuning.next_gen && has_yard && native.is_some_and(|mcv| {
+        mcv.deploys_into.as_deref().is_some_and(|yard| {
+            let owns = |id| {
+                let ty = sim.interner().resolve(id);
+                ty.eq_ignore_ascii_case(yard) || ty.eq_ignore_ascii_case(&mcv.id)
+            };
+            !view.own.iter().any(|u| owns(u.type_id))
+                && !supply::pending(sim, &view).any(owns)
+                && !view.own.iter().any(|u| u.passengers > 0 && sim.entities().get(u.id)
+                    .and_then(|e| e.passenger_role().cargo()).is_some_and(|cargo|
+                        cargo.passengers().iter().any(|&id| sim.entities().get(id).is_some_and(|e| owns(e.type_ref())))))
+                && roster.can_build(sim, rules, mcv)
+        })
+    });
+    let replace_yard = tuning.next_gen && ((!has_yard && !has_mcv) || lost_tree) && factories.war_factories > 0;
     let mut mcv_owed = None;
     let mut current_ship = None;
     for (_, factory) in sim.production().factories().holders_insertion_ordered() {
@@ -1555,10 +1572,13 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
-    let island_site = (expansion_ready && !early_mcv && !committed_mcv
+    let island_economy = tuning.next_gen && tuning.expand_bases && !land_reach
+        && factories.naval_yards > 0 && factories.war_factories > 0
+        && refineries > 0 && !lost_tree && !matches!(state.army.strategy.approach, Approach::LastStand | Approach::Defend);
+    let island_site = ((expansion_ready || island_economy) && !early_mcv && !committed_mcv
         && (1..army::expand::EARLY_EXPAND_YARDS).contains(&yard_count)
         && !tuning.turtle && !slave_miner_economy
-        && (money >= 3000 || (transports > 0 && money >= 1500)))
+        && (money >= 3000 || (transports > 0 && money >= if island_economy { 900 } else { 1500 })))
         .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
     // Match the land queue's first legal expansion MCV. The owner list
     // can start with an unavailable or differently sized vehicle.
@@ -1607,7 +1627,7 @@ fn think_with_cache(
     });
     let need_lift = island && !have_lift && !ordered_lift && factories.naval_yards > 0
         && transports < tuning.ferry_transports.max(1);
-    let wants_mcv = early_mcv || have_lift
+    let wants_mcv = lost_tree || early_mcv || have_lift
         || (!has_yard && !committed_mcv)
         || (tuning.expand_bases
             && army::expand::wants_expansion_mcv(
@@ -1751,7 +1771,7 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
-        save_for_mcv: early_mcv || have_lift || (replace_yard && !committed_mcv),
+        save_for_mcv: early_mcv || have_lift || (replace_yard && (!committed_mcv || lost_tree)),
         replacing_yard: replace_yard,
         income_inactive: !army::strategy::income_active(
             &view,
@@ -2358,6 +2378,20 @@ fn think_with_cache(
             .max_by_key(|ty| ty.gap_radius_in_cells)
             .map(|ty| ty.base_plan_type_index)
     };
+    // On disconnected starts the first usable yard is a production
+    // prerequisite. Do not wait for a second refinery or an expansion.
+    let first_sea = || {
+        if !tuning.next_gen || tuning.turtle || land_reach || factories.naval_yards != 0
+            || factories.war_factories == 0 || refineries == 0 || situation.save_for_mcv
+        { return None; }
+        let index = wanted_from_roster(sim, rules, &view, Some(&roster), &rules.shipyard_types)?;
+        let ty = rules.building_type_at(index)?;
+        (!site_failed(sim.houses().get(&owner)?, index)
+            && sim.houses().get(&owner)?.ai_production().naval_allowed()
+            && sim.cost_of(owner, ty, rules) <= money
+            && crate::sim::commander_bridge::planned_sea(sim, rules, owner, ty, false, &state.memory).is_some())
+            .then_some(index)
+    };
     state.wanted_building = power_plant(true)
         .or(urgent_depot)
         .or_else(opening)
@@ -2366,6 +2400,7 @@ fn think_with_cache(
         // Secure the landing before a local defense fills the only foundation.
         .or_else(|| landed.and_then(|_| refinery()))
         .or_else(air_defense)
+        .or_else(first_sea)
         .or_else(exposed_yard)
         .or_else(grinder)
         .or_else(|| {

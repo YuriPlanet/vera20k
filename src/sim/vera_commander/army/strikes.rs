@@ -1024,6 +1024,60 @@ pub(super) fn screen_air(
     });
 }
 
+// Chase a moving transport on an intercept course. Use only its current
+// heading, never an opponent's destination. Yield to rescue, local combat
+// and escape orders. Once in range use the engine's normal attack.
+pub(super) fn intercept_ferry(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, ship: &Own,
+) -> bool {
+    if orders.held(ship.id) || ship.docked || ship.mission == Some(MissionType::Enter) { return false; }
+    let Some(p) = profiles.get(ship.type_id).filter(|p| p.hits_ships && !p.parasite
+        && !sonar::needs_screen(p) && p.speed > 0 && ship.hp > p.hp/2) else {return false};
+    let current = sim.entities().attack_target_of(ship.id).and_then(|t|t.object_id());
+    let Some(target) = view.contacts().filter(|e| e.kind==Kind::Transport && !e.invulnerable
+        && distance_sq(ship.cell,e.cell)<=18*18 && counterbattery::same_sea(sim,ship.cell,e.cell)
+        && profiles.get(e.type_id).is_some_and(|q| !q.flies && p.rate_vs(q)>0)
+        && (current==Some(e.id) || !e.cargo.is_empty() || distance_sq(ship.cell,e.cell)<=10*10))
+        .min_by_key(|e| (current!=Some(e.id),distance_sq(ship.cell,e.cell),e.id))
+    else {return false};
+    let Some(gun)=selected_weapon(sim,rules,ship,target) else {return false};
+    if gun.never_use || gun.range_leptons < 256 || gun.range_leptons > 24*256 {return false;}
+    if view.contacts().any(|e| e.kind==Kind::Naval && profiles.get(e.type_id).is_some_and(|q|
+        q.rate_vs(p)>0 && distance_sq(e.cell,ship.cell)<=(q.ground_range.clamp(0,100)+2).pow(2)))
+    {return false;}
+    if contacts::in_range(Some(gun),ship,target) {
+        if current!=Some(target.id) || ship.mission!=Some(MissionType::Attack) {
+            orders.attack(state,&[ship],target);
+        }
+        return true;
+    }
+    let frame = sim.session().binary_frame();
+    if !sim.entities().get(target.id).is_some_and(|e| e.navigation.nav_com().is_some()) {return false;}
+    let Some(facing) = sim.entities().body_facing_byte(target.id,frame) else {return false};
+    let (dx,dy) = vera20k_util::util::direction::delta_from_facing(facing);
+    let arcs = coastal_fire(view,profiles,p);
+    let wet = |at|counterbattery::same_sea(sim,ship.cell,at);
+    let gap = isqrt(distance_sq(ship.cell,target.cell)) - gun.range_leptons/256;
+    for n in (1..=(gap+3).clamp(2,7)).rev() {
+        let (Some(x),Some(y)) = (target.cell.0.checked_add_signed((dx*n) as i16),
+            target.cell.1.checked_add_signed((dy*n) as i16)) else {continue};
+        let at=(x,y);
+        if distance_sq(at,ship.cell)<=4 || !wet(at) || !safe_course(ship.cell,at,&arcs,wet)
+            || !safe_course(target.cell,at,&arcs,wet) {continue;}
+        // Finish a useful leg before recomputing its endpoint.
+        if ship.mission==Some(MissionType::Move)
+            && let Some(crate::sim::components::NavTargetRef::Cell{rx,ry}) =
+                sim.entities().get(ship.id).and_then(|e| e.navigation.nav_com())
+            && distance_sq((rx,ry),at)<=25 && distance_sq(ship.cell,(rx,ry))>4
+            && safe_course(ship.cell,(rx,ry),&arcs,wet)
+        {return true;}
+        orders.move_to_exact(state,ship,at);
+        return true;
+    }
+    false
+}
+
 fn raider(ship: &Profile) -> bool {
     ship.kind == Kind::Naval
         && !ship.underwater
@@ -1928,19 +1982,32 @@ fn lead_component(
             remaining.push(unit);
             continue;
         }
-        if !bank && naval.len() > 1 {
+        if !bank && naval.len() > 1 && naval.iter().find(|s| !orders.held(s.id)
+            && profiles.get(s.type_id).is_some_and(raider)).is_some_and(|s| s.id != unit.id) {
             remaining.push(unit);
             continue;
         }
         if let Some((id, at)) = coastal_raid(sim, view, profiles, ship, Some(unit.cell))
             && let Some(target) = view.contact(id)
-            && (naval.len() == 1 || near(target))
         {
             if naval.len() == 1 {
                 state.naval_target = Some(id);
             }
-            if at == unit.cell {
+            if at == unit.cell && selected_weapon(sim, _rules, unit, target).map_or_else(
+                || distance_sq(unit.cell, target.cell) <= ship.ground_range.pow(2),
+                |gun| contacts::in_range(Some(gun), unit, target),
+            ) {
                 orders.attack(state, &[unit], target);
+            } else if at == unit.cell {
+                // The profile can include a second weapon unavailable
+                // against this armor. Use the actual selected gun.
+                if let Some(gun) = selected_weapon(sim,_rules,unit,target)
+                    && gun.range_leptons >= 256
+                    && let Some(post) = opening(unit.cell,target.cell,gun.range_leptons / 256,
+                        &coastal_fire(view,profiles,ship), |c| counterbattery::same_sea(sim,unit.cell,c))
+                {
+                    orders.move_to_exact(state,unit,post);
+                }
             } else {
                 orders.move_to_exact(state, unit, at);
             }
@@ -2157,7 +2224,24 @@ fn lead_component(
                         })
                     });
                 let sieging = safe_advance(view, profiles, &sieging, water, tuning.next_gen);
-                orders.attack(state, &sieging, contact);
+                for unit in sieging {
+                    // Attack from outside gun range can repeatedly fall
+                    // back to guard without moving a ship off the coast.
+                    if tuning.next_gen && profiles.get(unit.type_id).is_some_and(raider)
+                        && !contacts::in_range(selected_weapon(sim,_rules,unit,contact),unit,contact)
+                    {
+                        if let Some(p) = profiles.get(unit.type_id)
+                            && let Some(gun) = selected_weapon(sim,_rules,unit,contact)
+                            && gun.range_leptons >= 256
+                            && let Some(goal) = opening(unit.cell, contact.cell, gun.range_leptons/256,
+                                &coastal_fire(view,profiles,p),|c|counterbattery::same_sea(sim,unit.cell,c))
+                        {
+                            orders.move_to_exact(state,unit,goal);
+                        }
+                    } else {
+                        orders.attack(state, &[unit], contact);
+                    }
+                }
                 let sailing = safe_advance(view, profiles, &others, water, tuning.next_gen && tuning.air_guard_ships);
                 orders.attack_move(state, &sailing, water);
             } else {

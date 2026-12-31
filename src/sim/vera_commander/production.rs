@@ -1096,6 +1096,16 @@ pub(crate) fn plan_with_roster(
             Some((cost,id))
         }).min().map(|(_,id)|id)).flatten();
     let raid_coast = raider.is_some();
+    // Treat a sonic hull as a support ship when a conventional combatant
+    // is available. Price-normalized splash damage can otherwise fill the
+    // entire fleet with rescuers. Keep the fallback for custom rosters.
+    let line_available = !yards.is_empty() && profiles.production_candidates(UnitChoiceKind::NavalUnit)
+        .iter().any(|&(_, id, i)| {
+            let p = profiles.profile_at(i);
+            p.kind == Kind::Naval && p.hits_ships && !p.parasite && !bombardment(p)
+                && sim.interner().object_type(id,rules).is_some_and(|ty|
+                    super::army::sonar::wave(ty,rules,0).is_none() && can_build_obj(ty))
+        });
     let mut want_ship = tuning.next_gen && !tuning.turtle
         && !situation.wants_mcv
         && (situation.naval_reach || raid_coast)
@@ -1239,6 +1249,9 @@ pub(crate) fn plan_with_roster(
             // A house without a construction yard builds one first.
             if profile.kind == Kind::Mcv {
                 if situation.wants_mcv
+                    && (!situation.replacing_yard || !view.own.iter().any(|u| profiles.get(u.type_id).is_some_and(|p| p.construction_yard))
+                        || super::house_mcv(sim, rules, owner)
+                        .is_none_or(|m| !can_build_obj(m) || object.id.eq_ignore_ascii_case(&m.id)))
                     && (mcv.is_none() || (situation.replacing_yard && mcv_price > money))
                     && can_build_obj(object)
                 {
@@ -1283,6 +1296,10 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             if drone(profile) && drones >= drones_most {
+                continue;
+            }
+            if line_available && profile.kind == Kind::Naval
+                && super::army::sonar::wave(object, rules, 0).is_some() {
                 continue;
             }
             // Warships only where water reaches the enemy.
@@ -1636,9 +1653,14 @@ pub(crate) fn plan_with_roster(
             && let Some(at) = scored.iter().position(|entry| {
                 (if raid_coast {Some(entry.2)==raider} else {profiles.get(entry.2).is_some_and(bombardment)})
                     && rules.type_array_at(category, entry.1).is_some_and(|ty| {
-                        cost_of(sim.interner(), sim.houses(), owner, ty, rules)
-                            .saturating_mul(if launchers == 0 { 1 } else { 2 })
-                            <= money.saturating_sub(situation.building_reserve)
+                        let price = cost_of(sim.interner(), sim.houses(), owner, ty, rules);
+                        let funded_screen = launchers == 0 && screen >= 3
+                            && !situation.income_inactive && !situation.incoming_siege;
+                        // Building bills are paid in instalments. With an escort
+                        // already afloat, start saving before another cheap hull.
+                        let deposit = if funded_screen { price / 2 }
+                            else { price.saturating_mul(if launchers == 0 { 1 } else { 2 }) };
+                        deposit <= money.saturating_sub(situation.building_reserve)
                     })
             })
         {
@@ -1850,7 +1872,8 @@ pub(crate) fn plan_with_roster(
             plan.naval_first = false;
         }
     }
-    if !situation.save_for_mcv && !situation.wants_mcv && !situation.income_inactive {
+    if !situation.save_for_mcv && !situation.wants_mcv && (!situation.income_inactive || view.own.iter().any(|u|
+        sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_some()))) {
         use super::army::counterbattery::{hunter, same_sea, specialist};
         // Start a small screen before the first salvo. Count threats and
         // available interceptors separately for each connected body of water.
@@ -1894,7 +1917,7 @@ pub(crate) fn plan_with_roster(
                 .filter(|ty|can_build_obj(ty))
                 .filter_map(|ty|{
                     let p=profiles.get(sim.interner().get(&ty.id)?)?;
-                    if !hunter(p,target) {return None;}
+                    if !hunter(p,target) || (line_available && super::army::sonar::wave(ty,rules,0).is_some()) {return None;}
                     let cost=cost_of(sim.interner(),sim.houses(),owner,ty,rules).max(1);
                     let index=rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
                     if money < situation.building_reserve.saturating_add(cost) {return None;}
@@ -2027,19 +2050,18 @@ pub(crate) fn plan_with_roster(
                 break;
             }
         }
-        // A normal ship order should not starve the first rescuer.
-        // Active bombardment keeps priority until a ship is actually caught.
+        // Cover the first grappler before buying additional escorts.
         if !yards.is_empty() {
             let raided = land_raid(view, profiles);
             for &yard in &yards {
                 let here = |cell| same_sea(sim, yard, cell);
                 let fleet: Vec<_> = view.army().filter(|u| u.kind == Kind::Naval && here(u.cell)).collect();
-                let caught: Vec<_> = view.own.iter().filter(|u| u.kind == Kind::Naval && here(u.cell)
+                let caught: Vec<_> = view.own.iter().filter(|u| matches!(u.kind, Kind::Naval | Kind::Transport) && here(u.cell)
                     && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_some())).collect();
                 let grabbed = !caught.is_empty();
-                if raided && !grabbed { continue; }
+                if raided && !grabbed && fleet.is_empty() { continue; }
                 let grapplers = view.contacts().any(|e| e.kind == Kind::Naval && here(e.cell)
-                    && sim.entities().get(e.id).is_some_and(|s| s.parasite().class().is_some()));
+                    && sim.entities().get(e.id).is_some_and(|s| s.parasite().class().is_some() || profiles.get(e.type_id).is_some_and(|p| p.naval && p.parasite)));
                 let rescuers: Vec<_> = fleet.iter().filter(|u| {
                     !u.docked && profiles.get(u.type_id).is_some_and(|p| u.hp > p.hp / 2)
                         && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()
@@ -2056,7 +2078,7 @@ pub(crate) fn plan_with_roster(
                 let defended = batteries > 0 && fleet.iter().any(|u| !u.docked
                     && profiles.get(u.type_id).is_some_and(|p| p.hits_ships
                         && !super::army::sonar::needs_screen(p) && u.hp > p.hp / 2));
-                let rescue = need_rescuer(grabbed, grapplers, urgent && !defended)
+                let rescue = need_rescuer(grabbed, grapplers, urgent && !defended && !rescuers.is_empty())
                     && thin_screen(rescuers.len(), batteries, caught.len(), remote);
                 // A jet can sink a destroyer before the first carrier
                 // launches. Count only ships that can intercept the threat
@@ -2096,10 +2118,11 @@ pub(crate) fn plan_with_roster(
                         let ty = sim.interner().object_type(id, rules)?;
                         let p = profiles.get(id)?;
                         let saves = rescue && super::army::sonar::wave(ty, rules, 0).is_some();
+                        if saves && super::supply::pending(sim, view).any(|ordered| ordered == id) { return None; }
                         if p.kind != Kind::Naval || p.speed <= 0 || !can_build_obj(ty)
                             || !(saves || (cover && can_cover(p))) {return None;}
                         let cost = cost_of(sim.interner(),sim.houses(),owner,ty,rules);
-                        let reserve = if saves && grabbed { 0 } else { situation.building_reserve };
+                        let reserve = if saves && (grabbed || rescuers.is_empty()) { 0 } else { situation.building_reserve };
                         if money < reserve.saturating_add(cost) {return None;}
                         let index = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
                         Some((saves, p.air_range, std::cmp::Reverse(cost), index))

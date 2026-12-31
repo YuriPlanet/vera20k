@@ -1569,7 +1569,8 @@ pub(crate) fn think_keeping(
         // or escort assignments can pull its owner out of reach.
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, true);
         for ship in &naval {
-            if strikes::reposition(sim, rules, view, profiles, state, orders, ship)
+            if strikes::intercept_ferry(sim, rules, view, profiles, state, orders, ship)
+                || strikes::reposition(sim, rules, view, profiles, state, orders, ship)
                 || counterbattery::firing(sim, rules, view, profiles, ship) {
                 orders.hold(ship.id);
             }

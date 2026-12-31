@@ -893,6 +893,20 @@ fn defer_robot_center(
     {
         return false;
     }
+    // A controller powers the entire type. A rebuilt controller also
+    // satisfies old base-plan nodes while its construction animates.
+    if house.base_projection().buildings().iter().any(|&id| {
+        substrate.entities.get_with_hot(id).is_some_and(|(b, hot)| {
+            b.owner() == owner && hot.status().is_live_on_map(hot.is_alive())
+                && !hot.status().is_dying() && !b.building_down(hot.mission())
+                && hot.mission().queued().known() != Some(MissionType::Selling)
+                && crate::sim::world::entity_object_type(interner, b, rules)
+                    .and_then(|t| t.powers_unit.as_deref())
+                    .is_some_and(|unit| unit.eq_ignore_ascii_case(name))
+        })
+    }) {
+        return true;
+    }
     // A lab needed by the tank may itself depend on the center.
     // Waiting for the tank order here would block both indefinitely.
     let supplies = |entry| supplies_prerequisite(rules, ty.base_plan_type_index, entry);
@@ -3645,6 +3659,11 @@ fn gap_search(
         for dy in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
             let (x, y) = (center.0 + dx, center.1 + dy);
             let Some(field) = project(x, y) else { continue };
+            // Do not spend another generator on the fringe of a field
+            // while its center would still be inside the first one.
+            if existing.iter().any(|f| f.covers(i32::from(field.rx as i16), i32::from(field.ry as i16))) {
+                continue;
+            }
             let mut value = 0_i64;
             let mut count = 0;
             for asset in &assets {

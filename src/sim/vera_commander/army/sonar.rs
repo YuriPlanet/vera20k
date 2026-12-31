@@ -102,7 +102,7 @@ pub(super) fn direct(
         .own
         .iter()
         .filter(|u| {
-            rescue && u.kind == Kind::Naval
+            rescue && matches!(u.kind, Kind::Naval | Kind::Transport)
                 && sim
                     .entities()
                     .get(u.id)
@@ -140,13 +140,14 @@ pub(super) fn direct(
             .filter(|u| u.id != s.id && !u.airborne)
             .map(|u| (u.cell, u.type_id))
             .chain(view.allies.iter().map(|a| (a.cell, a.type_id)))
-            .filter(|&(at, _)| distance_sq(at, s.cell) <= (r + 6).pow(2))
+            .filter(|&(at, _)| distance_sq(at, s.cell) <= (r + 6).pow(2)
+                || victims.iter().any(|u| distance_sq(at,u.cell) <= (r+2).pow(2)))
             .flat_map(|(at, id)| footprint(at, profiles.get(id).map_or((1, 1), |q| q.foundation)))
             .collect();
         let candidate = victims
             .iter()
             .enumerate()
-            .filter(|(_, u)| within_call(s.cell, u.cell) && wet(u.cell))
+            .filter(|(_, u)| wet(u.cell))
             .min_by_key(|(_, u)| (distance_sq(s.cell, u.cell), u.id));
         if let Some((i, u)) = candidate {
             let d = distance_sq(s.cell, u.cell);
@@ -154,9 +155,10 @@ pub(super) fn direct(
                 && d >= min * min
                 && !friendly
                     .iter()
-                    .any(|&at| at != u.cell && (crosses(s.cell, u.cell, at) || distance_to_way_sq(at, s.cell, u.cell) <= 1))
+                    .any(|&at| at != u.cell && crosses(s.cell, u.cell, at))
             {
                 orders.cell_shot(state, &[s], u.cell, WAVE_SHOT);
+                orders.hold(s.id);
                 victims.remove(i);
                 return false;
             }
@@ -165,9 +167,10 @@ pub(super) fn direct(
             let open = |at| at != s.cell && at != u.cell && wet(at)
                 && distance_sq(at, u.cell) >= min * min
                 && !orders.blocks_ground_cell(at, false)
-                && !friendly.iter().any(|&c| c != u.cell && distance_to_way_sq(c, at, u.cell) <= 1);
+                && !friendly.iter().any(|&c| c != u.cell && crosses(at, u.cell, c));
             if let Some(at) = strikes::firing_water(s.cell, u.cell, (r - 1).max(1), open) {
                 orders.move_to_exact(state, s, at);
+                orders.hold(s.id);
                 victims.remove(i);
                 return false;
             }
@@ -252,7 +255,8 @@ fn rescue_targets_the_grabbed_hull_then_stops() {
         kind: Kind::Naval,
         ..engineer_at(carrier, (41, 40))
     };
-    let view = huts_view(1000, vec![ship.clone(), hull], vec![]);
+    let alongside = engineer_at(992, (41, 41));
+    let view = huts_view(1000, vec![ship.clone(), hull, alongside], vec![]);
     let mut state = ArmyState::default();
     for grabbed in [true, false] {
         sim.entities_mut_for_test()
@@ -265,6 +269,7 @@ fn rescue_targets_the_grabbed_hull_then_stops() {
         for rescue in [true, false] {
             direct(&sim, r, &view, &profiles, &mut state, &mut orders, &mut fleet, rescue);
         }
+        assert_eq!(orders.held(id), grabbed);
         assert_eq!(
             state.orders.get(&id).map(|o| (o.kind, o.target)),
             grabbed.then_some((WAVE_SHOT, cell_key((41, 40))))
