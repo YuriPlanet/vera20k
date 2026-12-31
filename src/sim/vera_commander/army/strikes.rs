@@ -1495,10 +1495,21 @@ pub(super) fn reposition(
         return false;
     };
     let guns = firing_arcs(view, profiles, hull, true);
-    if let Some(dest) = escape(ship.cell, &guns, |at| {
-        counterbattery::same_sea(sim, ship.cell, at)
-    }) {
-        orders.move_to_exact(state, ship, dest);
+    // Moving threats can change the nearest safe cell every survey.
+    // Let the hull finish turning if its current heading still gains room.
+    let wet = |at| counterbattery::same_sea(sim, ship.cell, at)
+        && !orders.blocks_ground_cell(at,false);
+    if evading(state, ship, view.frame) {
+        let dest = decode_cell_key(state.orders[&ship.id].target);
+        if sim.entities().get(ship.id).and_then(|e|e.navigation.nav_com())
+            == Some(crate::sim::components::NavTargetRef::cell(dest.0,dest.1))
+            && safe_course(ship.cell,dest,&guns,wet)
+        {
+            return true;
+        }
+    }
+    if let Some(dest) = exit_course(ship.cell, &guns, wet) {
+        break_away(orders, state, ship, dest);
         return true;
     }
     // End the engine pursuit too. Merely skipping a new Attack
@@ -1633,6 +1644,25 @@ fn opening(
     firing_water(from, target, range, |at| {
         wet(at) && clear_water(at, guns) && safe_course(from, at, guns, &wet)
     })
+}
+
+// Sail beyond the edge of the firing arc. The nearest point outside
+// it can be only one cell away, well inside the next step of a pursuer.
+fn exit_course(from: (u16, u16), guns: &[FireArc], wet: impl Fn((u16, u16)) -> bool) -> Option<(u16, u16)> {
+    if !guns.iter().any(|&(gun, r)| distance_sq(from, gun) <= r * r) {
+        return None;
+    }
+    let padded: Vec<_> = guns.iter().map(|&(gun, r)| (gun, r + 5)).collect();
+    escape(from, &padded, &wet).or_else(|| escape(from, guns, wet))
+}
+
+#[test]
+fn a_retreat_runs_past_the_nearest_safe_cell_without_retreating_early() {
+    let guns = [((22, 20), 3)];
+    let at = exit_course((20, 20), &guns, |_| true).unwrap();
+    assert!(at.0 < 16 && distance_sq(at, guns[0].0) > 8 * 8);
+    assert_eq!(exit_course((18, 20), &guns, |_| true), None);
+    assert!(exit_course((20, 20), &guns, |c| c.0 >= 18).is_some());
 }
 
 // Withdraw from a closed gap. Prefer the nearest clear cell and
@@ -2541,6 +2571,27 @@ fn launch_cell(x: i32, y: i32) -> Option<(u16, u16)> {
     ))
 }
 
+// A level projectile starts at the weapon muzzle. Estimate the hull
+// from the launch bearing and its configured forward offset. The lateral
+// offset can alternate between shots, so leave it out of the estimate.
+fn muzzle_origin(x: i32, y: i32, to_x: i32, to_y: i32, forward: i32) -> Option<(u16, u16)> {
+    let dx = f64::from(to_x) - f64::from(x);
+    let dy = f64::from(to_y) - f64::from(y);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1.0 || forward == 0 {
+        return launch_cell(x, y);
+    }
+    let step = f64::from(forward.clamp(-1024, 1024)) / len;
+    launch_cell(x.saturating_sub((dx * step).round() as i32), y.saturating_sub((dy * step).round() as i32))
+}
+
+#[test]
+fn a_forward_muzzle_can_be_in_the_next_water_cell() {
+    assert_eq!(muzzle_origin(28397, 39581, 27000, 39800, 150), Some((111, 154)));
+    assert_eq!(muzzle_origin(28397, 39581, 27000, 39800, 0), Some((110, 154)));
+    assert_eq!(muzzle_origin(28397, 39581, 28397, 39581, 150), Some((110, 154)));
+}
+
 // Do not lead the detector back and forth between the muzzle flashes
 // of the same salvo. A detected opponent or returning aircraft wins.
 pub(super) const SEARCH_WATER: u8 = 50;
@@ -2829,7 +2880,18 @@ pub(super) fn torpedoes(
             && source.cloak().is_some_and(|c| c.state() != 0)
             && profiles.get(source.type_ref()).is_some_and(|p| p.underwater)
         {
-            flashes.insert(at, source.type_ref());
+            let aim = round.launch_target();
+            let forward = sim.interner().object_type(source.type_ref(), rules).and_then(|ty| {
+                (0..ty.weapon_count.clamp(2, 32)).find_map(|slot| {
+                    let record = crate::sim::combat::combat_weapon::weapon_for_index(
+                        ty, source.veterancy.rank(), slot,
+                    )?;
+                    record.weapon_id?.eq_ignore_ascii_case(&w.id).then_some(record.flh.forward)
+                })
+            }).unwrap_or(0);
+            let center = muzzle_origin(pos.x, pos.y, aim.x, aim.y, forward)
+                .filter(|&cell| reach_at(sim, MovementZone::Water, cell).is_some()).unwrap_or(at);
+            flashes.insert(center, source.type_ref());
         }
         // A transport, a busy ship or even a dock can alert the screen.
         // Leave an identified hostile to normal contact selection.
@@ -2924,8 +2986,9 @@ pub(super) fn torpedoes(
         let wet = |at| counterbattery::same_sea(sim, ship.cell, at);
         // Prefer an exit toward friendly water when both sides are open.
         let closer = |at| distance_sq(at, view.base_center) < distance_sq(ship.cell, view.base_center);
-        let retreat = escape(ship.cell, &arcs, |at| closer(at) && wet(at));
-        if let Some(at) = retreat.or_else(|| escape(ship.cell, &arcs, wet)) {
+        let clear = |at| wet(at) && !orders.blocks_ground_cell(at,false);
+        let retreat = exit_course(ship.cell, &arcs, |at| closer(at) && clear(at));
+        if let Some(at) = retreat.or_else(|| exit_course(ship.cell, &arcs, clear)) {
             break_away(orders, state, ship, at);
             orders.hold(id);
         }

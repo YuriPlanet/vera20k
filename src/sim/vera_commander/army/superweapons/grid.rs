@@ -34,6 +34,7 @@ pub(super) fn gather(
     warp: bool,
 ) -> bool {
     let kind = if warp { WARP } else { SHIELD };
+    let sea = !warp && main.first().is_some_and(|s| s.kind == Kind::Naval);
     if warp && state.mode == Mode::Retreat {
         return false;
     }
@@ -42,7 +43,7 @@ pub(super) fn gather(
         .iter()
         .copied()
         .filter(|u| {
-            u.kind == Kind::Vehicle
+            u.kind == (if sea { Kind::Naval } else { Kind::Vehicle })
                 && (!warp || !out_with_attack(state, u.id))
                 && !u.docked
                 && !u.deployed
@@ -52,7 +53,7 @@ pub(super) fn gather(
                 && !orders.held(u.id)
                 && profiles
                     .get(u.type_id)
-                    .is_some_and(|p| !p.organic && !p.flies && p.speed > 0 && !p.naval)
+                    .is_some_and(|p| !p.organic && !p.flies && p.speed > 0 && p.naval == sea)
         })
         .collect();
     let striker = |u: &Own| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker);
@@ -133,7 +134,7 @@ pub(super) fn gather(
             180
         }
     {
-        state.orders.retain(|_, o| o.kind != kind);
+        state.orders.retain(|id, o| o.kind != kind || !tanks.iter().any(|u|u.id == *id));
         return false;
     }
     if blocked(center) || (hot && warp) {

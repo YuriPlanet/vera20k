@@ -1558,6 +1558,9 @@ pub(crate) fn think_keeping(
     }
     // Keep a live bombardment through the fleet and salvo planners.
     // Recovery and immediate evasive orders have already had first choice.
+    let sea_curtain = tuning.next_gen && !tuning.turtle && tuning.multi_tactics
+        && superweapons::shield_fleet(sim, rules, view, profiles, state, orders, &naval);
+    if sea_curtain { naval.retain(|s| !orders.held(s.id)); }
     if tuning.next_gen && !tuning.turtle {
         state.torpedo_watch.retain(|&id,(target,_,_)| view.unit(id).is_some_and(|ship|
             sim.entities().attack_target_of(id).and_then(|t|t.object_id()) == Some(*target)
@@ -2547,6 +2550,7 @@ pub(crate) fn think_keeping(
     // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
     // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
     let chrono_taken = superweapons::manage_superweapons(
+        sea_curtain,
         sim,
         rules,
         view,
