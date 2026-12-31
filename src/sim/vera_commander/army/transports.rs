@@ -1,6 +1,10 @@
 use super::*;
 use crate::sim::vera_commander::production::buildable;
 
+fn needs_ferry(p: &Profile) -> bool {
+    p.speed > 0 && !p.flies && !super::super::production::crosses_water(p)
+}
+
 /// Whether unit `id` rides in `transport`.
 fn aboard(sim: &Simulation, id: u64, transport: u64) -> bool {
     sim.entities()
@@ -456,7 +460,8 @@ pub(super) fn ferry(
     // A large ground army can spare one transport for a rear approach.
     let flank = tuning.next_gen && tuning.multi_tactics && state.naval_reach==Some(true)
         && buildings.iter().any(|(_,cell,_)| over_land(*cell))
-        && (walkers.len()>=16 || state.trips.iter().any(|t|t.leg!=Leg::Returning));
+        && (walkers.iter().filter(|u| profiles.get(u.type_id).is_some_and(needs_ferry)).count() >= 16
+            || state.trips.iter().any(|t|t.leg!=Leg::Returning));
     let crossing = (tuning.next_gen && !transports.is_empty()).then(||Crossing{
         sim,profiles,dangers:Dangers::new(view,memory,profiles,&state.repulses),home:view.base_center,flank,
         bases: buildings.iter().map(|b| b.1).collect(),
@@ -641,6 +646,9 @@ pub(super) fn ferry(
     let mut candidates: Vec<&Own> = walkers
         .iter()
         .copied()
+        // A unit that can cross the water under its own power stays
+        // available for pickups and attacks. Save seats for land units.
+        .filter(|u| profiles.get(u.type_id).is_some_and(needs_ferry))
         .filter(|unit| distance_sq(unit.cell, view.base_center) <= home_radius * home_radius)
         .collect();
     candidates.sort_by_key(|unit| {
@@ -3549,6 +3557,26 @@ mod departure_tests {
         assert_eq!(shore_exit(&path, sea), Some((18, 22)));
         assert_eq!(shore_exit(&path, |_| None), None);
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn ferry_seats_follow_water_crossing_capability() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    let profiles = Profiles::new(sim.interner(), rules);
+    let get = |name| profiles.get(sim.interner().get(name).unwrap()).unwrap();
+    let mut tank = get("MTNK").clone();
+    assert!(needs_ferry(&tank));
+    let mut amphibian = get("ROBO").clone();
+    assert!(!needs_ferry(&amphibian));
+    std::mem::swap(&mut tank.zone, &mut amphibian.zone);
+    assert!(!needs_ferry(&tank));
+    assert!(needs_ferry(&amphibian));
 }
 
 #[cfg(all(test, tests_sim_commander))]

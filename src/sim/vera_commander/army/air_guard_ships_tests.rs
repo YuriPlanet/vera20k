@@ -932,6 +932,13 @@ fn an_idle_watcher_can_claim_one_safe_step_without_leaving_the_post() {
     assert_eq!(sent, vec![92]);
     assert!(matches!(cmds.as_slice(), [Command::Move { entity_id: 92, target_rx: 20, target_ry: 30 }]));
     assert_eq!(run(&view, &[(19, 30)]).0, vec![93]);
+    let mut orders = Orders::new(view.owner, 100, 100);
+    orders.watch = Some(&watch);
+    let mut state = ArmyState::default();
+    let pickup = [(15, 30)];
+    assert_eq!(pickups::dispatch_collectors(&a.sim, &view, &a.profiles, &mut state,
+        &mut orders, std::iter::empty(), &pickup, true), vec![92]);
+    assert!(orders.held(92));
     view.own.last_mut().unwrap().mission = Some(MissionType::Attack);
     assert_eq!(run(&view, &[(20, 30)]).0, vec![93]);
 }

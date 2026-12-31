@@ -37,6 +37,18 @@ fn can_step(sim: &Simulation, profiles: &Profiles, ty: InternedId, cell: Cell) -
 }
 
 // Do not recruit a collector for an overlay on an impassable cliff.
+fn near_post(unit: Cell, post: Cell, goal: Cell) -> bool {
+    const LEASH: i32 = 8;
+    distance_sq(unit, goal) <= LEASH * LEASH && distance_sq(post, goal) <= LEASH * LEASH
+}
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn nearby_pickups_keep_a_watcher_within_one_short_trip_of_its_post() {
+    assert!(near_post((54, 85), (55, 85), (48, 87)));
+    assert!(!near_post((54, 85), (60, 85), (48, 87)));
+    assert!(!near_post((60, 85), (54, 85), (48, 87)));
+}
+
 // Air movement alone cannot collect a ground crate.
 fn admits_collector(sim: &Simulation, cell: Cell) -> bool {
     use crate::rules::locomotor_type::SpeedType;
@@ -169,16 +181,20 @@ pub(super) fn dispatch_collectors<'a>(
         })
         .collect();
     // The watch masks sentries as Other to keep them out of army orders.
-    // Include an idle sentry in the same auction as nearby collectors, but
-    // never send it beyond its post or interrupt a chase.
+    // Permit a short, safe detour. Keep the sentry on the same pickup
+    // until it arrives, then the watch can send it back to its post.
     let mut sentries = Vec::new();
     if let Some(watch) = orders.watch {
         for (&id, &post) in watch.watchers.iter().zip(&watch.posts) {
             let Some(u) = view.unit(id) else { continue };
             if u.kind != Kind::Other
-                || !matches!(u.mission, Some(MissionType::AreaGuard | MissionType::Guard))
                 || sim.entities().attack_target_of(id).is_some()
-                || !cells.iter().any(|&c| distance_sq(u.cell, c) <= 2 && distance_sq(post, c) <= 4)
+                || !cells.iter().any(|&c| near_post(u.cell, post, c) && (
+                    matches!(u.mission, Some(MissionType::AreaGuard | MissionType::Guard))
+                    || (u.mission == Some(MissionType::Move) && state.orders.get(&id)
+                        .is_some_and(|o| o.kind == MOVE && o.target == cell_key(c)))))
+                || view.contacts().any(|e| distance_sq(post, e.cell) <= 12 * 12
+                    && profiles.get(e.type_id).is_some_and(|p| p.spy))
             {
                 continue;
             }
@@ -248,7 +264,7 @@ pub(super) fn dispatch_collectors<'a>(
                 .get(&u.id)
                 .is_some_and(|last| last.kind == MOVE && last.target == cell_key(cell));
             let d = distance_sq(u.cell, cell);
-            if post.is_some_and(|at| d > 2 || distance_sq(at, cell) > 4) {
+            if post.is_some_and(|at| !near_post(u.cell, at, cell)) {
                 continue;
             }
             // A ship outside its weapon range can be sailing under an
@@ -256,18 +272,22 @@ pub(super) fn dispatch_collectors<'a>(
             let sailing = water && u.kind == Kind::Naval && d <= 10 * 10
                 && (continuing || matches!(u.mission, Some(MissionType::Attack | MissionType::AttackMove | MissionType::Move))
                     && state.orders.get(&u.id).is_some_and(|o| matches!(o.kind,ATTACK | ATTACK_MOVE | MOVE)));
-            let nearby = d <= 6 * 6 || sailing;
+            let watcher = post.is_some();
+            // The caller only offers empty miners. One idle on a depleted
+            // patch can make a longer safe trip without delaying a load.
+            let miner = u.kind == Kind::Harvester;
+            let spare_miner = miner && !water && d <= 10 * 10 && (continuing
+                || matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Stop)));
+            let nearby = d <= 6 * 6 || sailing || watcher || spare_miner;
             let post = state.guard.contains(&u.id)
                 || state.pickets.iter().any(|&(id, _)| id == u.id);
-            let miner = u.kind == Kind::Harvester;
-            // Keep sentries close to their post and empty miners on the ore field.
-            if (post || miner) && d>16 {
+            if (post || miner) && !watcher && !spare_miner && d > 16 {
                 continue;
             }
             let dedicated = amphibious_runner(p) || p.teleport_move || p.gunner || p.parasite
                 || (u.kind==Kind::Infantry && p.detect_disguise && p.hits_ground)
                 || u.kind==Kind::Transport;
-            if state.mode==Mode::Retreat && !(amphibious_runner(p) || u.kind==Kind::Transport) && (d>4 || !matches!(u.mission,
+            if state.mode==Mode::Retreat && !watcher && !(amphibious_runner(p) || u.kind==Kind::Transport) && (d>4 || !matches!(u.mission,
                 Some(MissionType::Guard|MissionType::AreaGuard|MissionType::Stop))) {continue;}
             if local_only && !nearby && !continuing && !dedicated {
                 continue;
@@ -326,7 +346,9 @@ pub(super) fn dispatch_collectors<'a>(
             runs.push((
                 (
                     // A short detour beats dispatching a specialist across the map.
-                    if nearby { d } else { i32::MAX },
+                    // If an ordinary unit can get there in a few cells,
+                    // leave the post covered unless the pickup is adjacent.
+                    if watcher && d > 2 { 6 * 6 + d } else if nearby { d } else { i32::MAX },
                     !continuing,
                     !preferred,
                     if p.teleport_move { 0 } else { d / p.speed.max(1) },
