@@ -193,6 +193,9 @@ fn an_untagged_gun_needs_a_full_strike_only_while_it_outranges_the_column() {
     let target = &a.view.seen[0];
     assert_eq!(target.kind, Kind::Building);
     let gun = a.profiles.get(target.type_id).unwrap();
+    let jet = a.profiles.get(a.view.own[0].type_id).unwrap();
+    assert_eq!(jet.direct_hit[gun.armor], 100);
+    assert_eq!(jet.direct_load[gun.armor], 300);
     assert!(blocks_advance(&a.view, &a.profiles, target, gun, 600));
     assert!(!blocks_advance(&a.view, &a.profiles, target, gun, 300));
     let need = |v: &View| super::super::super::national::shortfall(&a.sim, &a.rules, v, &a.profiles);

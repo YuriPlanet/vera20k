@@ -128,7 +128,7 @@ pub(super) fn plan<'a>(
         }
         let hp = if tuning.next_gen {
             let first = ready.first().and_then(|u| profiles.get(u.type_id))
-                .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+                .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
             super::super::national::strike_health(sim, rules, object, first)
         } else { i64::from(object.hp.max(1)) };
         let whole = broken(worth, sortie, hp);
@@ -208,7 +208,7 @@ pub(super) fn plan<'a>(
         );
         let hp = if tuning.next_gen {
             let first = ready.first().and_then(|u| profiles.get(u.type_id))
-                .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+                .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
             super::super::national::strike_health(sim, rules, object, first)
         } else { i64::from(object.hp.max(1)) };
         // Use the same mobile AA and garrison survey on the runway and

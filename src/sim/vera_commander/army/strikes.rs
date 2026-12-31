@@ -40,7 +40,7 @@ pub(super) fn payload(jet: &Profile, victim: &Profile) -> i64 {
 fn flight_size(sim: &Simulation, rules: &RuleSet, ready: &[&Own], target: &Seen, profiles: &Profiles, split: bool) -> usize {
     if split && let Some(profile) = profiles.get(target.type_id) {
         let first = ready.first().and_then(|u| profiles.get(u.type_id))
-            .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+            .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
         let mut remaining = super::super::national::strike_health(sim, rules, target, first);
         for (i, jet) in ready.iter().enumerate() {
             remaining -= profiles
@@ -243,7 +243,7 @@ pub(super) fn strike_air(
             }
             let hp = if tuning.next_gen {
                 let first = ready.first().and_then(|u| profiles.get(u.type_id))
-                    .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+                    .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
                 super::super::national::strike_health(sim, rules, object, first)
             } else { i64::from(object.hp.max(1)) };
             let taken = worth * (sortie * 100 / hp).min(100) / 100;

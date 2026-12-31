@@ -60,9 +60,8 @@ pub(super) fn shortfall(
             let p = profiles.get(u.type_id)?;
             let ty = sim.interner().object_type(u.type_id, rules)?;
             if !strike_jet(ty, p) || p.rate_vs(gun) <= 0 { return None; }
-            let hit = i64::from(p.direct_load[gun.armor]);
-            first = first.max(hit);
-            Some(hit)
+            first = first.max(i64::from(p.direct_hit[gun.armor]));
+            Some(i64::from(p.direct_load[gun.armor]))
         }).sum::<i64>();
         let missing = strike_health(sim, rules, target, first) - damage;
         (missing > 0).then_some((missing, gun.armor))
