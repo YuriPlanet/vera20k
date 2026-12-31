@@ -1585,6 +1585,40 @@ pub(super) fn reposition(
     if finish_turn(sim, rules, view, state, ship, &guns) {
         return true;
     }
+    // A ground attack can be accepted as a command and then dropped
+    // by the ship on the next frame. Resolve the firing cell before
+    // another pressure or patrol pass selects the same building.
+    if raider(hull) && sim.entities().attack_target_of(ship.id).is_none()
+        && let Some(last) = state.orders.get(&ship.id)
+        && last.kind == ATTACK && view.frame.saturating_sub(last.frame) <= 120
+        && let Some(site) = view.contact(last.target).filter(|e| e.kind.building() && !e.invulnerable)
+        && let Some(gun) = selected_weapon(sim, rules, ship, site)
+        && !gun.spawner && !gun.never_use && gun.range_leptons >= 256 && gun.damage > 0
+        && !view.contacts().any(|e| e.kind == Kind::Naval
+            && contacts::in_range(selected_weapon(sim,rules,ship,e), ship,e))
+    {
+        let arcs = coastal_fire(view,profiles,hull);
+        let reach = (gun.range_leptons / 256).clamp(1,24);
+        if let Some(at) = opening(ship.cell,site.cell,reach,&arcs,wet)
+            .filter(|&at| at != ship.cell)
+            .or_else(|| opening(ship.cell,site.cell,(reach-1).max(1),&arcs,wet)
+                .filter(|&at| at != ship.cell))
+        {
+            orders.move_to_exact(state, ship, at);
+            return true;
+        }
+        // Keep a legal in-range shot available. Otherwise use the next
+        // clear firing lane, even when the fleet has a different target.
+        if !contacts::in_range(Some(gun),ship,site) {
+            if let Some((id,at)) = coastal_raid(sim,view,profiles,hull,Some(ship.cell))
+                && id != site.id && let Some(other) = view.contact(id)
+            {
+                if at == ship.cell { orders.attack(state,&[ship],other); }
+                else { orders.move_to_exact(state,ship,at); }
+            }
+            return true;
+        }
+    }
     if patrol_aircraft(sim,rules,view,profiles,state,orders,ship,hull) {
         return true;
     }
