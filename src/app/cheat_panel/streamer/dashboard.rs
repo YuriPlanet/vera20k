@@ -20,6 +20,7 @@ pub(in crate::app::cheat_panel) struct Input {
     pub field: Option<Field>,
     pub hovered: Option<Target>,
     pub pressed: Option<Target>,
+    stopped_at: Option<Instant>,
 }
 
 impl Input {
@@ -51,6 +52,22 @@ impl Streamer {
         self.first = self
             .first
             .min(self.rows.len().saturating_sub(self.editor_rows()));
+    }
+
+    /// Keep short-lived responses and warnings readable even when the match
+    /// is paused or the queue and skipped counters are both nonzero.
+    pub(in crate::app::cheat_panel) fn dashboard_notice(&self) -> Option<&'static str> {
+        if self.dashboard.hovered == Some(Target::Button(Button::Start))
+            && self.visible(Button::Start)
+        {
+            Some("VERA:StreamReplay")
+        } else if let Some((key, _)) = self.dashboard.feedback {
+            Some(key)
+        } else if self.connected && self.game_paused {
+            Some("VERA:StreamGamePaused")
+        } else {
+            None
+        }
     }
 
     pub fn guide_page(&self) -> usize {
@@ -151,8 +168,23 @@ impl CheatPanelState {
     }
 
     pub fn dashboard_click(&mut self, down: bool) {
+        self.dashboard_click_at(down, Instant::now());
+    }
+
+    pub(super) fn dashboard_click_at(&mut self, down: bool, now: Instant) {
         let input = &mut self.data.streamer.dashboard;
         if down {
+            // Stop can put Start (or Disconnect on Activity) under the
+            // pointer. Reject the second press even if its release is late.
+            if matches!(
+                input.hovered,
+                Some(Target::Button(Button::Start | Button::Disconnect))
+            ) && input.stopped_at.is_some_and(|at| {
+                now.saturating_duration_since(at) <= super::super::DOUBLE_CLICK_WINDOW
+            }) {
+                input.pressed = None;
+                return;
+            }
             if input.hovered.is_none() {
                 input.menu = None;
             }
@@ -163,9 +195,13 @@ impl CheatPanelState {
             };
         } else if let Some(Target::Button(button)) = input.pressed.take()
             && input.hovered == Some(Target::Button(button))
-            && let Some(action) = self.data.stream_button(button)
         {
-            self.queue_action(action);
+            if button == Button::Stop {
+                input.stopped_at = Some(now);
+            }
+            if let Some(action) = self.data.stream_button(button) {
+                self.queue_action(action);
+            }
         }
         self.data.touch();
     }

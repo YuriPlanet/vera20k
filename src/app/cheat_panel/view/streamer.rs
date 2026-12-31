@@ -9,6 +9,7 @@ use crate::app::cheat_panel::streamer::{
 };
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::render::batch::BatchTexture;
+use crate::render::bit_font::TextWeight;
 use paint::*;
 
 pub fn dashboard_draws<'a>(
@@ -260,13 +261,11 @@ impl Canvas<'_> {
             );
             end = 284.;
         }
-        let (hint, color) = if m.connected && m.game_paused {
-            (tr("VERA:StreamGamePaused"), GOLD)
-        } else if !m.live && self.hovered(Button::Start) {
-            (tr("VERA:StreamReplay"), GOLD)
-        } else if let Some((key, _)) = m.dashboard.feedback {
-            (tr(key), self.theme.highlight)
-        } else if m.live {
+        if let Some(key) = m.dashboard_notice() {
+            self.notice(key, 226., end);
+            return;
+        }
+        let (hint, color) = if m.live {
             (String::new(), MUTED)
         } else if !m.message.is_empty() {
             (m.message.clone(), self.theme.highlight)
@@ -294,10 +293,7 @@ impl Canvas<'_> {
         } else {
             (tr("VERA:StreamCheckLive"), MUTED)
         };
-        if m.dropped > 0 {
-            self.skipped(226., end);
-            end -= 105.;
-        }
+        let end = self.skipped(226., end);
         self.label(
             self.ui.below_list(0., 226., end, 23.),
             &hint,
@@ -308,15 +304,38 @@ impl Canvas<'_> {
         );
     }
 
-    fn skipped(&mut self, y: f32, end: f32) {
+    fn notice(&mut self, key: &str, y: f32, end: f32) {
+        let color = match key {
+            "VERA:StreamReplay" | "VERA:StreamGamePaused" => GOLD,
+            "VERA:StreamCopyError" => RED,
+            _ => self.theme.highlight,
+        };
         self.label(
-            self.ui.below_list(end - 102., y, 102., 23.),
-            &tr_fill("VERA:StreamDropped", &[("n", &self.model.dropped)]),
+            self.ui.below_list(0., y, end, 23.),
+            &tr(key),
+            color,
+            12.4,
+            false,
+            false,
+        );
+    }
+
+    /// Reserve only the width needed by the localized count on the right.
+    fn skipped(&mut self, y: f32, end: f32) -> f32 {
+        if self.model.dropped == 0 {
+            return end;
+        }
+        let text = tr_fill("VERA:StreamDropped", &[("n", &self.model.dropped)]);
+        let width = (self.font.text_width_weighted(&text, TextWeight::Bold) as f32 + 2.).min(end);
+        self.label(
+            self.ui.below_list(end - width, y, width, 23.),
+            &text,
             RED,
             12.3,
             true,
             true,
         );
+        (end - width - 8.).max(0.)
     }
 
     fn compact(&mut self, state: &CheatPanelData) {
@@ -406,44 +425,24 @@ impl Canvas<'_> {
                 if event.success { GOOD } else { RED },
             );
         }
-        let count = m.queued();
-        let mut end = CONTENT;
-        if m.dropped > 0 {
-            self.skipped(141., end);
-            end -= 105.;
+        self.guide_control();
+        self.transport();
+        if let Some(key) = m.dashboard_notice() {
+            self.notice(key, 141., CONTENT);
+            return;
         }
+        let count = m.queued();
+        let end = self.skipped(141., CONTENT);
         if count > 0 {
             self.label(
-                self.ui.below_list(end - 110., 141., 110., 23.),
+                self.ui.below_list(0., 141., end, 23.),
                 &tr_fill("VERA:StreamQueue", &[("n", &count)]),
                 GOLD,
                 12.,
                 false,
-                true,
-            );
-            end -= 114.;
-        }
-        let feedback = if m.game_paused {
-            Some("VERA:StreamGamePaused")
-        } else {
-            m.dashboard.feedback.map(|(key, _)| key)
-        };
-        if let Some(key) = feedback {
-            self.label(
-                self.ui.below_list(0., 141., end, 23.),
-                &tr(key),
-                if key == "VERA:StreamReplay" || m.game_paused {
-                    GOLD
-                } else {
-                    self.theme.highlight
-                },
-                12.4,
-                false,
                 false,
             );
         }
-        self.guide_control();
-        self.transport();
     }
 
     fn table(&mut self, y: f32, h: f32, headings: &[(f32, f32, &str)]) {
@@ -851,12 +850,9 @@ impl Canvas<'_> {
             };
             self.text(self.rect(144., y, 250., h), &detail, ink);
         }
-        if m.dropped > 0 {
-            self.skipped(369., CONTENT);
-        }
+        let end = self.skipped(369., CONTENT);
         self.label(
-            self.ui
-                .below_list(0., 369., if m.dropped > 0 { 290. } else { CONTENT }, 23.),
+            self.ui.below_list(0., 369., end, 23.),
             &tr("VERA:StreamRecent"),
             MUTED,
             12.5,

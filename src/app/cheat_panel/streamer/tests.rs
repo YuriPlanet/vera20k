@@ -1113,7 +1113,8 @@ fn viewer_gifts_compact_history_only_includes_this_session() {
     );
     assert_eq!(s.activity.len(), 5);
     press(&mut panel, Button::Stop);
-    press(&mut panel, Button::Start);
+    panel.data.stream_button(Button::Start);
+    assert!(panel.data.streamer.live);
     assert_eq!(panel.data.streamer.recent, 0);
     assert_eq!(panel.data.streamer.activity.len(), 5);
 }
@@ -1142,4 +1143,72 @@ fn viewer_gifts_keep_action_feedback_visible_through_a_burst() {
     stream.dashboard.show_feedback("VERA:StreamGuideCopied");
     panel.data.stream_button(Button::Stop);
     assert!(panel.data.streamer.dashboard.feedback.is_none());
+}
+
+#[test]
+fn viewer_gifts_double_click_stop_stays_connected_in_standby() {
+    for page in [Page::Editor, Page::Play, Page::Activity] {
+        let mut panel = streamer_match();
+        press(&mut panel, Button::Start);
+        acknowledge_start(&mut panel);
+        press(&mut panel, Button::Tab(page));
+        // A maximized window keeps the same dimensions on every page.
+        let size = if page == Page::Editor {
+            WindowProfile::Setup.size()
+        } else {
+            (800, 900)
+        };
+        let rect = Layout::new(size, &panel.data.streamer).button(Button::Stop);
+        let (x, y) = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+        let now = Instant::now();
+        let later = now + Duration::from_secs(1);
+        let click = |panel: &mut CheatPanelState, down, up| {
+            panel.dashboard_pointer(size, x, y);
+            panel.dashboard_click_at(true, down);
+            panel.dashboard_pointer(size, x, y);
+            panel.dashboard_click_at(false, up);
+        };
+        click(&mut panel, now, now);
+        assert_eq!(panel.dashboard_profile(), WindowProfile::Setup);
+        panel.dashboard_resized(size);
+        panel.dashboard_pointer(size, x, y);
+        let next = if page == Page::Activity {
+            Button::Disconnect
+        } else {
+            Button::Start
+        };
+        assert_eq!(
+            panel.data.streamer.dashboard.hovered,
+            Some(Target::Button(next))
+        );
+        click(&mut panel, now + Duration::from_millis(180), later);
+        assert!(!panel.data.streamer.live && panel.data.streamer.connected);
+        click(&mut panel, later, later);
+        assert_eq!(panel.data.streamer.live, next == Button::Start);
+        assert_eq!(panel.data.streamer.connected, next != Button::Disconnect);
+    }
+}
+
+#[test]
+fn viewer_gifts_copy_response_temporarily_replaces_pause_hint() {
+    for live in [false, true] {
+        let mut panel = streamer_match();
+        if live {
+            press(&mut panel, Button::Start);
+            acknowledge_start(&mut panel);
+        }
+        panel.poll_streamer(true, 0, 0);
+        for key in ["VERA:StreamGuideCopied", "VERA:StreamCopyError"] {
+            press(&mut panel, Button::Menu(Menu::Guide));
+            press(&mut panel, Button::CopyGuide);
+            let stream = &mut panel.data.streamer;
+            assert_eq!(stream.clipboard.take(), Some(Button::CopyGuide));
+            stream.dashboard.show_feedback(key);
+            assert!(!stream.active());
+            assert_eq!(stream.dashboard_notice(), Some(key));
+            let (_, end) = stream.dashboard.feedback.unwrap();
+            assert!(stream.dashboard.expire_feedback(end));
+            assert_eq!(stream.dashboard_notice(), Some("VERA:StreamGamePaused"));
+        }
+    }
 }
