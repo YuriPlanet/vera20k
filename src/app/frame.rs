@@ -835,6 +835,27 @@ impl App {
                 panel,
                 cheat_rpc,
             ) = state.match_state.cheat_service_parts_mut();
+            // A series started from the pause menu opts in only for that series.
+            // Prepare the new round before restoring its roster and connection.
+            let rematch = if !matches!(state.frontend.chrome.screen(), GameScreen::Loading)
+                && !sim_runtime.is_lent()
+                && !sim_runtime.has_pending_job_result()
+            {
+                state.loading.take_audience_rematch().filter(|_| {
+                    in_game
+                        && fresh_skirmish
+                        && !spectator_map_view
+                        && crate::app::cheat_panel_runtime::viewer_gifts_available(
+                            state.frontend.chrome.screen(),
+                            facts,
+                        )
+                })
+            } else {
+                None
+            };
+            if rematch.is_some() && !state.settings.viewer_gifts() {
+                panel.open_gifts_for_match();
+            }
             crate::app::cheat_panel_runtime::service(
                 &mut state.platform,
                 &state.renderer,
@@ -862,13 +883,7 @@ impl App {
                 streamer_paused,
                 fresh_skirmish,
             );
-            if !matches!(state.frontend.chrome.screen(), GameScreen::Loading)
-                && !sim_runtime.is_lent()
-                && !sim_runtime.has_pending_job_result()
-                && let Some(series) = state.loading.take_audience_rematch()
-                && in_game
-                && fresh_skirmish
-            {
+            if let Some(series) = rematch {
                 panel.resume_audience(series);
             }
         }

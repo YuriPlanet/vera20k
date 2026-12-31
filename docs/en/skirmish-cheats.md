@@ -82,14 +82,17 @@ you used.
 
 1. Start **TikFinity Desktop** on
    the game computer and check your TikTok LIVE connection there.
-2. In **Skirmish → Game Options**, enable **Viewer Gifts** and start an
-   offline match. You can keep cheat codes off. For **Audience War**, start
-   a fresh skirmish with exactly one enemy computer player.
+2. In an offline desktop skirmish, press **Esc → Viewer Gifts** or use
+   **Ctrl+Alt+V** to open the window without pausing. You can keep cheat
+   codes off. To open it automatically in future skirmishes, enable
+   **Viewer Gifts** in **Skirmish → Game Options**. For **Audience War**,
+   start a fresh skirmish with exactly one enemy computer player.
 3. In **Viewer Gifts → Play**, choose a mode from the **Mode** list.
    **Connected** means that the game found TikFinity Desktop on local port
    21213. Open **Viewer guide** to preview the rules for free, show them
    in the game or copy them for chat. The arrows page through longer lists.
-4. Press **Start interactions**. The window shrinks to show the latest three
+4. If you opened the window with Esc, choose **Resume Mission** in the game.
+   Then press **Start interactions**. The window shrinks to show the latest three
    interactions, plus the round and score in Audience War. Wait for **Live**
    before inviting gifts. This indicator means the game is accepting events.
    Check the broadcast itself in TikFinity. Gifts sent before Start or while
@@ -128,6 +131,10 @@ Normal base management and the computer player's AI stay active.
 A win or loss starts the next round on the same map with the score and
 team choices intact. No queued gifts cross rounds. **Stop** before the
 round ends or quit the match to end the series. Loading a save starts no series.
+
+The game remembers your last mode across matches and restarts. Switching
+modes leaves your custom rules intact. Each new match starts with interactions
+off, except for automatic rematches in a live Audience War series.
 
 **Custom** uses the presets in `StreamerGifts.json` beside `VERA.INI`.
 To change them, stop interactions and choose **Customize**. Select a row

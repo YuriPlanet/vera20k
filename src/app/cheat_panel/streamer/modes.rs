@@ -50,6 +50,16 @@ impl Effect {
 }
 
 impl Mode {
+    /// Stable names in the local settings, independent of the UI language.
+    pub fn settings_name(self) -> &'static str {
+        match self {
+            Self::Reinforcements => "Reinforcements",
+            Self::Audience => "AudienceWar",
+            Self::Chaos => "TotalChaos",
+            Self::Custom => "Custom",
+        }
+    }
+
     pub const ALL: [Self; 4] = [
         Self::Reinforcements,
         Self::Audience,
@@ -227,6 +237,12 @@ impl Streamer {
 
     pub fn guide_visible(&self) -> bool {
         self.guide.preview || (self.active() && !self.guide.hidden)
+    }
+
+    /// Only user choices and successful preset edits change the next game's mode.
+    pub(super) fn choose_mode(&mut self, mode: Mode) {
+        self.select_mode(mode);
+        self.mode_to_save = Some(mode);
     }
 
     pub fn select_mode(&mut self, mode: Mode) {

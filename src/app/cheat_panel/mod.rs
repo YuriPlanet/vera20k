@@ -556,6 +556,8 @@ pub struct PanelLayout {
 
 pub struct CheatPanelState {
     ending_audience: Option<streamer::Rematch>,
+    /// Explicitly requested during this match, independently of automatic opening.
+    gifts_for_match: bool,
     data: CheatPanelData,
     view: view::CheatPanelView,
 }
@@ -644,6 +646,7 @@ impl CheatPanelState {
         Self {
             data: CheatPanelData::new(),
             ending_audience: None,
+            gifts_for_match: false,
             view: view::CheatPanelView::new(),
         }
     }
@@ -687,6 +690,7 @@ impl CheatPanelState {
 
     pub fn reset_for_new_match(&mut self) {
         self.ending_audience = None;
+        self.gifts_for_match = false;
         self.data.reset_for_new_match();
         self.view.clear_cache();
     }

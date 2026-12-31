@@ -68,7 +68,11 @@ impl Streamer {
         } else if let Some((key, _)) = self.dashboard.feedback {
             Some(key)
         } else if self.connected && self.game_paused {
-            Some("VERA:StreamGamePaused")
+            Some(if self.live {
+                "VERA:StreamGamePaused"
+            } else {
+                "VERA:StreamResumeToStart"
+            })
         } else {
             None
         }
@@ -104,6 +108,31 @@ impl CheatPanelState {
     pub fn request_dashboard(&mut self) {
         if self.gifts_enabled() {
             self.data.streamer.dashboard.request_open = true;
+        }
+    }
+
+    pub fn open_gifts_for_match(&mut self) {
+        self.gifts_for_match = true;
+        // First use is admitted and opened by the normal offline service.
+        self.request_dashboard();
+    }
+
+    pub fn gifts_for_match(&self) -> bool {
+        self.gifts_for_match
+    }
+
+    pub fn persist_gift_mode(
+        &mut self,
+        settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+        dir: Option<&std::path::Path>,
+    ) {
+        let stream = &mut self.data.streamer;
+        let Some(mode) = stream.mode_to_save.take() else {
+            return;
+        };
+        if !dir.is_some_and(|path| settings.remember_viewer_gifts_mode(path, mode).is_ok()) {
+            stream.dashboard.show_feedback("VERA:StreamModeSaveFailed");
+            self.data.touch();
         }
     }
 
@@ -231,29 +260,29 @@ impl CheatPanelState {
             .then(|| Layout::new(size, stream).field(field))
     }
 
+    /// Handle a physical key press from either desktop window.
     pub fn dashboard_shortcut(
         &mut self,
         modifiers: winit::keyboard::ModifiersState,
-        event: &winit::event::KeyEvent,
+        key: winit::keyboard::PhysicalKey,
+        repeat: bool,
     ) -> bool {
         use winit::keyboard::{KeyCode, PhysicalKey};
-        if !self.gifts_enabled()
-            || !modifiers.control_key()
+        if !modifiers.control_key()
             || !modifiers.alt_key()
             || modifiers.shift_key()
             || modifiers.super_key()
-            || !event.state.is_pressed()
         {
             return false;
         }
-        match event.physical_key {
+        match key {
             PhysicalKey::Code(KeyCode::KeyV) => {
-                if !event.repeat {
-                    self.request_dashboard();
+                if !repeat {
+                    self.open_gifts_for_match();
                 }
             }
-            PhysicalKey::Code(KeyCode::KeyP) => {
-                if !event.repeat {
+            PhysicalKey::Code(KeyCode::KeyP) if self.gifts_enabled() => {
+                if !repeat {
                     self.toggle_gifts_paused();
                 }
             }

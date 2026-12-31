@@ -85,6 +85,12 @@ pub fn admitted(
     settings.skirmish_cheats() && offline_play(screen, facts)
 }
 
+pub fn viewer_gifts_available(screen: &GameScreen, facts: AdmissionFacts) -> bool {
+    crate::app::cheat_panel::streamer::SUPPORTED
+        && facts.session_mode == SessionMode::Skirmish
+        && offline_play(screen, facts)
+}
+
 fn offline_play(screen: &GameScreen, facts: AdmissionFacts) -> bool {
     *screen == GameScreen::InGame
         && matches!(
@@ -158,14 +164,13 @@ fn sync_sim_and_drain(
         panel.set_status(tr("VERA:CheatRpcStopped"));
         sync_rpc_endpoint_snapshot(panel, cheat_rpc);
     }
-    let stream_allowed = settings.viewer_gifts()
-        && facts.session_mode == SessionMode::Skirmish
-        && offline_play(screen, facts)
-        && !spectator_map_view;
+    let gifts_requested = settings.viewer_gifts() || panel.gifts_for_match();
+    let stream_allowed =
+        gifts_requested && viewer_gifts_available(screen, facts) && !spectator_map_view;
     if !stream_allowed {
         if (facts.scenario_exiting || facts.frame_stopped)
             && facts.session_mode == SessionMode::Skirmish
-            && settings.viewer_gifts()
+            && gifts_requested
             && !facts.replay_playback
             && !facts.live_network_active
             && !facts.watching_active
@@ -388,6 +393,7 @@ pub fn service(
         let sim = &rt.simulation;
         panel.prepare_streamer(
             settings_dir,
+            settings.viewer_gifts_mode(),
             &mut platform.clipboard,
             || {
                 sim.houses()
@@ -1911,6 +1917,48 @@ mod tests {
     }
 
     #[test]
+    fn viewer_gifts_menu_and_shortcut_only_admit_a_playable_offline_skirmish() {
+        let base = base_facts();
+        let available = |facts| viewer_gifts_available(&GameScreen::InGame, facts);
+        assert_eq!(
+            available(base),
+            crate::app::cheat_panel::streamer::SUPPORTED
+        );
+        assert!(!viewer_gifts_available(&GameScreen::Loading, base));
+        for session_mode in [
+            SessionMode::Campaign,
+            SessionMode::Lan,
+            SessionMode::Wol,
+            SessionMode::Other,
+        ] {
+            assert!(!available(AdmissionFacts {
+                session_mode,
+                ..base
+            }));
+        }
+        assert!(!available(AdmissionFacts {
+            live_network_active: true,
+            ..base
+        }));
+        assert!(!available(AdmissionFacts {
+            replay_playback: true,
+            ..base
+        }));
+        assert!(!available(AdmissionFacts {
+            watching_active: true,
+            ..base
+        }));
+        assert!(!available(AdmissionFacts {
+            scenario_exiting: true,
+            ..base
+        }));
+        assert!(!available(AdmissionFacts {
+            frame_stopped: true,
+            ..base
+        }));
+    }
+
+    #[test]
     fn session_context_admits_only_offline_skirmish_and_campaign() {
         let base = base_facts();
         for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
@@ -2089,6 +2137,46 @@ mod tests {
         let mut host = SimHost::without_drivers_for_test();
         host.install(Some(SimRuntime::from_simulation(sim)));
         (host, owner)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn viewer_gifts_requested_in_play_open_once_without_enabling_cheats_or_the_next_match() {
+        let (mut host, _) = test_host_with_human_house();
+        let mut panel = CheatPanelState::new();
+        let mut rpc = CheatRpcOwner::default();
+        let mut service = |panel: &mut CheatPanelState, spectator| {
+            sync_sim_and_drain(
+                &GameScreen::InGame,
+                base_facts(),
+                &mut host,
+                &mut MatchDiagnosticsState::default(),
+                &mut MatchInputState::new(Default::default()),
+                &mut SidebarGadgetState::default(),
+                &mut false,
+                false,
+                panel,
+                &Strings::new(None),
+                &RetailOptionsProfile::default(),
+                false,
+                spectator,
+                &mut rpc,
+            );
+            assert!(!panel.cheats_enabled() && !panel.toggle_open() && !rpc.is_running());
+            panel.take_dashboard_request()
+        };
+        assert!(!service(&mut panel, false));
+        panel.open_gifts_for_match();
+        assert!(service(&mut panel, false));
+        assert!(panel.gifts_enabled());
+        assert!(!service(&mut panel, false));
+        panel.open_gifts_for_match();
+        assert!(service(&mut panel, false));
+        assert!(!service(&mut panel, true));
+        assert!(!panel.gifts_enabled());
+        panel.reset_for_new_match();
+        assert!(!service(&mut panel, false));
+        assert!(!panel.gifts_enabled());
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

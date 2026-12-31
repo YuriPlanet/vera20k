@@ -9,6 +9,7 @@
 use std::io;
 use std::path::Path;
 
+use crate::app::cheat_panel::streamer::Mode as ViewerGiftsMode;
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
@@ -336,8 +337,10 @@ pub struct RetailOptionsProfile {
     cheat_rpc: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
     skirmish_cheats: bool,
-    /// Local opt-in for the viewer gifts panel. Connections never persist.
+    /// Automatically open Viewer Gifts at the start of an offline skirmish.
     viewer_gifts: bool,
+    /// Last explicit mode choice. Independent of opening the window or going live.
+    viewer_gifts_mode: Option<ViewerGiftsMode>,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
     /// Each superweapon may be built that many times and each building
     /// charges its own shot (`docs/en/superweapon-limit.md`). Like Terrain
@@ -716,6 +719,7 @@ impl Default for RetailOptionsProfile {
             cheat_rpc: false,
             skirmish_cheats: false,
             viewer_gifts: false,
+            viewer_gifts_mode: None,
             superweapon_limit: 0,
             production_queue_limit: 0,
         superweapon_limits: std::collections::BTreeMap::new(),
@@ -1119,6 +1123,11 @@ impl RetailOptionsProfile {
                 vera.read_bool("TerrainDeformation", self.terrain_deformation);
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
             self.viewer_gifts = vera.read_bool("ViewerGifts", self.viewer_gifts);
+            if let Some(name) = vera.read_name("ViewerGiftsMode", 32) {
+                self.viewer_gifts_mode = ViewerGiftsMode::ALL
+                    .into_iter()
+                    .find(|mode| mode.settings_name().eq_ignore_ascii_case(name));
+            }
             self.cheat_rpc = vera.read_bool("CheatRpc", self.cheat_rpc);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
@@ -2066,6 +2075,30 @@ impl RetailOptionsProfile {
     pub fn set_viewer_gifts(&mut self, enabled: bool) {
         self.viewer_gifts = enabled;
     }
+
+    pub fn viewer_gifts_mode(&self) -> Option<ViewerGiftsMode> {
+        self.viewer_gifts_mode
+    }
+
+    /// Write just the dashboard choice, even when opening it for one match.
+    pub fn remember_viewer_gifts_mode(
+        &mut self,
+        dir: &Path,
+        mode: ViewerGiftsMode,
+    ) -> io::Result<()> {
+        if self.viewer_gifts_mode != Some(mode) {
+            profile_file::update(dir, |bytes| {
+                set_ini_values(
+                    bytes,
+                    VERA_SECTION,
+                    &[("ViewerGiftsMode", mode.settings_name())],
+                )
+            })?;
+            self.viewer_gifts_mode = Some(mode);
+        }
+        Ok(())
+    }
+
     pub fn cheat_rpc_default(&self) -> bool {
         self.skirmish_cheats() && self.cheat_rpc
     }
