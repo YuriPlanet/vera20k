@@ -185,9 +185,8 @@ pub(crate) fn award(
     //1004336B..1004338A redirects only the displayed sum for missiles.
     // Funds still go to this incoming attacker's live House.
     let display_actor = if attacker_type.missile_spawn {
-        attacker
-            .seldom
-            .spawn_owner_id
+        entities
+            .spawn_owner_id(attacker_id)
             .owner()
             .unwrap_or(attacker_id)
     } else {

@@ -144,7 +144,9 @@ fn validate_restored_factory_state(
         if entity.category() != expected_category {
             return Err(fail("constructed identity has the wrong concrete category"));
         }
-        if entity.seldom.spawn_owner_id.owner().is_some() || entity.seldom.slave.owner().is_some() {
+        if objects.entities.spawn_owner_id(entity_id).owner().is_some()
+            || entity.seldom.slave.owner().is_some()
+        {
             return Err(fail("factory root is itself a manager child"));
         }
         if !status.in_limbo() || status.cell_marked() || objects.logic.contains(entity_id) {

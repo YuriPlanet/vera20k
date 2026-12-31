@@ -1273,8 +1273,8 @@ fn a_hornet_removed_at_full_health_frees_its_slot_and_the_wing_recovers() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(hornet)
-                .and_then(|entity| entity.seldom.spawn_owner_id.owner()),
+                .spawn_owner_id(hornet)
+                .owner(),
             (!ares_cloak).then_some(carrier)
         );
         let slot = |sim: &Simulation| sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
@@ -2199,9 +2199,13 @@ fn a_conversion_to_another_spawn_type_builds_a_full_pool() {
         assert_eq!(slots.len(), 3, "{from}");
         for (child, state) in slots {
             assert_eq!(state, SpawnSlotState::ReadyDocked, "{from}");
-            let child = sim.substrate.entities.get(child.unwrap()).unwrap();
+            let child_id = child.unwrap();
+            let child = sim.substrate.entities.get(child_id).unwrap();
             assert_eq!(sim.interner.resolve(child.type_ref()), "HORNET");
-            assert_eq!(child.seldom.spawn_owner_id.owner(), Some(unit));
+            assert_eq!(
+                sim.substrate.entities.spawn_owner_id(child_id).owner(),
+                Some(unit)
+            );
         }
         if let Some(old) = old {
             assert!(!sim.substrate.entities.is_object_alive(old), "{from}");

@@ -10,6 +10,7 @@
 
 use super::Seldom;
 use crate::sim::combat::{rof::RearmTimer, state::LastFireFrame};
+use crate::sim::spawn_manager_state::SpawnOwner;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::Cell;
 
@@ -38,6 +39,7 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
 struct Columns {
     rearm: RearmTimer,
     selected: bool,
+    spawn_owner: SpawnOwner,
 }
 
 // A standalone cold record has no enclosing row to update.
@@ -91,19 +93,46 @@ impl<'de> Deserialize<'de> for RearmSlot {
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool);
+/// The serialized position of the spawn-owner column. Serializes the
+/// enclosing row's `SpawnOwner` directly and, on decode, deserializes a
+/// `SpawnOwner` directly into the row — never through `deserialize_struct`
+/// under this slot's name — so the traced layout still shows
+/// `spawn_owner_id` of type `Option<u64>` at its released position.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SpawnOwnerSlot;
+
+impl Serialize for SpawnOwnerSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .spawn_owner
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SpawnOwnerSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let spawn_owner = SpawnOwner::deserialize(deserializer)?;
+        read_column(|row| row.spawn_owner = spawn_owner);
+        Ok(Self)
+    }
+}
+
+pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool, pub SpawnOwner);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let columns = Columns {
             rearm: self.1,
             selected: self.2,
+            spawn_owner: self.3,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool);
+pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool, pub SpawnOwner);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -111,7 +140,7 @@ impl<'de> Deserialize<'de> for LoadedCold {
             scoped(cell, Some(Columns::default()), || {
                 let cold = Box::<Seldom>::deserialize(deserializer)?;
                 let row = cell.get().expect("active entity row");
-                Ok(Self(cold, row.rearm, row.selected))
+                Ok(Self(cold, row.rearm, row.selected, row.spawn_owner))
             })
         })
     }

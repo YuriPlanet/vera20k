@@ -1498,6 +1498,52 @@ fn rare_links_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Spawn-owner ids live only in the `Columns` column
+/// (`sim/entity_store/spawn_owner_id.rs`). `Seldom` carries only the
+/// wire placeholder slot, and no other production file defines a
+/// spawn-owner accessor or writer: readers and writers go through the
+/// store. `walks.rs` `LiveSlot::spawn_owner_id` is a delegate to the
+/// column.
+#[test]
+fn spawn_owner_id_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("\n    spawn_owner_id:")
+                    && !production.contains(".seldom.spawn_owner_id")
+                    && !production.contains("spawn_owner_id: crate::sim::spawn_manager_state::SpawnOwner"),
+                "{} still references Seldom.spawn_owner_id",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::spawn_owner_id` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/spawn_owner_id.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn spawn_owner_id(",
+                "fn spawn_owner_id_at(",
+                "fn set_spawn_owner(",
+                "fn forget_spawn_owner(",
+                "fn forget_spawn_owner_with_status(",
+                "fn get_mut_with_spawn_owner(",
+                "fn set_spawn_owner_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Invulnerability lives only in the `Columns` column
 /// (`sim/entity_store/invulnerability.rs`). `Attachments` no longer
 /// carries it, and no other production file defines an invulnerability
@@ -4223,6 +4269,14 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              takes one prepare_actor_edit hand-out and expires the Behind anim \
              inside the same borrow as the actor's other retained-Anim clears, \
              so separate expire_behind_anim / get_mut hand-outs would double-wake",
+        ),
+        (
+            "sim/entity_store/spawn_owner_id.rs",
+            "get_mut_with_spawn_owner",
+            "the entity store owns the spawn-owner column; pointer expiry \
+             takes one prepare_actor_edit hand-out and forgets the owner \
+             inside the same borrow as the actor's contact/passenger clears, \
+             so a separate forget hand-out would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),

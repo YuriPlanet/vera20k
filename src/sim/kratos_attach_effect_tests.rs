@@ -3047,11 +3047,7 @@ fn auto_weapon_receiver_own_bullet_and_spawn_owner_override_the_attacking_house(
         let target_house = sim.entities().get(target).expect("target").owner();
         if attack_from_spawn_owner {
             sim.entities_mut_for_test()
-                .get_mut(target)
-                .expect("target")
-                .seldom
-                .spawn_owner_id
-                .set_for_test(Some(firer));
+                .set_spawn_owner_for_test(target, Some(firer));
         }
         let attached = sim.kratos_ae_attach_one(
             target,
@@ -5400,11 +5396,7 @@ fn stand_experience_to_spawn_owner_redirects_a_spawned_master() {
         .spawn_object("TARGET", "Americans", 22, 20, 0, &rules)
         .expect("victim");
     sim.entities_mut_for_test()
-        .get_mut(master)
-        .unwrap()
-        .seldom
-        .spawn_owner_id
-        .set_for_test(Some(spawn_owner));
+        .set_spawn_owner_for_test(master, Some(spawn_owner));
     let stand = spawn_test_stand(&mut sim, &rules, master);
     record_stand_kill(&mut sim, &rules, stand, victim);
     let expected_spawn_owner = accumulate(

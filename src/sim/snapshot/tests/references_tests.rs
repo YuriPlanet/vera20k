@@ -596,12 +596,11 @@ fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
     sim.substrate.entities.insert(parent_entity);
     sim.substrate.spawn_managers.install(parent, manager);
 
-    let mut child_entity = GameEntity::test_default(child, "HORNET", "AMERICANS", 2, 1);
-    child_entity
-        .seldom
-        .spawn_owner_id
-        .set_for_test(Some(parent));
+    let child_entity = GameEntity::test_default(child, "HORNET", "AMERICANS", 2, 1);
     sim.substrate.entities.insert(child_entity);
+    sim.substrate
+        .entities
+        .set_spawn_owner_for_test(child, Some(parent));
     sim.substrate
         .entities
         .insert(GameEntity::test_default(target, "E1", "SOVIET", 3, 1));
@@ -681,11 +680,7 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
             MissingRole::SpawnOwner => {
                 sim.substrate
                     .entities
-                    .get_mut(ids.child)
-                    .unwrap()
-                    .seldom
-                    .spawn_owner_id
-                    .set_for_test(Some(9_999));
+                    .set_spawn_owner_for_test(ids.child, Some(9_999));
                 ("EntityStore", ids.child, "spawn_owner_id")
             }
             MissingRole::ProjectileSource => {
@@ -755,11 +750,7 @@ fn gsi_17_03_null_and_cell_reference_forms_need_no_object_identity() {
     manager.set_queued_target_for_test(Some(TargetKind::Cell(9, 10)));
     sim.substrate
         .entities
-        .get_mut(ids.child)
-        .unwrap()
-        .seldom
-        .spawn_owner_id
-        .set_for_test(None);
+        .set_spawn_owner_for_test(ids.child, None);
     let projectile = sim.projectiles.get_mut(ids.projectile).unwrap();
     projectile.set_source_id_for_test(RAD_NO_ATTACKER);
     projectile.set_target_for_test(ProjectileTarget::Cell { rx: 11, ry: 12 });

@@ -197,9 +197,8 @@ pub(crate) fn landing_direction(
     // `AircraftExt::GetLandingDir` asks for the spawner (`SpawnOwner`,
     // `+0x2D4`) first: its current PrimaryFacing as a `DirType`, whatever dock
     // or `LandingDir` says.
-    if let Some(facing) = entity
-        .seldom
-        .spawn_owner_id
+    if let Some(facing) = entities
+        .spawn_owner_id(entity.stable_id())
         .owner()
         .and_then(|owner| entities.body_facing_current(owner, frame))
     {
@@ -541,8 +540,9 @@ mod tests {
             let unspawned = direction(&sim, &rules, 0);
             assert_eq!(unspawned, if phobos { 17 << 8 } else { stock });
 
-            let plane = sim.substrate.entities.get_mut(1).unwrap();
-            plane.seldom.spawn_owner_id.set_for_test(Some(3));
+            sim.substrate
+                .entities
+                .set_spawn_owner_for_test(1, Some(3));
             assert_eq!(
                 direction(&sim, &rules, 0),
                 if phobos { 0xC000 } else { stock },

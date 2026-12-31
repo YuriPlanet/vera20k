@@ -584,17 +584,17 @@ fn aircraft_holds_its_pad_on_sleep_guard_or_enter_linked_to_its_dock() {
             if let Some(contact) = contact {
                 entity.seldom.radio_contacts.set_slot(0, contact);
             }
-            entity
-                .seldom
-                .spawn_owner_id
-                .set_for_test(spawned.then_some(pad));
+            sim.substrate
+                .entities
+                .set_spawn_owner_for_test(orca, spawned.then_some(pad));
             sim.substrate
                 .entities
                 .mission_mut_for_test(orca)
                 .unwrap()
                 .set_current_for_test(MissionId::from_known(mission), 0);
+            let spawn_owner = sim.substrate.entities.spawn_owner_id(orca).owner();
             let (entity, hot) = sim.substrate.entities.get_with_hot(orca).unwrap();
-            aircraft_holds_its_pad(entity, hot.mission())
+            aircraft_holds_its_pad(entity, hot.mission(), spawn_owner)
         };
     for mission in [MissionType::Sleep, MissionType::Guard, MissionType::Enter] {
         assert!(holds(&mut sim, mission, Some(pad), false), "{mission:?}");
@@ -603,8 +603,9 @@ fn aircraft_holds_its_pad_on_sleep_guard_or_enter_linked_to_its_dock() {
     assert!(!holds(&mut sim, MissionType::Enter, None, false));
     assert!(!holds(&mut sim, MissionType::Enter, Some(u64::MAX), false));
     assert!(!holds(&mut sim, MissionType::Enter, Some(pad), true));
+    let spawn_owner = sim.substrate.entities.spawn_owner_id(pad).owner();
     let (building, hot) = sim.substrate.entities.get_with_hot(pad).unwrap();
-    assert!(!aircraft_holds_its_pad(building, hot.mission()));
+    assert!(!aircraft_holds_its_pad(building, hot.mission(), spawn_owner));
 }
 
 #[test]

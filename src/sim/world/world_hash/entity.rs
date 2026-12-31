@@ -106,6 +106,7 @@ pub(super) fn hash_entity(
     >,
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    spawn_owner_id: vera20k_sim_world::sim::spawn_manager_state::SpawnOwner,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1071,7 +1072,7 @@ pub(super) fn hash_entity(
         1u8.hash(hasher);
         manager.hash(hasher);
     }
-    if let Some(owner_id) = entity.seldom.spawn_owner_id.owner() {
+    if let Some(owner_id) = spawn_owner_id.owner() {
         2u8.hash(hasher);
         owner_id.hash(hasher);
     }

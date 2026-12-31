@@ -31,6 +31,7 @@ impl Columns {
         self.kratos_aircraft_attitude.reserve(additional);
         self.rare_links.reserve(additional);
         self.invulnerability.reserve(additional);
+        self.spawn_owner_id.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -50,6 +51,7 @@ impl Columns {
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
         rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
         invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+        spawn_owner_id: crate::sim::spawn_manager_state::SpawnOwner,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -74,6 +76,7 @@ impl Columns {
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
         edit.write(&mut self.rare_links, rare_links);
         edit.write(&mut self.invulnerability, invulnerability);
+        edit.write(&mut self.spawn_owner_id, spawn_owner_id);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -119,6 +122,9 @@ impl EntityStore {
             // the all-`None` sparse default.
             Sparse::EMPTY,
             invulnerability,
+            // No construction installs a spawn owner; a fresh actor reads
+            // the owner-`None` default.
+            Default::default(),
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -167,6 +173,9 @@ impl EntityStore {
         // Reset invulnerability before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored curtain.
         cols.invulnerability[slot] = None;
+        // Reset the spawn owner before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored owner.
+        cols.spawn_owner_id[slot] = Default::default();
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -201,6 +210,7 @@ impl EntityStore {
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
             cols.rare_links[dest] = std::mem::take(&mut cols.rare_links[src]);
             cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
+            cols.spawn_owner_id[dest] = cols.spawn_owner_id[src];
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -218,6 +228,7 @@ impl EntityStore {
         cols.kratos_aircraft_attitude.truncate(kept);
         cols.rare_links.truncate(kept);
         cols.invulnerability.truncate(kept);
+        cols.spawn_owner_id.truncate(kept);
     }
 }
 
@@ -246,6 +257,7 @@ impl serde::Serialize for EntityStore {
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
                     self.rare_links_sparse_at(slot),
                     self.invulnerability_slot_at(slot).as_ref(),
+                    self.spawn_owner_id_at(slot),
                 ),
             )?;
         }
@@ -271,6 +283,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 kratos_aircraft_attitude,
                 rare_links,
                 invulnerability,
+                spawn_owner_id,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -285,6 +298,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 kratos_aircraft_attitude,
                 rare_links,
                 invulnerability,
+                spawn_owner_id,
             );
         }
         Ok(store)

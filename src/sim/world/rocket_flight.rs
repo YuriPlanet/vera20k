@@ -76,9 +76,10 @@ impl RocketHost for RocketProcessHost<'_> {
                 .eq_ignore_ascii_case(&self.rules.missile_spawn.dmisl.type_name)
     }
     fn spawn_owner_is_elite(&self) -> bool {
-        self.owner()
-            .seldom
-            .spawn_owner_id
+        self.sim
+            .substrate
+            .entities
+            .spawn_owner_id(self.id)
             .owner()
             .and_then(|spawner| self.sim.substrate.entities.get(spawner))
             .is_some_and(crate::sim::combat::gattling::is_elite)

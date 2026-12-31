@@ -438,7 +438,7 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                     status.lifecycle(),
                     status.in_playfield(),
                     entity.techno_ctor_random_word(),
-                    entity.seldom.spawn_owner_id,
+                    saved.entities().spawn_owner_id(id),
                     saved.spawn_manager(id).map(|manager| {
                         manager
                             .slots()
@@ -505,7 +505,7 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                         status.lifecycle(),
                         status.in_playfield(),
                         entity.techno_ctor_random_word(),
-                        entity.seldom.spawn_owner_id,
+                        restored.entities().spawn_owner_id(id),
                         restored.spawn_manager(id).map(|manager| {
                         manager
                             .slots()
@@ -684,11 +684,8 @@ fn factory_restore_rejects_inconsistent_roots() {
                     .set_category_for_test(crate::map::entities::EntityCategory::Infantry);
             }
             "manager-owned-root" => saved
-                .entity_mut_for_test(parent)
-                .unwrap()
-                .seldom
-                .spawn_owner_id
-                .set_for_test(Some(parent)),
+                .entities_mut_for_test()
+                .set_spawn_owner_for_test(parent, Some(parent)),
             "child-root-alias" => {
                 let manager = saved.slave_manager_record_mut_for_test(parent).unwrap();
                 let mut nodes = manager.nodes().to_vec();

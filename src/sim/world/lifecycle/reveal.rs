@@ -164,8 +164,8 @@ fn unlimbo_z(
             )
         })
         .flatten();
-    let spawned_with_ares =
-        context.rules().ares() && entity.seldom.spawn_owner_id.owner().is_some();
+    let spawned_with_ares = context.rules().ares()
+        && entities.spawn_owner_id(stable_id).owner().is_some();
     if aircraft_type.is_some_and(|object| object.missile_spawn || spawned_with_ares) {
         return position
             .exact_z_leptons()

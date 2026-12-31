@@ -63,11 +63,7 @@ fn spawn_child_takeoff_snaps_and_landing_rotates_relative_to_owner_facing() {
         .snap(0x4000, 0);
     sim.substrate
         .entities
-        .get_mut(plane)
-        .unwrap()
-        .seldom
-        .spawn_owner_id
-        .set_for_test(Some(owner));
+        .set_spawn_owner_for_test(plane, Some(owner));
 
     // Landing uses SetDesired on both facings.
     sim.substrate
@@ -184,9 +180,11 @@ fn land_plane_under_owner(
     owner: u64,
 ) -> u64 {
     let plane = spawn_plane(sim, rules, registry, 12, 12);
+    sim.substrate
+        .entities
+        .set_spawn_owner_for_test(plane, Some(owner));
     {
         let entity = sim.substrate.entities.get_mut(plane).unwrap();
-        entity.seldom.spawn_owner_id.set_for_test(Some(owner));
         entity.locomotor.as_mut().unwrap().begin_fly_landing();
     }
     run_update_end(sim, rules, plane);
@@ -272,9 +270,11 @@ fn ready_takeoff_plane(
         .unwrap()
         .snap(0x4000, 0);
     let plane = spawn_plane(sim, rules, registry, 12, 12);
+    sim.substrate
+        .entities
+        .set_spawn_owner_for_test(plane, Some(owner));
     {
         let entity = sim.substrate.entities.get_mut(plane).unwrap();
-        entity.seldom.spawn_owner_id.set_for_test(Some(owner));
         let loco = entity.locomotor.as_mut().unwrap();
         loco.begin_fly_takeoff(0);
         loco.fly_runtime_mut().unwrap().set_destination_for_test(
@@ -357,11 +357,7 @@ fn takeoff_facing_stays_unchanged_when_kratos_guard_conditions_fail() {
     let (_owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
     sim.substrate
         .entities
-        .get_mut(plane)
-        .unwrap()
-        .seldom
-        .spawn_owner_id
-        .set_for_test(None);
+        .set_spawn_owner_for_test(plane, None);
     let before = facing_pair(&sim, plane);
     run_update_end(&mut sim, &rules, plane);
     assert_eq!(facing_pair(&sim, plane), before, "missing owner");

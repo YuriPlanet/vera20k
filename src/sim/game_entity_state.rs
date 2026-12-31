@@ -946,12 +946,14 @@ pub struct Seldom {
     /// `cloak_disguise`.
     #[serde(default)]
     disguise: Option<DisguiseRuntime>,
-    /// A spawned child's SpawnOwner (`TechnoClass+0x2D4`), a [`SpawnOwner`]
-    /// that `spawn_manager` owns.
+    /// The serialized position of the spawn-owner column, a [`SpawnOwner`]
+    /// (`TechnoClass+0x2D4`) owned by the `EntityStore` column. The slot
+    /// preserves the released wire position while the value lives
+    /// beside the records.
     ///
     /// [`SpawnOwner`]: crate::sim::spawn_manager::SpawnOwner
-    #[serde(default)]
-    pub spawn_owner_id: crate::sim::spawn_manager_state::SpawnOwner,
+    #[serde(rename = "spawn_owner_id", default)]
+    wire_spawn_owner_id: save_order::SpawnOwnerSlot,
     /// Techno+294 owned manager or borrowed plane/building link; Airstrike
     /// owns both the relationship and its cancellation/removal lifecycle.
     #[serde(default)]

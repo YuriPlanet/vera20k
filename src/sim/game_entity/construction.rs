@@ -135,7 +135,7 @@ impl GameEntity {
                 slave: SlaveSlot::default(),
                 mega_mission: Default::default(),
                 disguise: Some(DisguiseRuntime::new(construction_frame)),
-                spawn_owner_id: Default::default(),
+                wire_spawn_owner_id: Default::default(),
                 airstrike: Sparse::default(),
                 mind_control: Default::default(),
                 building_entry: Default::default(),

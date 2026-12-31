@@ -283,7 +283,7 @@ mod tests {
             let (plane, plane_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             assert_eq!(plane.owner(), owner);
             assert_eq!(plane.airstrike_link(), Some(boris));
-            assert!(plane.seldom.spawn_owner_id.owner().is_none());
+            assert!(sim.substrate.entities.spawn_owner_id(id).owner().is_none());
             assert!(plane.is_mission_only());
             assert_eq!(
                 sim.substrate.entities.attack_target_of(id),
@@ -543,8 +543,8 @@ mod tests {
                 let id = sim
                     .spawn_object(name, "Russians", 30, 30, 0, &rules)
                     .unwrap();
+                assert!(sim.substrate.entities.spawn_owner_id(id).owner().is_none());
                 let (plane, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
-                assert!(plane.seldom.spawn_owner_id.owner().is_none());
                 mission.set_current_for_test(MissionId::from_known(MissionType::Attack), 5);
                 plane.ammo_mut().unwrap().set_current_for_test(2);
                 sim.substrate

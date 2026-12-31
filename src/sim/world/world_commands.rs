@@ -1253,8 +1253,17 @@ impl Simulation {
                     && self
                         .substrate
                         .entities
-                        .get_with_hot(*entity_id)
-                        .is_some_and(|(entity, hot)| aircraft_holds_its_pad(entity, hot.mission()));
+                        .get_in_hot_slot(*entity_id)
+                        .is_some_and(|(slot, entity)| {
+                            aircraft_holds_its_pad(
+                                entity,
+                                self.substrate.entities.hot_at(slot).mission(),
+                                self.substrate
+                                    .entities
+                                    .spawn_owner_id_at(slot)
+                                    .owner(),
+                            )
+                        });
                 if !keeps_pad {
                     crate::sim::radio::broadcast_object_message(
                         &mut self.substrate,
@@ -3736,10 +3745,11 @@ mod yard_redeploy_tests;
 fn aircraft_holds_its_pad(
     entity: &crate::sim::game_entity::GameEntity,
     mission: crate::sim::mission::MissionCom,
+    spawn_owner: Option<u64>,
 ) -> bool {
     use crate::sim::mission::MissionType;
     entity.category().is_aircraft()
-        && entity.seldom.spawn_owner_id.owner().is_none()
+        && spawn_owner.is_none()
         && matches!(
             mission.current().known(),
             Some(MissionType::Sleep | MissionType::Guard | MissionType::Enter)

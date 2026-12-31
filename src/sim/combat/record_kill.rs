@@ -92,9 +92,8 @@ fn award_kill_experience(
         Some((killer_id, recipient_cost(killer_id, killer_type)))
     } else if killer_type.missile_spawn {
         // Branch 3: a spawned missile pays its launcher.
-        killer
-            .seldom
-            .spawn_owner_id
+        entities
+            .spawn_owner_id(killer_id)
             .owner()
             .and_then(trainable_cost)
     } else {
@@ -383,9 +382,8 @@ fn award_ares_kill_experience(
     } else if killer_type.trainable {
         Some(killer_id)
     } else if killer_type.missile_spawn {
-        killer
-            .seldom
-            .spawn_owner_id
+        entities
+            .spawn_owner_id(killer_id)
             .owner()
             .filter(|&owner| trainable(entities, owner))
     } else {
@@ -405,7 +403,7 @@ fn award_ares_kill_experience(
     let mut spawn = None;
     let mut spawn_factor = NativeF64Bits::ONE;
     let mut owner_factor = NativeF64Bits::ONE;
-    if let Some(spawner) = entities.get(recipient)?.seldom.spawn_owner_id.owner()
+    if let Some(spawner) = entities.spawn_owner_id(recipient).owner()
         && let Some(spawner_type) = techno_type(entities, interner, rules, spawner)
         && !spawner_type.missile_spawn
         && spawner_type.trainable
@@ -784,8 +782,8 @@ impl crate::sim::world::Simulation {
             let credited = self
                 .substrate
                 .entities
-                .get(killer)
-                .and_then(|entity| entity.seldom.spawn_owner_id.owner())
+                .spawn_owner_id(killer)
+                .owner()
                 .unwrap_or(killer);
             self.team_script_vm
                 .record_phobos_team_target_kill(credited, victim_id);

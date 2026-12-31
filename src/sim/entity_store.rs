@@ -52,6 +52,7 @@ mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
 mod rare_links;
+mod spawn_owner_id;
 mod low_bridge_tube;
 mod mut_views;
 mod records;
@@ -208,6 +209,11 @@ struct Columns {
     /// is a real saved/hash state, distinct from `None`. `insert` installs
     /// `None` and a load transfers the wire's value by move.
     invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
+    /// A spawned child's SpawnOwner (`TechnoClass+0x2D4`), slot-aligned
+    /// with `slots.ids()`. A dense `Copy` value column: `Default` (owner
+    /// `None`) is a real value. `insert` installs `Default` and a load
+    /// transfers the wire's `save_order` slot value by move.
+    spawn_owner_id: Vec<crate::sim::spawn_manager_state::SpawnOwner>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

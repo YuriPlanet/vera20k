@@ -134,6 +134,12 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
         self.store.invulnerability_at(self.slot)
     }
+
+    /// The object's spawn owner, by value.
+    #[inline]
+    pub fn spawn_owner_id(&self) -> crate::sim::spawn_manager_state::SpawnOwner {
+        self.store.spawn_owner_id_at(self.slot)
+    }
 }
 
 impl EntityStore {

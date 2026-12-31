@@ -278,7 +278,7 @@ impl ObjectSubstrate {
                     .any(|slot| slot.spawn() == Some(child))
             })
         };
-        let owner = match entity.seldom.spawn_owner_id.owner() {
+        let owner = match self.entities.spawn_owner_id(child).owner() {
             Some(owner) => Some(owner).filter(holds),
             None => self.spawn_managers.records.keys().find(holds),
         };
@@ -680,7 +680,14 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
         let Some(child) = slot.spawn() else {
             return;
         };
-        let Some((entity, status)) = self.sim.substrate.entities.get_mut_with_status(child) else {
+        // One hand-out forgets the owner and returns the status; the
+        // docked actions below run after that borrow ends.
+        let Some(status) = self
+            .sim
+            .substrate
+            .entities
+            .forget_spawn_owner_with_status(child)
+        else {
             return;
         };
         let docked = status.in_limbo()
@@ -690,8 +697,6 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
                     | SpawnSlotState::Reloading
                     | SpawnSlotState::KamikazeWait
             );
-        let _ = entity.note_names();
-        entity.seldom.spawn_owner_id.forget();
         if docked {
             if slot.state() == SpawnSlotState::KamikazeWait {
                 self.kamikaze_remove(child);
@@ -1535,11 +1540,9 @@ fn limbo_is_noop(entities: &crate::sim::entity_store::EntityStore, child: u64) -
 /// [`SpawnFill::adopt`]: the child's SpawnOwner (`+0x2D4`) set to `owner`
 /// (`0x006B7947`).
 fn adopt_spawn(entities: &mut crate::sim::entity_store::EntityStore, child: u64, owner: u64) {
-    if let Some(entity) = entities.get_mut(child) {
-        // The SpawnOwner is a name the pointer-expiry index reads.
-        let _ = entity.note_names();
-        entity.seldom.spawn_owner_id.launched_by(owner);
-    }
+    // The SpawnOwner is a name the pointer-expiry index reads, so the
+    // column writer notes the entity's names.
+    entities.set_spawn_owner(child, owner);
 }
 
 /// The eight-direction cell step native uses for the owner-relative hold cell.

@@ -1628,6 +1628,7 @@ fn entity_digest(
         kratos_aircraft_attitude,
         slot.rare_links(),
         invulnerability,
+        slot.spawn_owner_id(),
         slave_managers,
         spawn_managers,
         miners,

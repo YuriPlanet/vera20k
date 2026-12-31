@@ -490,7 +490,7 @@ pub(crate) fn on_update_end(
     }
     let Some(owner_id) = entities.get(id).and_then(|entity| {
         (eligible(entity, rules, interner))
-            .then(|| entity.seldom.spawn_owner_id.owner())
+            .then(|| entities.spawn_owner_id(id).owner())
             .flatten()
     }) else {
         return;

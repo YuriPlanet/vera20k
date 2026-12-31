@@ -589,13 +589,13 @@ fn validate_spawn_managers(
 fn validate_spawn_owners(
     sim: &Simulation,
     entity_id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let entities = &sim.substrate.entities;
     // TechnoClass__Load @ 0x0070BF50 queues the spawned-child parent
     // pointer at Techno+0x2D4. It is an independently swizzled slot: native
     // load does not require a reciprocal SpawnControl entry.
-    if let Some(parent_id) = entity.seldom.spawn_owner_id.owner() {
+    if let Some(parent_id) = entities.spawn_owner_id(entity_id).owner() {
         require_resolved_reference(
             entities.contains(parent_id),
             "EntityStore",

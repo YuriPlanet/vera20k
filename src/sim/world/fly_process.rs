@@ -1325,7 +1325,7 @@ fn fly_horizontal_step(
         .and_then(|nav| nav.object_id())
         .is_some_and(|destination| {
             entity.ammo().and_then(|ammo| ammo.dock()) == Some(destination)
-                || entity.seldom.spawn_owner_id.owner() == Some(destination)
+                || entities.spawn_owner_id(id).owner() == Some(destination)
         });
     let rear_approach = object.is_some_and(|object| {
         object.extended_aircraft_rear_approach(

@@ -408,6 +408,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed invulnerability.
                     None,
+                    // This store never installed a spawn owner.
+                    crate::sim::spawn_manager_state::SpawnOwner::default(),
                 ),
             )
         })
@@ -3706,4 +3708,90 @@ fn rare_links_validate_ares_compatibility_rejects_rare_only_loads() {
         Err("attached superweapons require a game Ares plays in")
     );
     assert!(store.validate_ares_compatibility(true).is_ok());
+}
+
+#[test]
+fn spawn_owner_id_insert_reads_default_replace_resets_and_compaction_keeps_rows() {
+    let mut store = store_of([1, 2, 3, 4]);
+    assert_eq!(store.spawn_owner_id(1).owner(), None);
+    assert_eq!(store.spawn_owner_id(42).owner(), None);
+    store.set_spawn_owner(2, 99);
+    store.set_spawn_owner(4, 77);
+    assert_eq!(store.spawn_owner_id(2).owner(), Some(99));
+    let slot = store.slot_of(4).unwrap();
+    assert_eq!(store.spawn_owner_id_at(slot).owner(), Some(77));
+    assert_eq!(store.live_slot(3).unwrap().spawn_owner_id().owner(), Some(77));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(store.spawn_owner_id(2).owner(), None);
+    assert_eq!(store.spawn_owner_id(4).owner(), Some(77));
+
+    // A deferred hole resets before compaction, so a survivor keeps its row.
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.spawn_owner_id(4).owner(), None);
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    store.insert(make_entity(4));
+    assert_eq!(store.spawn_owner_id(4).owner(), None);
+}
+
+#[test]
+fn spawn_owner_id_writers_wake_once_and_note_names_reads_do_not_wake() {
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let _ = store.take_unread_names();
+    let hand_outs = store.hand_outs();
+    let _ = store.spawn_owner_id(1);
+    let _ = store.spawn_owner_id_at(store.slot_of(1).unwrap());
+    assert_eq!(store.hand_outs(), hand_outs);
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+
+    store.set_spawn_owner(1, 9);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert!(store.sleeps_until(1).is_none());
+    assert!(matches!(
+        store.take_unread_names(),
+        Touched::Ids(ids) if ids.contains(&1)
+    ));
+
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let status = store.forget_spawn_owner_with_status(2).unwrap();
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert!(store.sleeps_until(2).is_none());
+    assert!(!status.is_dying());
+    assert_eq!(store.spawn_owner_id(2).owner(), None);
+
+    // The paired hand-out wakes once and forgets inside the same borrow.
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    let (entity, spawn_owner) = store.get_mut_with_spawn_owner(1).unwrap();
+    assert_eq!(spawn_owner.owner(), Some(9));
+    spawn_owner.forget();
+    drop(entity);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.spawn_owner_id(1).owner(), None);
+
+    // Absent ids are no-ops.
+    let hand_outs = store.hand_outs();
+    store.set_spawn_owner(42, 1);
+    store.forget_spawn_owner(42);
+    assert_eq!(store.forget_spawn_owner_with_status(42), None);
+    assert!(store.get_mut_with_spawn_owner(42).is_none());
+    assert_eq!(store.hand_outs(), hand_outs);
+}
+
+#[test]
+fn spawn_owner_id_round_trips_through_the_store_wire() {
+    let mut store = store_of([1, 2]);
+    store.set_spawn_owner(2, 99);
+    let bytes = crate::util::save_codec::serialize(&store).unwrap();
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.spawn_owner_id(1).owner(), None);
+    assert_eq!(restored.spawn_owner_id(2).owner(), Some(99));
+    assert_eq!(crate::util::save_codec::serialize(&restored).unwrap(), bytes);
 }

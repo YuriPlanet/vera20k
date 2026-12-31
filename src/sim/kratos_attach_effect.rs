@@ -1082,8 +1082,8 @@ pub(crate) fn kratos_stand_master_or_spawn_owner(
     }
     if link.master_is_spawned
         && link.data.experience_to_spawn_owner
-        && let Some(master) = entities.get(master_id)
-        && let Some(spawn_owner) = master.seldom.spawn_owner_id.owner()
+        && entities.get(master_id).is_some()
+        && let Some(spawn_owner) = entities.spawn_owner_id(master_id).owner()
         && kratos_stand_hook_techno_alive(entities, interner, rules, spawn_owner)
     {
         return Some(spawn_owner);
@@ -2150,8 +2150,7 @@ pub(crate) fn update_entity(
                     };
                     if data.attack_from_spawn_owner
                         && let Some(spawn_id) = attacker_entity
-                            .and_then(|entity_id| entities.get(entity_id))
-                            .and_then(|entity| entity.seldom.spawn_owner_id.owner())
+                            .and_then(|entity_id| entities.spawn_owner_id(entity_id).owner())
                         && let Some(spawn_owner) = entities.get(spawn_id)
                     {
                         attacker_entity = Some(spawn_id);
@@ -7726,11 +7725,8 @@ impl Simulation {
                         .get(action.host)
                         .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
                         .is_some_and(|object| object.missile_spawn || object.spawned);
-                    let spawn_owner_id = self
-                        .substrate
-                        .entities
-                        .get(action.host)
-                        .and_then(|entity| entity.seldom.spawn_owner_id.owner());
+                    let spawn_owner_id =
+                        self.substrate.entities.spawn_owner_id(action.host).owner();
                     let promote_source = if action.data.promote_from_spawn_owner
                         && master_is_spawned
                         && spawn_owner_id

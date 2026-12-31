@@ -310,7 +310,7 @@ pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
             .expect("held manager child remains represented");
         assert!(status.in_limbo() && !status.cell_marked());
         assert!(
-            child.seldom.spawn_owner_id.owner() == Some(parent)
+            sim.substrate.entities.spawn_owner_id(id).owner() == Some(parent)
                 || child.seldom.slave.owner() == Some(parent)
         );
     }

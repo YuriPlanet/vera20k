@@ -67,13 +67,20 @@ impl Simulation {
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
+        spawn_owner: Option<u64>,
         spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            listener,
+            attack_target,
+            listener_id,
+            spawn_owner,
+            spawn_managers,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            });
         Self::entity_expiry_reaches_all(listener)
     }
 
@@ -82,6 +89,7 @@ impl Simulation {
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
+        spawn_owner: Option<u64>,
         spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
@@ -131,7 +139,7 @@ impl Simulation {
             listener.passenger_role().inside_transport_id(),
             listener.passenger_role().transporter(),
             listener.pending_entry(),
-            listener.seldom.spawn_owner_id.owner(),
+            spawn_owner,
             listener.seldom.fire_particle_system.system(),
             listener.seldom.spark_particle_system.system(),
             listener.seldom.railgun_particle_system.system(),
@@ -191,12 +199,19 @@ impl Simulation {
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
+        spawn_owner: Option<u64>,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
+            || Self::entity_expiry_names(
+                listener,
+                attack_target,
+                listener_id,
+                spawn_owner,
+                spawn_managers,
+                |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
                 } else {
@@ -626,7 +641,8 @@ impl Simulation {
                 .is_some_and(|cargo| cargo.passengers().contains(&expired_id));
         // `0x007077EE..0x007077FD`, after the radio and cargo, whatever the
         // control: a child whose SpawnOwner (`+0x2D4`) expires forgets it.
-        let drops_spawn_owner = listener.seldom.spawn_owner_id.owner() == Some(expired_id);
+        let drops_spawn_owner =
+            self.substrate.entities.spawn_owner_id(listener_id).owner() == Some(expired_id);
 
         // `TechnoClass::PointerExpired @ 0x007077C0`, the `allowClear` local
         // (`[ESP+0x24]`): it starts true and is cancelled only on the
@@ -671,7 +687,8 @@ impl Simulation {
             );
         }
         if (drops_contact || drops_passenger || drops_spawn_owner)
-            && let Some(listener) = self.substrate.entities.get_mut(listener_id)
+            && let Some((listener, spawn_owner)) =
+                self.substrate.entities.get_mut_with_spawn_owner(listener_id)
         {
             // `RadioClass::PointerExpired @ 0x0065AAC0` nulls matching sparse
             // slots in place, but ONLY on a nonzero control:
@@ -699,7 +716,7 @@ impl Simulation {
                 let _ = cargo.disembark(expired_id);
             }
             if drops_spawn_owner {
-                listener.seldom.spawn_owner_id.forget();
+                spawn_owner.forget();
             }
         }
 
@@ -1761,6 +1778,7 @@ impl Simulation {
                                 listener,
                                 self.substrate.entities.attack_target_at(slot),
                                 listener_id,
+                                self.substrate.entities.spawn_owner_id_at(slot).owner(),
                                 expired_id,
                                 &self.substrate.spawn_managers,
                             );
