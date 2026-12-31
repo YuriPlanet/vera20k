@@ -117,6 +117,11 @@ pub(super) fn draw_native_object_pass<'a>(
         ObjectTexture::TerrainShp(crate::render::terrain_draw::TerrainPiece::Body) => {
             overlay_atlas.map(|atlas| (&atlas.texture.bind_group, zshape, PackedSpriteKind::Shp))
         }
+        ObjectTexture::TerrainShp4x(crate::render::terrain_draw::TerrainPiece::Body) => {
+            overlay_atlas
+                .and_then(|atlas| atlas.page(1))
+                .map(|page| (&page.bind_group, zshape, PackedSpriteKind::Shp))
+        }
         _ => {
             unreachable!("packed source classification is retained by lowering")
         }
@@ -181,6 +186,7 @@ pub(super) fn draw_native_object_pass<'a>(
                     ObjectTexture::SurfaceLines(_)
                     | ObjectTexture::CombatLight(_)
                     | ObjectTexture::TerrainShp(_)
+                    | ObjectTexture::TerrainShp4x(_)
                     | ObjectTexture::SpriteAtlasEdit(_, _) => {
                         i += 1;
                     }
@@ -336,10 +342,13 @@ pub(super) fn draw_native_object_pass<'a>(
                 );
             } else if let Some((source, material, kind)) = packed_binding(run.target) {
                 let translucent_slot = match run.target {
-                    ObjectTexture::ShpPage(page) => Some(page + 1),
+                    ObjectTexture::ShpPage(page) => Some(page + 2),
                     ObjectTexture::TerrainShp(crate::render::terrain_draw::TerrainPiece::Body) => {
                         Some(0)
                     }
+                    ObjectTexture::TerrainShp4x(
+                        crate::render::terrain_draw::TerrainPiece::Body,
+                    ) => Some(1),
                     _ => None,
                 };
                 #[cfg(test)]
@@ -501,7 +510,9 @@ fn is_pure_ordinary_layer(
                     return false;
                 }
             }
-            ObjectTexture::TerrainShp(_) | ObjectTexture::SpriteAtlasEdit(_, _) => {
+            ObjectTexture::TerrainShp(_)
+            | ObjectTexture::TerrainShp4x(_)
+            | ObjectTexture::SpriteAtlasEdit(_, _) => {
                 for index in run.start..run.start + run.count {
                     if terrain
                         .piece_footprint(&ground.instances[index as usize], tactical)
@@ -569,6 +580,7 @@ fn layer_has_visible_ordinary(
             ObjectTexture::SurfaceLines(_)
             | ObjectTexture::CombatLight(_)
             | ObjectTexture::TerrainShp(_)
+            | ObjectTexture::TerrainShp4x(_)
             | ObjectTexture::SpriteAtlasEdit(_, _) => continue,
             ObjectTexture::Status(index) => {
                 if has_extras
@@ -729,8 +741,10 @@ impl StageReplay<'_> {
         let atlas = |slot| {
             if slot == 0 {
                 overlay_atlas.map(|atlas| &atlas.texture)
+            } else if slot == 1 {
+                overlay_atlas.and_then(|atlas| atlas.page(1))
             } else {
-                sprite_atlas.and_then(|atlas| atlas.pages().get(slot - 1))
+                sprite_atlas.and_then(|atlas| atlas.pages().get(slot - 2))
             }
         };
         // A destination edit's last pass only draws into the live colour and
@@ -1000,7 +1014,9 @@ impl StageReplay<'_> {
             | ObjectTexture::Status(_) => {
                 unreachable!("surface commands replay before sprite dispatch")
             }
-            ObjectTexture::TerrainShp(_) | ObjectTexture::SpriteAtlasEdit(_, _) => {
+            ObjectTexture::TerrainShp(_)
+            | ObjectTexture::TerrainShp4x(_)
+            | ObjectTexture::SpriteAtlasEdit(_, _) => {
                 unreachable!("native destination edits split normal runs")
             }
             ObjectTexture::VoxelGroup(page) => {
@@ -1256,7 +1272,8 @@ fn destination_edit(
 ) -> Option<(crate::render::terrain_draw::TerrainPiece, usize)> {
     match target {
         ObjectTexture::TerrainShp(piece) => Some((piece, 0)),
-        ObjectTexture::SpriteAtlasEdit(page, piece) => Some((piece, page + 1)),
+        ObjectTexture::TerrainShp4x(piece) => Some((piece, 1)),
+        ObjectTexture::SpriteAtlasEdit(page, piece) => Some((piece, page + 2)),
         _ => None,
     }
 }
