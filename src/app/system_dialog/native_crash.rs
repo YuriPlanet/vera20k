@@ -43,7 +43,7 @@ const FATAL_PAD_X: f32 = 16.0;
 const FATAL_PAD_Y: f32 = 14.0;
 const FATAL_GAP: f32 = 12.0;
 const FATAL_FOLDER_ROW_H: f32 = 46.0;
-const FATAL_BODY_MIN_H: f32 = 18.0;
+const DETAILS_PANEL_H: f32 = 188.0;
 const FATAL_SCROLLBAR_W: f32 = 5.0;
 const FATAL_SCROLLBAR_GAP: f32 = 9.0;
 const FATAL_BODY_GUTTER: f32 = FATAL_SCROLLBAR_W + FATAL_SCROLLBAR_GAP;
@@ -278,7 +278,6 @@ unsafe extern "system" {
     fn SetProcessDpiAwarenessContext(context: Handle) -> i32;
     fn SetProcessDPIAware() -> i32;
     fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
-    fn GetWindowRect(hwnd: Handle, rect: *mut Rect) -> i32;
     fn BeginPaint(hwnd: Handle, paint: *mut PaintStruct) -> Handle;
     fn EndPaint(hwnd: Handle, paint: *const PaintStruct) -> i32;
     fn GetDC(hwnd: Handle) -> Handle;
@@ -621,38 +620,16 @@ impl Drop for DialogState {
     }
 }
 
-fn fatal_body_height(body_height: f32) -> f32 {
-    body_height.max(FATAL_BODY_MIN_H)
-}
-
-fn fatal_panel_height(body_height: f32, has_crash_dir: bool) -> f32 {
-    let body = fatal_body_height(body_height);
+fn fatal_body_view_h(has_crash_dir: bool) -> f32 {
     if has_crash_dir {
-        FATAL_PAD_Y + body + FATAL_GAP + FATAL_FOLDER_ROW_H
+        DETAILS_PANEL_H - FATAL_PAD_Y - FATAL_GAP - FATAL_FOLDER_ROW_H
     } else {
-        FATAL_PAD_Y + body + FATAL_PAD_Y
+        DETAILS_PANEL_H - 2.0 * FATAL_PAD_Y
     }
 }
 
-fn fatal_client_height(body_height: f32, has_crash_dir: bool) -> f32 {
-    let privacy_y = PANEL_TOP + fatal_panel_height(body_height, has_crash_dir) + 14.0;
-    let footer_line = privacy_y + 34.0;
-    let button_y = footer_line + 20.0;
-    button_y + BUTTON_H + 22.0
-}
-
-/// Split a fatal message's measured height into the visible body height and
-/// the scrollable overflow so the dialog keeps its buttons inside
-/// `max_client_h`.
-fn fatal_body_metrics(content_height: f32, has_crash_dir: bool, max_client_h: f32) -> (f32, f32) {
-    let max_body = if max_client_h.is_finite() {
-        (max_client_h - (fatal_client_height(0.0, has_crash_dir) - FATAL_BODY_MIN_H))
-            .max(FATAL_BODY_MIN_H)
-    } else {
-        f32::INFINITY
-    };
-    let visible = fatal_body_height(content_height).min(max_body);
-    (visible, (content_height - visible).max(0.0))
+fn fatal_scroll_max(content_height: f32, has_crash_dir: bool) -> f32 {
+    (content_height - fatal_body_view_h(has_crash_dir)).max(0.0)
 }
 
 fn scroll_body_offset(current: f32, delta: f32, max: f32) -> f32 {
@@ -663,18 +640,6 @@ fn scroll_body_offset(current: f32, delta: f32, max: f32) -> f32 {
         return current.clamp(0.0, max);
     }
     (current + delta).clamp(0.0, max)
-}
-
-/// Largest logical client height whose window, including caption and frame,
-/// stays inside a monitor work area `work_h` device pixels tall at `dpi`.
-fn max_client_logical_for_work(dpi: u32, work_h: i32) -> f32 {
-    let scale = dpi.max(96) as f32 / 96.0;
-    let frame_h = outer_size_for_client(dpi, 0.0).1;
-    let mut logical = ((work_h - frame_h).max(1) as f32 / scale).floor().max(1.0);
-    while logical > 1.0 && outer_size_for_client(dpi, logical).1 > work_h {
-        logical -= 1.0;
-    }
-    logical
 }
 
 impl DialogState {
@@ -691,23 +656,15 @@ impl DialogState {
     }
 
     fn fatal_panel_height(&self) -> f32 {
-        fatal_panel_height(self.body_height, self.has_crash_dir())
-    }
-
-    fn view_client_height(&self) -> f32 {
-        if self.is_fatal() && !matches!(self.view, View::Exported(_)) {
-            fatal_client_height(self.body_height, self.has_crash_dir())
-        } else {
-            CLIENT_H as f32
-        }
+        DETAILS_PANEL_H
     }
 
     fn footer_line_y(&self) -> f32 {
-        self.view_client_height() - 74.0
+        CLIENT_H as f32 - 74.0
     }
 
     fn button_y(&self) -> f32 {
-        self.view_client_height() - 54.0
+        CLIENT_H as f32 - 54.0
     }
 
     fn body_scrollable(&self) -> bool {
@@ -841,8 +798,10 @@ impl DialogState {
             View::Crashed | View::Exporting | View::ExportFailed(_) => match &self.text.content {
                 NativeDialogContent::Crash { .. } => (228.0 + (46.0 - 26.0) / 2.0, true),
                 NativeDialogContent::Fatal { .. } => {
-                    let sep_y =
-                        PANEL_TOP + FATAL_PAD_Y + fatal_body_height(self.body_height) + FATAL_GAP;
+                    let sep_y = PANEL_TOP
+                        + FATAL_PAD_Y
+                        + fatal_body_view_h(self.has_crash_dir())
+                        + FATAL_GAP;
                     (
                         sep_y + (FATAL_FOLDER_ROW_H - 26.0) / 2.0,
                         self.has_crash_dir(),
@@ -1152,8 +1111,8 @@ impl Canvas {
         }
     }
 
-    /// Height of `text` wrapped to `width`, used to size the fatal dialog's
-    /// message panel before the window is placed.
+    /// Height of `text` wrapped to `width`, used to decide whether the fatal
+    /// dialog's fixed message pane scrolls.
     unsafe fn measure_wrapped(&self, font: GpFont, text: &str, width: f32) -> f32 {
         if text.is_empty() || font.is_null() {
             return 0.0;
@@ -1872,7 +1831,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
                 PANEL_X + FATAL_PAD_X,
                 body_y,
                 fatal_body_width(state.body_scroll_max > 0.0),
-                fatal_body_height(state.body_height),
+                fatal_body_view_h(state.has_crash_dir()),
             );
             unsafe {
                 canvas.set_clip_rect(body_view);
@@ -1895,7 +1854,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             }
             draw_fatal_scrollbar(canvas, state, body_view);
             if state.has_crash_dir() {
-                let sep_y = body_y + fatal_body_height(state.body_height) + FATAL_GAP;
+                let sep_y = body_y + fatal_body_view_h(state.has_crash_dir()) + FATAL_GAP;
                 unsafe {
                     canvas.line(LABEL_X, sep_y, DETAILS_RIGHT, sep_y, COLOR_ROW_SEP, 1.0);
                 }
@@ -1934,7 +1893,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
                 dump_size,
             },
         ) => {
-            let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, 188.0);
+            let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, DETAILS_PANEL_H);
             unsafe {
                 canvas.fill_round_rect(panel, 6.0, COLOR_WHITE);
                 canvas.stroke_round_rect(
@@ -2525,16 +2484,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             let pointer = lparam as *mut Result<ExportReport, String>;
             if !pointer.is_null() {
                 let outcome = unsafe { *Box::from_raw(pointer) };
-                let resize = if let Some(state) = unsafe { state_mut(hwnd) } {
+                if let Some(state) = unsafe { state_mut(hwnd) } {
                     state.finish_export(hwnd, outcome);
-                    Some((state.dpi, state.view_client_height()))
-                } else {
-                    None
-                };
-                // SetWindowPos sends WM_SIZE synchronously, so resize only
-                // after the DialogState borrow above has ended.
-                if let Some((dpi, logical_h)) = resize {
-                    resize_window_to_logical_height(hwnd, dpi, logical_h);
                 }
             }
             0
@@ -2634,7 +2585,7 @@ fn measure_fatal_body_logical(
     }
     let hdc = unsafe { GetDC(hwnd) };
     if hdc.is_null() {
-        return FATAL_BODY_MIN_H;
+        return 0.0;
     }
     let measured = match unsafe { Canvas::new(hdc, 96) } {
         Some(canvas) => {
@@ -2645,7 +2596,7 @@ fn measure_fatal_body_logical(
             }
             measure_fatal_body(&canvas, fonts, body, width)
         }
-        None => FATAL_BODY_MIN_H,
+        None => 0.0,
     };
     unsafe {
         ReleaseDC(hwnd, hdc);
@@ -2672,32 +2623,6 @@ fn outer_size_for_client(dpi: u32, logical_h: f32) -> (i32, i32) {
         (window_rect.right - window_rect.left).max(client_w),
         (window_rect.bottom - window_rect.top).max(client_h),
     )
-}
-
-fn resize_window_to_logical_height(hwnd: Handle, dpi: u32, logical_h: f32) {
-    let (outer_w, outer_h) = outer_size_for_client(dpi, logical_h);
-    let mut current = Rect::default();
-    if unsafe { GetWindowRect(hwnd, &mut current) } == 0 {
-        return;
-    }
-    let current_w = (current.right - current.left).max(0);
-    let current_h = (current.bottom - current.top).max(0);
-    if current_w == outer_w && current_h == outer_h {
-        return;
-    }
-    let x = current.left + (current_w - outer_w) / 2;
-    let y = current.top + (current_h - outer_h) / 2;
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            ptr::null_mut(),
-            x,
-            y,
-            outer_w,
-            outer_h,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
 }
 
 fn show_prepared(text: NativeDialogText) -> bool {
@@ -2825,41 +2750,28 @@ unsafe fn show_inner(mut text: NativeDialogText) -> bool {
     }
     let is_fatal = matches!(text.content, NativeDialogContent::Fatal { .. });
     let has_crash_dir = !text.crash_dir.as_os_str().is_empty();
-    let mut position = Point { x: 0, y: 0 };
-    unsafe {
-        GetCursorPos(&mut position);
+    let mut body_scroll_max = 0.0;
+    if is_fatal {
+        let mut content_height = match fonts.as_ref() {
+            Some(fonts) => {
+                measure_fatal_body_logical(hwnd, fonts, &mut text, fatal_body_width(false))
+            }
+            None => 0.0,
+        };
+        body_scroll_max = fatal_scroll_max(content_height, has_crash_dir);
+        if body_scroll_max > 0.0
+            && let Some(fonts) = fonts.as_ref()
+        {
+            content_height =
+                measure_fatal_body_logical(hwnd, fonts, &mut text, fatal_body_width(true));
+            body_scroll_max = fatal_scroll_max(content_height, has_crash_dir);
+        }
     }
-    let monitor = unsafe { MonitorFromPoint(position, MONITOR_DEFAULTTOPRIMARY) };
-    let mut monitor_info = MonitorInfo {
-        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
-        rc_monitor: Rect::default(),
-        rc_work: Rect::default(),
-        dw_flags: 0,
-    };
-    let has_monitor =
-        !monitor.is_null() && unsafe { GetMonitorInfoW(monitor, &mut monitor_info) } != 0;
-    let max_client_h = if has_monitor {
-        max_client_logical_for_work(dpi, monitor_info.rc_work.bottom - monitor_info.rc_work.top)
+    let body_height = if is_fatal {
+        fatal_body_view_h(has_crash_dir)
     } else {
-        f32::INFINITY
+        0.0
     };
-    let content_height = match fonts.as_ref() {
-        Some(fonts) => measure_fatal_body_logical(hwnd, fonts, &mut text, fatal_body_width(false)),
-        None => 0.0,
-    };
-    let (mut body_height, mut body_scroll_max) = if is_fatal {
-        fatal_body_metrics(content_height, has_crash_dir, max_client_h)
-    } else {
-        (0.0, 0.0)
-    };
-    if body_scroll_max > 0.0
-        && let Some(fonts) = fonts.as_ref()
-    {
-        let content_height =
-            measure_fatal_body_logical(hwnd, fonts, &mut text, fatal_body_width(true));
-        (body_height, body_scroll_max) =
-            fatal_body_metrics(content_height, has_crash_dir, max_client_h);
-    }
     let state = Box::new(DialogState {
         dpi,
         crash_dir: text.crash_dir.clone(),
@@ -2904,12 +2816,20 @@ unsafe fn show_inner(mut text: NativeDialogText) -> bool {
         return false;
     }
     apply_dwm(hwnd);
-    let logical_h = if is_fatal {
-        fatal_client_height(body_height, has_crash_dir)
-    } else {
-        CLIENT_H as f32
+    let (outer_w, outer_h) = outer_size_for_client(dpi, CLIENT_H as f32);
+    let mut position = Point { x: 0, y: 0 };
+    unsafe {
+        GetCursorPos(&mut position);
+    }
+    let monitor = unsafe { MonitorFromPoint(position, MONITOR_DEFAULTTOPRIMARY) };
+    let mut monitor_info = MonitorInfo {
+        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+        rc_monitor: Rect::default(),
+        rc_work: Rect::default(),
+        dw_flags: 0,
     };
-    let (outer_w, outer_h) = outer_size_for_client(dpi, logical_h);
+    let has_monitor =
+        !monitor.is_null() && unsafe { GetMonitorInfoW(monitor, &mut monitor_info) } != 0;
     let work = if has_monitor {
         monitor_info.rc_work
     } else {
@@ -3094,32 +3014,25 @@ mod tests {
 
     #[test]
     fn the_fixed_crash_layout_keeps_the_original_window_height() {
-        assert_eq!(fatal_panel_height(116.0, true), 188.0);
-        assert_eq!(fatal_client_height(116.0, true), CLIENT_H as f32);
+        assert_eq!(fatal_body_view_h(true), 116.0);
+        assert_eq!(fatal_body_view_h(false), 160.0);
+        assert_eq!(
+            fatal_body_view_h(true) + FATAL_PAD_Y + FATAL_GAP + FATAL_FOLDER_ROW_H,
+            DETAILS_PANEL_H
+        );
+        assert_eq!(
+            fatal_body_view_h(false) + 2.0 * FATAL_PAD_Y,
+            DETAILS_PANEL_H
+        );
+        assert_eq!(
+            PANEL_TOP + DETAILS_PANEL_H + 14.0 + 34.0 + 20.0 + BUTTON_H + 22.0,
+            CLIENT_H as f32
+        );
         assert_eq!(fatal_body_width(false), PANEL_W - 2.0 * FATAL_PAD_X);
         assert_eq!(
             fatal_body_width(true),
             fatal_body_width(false) - FATAL_BODY_GUTTER
         );
-    }
-
-    #[test]
-    fn a_fatal_panel_grows_with_the_message_and_keeps_the_folder_row() {
-        let short = fatal_client_height(0.0, false);
-        let long = fatal_client_height(120.0, false);
-        let with_folder = fatal_client_height(120.0, true);
-        assert!(long > short, "{long} <= {short}");
-        assert!(
-            with_folder > long,
-            "the crash folder row must make the dialog taller: {with_folder} <= {long}"
-        );
-        assert_eq!(
-            with_folder - long,
-            FATAL_GAP + FATAL_FOLDER_ROW_H - FATAL_PAD_Y
-        );
-        assert!(fatal_panel_height(120.0, true) > fatal_panel_height(120.0, false));
-        assert_eq!(fatal_body_height(0.0), FATAL_BODY_MIN_H);
-        assert_eq!(fatal_body_height(200.0), 200.0);
     }
 
     #[test]
@@ -3145,21 +3058,12 @@ mod tests {
 
     #[test]
     fn fatal_body_scrolls_instead_of_ellipsizing_overflow() {
-        let (visible, overflow) = fatal_body_metrics(600.0, true, 396.0);
-        assert_eq!(visible, 116.0);
-        assert_eq!(overflow, 484.0);
-
-        let (visible, overflow) = fatal_body_metrics(100.0, true, 396.0);
-        assert_eq!(visible, 100.0);
-        assert_eq!(overflow, 0.0);
-
-        let (visible, overflow) = fatal_body_metrics(0.0, false, f32::INFINITY);
-        assert_eq!(visible, FATAL_BODY_MIN_H);
-        assert_eq!(overflow, 0.0);
-
-        let (visible, overflow) = fatal_body_metrics(900.0, false, f32::INFINITY);
-        assert_eq!(visible, 900.0);
-        assert_eq!(overflow, 0.0);
+        assert_eq!(fatal_scroll_max(600.0, true), 484.0);
+        assert_eq!(fatal_scroll_max(116.0, true), 0.0);
+        assert_eq!(fatal_scroll_max(100.0, true), 0.0);
+        assert_eq!(fatal_scroll_max(160.0, false), 0.0);
+        assert_eq!(fatal_scroll_max(900.0, false), 740.0);
+        assert_eq!(fatal_scroll_max(0.0, false), 0.0);
     }
 
     #[test]
@@ -3169,21 +3073,5 @@ mod tests {
         assert_eq!(scroll_body_offset(20.0, -48.0, 100.0), 0.0);
         assert_eq!(scroll_body_offset(50.0, 48.0, 0.0), 0.0);
         assert_eq!(scroll_body_offset(150.0, 0.0, 100.0), 100.0);
-    }
-
-    #[test]
-    fn the_dialog_height_stays_inside_the_monitor_work_area() {
-        for dpi in [96, 120, 144, 168, 192] {
-            let work_h = 1040;
-            let max = max_client_logical_for_work(dpi, work_h);
-            assert!(
-                outer_size_for_client(dpi, max).1 <= work_h,
-                "dpi {dpi}: max {max}"
-            );
-            assert!(
-                outer_size_for_client(dpi, max + 1.0).1 > work_h,
-                "dpi {dpi}: max {max}"
-            );
-        }
     }
 }
