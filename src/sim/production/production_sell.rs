@@ -170,6 +170,16 @@ pub(crate) fn type_refund(
     }
 }
 
+/// Expected grinder payment before the object exists.
+pub fn prospective_refund(
+    rules: &RuleSet,
+    object: &crate::rules::object_type::ObjectType,
+    house: &crate::sim::house_state::HouseState,
+    policy: RulePolicy,
+) -> i32 {
+    type_refund(rules, object, house, &house.cost_factors_for(object), policy, false)
+}
+
 /// `TechnoClass::GetRefund @ 0x0070ADA0` (vt+0x2BC) for object `id`: its
 /// type's [`type_refund`] to its owner (`+0x21C`), `full` clear. None when
 /// the object, its type or its house is gone.
@@ -190,14 +200,7 @@ pub fn techno_refund(
     if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) && entity.is_match_free_clone() {
         return Some(0);
     }
-    Some(type_refund(
-        rules,
-        object,
-        house,
-        &house.cost_factors_for(object),
-        session.rule_policy(),
-        false,
-    ))
+    Some(prospective_refund(rules, object, house, session.rule_policy()))
 }
 
 /// Emit the exact StandardPlayer sale facts at the native refund credit:

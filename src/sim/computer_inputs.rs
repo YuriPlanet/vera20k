@@ -96,7 +96,8 @@ enum Input {
         planned: bool,
         selection: Selection,
     },
-    // Append to keep the tags in earlier recordings.
+    // Appended to preserve the tags of existing recordings.
+    HoldConverter { owner: InternedId, weapon: InternedId },
     VehicleHolds { owner: InternedId, ids: Vec<u64> },
 }
 
@@ -124,6 +125,7 @@ impl Input {
             Self::Orders(_) => "orders",
             Self::Rebuild { .. } => "economy rebuild",
             Self::VehicleHolds { .. } => "vehicle holds",
+            Self::HoldConverter { .. } => "reserve a charged converter",
         }
     }
 }
@@ -168,6 +170,24 @@ impl ComputerInputs {
             anyhow::bail!("unconsumed computer decision: {}", input.kind());
         }
         Ok(())
+    }
+
+    // An action replay has no private commander orders. Record the
+    // decision where automatic fire would otherwise consume the charge.
+    pub(crate) fn hold_converter(&mut self, owner: InternedId, weapon: InternedId, live: bool) -> bool {
+        if self.playing() {
+            if matches!(self.pending.front(), Some(Input::HoldConverter { owner:o, weapon:w })
+                if *o==owner && *w==weapon)
+            {
+                self.pending.pop_front();
+                return true;
+            }
+            return false;
+        }
+        if live && self.capturing() {
+            self.push(Input::HoldConverter { owner, weapon });
+        }
+        live
     }
 
     pub(crate) fn record_groups(&mut self, groups: &[Vec<CommandEnvelope>]) {
@@ -548,7 +568,8 @@ impl Simulation {
                 admits_commander(&self.houses, &self.ext_modules, owner, domain)
             };
             match input {
-                Input::Production { .. } | Input::Refused { .. } | Input::Site { .. } => {
+                Input::Production { .. } | Input::Refused { .. } | Input::Site { .. }
+                | Input::HoldConverter { .. } => {
                     self.computer_inputs.pending.push_front(input);
                     break;
                 }
@@ -1071,6 +1092,20 @@ mod tests {
             .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
         let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
         (sim, rules, owner)
+    }
+
+    #[test]
+    fn converter_reservation_replays_once_for_the_correct_weapon() {
+        let (mut sim, _, owner) = scene();
+        let weapon = sim.interner.intern("Converter");
+        let mut inputs = ComputerInputs { mode: Mode::Record, ..Default::default() };
+        assert!(inputs.hold_converter(owner,weapon,true));
+        assert!(!inputs.hold_converter(owner,weapon,false));
+        inputs.mode=Mode::Playback;
+        assert!(!inputs.hold_converter(weapon,owner,true));
+        assert!(inputs.hold_converter(owner,weapon,false));
+        assert!(!inputs.hold_converter(owner,weapon,true));
+        inputs.check().unwrap();
     }
 
     #[test]

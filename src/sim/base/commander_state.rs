@@ -96,6 +96,11 @@ pub enum Mode {
     Retreat,
 }
 
+/// A grinder reserving a site for a pending genetic conversion.
+pub const STAGE_MUTATION: u8 = 26;
+pub const COLLECT_MUTANTS: u8 = 27;
+pub const MUTATION_TIMEOUT: u32 = 3600;
+
 /// The last order a unit got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LastOrder {
