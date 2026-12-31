@@ -27,7 +27,6 @@ const FILE_APPEND_DATA: u32 = 0x0000_0004;
 const FILE_SHARE_READ: u32 = 0x0000_0001;
 const FILE_SHARE_WRITE: u32 = 0x0000_0002;
 const FILE_SHARE_DELETE: u32 = 0x0000_0004;
-const CREATE_ALWAYS: u32 = 2;
 const OPEN_ALWAYS: u32 = 4;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -65,7 +64,7 @@ const MINIDUMP_RICH_FLAGS: u32 = MINIDUMP_NORMAL
     | MINIDUMP_WITH_PROCESS_THREAD_DATA
     | MINIDUMP_WITH_FULL_MEMORY_INFO
     | MINIDUMP_WITH_THREAD_INFO;
-/// Fallback when the richer dump exceeds the size budget.
+/// Fallback when the richer dump fails or exceeds the size budget.
 const MINIDUMP_COMPACT_FLAGS: u32 =
     MINIDUMP_NORMAL | MINIDUMP_WITH_UNLOADED_MODULES | MINIDUMP_WITH_THREAD_INFO;
 const HELPER_WAIT_MS: u32 = 10_000;
@@ -235,6 +234,7 @@ unsafe extern "system" {
         new_position: *mut i64,
         method: u32,
     ) -> i32;
+    fn SetEndOfFile(handle: *mut c_void) -> i32;
     fn GetLastError() -> u32;
     fn Sleep(milliseconds: u32);
 
@@ -316,10 +316,13 @@ fn wide_path(path: &Path) -> Vec<u16> {
 /// point. The returned handle has already been checked through
 /// `GetFileInformationByHandle`, so it is safe to write through even if the
 /// path is replaced after this call.
+///
+/// `truncate` empties the file only after that check: `CREATE_ALWAYS` replaces
+/// a link with a new file before anything can look at it.
 unsafe fn open_plain_file_handle(
     path: &[u16],
     access: u32,
-    creation: u32,
+    truncate: bool,
 ) -> Result<*mut c_void, u32> {
     let handle = unsafe {
         CreateFileW(
@@ -327,7 +330,7 @@ unsafe fn open_plain_file_handle(
             access,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             std::ptr::null_mut(),
-            creation,
+            OPEN_ALWAYS,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
             std::ptr::null_mut(),
         )
@@ -350,13 +353,20 @@ unsafe fn open_plain_file_handle(
         }
         return Err(ERROR_ACCESS_DENIED);
     }
+    // A new handle points at the start of the file, so this leaves it empty.
+    if truncate && unsafe { SetEndOfFile(handle) } == 0 {
+        let error = unsafe { GetLastError() };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return Err(error);
+    }
     Ok(handle)
 }
 
 fn open_append(path: &Path, truncate: bool) -> Option<*mut c_void> {
     let path = wide_path(path);
-    let creation = if truncate { CREATE_ALWAYS } else { OPEN_ALWAYS };
-    unsafe { open_plain_file_handle(&path, GENERIC_WRITE | FILE_APPEND_DATA, creation) }.ok()
+    unsafe { open_plain_file_handle(&path, GENERIC_WRITE | FILE_APPEND_DATA, truncate) }.ok()
 }
 
 fn handle_from_atomic(value: &AtomicIsize) -> Option<*mut c_void> {
@@ -450,8 +460,7 @@ unsafe fn write_minidump_to(
         .into_iter()
         .enumerate()
     {
-        let file = match unsafe { open_plain_file_handle(wide_path, GENERIC_WRITE, CREATE_ALWAYS) }
-        {
+        let file = match unsafe { open_plain_file_handle(wide_path, GENERIC_WRITE, true) } {
             Ok(file) => file,
             Err(error) => return (-1, flags, error, 0),
         };
@@ -479,6 +488,11 @@ unsafe fn write_minidump_to(
         if ok == 0 {
             unsafe {
                 let _ = DeleteFileW(wide_path.as_ptr());
+            }
+            // The rich pass follows pointers into memory that other threads may
+            // free meanwhile (ERROR_PARTIAL_COPY); the compact pass reads less.
+            if pass == 0 {
+                continue;
             }
             return (-1, flags, error, 0);
         }
@@ -2083,9 +2097,7 @@ mod tests {
         let subdir = dir.join("subdir");
         std::fs::create_dir(&subdir).unwrap();
         let wide_subdir = wide_path(&subdir);
-        assert!(
-            unsafe { open_plain_file_handle(&wide_subdir, GENERIC_WRITE, CREATE_ALWAYS) }.is_err()
-        );
+        assert!(unsafe { open_plain_file_handle(&wide_subdir, GENERIC_WRITE, true) }.is_err());
 
         let outside = dir.join("outside.txt");
         std::fs::write(&outside, b"keep me").unwrap();
@@ -2094,15 +2106,17 @@ mod tests {
             let wide_link = wide_path(&link);
             assert!(
                 unsafe {
-                    open_plain_file_handle(
-                        &wide_link,
-                        GENERIC_WRITE | FILE_APPEND_DATA,
-                        CREATE_ALWAYS,
-                    )
+                    open_plain_file_handle(&wide_link, GENERIC_WRITE | FILE_APPEND_DATA, true)
                 }
                 .is_err()
             );
             assert!(open_append(&link, false).is_none());
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
             assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
         }
 
@@ -2115,6 +2129,14 @@ mod tests {
             let _ = CloseHandle(handle);
         }
         assert_eq!(std::fs::read_to_string(&regular).unwrap(), "old+new");
+
+        let handle = open_append(&regular, true).expect("open regular file");
+        write_raw(Some(handle), b"fresh");
+        unsafe {
+            let _ = FlushFileBuffers(handle);
+            let _ = CloseHandle(handle);
+        }
+        assert_eq!(std::fs::read_to_string(&regular).unwrap(), "fresh");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
