@@ -594,7 +594,7 @@ fn trained_vehicle(score: i128, ty: &ObjectType, p: &Profile) -> i128 {
     } else if line_vehicle(p) {
         score.saturating_mul(3) / 2
     } else {
-        score
+        score.saturating_mul(5) / 4
     }
 }
 

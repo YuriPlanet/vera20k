@@ -147,21 +147,19 @@ pub(crate) fn request_carrier(
                     continue;
                 };
                 if !p.get(e.type_id).is_some_and(|t| t.spyable)
-                    || !(rules.ares_form() && target.infiltration_rules().custom)
-                        && rewards::score(
+                    || rewards::score(
                             sim,
                             rules,
                             v.owner,
                             e.owner,
                             target,
-                            s.mode == Mode::Advance,
                             0,
                         )
                         .is_none()
                     || v.contacts().any(|d| {
                         p.get(d.type_id).is_some_and(|t| t.detect_disguise)
                             && distance_sq(d.cell, e.cell) <= 81
-                    })
+                    }) && (ty.flies || !clear_dash(v, p, e.cell, e.cell))
                 {
                     continue;
                 }
@@ -285,6 +283,31 @@ pub(crate) fn has_spy_lift(
         p.get(u.type_id).is_some_and(|ty| ty.flies)
             && available(v, p, s, u, true)
             && tech_rides::fits_type(sim, rules, u, spy)
+    })
+}
+
+/// A vehicle can cross a patrol's outer detection area while the spy
+/// stays inside. Leave a clear final dash from the rear exit to the door.
+pub(super) fn clear_dash(v: &View, p: &Profiles, from: Cell, door: Cell) -> bool {
+    distance_sq(from, door) <= 3 * 3 && !v.contacts().any(|e| {
+        p.get(e.type_id).is_some_and(|t| t.detect_disguise
+            && distance_to_way_sq(e.cell, from, door) <= (t.ground_range.clamp(1, 64) + 3).pow(2))
+    })
+}
+
+pub(super) fn can_drive(
+    sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, s: &ArmyState, rider: &Own, id: u64,
+) -> bool {
+    v.contact(id).is_some_and(|target| {
+        distance_sq(target.cell, rider.cell) > 15 * 15 && v.own.iter().any(|u| {
+            p.get(u.type_id).is_some_and(|ty| !ty.flies)
+                && distance_sq(u.cell, rider.cell) <= 18 * 18
+                && available(v, p, s, u, true)
+                && tech_rides::fits(sim, rules, u, rider)
+                && unit_reaches(sim, p, rider, u.cell, 1)
+                && approach(sim.zone_grid(), v, p, u, target, false)
+                    .is_some_and(|at| clear_dash(v, p, at, target.cell))
+        })
     })
 }
 
@@ -590,6 +613,20 @@ pub(super) fn manage_raids(
             if rider.is_some() {
                 o.move_to(s, &[u], v.base_center);
                 o.hold(u.id);
+                if r.spy && let Some(w) = rider
+                    && w.disguised_as_enemy && v.contact(r.target).is_some_and(|e| {
+                        v.enemies.contains(&e.owner) && !e.invulnerable
+                            && p.get(e.type_id).is_some_and(|t| t.spyable)
+                            && sim.interner().object_type(e.type_id, rules)
+                                .is_some_and(|ty| rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some())
+                            && !v.enemies.iter().any(|&h| sim.fog().detects_disguise_for_house(h, e.cell.0, e.cell.1))
+                            && clear_dash(v, p, w.cell, e.cell)
+                            && unit_reaches(sim, p, w, e.cell, 3)
+                    })
+                {
+                    o.capture(s, w, r.target);
+                    o.hold(w.id);
+                }
                 if !r.spy
                     && let Some(w) = rider
                     && v.contact(r.target).is_some_and(|e| {
@@ -636,6 +673,9 @@ pub(super) fn manage_raids(
                 && !e.invulnerable
                 && if r.spy {
                     p.get(e.type_id).is_some_and(|t| t.spyable)
+                        && sim.interner().object_type(e.type_id, rules).is_some_and(|ty| {
+                            rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some()
+                        })
                 } else {
                     prize(sim, rules, p, e)
                 }

@@ -7,12 +7,7 @@ fn cash(balance: i32, rules: &RuleSet) -> Option<i64> {
     (balance > 4000 && stolen_money(balance, rules.general.spy_money_steal_percent) > 0)
         .then_some(360)
 }
-fn radar(human: bool, satellite: bool) -> Option<i64> {
-    (human && !satellite).then_some(180)
-}
-
-/// A mobile gunner can raid a base immediately. A delayed charge alone
-/// is less useful than a cash raid. Do not assume the lab owner's country.
+/// Prefer an immediately useful raider among the available lab rewards.
 fn lab(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<i64> {
     let side = ty.ai_base_planning_side;
     crate::sim::commander_bridge::lab_products(sim, rules, owner, side)
@@ -49,7 +44,7 @@ pub(crate) fn follow_up(
         return false;
     }
     if rules.is_build_tech(&ty.id) {
-        return lab(sim, rules, owner, ty).is_some_and(|value| value >= 340);
+        return lab(sim, rules, owner, ty).is_some();
     }
     if ty.storage > 0 || ty.super_weapon.as_deref().is_some_and(|w| rules.super_weapon(w).is_some()) {
         return false;
@@ -61,63 +56,61 @@ pub(crate) fn follow_up(
     }
 }
 
+const TIER: i64 = 10_000;
+
+/// Keep a safe approach when another site offers the same reward.
+pub(super) fn prefer(score: i64, id: u64, old: i64, other: u64, goal: Option<u64>) -> bool {
+    (score / TIER, goal == Some(id), score, std::cmp::Reverse(id))
+        > (old / TIER, goal == Some(other), old, std::cmp::Reverse(other))
+}
+
 pub(crate) fn score(
     sim: &Simulation,
     rules: &RuleSet,
     owner: InternedId,
     victim: InternedId,
     ty: &ObjectType,
-    attacking: bool,
     distance: i32,
 ) -> Option<i64> {
     let us = sim.houses().get(&owner)?;
-    let them = sim.houses().get(&victim)?;
-    let weight = if ty.radar {
-        radar(sim.owner_is_human(victim), them.spy_sat_active())?
-    } else if ty.power > 0 {
-        if attacking { 500 } else { 280 }
+    sim.houses().get(&victim)?;
+    // Mirror the engine's first applicable effect. A custom infiltration
+    // may replace all standard rewards, even on a training facility.
+    let (tier, weight) = if ty.radar || ty.power > 0
+        || (rules.ares_form() && ty.infiltration_rules().custom)
+    {
+        return None;
     } else if rules.is_build_tech(&ty.id) {
-        lab(sim, rules, owner, ty)?
+        let benefit = lab(sim, rules, owner, ty)?;
+        (match benefit { 440 => 4, 340 => 3, _ => 2 }, benefit)
     } else if ty
         .super_weapon
         .as_deref()
         .is_some_and(|w| rules.super_weapon(w).is_some())
     {
-        300
+        return None;
     } else if ty.storage > 0 {
         let balance = crate::sim::credit_income::available_money(sim.houses(), victim);
-        cash(balance, rules)?
+        (1, cash(balance, rules)?)
     } else {
         match ty.factory_type() {
-            Some(FactoryType::UnitType) if !us.veteran_units() => 400,
-            Some(FactoryType::InfantryType) if !us.veteran_infantry() => 320,
+            Some(FactoryType::UnitType) if !us.veteran_units() => (6, 400),
+            Some(FactoryType::InfantryType) if !us.veteran_infantry() => (5, 320),
             _ => return None,
         }
     };
-    // Compare only feasible targets. Training applies to a whole army.
-    // Within its tier a nearby barracks can beat a distant war factory.
-    let tier = match weight {
-        400 | 320 => 6,
-        440 => 5,
-        340 => 4,
-        500 => 3,
-        360 => 2,
-        280 | 300 | 200 => 1,
-        _ => 0,
-    };
-    Some(tier * 10000 + weight * 100 / (30 + i64::from(distance)))
+    // Distance only breaks ties within a reward tier. Each training
+    // upgrade applies to every future recruit in that production class.
+    Some(tier * TIER + weight * 100 / (30 + i64::from(distance)))
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn spy_cash_threshold_and_radar_immunity() {
+fn spy_cash_threshold() {
     use crate::sim::arena_fixture::clear_ground_ini;
     let rules = RuleSet::from_ini(&clear_ground_ini("[General]\nSpyMoneyStealPercent=50%\n")).unwrap();
     assert_eq!(cash(4000, &rules), None);
     assert_eq!(cash(4001, &rules), Some(360));
-    assert_eq!(radar(true, false), Some(180));
-    assert_eq!(radar(true, true), None);
-    assert_eq!(radar(false, false), None);
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -130,7 +123,7 @@ fn spy_skips_earned_rewards_before_raiding_cash() {
     let ai = sim.interner().get("Russians").unwrap();
     let human = sim.interner().get("Americans").unwrap();
     let rank = |s: &Simulation, name: &str| {
-        score(s, &rules, ai, human, rules.object(name).unwrap(), false, 20)
+        score(s, &rules, ai, human, rules.object(name).unwrap(), 20)
     };
     let balance = available_money(sim.houses(), human);
     add_credits(sim.houses_mut_for_test(), human, 4000-balance);
@@ -146,7 +139,7 @@ fn spy_skips_earned_rewards_before_raiding_cash() {
     sim.houses_mut_for_test().get_mut(&ai).unwrap().grant_veteran_units();
     assert!(!retry(&sim, "WAR"));
     assert!(rank(&sim, "WAR").is_none() && rank(&sim, "BAR").is_none());
-    assert!(rank(&sim, "RAD").is_some());
+    assert!(rank(&sim, "RAD").is_none());
     sim.houses_mut_for_test()
         .get_mut(&human)
         .unwrap()
@@ -172,7 +165,50 @@ fn spy_ignores_storage_when_the_payout_rounds_to_zero() {
         let balance = available_money(sim.houses(), enemy);
         add_credits(sim.houses_mut_for_test(), enemy, 4001 - balance);
         let store = rules.object("STORE").unwrap();
-        let reward = score(&sim, &rules, ai, enemy, store, false, 20);
+        let reward = score(&sim, &rules, ai, enemy, store, 20);
         assert_eq!(reward.is_some(), worthwhile, "theft rate {rate}");
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn spy_ranks_factory_capabilities_before_distance() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[BuildingTypes]
+0=WORKS
+1=ANNEX
+2=SCHOOL
+3=WAR
+4=GRID
+         [WORKS]
+Factory=UnitType
+[ANNEX]
+Factory=UnitType
+         [SCHOOL]
+Factory=InfantryType
+[WAR]
+Factory=AircraftType
+[GRID]
+Power=200
+",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 8);
+    let us = sim.interner().get("Russians").unwrap();
+    let them = sim.interner().get("Americans").unwrap();
+    let rank = |s: &Simulation, id: &str, distance| {
+        score(s, &rules, us, them, rules.object(id).unwrap(), distance)
+    };
+    assert!(rank(&sim, "WORKS", 100).unwrap() > rank(&sim, "SCHOOL", 1).unwrap());
+    assert!(rank(&sim, "ANNEX", 90).unwrap() > rank(&sim, "WORKS", 100).unwrap());
+    let school = rank(&sim, "SCHOOL", 90).unwrap();
+    assert_eq!(rank(&sim, "GRID", 1), None);
+    assert!(prefer(school + TIER, 2, school, 1, Some(1)));
+    assert!(!prefer(school + 1, 2, school, 1, Some(1)));
+    assert!(prefer(school + 1, 2, school, 1, None));
+    assert_eq!(rank(&sim, "WAR", 1), None);
+    sim.houses_mut_for_test().get_mut(&us).unwrap().grant_veteran_units();
+    assert_eq!(rank(&sim, "ANNEX", 1), None);
+    assert!(rank(&sim, "SCHOOL", 90).is_some());
 }

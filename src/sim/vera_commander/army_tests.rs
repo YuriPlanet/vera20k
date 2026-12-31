@@ -2028,7 +2028,7 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
          [DOG]\nStrength=100\nCost=200\nSpeed=8\nDetectDisguise=yes\nPrimary=Pistols\n\
          [BuildingTypes]\n0=GAPOWR\n1=GAREFN\n\
          [GAPOWR]\nStrength=600\nCost=800\nPower=200\nSpyable=yes\n\
-         [GAREFN]\nStrength=1000\nCost=2000\nRefinery=yes\nSpyable=yes\n",
+         [GAREFN]\nStorage=1000\nStrength=1000\nCost=2000\nRefinery=yes\nSpyable=yes\n",
     ))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 40);
@@ -2038,7 +2038,8 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
     let dog_ty = sim.interner().get("DOG").unwrap();
     let powr_ty = sim.interner().get("GAPOWR").unwrap();
     let refn_ty = sim.interner().get("GAREFN").unwrap();
-    let enemy = sim.interner_mut_for_test().intern("Enemy");
+    let enemy = sim.interner().get("Americans").unwrap();
+    crate::sim::credit_income::add_credits(sim.houses_mut_for_test(), enemy, 5000);
 
     let spy_disguised = Own {
         type_id: spy_ty,
@@ -2095,6 +2096,11 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
         )),
         "Spy must fall back to unguarded Spyable refinery when top Power Plant has a dog"
     );
+    view.owner = sim.interner().get("Russians").unwrap();
+    view.enemies.push(enemy);
+    for &(id, cell, type_id) in &buildings {
+        view.seen.push(Seen { id, cell, type_id, owner: enemy, kind: Kind::Building, ..view.seen[0].clone() });
+    }
     let mut adaptive=tuning.clone();
     adaptive.next_gen=true;
     // A detector eight cells from the objective blocks the last leg.

@@ -1280,7 +1280,7 @@ pub(super) fn manage_spies(
     let frame = view.frame;
     // Rides have already consumed the previous choices. Rebuild the
     // remaining goals in unit order, without stale reservations.
-    state.spy_goals.clear();
+    let previous = std::mem::take(&mut state.spy_goals);
     if spies.is_empty() {
         return;
     }
@@ -1354,7 +1354,7 @@ pub(super) fn manage_spies(
             });
             if tuning.next_gen && view.enemies.iter().any(|&owner|
                 sim.fog().detects_disguise_for_house(owner, cell.0, cell.1)) {continue;}
-            if blocked && (!tuning.next_gen || !tuning.air_routes || !tuning.routes
+            if blocked && (!tuning.next_gen
                 || state.mode == Mode::Retreat
                 || !unit_reaches(sim,profiles,spy,cell,4))
             {
@@ -1363,25 +1363,30 @@ pub(super) fn manage_spies(
             let Some(ty) = sim.interner().object_type(type_id, rules) else {
                 continue;
             };
-            if tuning.next_gen && !(rules.ares_form() && ty.infiltration_rules().custom) {
+            if tuning.next_gen {
                 let victim = view.contact(id).map(|e|e.owner)
                     .or_else(||memory.objects.get(&id).map(|e|e.owner));
-                if let Some(victim)=victim {
-                    let Some(score) = rewards::score(sim,rules,view.owner,victim,ty,
-                        state.mode==Mode::Advance, isqrt(distance_sq(cell,spy.cell))) else {continue;};
-                    if blocked {
-                        if let Some(guard) = lone_guard(sim,rules,view,profiles,spy,cell)
-                            && guarded.is_none_or(|(old,_,other)|score>old || (score==old && id<other))
-                        {
-                            guarded = Some((score,guard,id));
+                let Some(victim) = victim else { continue };
+                let Some(score) = rewards::score(sim,rules,view.owner,victim,ty,
+                    isqrt(distance_sq(cell,spy.cell))) else {continue;};
+                if blocked && !insertion::clear_dash(view, profiles, spy.cell, cell) {
+                    if insertion::can_drive(sim, rules, view, profiles, state, spy, id) {
+                        if best.is_none_or(|(s,other,_,_)| rewards::prefer(score, id, s, other, previous.get(&spy.id).copied())) {
+                            best = Some((score, id, cell, type_id));
                         }
                         continue;
                     }
-                    if best.is_none_or(|(s,other,_,_)|score>s || (score==s && id<other)) {
-                        best=Some((score,id,cell,type_id));
+                    if let Some(guard) = lone_guard(sim,rules,view,profiles,spy,cell)
+                        && guarded.is_none_or(|(old,_,other)|score>old || (score==old && id<other))
+                    {
+                        guarded = Some((score,guard,id));
                     }
                     continue;
                 }
+                if best.is_none_or(|(s,other,_,_)| rewards::prefer(score, id, s, other, previous.get(&spy.id).copied())) {
+                    best=Some((score,id,cell,type_id));
+                }
+                continue;
             }
             if blocked {continue;}
             let priority = if profile.power > 0
@@ -1415,11 +1420,37 @@ pub(super) fn manage_spies(
                 best = Some((score, id, cell, type_id));
             }
         }
+        // A loaded gunner vehicle already covering the entrance can
+        // clear a detector even when the air route is unsafe. Wait for
+        // confirmed clearance before asking the passenger to enter.
+        if let Some((score, guard, _)) = guarded
+            && best.is_none_or(|(open, _, _, _)| score > open)
+            && let Some(victim) = profiles.get(guard.type_id)
+            && let Some(car) = view.army().filter(|u| {
+                !orders.held(u.id) && !u.in_team && !u.docked
+                    && u.cargo.first().is_some_and(|&rider| {
+                        profiles.part(Part::Gunner(u.type_id, rider)).is_some_and(|gun| {
+                            gun.rate_vs(victim).saturating_mul(60) >= i64::from(guard.hp.max(1)) * 1000
+                        })
+                    })
+                    && can_fire_now(sim, rules, u.id, guard.id)
+            }).min_by_key(|u| (distance_sq(u.cell, guard.cell), u.id))
+        {
+            orders.attack(state, &[car], guard);
+            orders.hold(car.id);
+            if matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
+                orders.push([Command::Stop { entity_id: spy.id }]);
+                state.orders.remove(&spy.id);
+            }
+            orders.hold(spy.id);
+            continue;
+        }
         // Do not give up a clear walk for a speculative sortie. Stop short
         // of detection, then wait for the actual opening. The next think
         // checks the reward, the route and any replacement patrol again.
         if let Some((score, guard, _)) = guarded
             && best.is_none_or(|(open,_,_,_)|score > open)
+            && tuning.air_routes && tuning.routes
             && (!tuning.air_lessons || strikes::air_marks(state,view.frame).next().is_none())
             && let Some(pilot)=cover_jet(view,profiles,orders,
                 routes.get_or_insert_with(||Dangers::new(view,memory,profiles,&state.repulses)),state,guard)
@@ -1472,6 +1503,15 @@ pub(super) fn manage_spies(
 
         if tuning.next_gen {
             state.spy_goals.insert(spy.id, target_id);
+            if detectors.iter().any(|&(dog, r)| distance_sq(dog, target_cell) <= r * r) {
+                if insertion::clear_dash(view, profiles, spy.cell, target_cell) {
+                    orders.capture(state, spy, target_id);
+                } else if matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
+                    orders.push([Command::Stop { entity_id: spy.id }]);
+                    state.orders.remove(&spy.id);
+                }
+                continue;
+            }
             if !unit_reaches(sim, profiles, spy, target_cell, 4) {
                 continue;
             }
