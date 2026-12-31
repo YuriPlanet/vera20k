@@ -2473,6 +2473,17 @@ mod tests {
             [mix("Favourites", &["Alpha", "Beta", "Gamma"])]
         );
         assert_eq!(read().mod_order(), ["Alpha"]);
+        // Removing the middle mod must shorten both lists on disk.
+        let original = order(&["Alpha", "Beta", "Gamma"]);
+        mods.keep_order(&paths, &original).unwrap();
+        mods.edit_mix(&original);
+        assert!(!mods.toggle("Beta"));
+        let shorter = mods.draft().unwrap().to_vec();
+        mods.keep_mix(&paths, "Favourites", shorter).unwrap();
+        let saved = read();
+        assert_eq!(saved.mod_mixes(), [mix("Favourites", &["Alpha", "Gamma"])]);
+        assert_eq!(saved.mod_order(), ["Alpha", "Gamma"]);
+
         // An unnamed mix keeps following its mods after an edit.
         mods.keep_mix(&paths, "", order(&["Alpha", "Beta"]))
             .unwrap();

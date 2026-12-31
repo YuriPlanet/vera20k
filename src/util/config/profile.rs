@@ -139,7 +139,9 @@ pub fn change_mod_mixes(bytes: &[u8], change: Option<&MixChange>) -> std::io::Re
                     bytes = set_ini_values(&bytes, &section(target), &[("Name", &name)]);
                     bytes = without(&bytes, source);
                 }
-                (Some(source), _) => bytes = write_mix(&bytes, source, to)?,
+                // Rebuild this section at the same number so a shorter mix
+                // cannot inherit trailing entries from its previous order.
+                (Some(source), _) => bytes = write_mix(&without(&bytes, source), source, to)?,
                 (None, Some(target)) => {
                     let name = ini_value(&to.name)?;
                     bytes = set_ini_values(&bytes, &section(target), &[("Name", &name)]);

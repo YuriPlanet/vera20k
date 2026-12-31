@@ -2236,6 +2236,13 @@ mod tests {
             .unwrap()
             .replace("\r\n", "\n");
         assert!(text.contains("[ModMix1]\nName=First\n0=B\n1=A"), "{text}");
+        // Shrinking the first mix must discard the old last key without
+        // disturbing its number or the other named mixes.
+        let longer = edit(saved.clone(), &["A", "B"], mix("First", &["A", "B", "G"]));
+        let shorter = edit(longer, &["A", "B", "G"], mixes[0].clone());
+        assert_eq!(read_mod_mixes(&shorter), mixes);
+        assert!(!String::from_utf8_lossy(&shorter).contains("2=G"));
+
         // Its own name may change without moving or adding a mix.
         let renamed = edit(edited.clone(), &["B", "A"], mix("Renamed", &["B", "A"]));
         assert_eq!(
