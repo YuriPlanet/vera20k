@@ -8,6 +8,7 @@ use super::{
     push_unit_sprite, voxel_shadow_z_gradient,
 };
 use crate::map::lighting;
+use crate::map::voxel_slope::ramp_row;
 use crate::render::draw_state::FX_SHADOW;
 use crate::render::unit_atlas::UnitShadowPart;
 use crate::render::voxel_image_cache::VoxelImageCache;
@@ -21,6 +22,9 @@ pub(super) enum GroundUnitShadow {
     Retained,
     PoseMasked(UnitSpriteEntry),
     UnmaskedFallback,
+    /// VERA-only (docs/en/hd-art.md): the body draws as HD art's picture, whose
+    /// outline is not the mask's: the whole stencil lies under it.
+    UnderPicture,
 }
 
 /// Prepare the body-masked ground-unit shadow for `entity` from its emitted
@@ -36,10 +40,23 @@ pub(super) fn prepare_ground_unit_shadow(
     no_shadow: bool,
     slope: UnitRenderSlopeState,
     band: EntityDrawBand,
+    pictured: bool,
     parts: impl IntoIterator<Item = (UnitSpriteEntry, UnitTextureSource, [f32; 2]), IntoIter: Clone>,
 ) -> Option<(GroundUnitShadow, UnitSpriteKey)> {
     if !unit_shadow_admitted(entity, no_shadow, band) || has_lifted_unit_shadow(entity) {
         return None;
+    }
+    let key = UnitSpriteKey {
+        type_id: type_id.into(),
+        turret_index: 0,
+        facing: canonical_unit_facing(body_facing),
+        layer: VxlLayer::Shadow,
+        frame: 0,
+        slope_type: shadow_slope,
+        barrel_pitch: 0,
+    };
+    if pictured {
+        return Some((GroundUnitShadow::UnderPicture, key));
     }
     // Keep the draw order and the original rounding of each offset. A
     // retained hit never constructs a list or reads the body pixels.
@@ -58,15 +75,6 @@ pub(super) fn prepare_ground_unit_shadow(
         ],
         posed: !matches!(source, UnitTextureSource::Stable(_)),
     });
-    let key = UnitSpriteKey {
-        type_id: type_id.into(),
-        turret_index: 0,
-        facing: canonical_unit_facing(body_facing),
-        layer: VxlLayer::Shadow,
-        frame: 0,
-        slope_type: shadow_slope,
-        barrel_pitch: 0,
-    };
     if can_retain {
         let stencil = shadow_lookup_key(key.clone(), true);
         if atlas.prepare_native_shadow_with(&stencil, flushes, |body| {
@@ -133,7 +141,8 @@ pub(super) fn carried_shadow_pose(
         let mut neighbor = cell.coord;
         let axis = usize::from(cell.flags & BRIDGE_FLAG_DIRECTION_ZERO != 0);
         neighbor[axis] = neighbor[axis].wrapping_sub(1);
-        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0 {
+        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0
+        {
             // The span raises the landing point by four projected levels.
             shadow.anchor[1] -= 60.0;
         }
@@ -277,7 +286,10 @@ impl GroundShadowDraw<'_> {
         let Some((shadow, key)) = &self.shadow else {
             return;
         };
-        if matches!(shadow, GroundUnitShadow::UnmaskedFallback) {
+        if matches!(
+            shadow,
+            GroundUnitShadow::UnmaskedFallback | GroundUnitShadow::UnderPicture
+        ) {
             let _ = self.emit_body(images, *shadow, key, pieces);
         }
         let Some(guns) = guns else {
@@ -338,6 +350,10 @@ impl GroundShadowDraw<'_> {
         let (drawn, entry, source) = match shadow {
             GroundUnitShadow::PoseMasked(entry) => {
                 (key, entry, UnitTextureSource::Pose(entry.page))
+            }
+            GroundUnitShadow::UnderPicture => {
+                let entry = self.atlas.get(key)?;
+                (key, entry, UnitTextureSource::Stable(entry.page))
             }
             GroundUnitShadow::Retained | GroundUnitShadow::UnmaskedFallback => {
                 let (drawn, entry) = [&lookup_key, key]
@@ -498,83 +514,34 @@ fn lifted_shadow_at(
     Some(shadow)
 }
 
-/// Voxel parts whose draw was replaced by HD art pictures (`hd_units`),
-/// kept on the stack so [`emit_lifted_unit_shadow`] still stamps the
-/// unit's native voxel silhouette into its lifted shadow mask.
-#[derive(Default)]
-pub(super) struct LiftedShadowParts {
-    parts: [Option<UnitShadowPart>; 3],
-}
-
-impl LiftedShadowParts {
-    pub(super) fn push(
-        &mut self,
-        source: UnitTextureSource,
-        entry: UnitSpriteEntry,
-        position: [f32; 2],
-        body_anchor: [f32; 2],
-    ) {
-        let (page, posed) = match source {
-            UnitTextureSource::Stable(page) => (page, false),
-            UnitTextureSource::Pose(page) | UnitTextureSource::Styled(page) => (page, true),
-        };
-        if let Some(slot) = self.parts.iter_mut().find(|p| p.is_none()) {
-            *slot = Some(UnitShadowPart {
-                entry: UnitSpriteEntry {
-                    offset_x: 0.,
-                    offset_y: 0.,
-                    native_draw_bounds: None,
-                    page,
-                    ..entry
-                },
-                point: [
-                    128 + (position[0] - body_anchor[0]) as i32,
-                    128 + (position[1] - body_anchor[1]) as i32,
-                ],
-                posed,
-            });
-        }
-    }
-}
-
 fn lifted_shadow_mask_parts(
     pieces: &[ObjectPieceInstance],
-    picture_shadow_parts: LiftedShadowParts,
     body_anchor: [f32; 2],
 ) -> impl Iterator<Item = UnitShadowPart> + Clone + '_ {
-    let pieces = if picture_shadow_parts.parts[0].is_some() {
-        &[][..]
-    } else {
-        pieces
-    };
-    picture_shadow_parts
-        .parts
-        .into_iter()
-        .flatten()
-        .chain(pieces.iter().filter_map(move |piece| {
-            let (page, posed) = match piece.target {
-                ObjectTexture::UnitAtlasPage(page) => (page, false),
-                ObjectTexture::UnitPosePage(page) => (page, true),
-                _ => return None,
-            };
-            let sprite = &piece.instance;
-            Some(UnitShadowPart {
-                entry: UnitSpriteEntry {
-                    uv_origin: sprite.uv_origin,
-                    uv_size: sprite.uv_size,
-                    pixel_size: sprite.size,
-                    offset_x: 0.,
-                    offset_y: 0.,
-                    native_draw_bounds: None,
-                    page,
-                },
-                point: [
-                    128 + (sprite.position[0] - body_anchor[0]) as i32,
-                    128 + (sprite.position[1] - body_anchor[1]) as i32,
-                ],
-                posed,
-            })
-        }))
+    pieces.iter().filter_map(move |piece| {
+        let (page, posed) = match piece.target {
+            ObjectTexture::UnitAtlasPage(page) => (page, false),
+            ObjectTexture::UnitPosePage(page) => (page, true),
+            _ => return None,
+        };
+        let sprite = &piece.instance;
+        Some(UnitShadowPart {
+            entry: UnitSpriteEntry {
+                uv_origin: sprite.uv_origin,
+                uv_size: sprite.uv_size,
+                pixel_size: sprite.size,
+                offset_x: 0.,
+                offset_y: 0.,
+                native_draw_bounds: None,
+                page,
+            },
+            point: [
+                128 + (sprite.position[0] - body_anchor[0]) as i32,
+                128 + (sprite.position[1] - body_anchor[1]) as i32,
+            ],
+            posed,
+        })
+    })
 }
 
 /// Resolve admission, the live ground anchor and mask once. A grouped
@@ -590,17 +557,22 @@ pub(super) fn admitted_lifted_shadow(
     if !has_lifted_unit_shadow(entity) || !unit_shadow_admitted(entity, no_shadow, band) {
         return None;
     }
-    lifted_shadow_at(
+    let mut shadow = lifted_shadow_at(
         entity,
         scene.runtime.view().resolved_terrain()?,
         geometry,
         flat_level,
-    )
+    )?;
+    let phobos = scene.rules.is_some_and(|rules| rules.phobos());
+    shadow.slope = ramp_row(shadow.slope, phobos);
+    Some(shadow)
 }
 
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
 /// Its composed mask reads those exact pieces; a high-flight stencil is
-/// unmasked, and positive low flight uses the existing frame-local pages.
+/// unmasked, and positive low flight uses the existing frame-local pages. A
+/// body `pictured` by HD art stands on the unmasked stencil
+/// ([`GroundUnitShadow::UnderPicture`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_lifted_unit_shadow(
     scene: &UnitScene<'_>,
@@ -617,13 +589,19 @@ pub(super) fn emit_lifted_unit_shadow(
     pose: crate::render::unit_shadow::UnitShadowPose,
     draw_state: DrawState,
     pieces: &mut Vec<ObjectPieceInstance>,
-    picture_shadow_parts: LiftedShadowParts,
+    pictured: bool,
 ) {
     let rules = scene.rules;
     let atlas = scene.atlas;
     use crate::render::unit_shadow::UnitShadowMask;
     let view = scene.runtime.view();
-    let key = pose.key(type_id);
+    let mut key = pose.key(type_id);
+    let mask = if pictured {
+        key.frame = 0;
+        UnitShadowMask::None
+    } else {
+        pose.mask
+    };
     // `0x0073C21E..0x0073C287`, `0x0073C43F..0x0073C472`: a BalloonHover or
     // Track/Wheel type keys its grounded mask apart and its low flight -1;
     // any other type (stock SCHP, SHAD, HIND, the Hover types) keeps its
@@ -641,7 +619,7 @@ pub(super) fn emit_lifted_unit_shadow(
     let image = if locomotor_shadow_uncached(entity, slope_state, geometry.pose.angles) {
         None
     } else {
-        match (keyed_by_mask, pose.mask) {
+        match (keyed_by_mask && !pictured, pose.mask) {
             (true, UnitShadowMask::Fresh) => None,
             (true, _) => Some(key.clone()),
             (false, _) => Some(UnitSpriteKey {
@@ -669,12 +647,12 @@ pub(super) fn emit_lifted_unit_shadow(
     };
     let entry = stencil.entry;
     let uncached_bit_blit = stencil.bit_blit;
-    let (entry, source) = if pose.mask == UnitShadowMask::None {
+    let (entry, source) = if mask == UnitShadowMask::None {
         (entry, stencil.source)
     } else {
-        let parts = lifted_shadow_mask_parts(pieces, picture_shadow_parts, body_anchor);
+        let parts = lifted_shadow_mask_parts(pieces, body_anchor);
         let flushes = images.flushes();
-        if pose.mask == UnitShadowMask::Retained {
+        if mask == UnitShadowMask::Retained {
             if !atlas.prepare_native_shadow_with(&key, flushes, |body| {
                 cache.stamp_shadow_parts(atlas, parts, body)
             }) {
@@ -768,7 +746,10 @@ pub(super) fn model_shadow_draw(
         let pose = if entity.on_carryall {
             cargo_shadow?
         } else {
-            lifted_unit_shadow_pose(entity, scene.runtime.view().resolved_terrain()?, geometry)?
+            let terrain = scene.runtime.view().resolved_terrain()?;
+            let mut pose = lifted_unit_shadow_pose(entity, terrain, geometry)?;
+            pose.slope = ramp_row(pose.slope, rules.phobos());
+            pose
         };
         return Some(ModelShadowDraw {
             anchor: pose.anchor,

@@ -34,11 +34,14 @@ drops a token that array does not hold; `Tiberiums=` and `FramesPerDir=` scan
 each token as an `Parser<int>` value and drop the ones that do not convert.
 
 `UnitClass_DrawIt_OreGath @ 0x73D223` replaces the gather overlay's draw point
-inside `UnitClass::DrawIt @ 0x0073CEC0`. The overlay appears under the same
-gates as the stock one — a `Harvester=` type, its harvest latch raised, its
-locomotor not moving now, and no temporal warp in flight. Then:
+inside `UnitClass::DrawIt @ 0x0073CEC0`. VERA20k draws the overlay only for a
+`Harvester=yes` unit with its harvest latch set and no temporal warp in progress.
+Both `Is_Moving()` and `Is_Moving_Now()` must be false. The miner must stand
+on a resource it can harvest. The overlay stays hidden on a raised bridge deck
+and on bare ground, even if the harvest flag remains set after a stop.
 
-- the harvester's own cell answers `CellClass::GetContainedTiberiumIndex @ 0x00485010`; a cell holding no resource takes the stock draw;
+- `CellClass::GetContainedTiberiumIndex @ 0x00485010` supplies the resource
+  index for the harvester's cell;
 - `OreGathering.Tiberiums=` is searched for that index, and an empty list means
   slot 0 for every resource;
 - the slot selects `OreGathering.Anims=`'s animation image and

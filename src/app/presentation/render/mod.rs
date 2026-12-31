@@ -373,7 +373,15 @@ pub fn render_game<S>(
         .match_state
         .match_presentation
         .ensure_surface_palette(state.process_assets.manager());
+    let teammate_selected = state.settings.teammate_cursors()
+        && state
+            .match_state
+            .match_presentation
+            .teammate_cursors()
+            .selections(crate::app::match_runtime::frame_pacer::wall_clock_ms())
+            .any(|(_, ids)| !ids.is_empty());
     let surface_palette = (selected_building
+        || teammate_selected
         || !state
             .match_state
             .match_presentation
@@ -777,13 +785,22 @@ pub fn render_game<S>(
         combat_lights.extend_from_slice(&layer.light_records);
     }
     let persistent_light_start = combat_lights.len();
+    let match_sight = state
+        .match_state
+        .sim_runtime
+        .presentation()
+        .and_then(|runtime| {
+            crate::app::presentation::instances::MatchEffectSight::new(&runtime.simulation, sandbox)
+        });
     {
         let presentation = &state.match_state.match_presentation;
         combat_lights.extend(
             presentation
                 .effects()
                 .combat_lights()
-                .draw_records(&mut presentation.detail_mut()),
+                .draw_records(&mut presentation.detail_mut())
+                .into_iter()
+                .filter(|draw| match_sight.is_none_or(|s| s.shows(draw.coord.x, draw.coord.y))),
         );
     }
     let persistent_lights = persistent_light_start..combat_lights.len();
@@ -936,6 +953,9 @@ pub fn render_game<S>(
     // shaded screen A plane can include edge blends and height projection;
     // its brightness is not a separate visibility decision.
     let effect_hidden = |x: i32, y: i32| {
+        if let Some(sight) = match_sight {
+            return !sight.shows(x, y);
+        }
         let (rx, ry) = crate::app::presentation::instances::lepton_cell(x, y);
         conceal_objects
             && !sandbox
@@ -949,6 +969,12 @@ pub fn render_game<S>(
                     sim.resolved_terrain(),
                 )
             })
+    };
+    let beam_visible = |from, to: crate::sim::projectile::ProjectileCoord| {
+        match_sight.map_or_else(
+            || !effect_hidden(to.x, to.y),
+            |sight| sight.shows_beam(from, to),
+        )
     };
     // Each composite runs Tactical's order: LaserDraw550240 (6D4669) and
     // EBolt (6D466E) request process Main, then the Airstrike shades follow
@@ -973,12 +999,12 @@ pub fn render_game<S>(
     for _ in 0..steps {
         lasers.composite(&mut main);
         electric_bolts.composite(viewport, bolt_palette, &mut main, |birth| {
-            !effect_hidden(birth.to.x, birth.to.y)
+            beam_visible(birth.from, birth.to)
         });
         airstrike_shades.step(&ui.tactical_line_calls, &main, phobos);
         line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
-            |owner, coord| {
+            |owner, [newer, older]| {
                 if !conceal_objects || sandbox {
                     return true;
                 }
@@ -989,21 +1015,24 @@ pub fn render_game<S>(
                     owner.and_then(|id| sim.projectiles().get(id)),
                     trail_frame.as_deref(),
                 ) {
-                    return !crate::app::presentation::instances::translucent_fog_conceals_bullet(
-                        sim,
-                        frame,
-                        bullet,
-                        [coord.x, coord.y, coord.z],
-                        local_owner.as_deref(),
-                        viewer,
-                        crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
-                    );
+                    let visible = |coord: crate::sim::projectile::ProjectileCoord| {
+                        !crate::app::presentation::instances::translucent_fog_conceals_bullet(
+                            sim,
+                            frame,
+                            bullet,
+                            [coord.x, coord.y, coord.z],
+                            local_owner.as_deref(),
+                            viewer,
+                            crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
+                        )
+                    };
+                    return visible(newer) && (match_sight.is_none() || visible(older));
                 }
-                !effect_hidden(coord.x, coord.y)
+                beam_visible(older, newer)
             },
         );
         radiation_beams.composite(frame_rate, viewport, &main, |birth| {
-            !effect_hidden(birth.to.x, birth.to.y)
+            beam_visible(birth.from, birth.to)
         });
     }
     // The effects above that age or take Main draws in each composite count
@@ -1026,6 +1055,7 @@ pub fn render_game<S>(
         clock_ms as u32,
         airstrike_shades,
         viewport,
+        |from, to| match_sight.is_none_or(|sight| sight.shows_link(from, to)),
     );
     let segments = line_trails.shown();
     let beam_draws = radiation_beams.shown(viewport.camera);
@@ -1035,7 +1065,7 @@ pub fn render_game<S>(
     terrain.set_surface_line_subpixel_offset(surface_line_subpixel_offset(viewport, world_camera));
     let laser_draws = lasers
         .draws()
-        .filter(|draw| !effect_hidden(draw.to.x, draw.to.y));
+        .filter(|draw| beam_visible(draw.from, draw.to));
     let detail_level = toggles.in_game_options().detail_level;
     let surface_effects = terrain.prepare_surface_lines(
         gpu.device(),
@@ -1657,7 +1687,7 @@ fn upload_to_gpu(
         .return_message_hud(message_hud);
     if *state.frontend.screen == GameScreen::InGame
         && let Some(time) = state.match_state.match_diagnostics.replay_time()
-        && let Some(bar) = crate::app::match_diagnostics::ReplayBar::new(
+        && let Some(bar) = state.match_state.match_diagnostics.replay_bar(
             crate::app::input::camera::tactical_viewport_px(
                 state.platform, state.renderer, state.frontend.screen,
                 state.match_state.match_presentation.sidebar_layout_spec(), state.settings,
@@ -1974,6 +2004,14 @@ fn upload_to_gpu(
             rules,
             state.settings,
         );
+    let teammate_cursors =
+        crate::app::presentation::teammate_cursor_marks::instances(
+            &state.renderer.bit_font,
+            state.match_state.as_view(),
+            rules,
+            state.settings,
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        );
 
     // Ares DisplayCredits' labels draw when Ares plays, the answer under
     // which the sim pays a bounty (`sim::combat::record_kill`).
@@ -2131,12 +2169,17 @@ fn upload_to_gpu(
     }
 
     // UI overlays
+    pool.upload("ice_charge_clocks", &ui.ice_charge_clocks);
     for (house, beacons) in ui.beacons.iter().enumerate() {
         pool.upload_page("beacons", house, beacons);
     }
     pool.upload("beacon_label_fill", &beacon_label_fill);
     pool.upload("beacon_label_outline", &beacon_label_outline);
     pool.upload("beacon_label_text", &beacon_label_text);
+    pool.upload("teammate_cursor_arrows", &teammate_cursors.arrows);
+    pool.upload("teammate_cursor_fill", &teammate_cursors.fills);
+    pool.upload("teammate_cursor_border", &teammate_cursors.borders);
+    pool.upload("teammate_cursor_names", &teammate_cursors.names);
     pool.upload("drag", ui.drag.as_slice().as_flattened());
     pool.upload("ground_marks", &ui.ground_marks);
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);

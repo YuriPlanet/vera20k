@@ -387,7 +387,7 @@ fn mist_tracks_explored_ground_through_scroll_glow_and_style_changes() {
         assert_eq!(&a[13 * 4..], &b[..114 * 4]);
     }
     // Defeat removes current fog. The same raw shade on unseen ground
-    // has neither the lift nor the world-space variation of explored fog.
+    // lacks the world-space variation of explored fog.
     let shroud = draw(&mut plane, unknown, true, -64.0);
     assert_eq!(pixel(&plane), [66, 0]);
     assert!(shroud.chunks_exact(4).all(|p| p == &shroud[..4]));

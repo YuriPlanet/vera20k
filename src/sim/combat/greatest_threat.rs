@@ -94,7 +94,9 @@ use super::combat_targeting::AttackerSnapshot;
 #[cfg(test)]
 use super::combat_weapon::get_weapon;
 use super::combat_weapon::{
-    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts, controlled_transport_house,
+    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts,
+    attacker_facts_with_gattling_stage,
+    controlled_transport_house,
     current_weapon, fixed_weapon_index_with_slots, get_weapon_against, is_ally_by_object, is_armed,
     is_occupied, occupied_reach_cells_upgraded, passive_scan_class_bits,
     primary_warhead_spares_medium_and_wood, resolve_selected_weapon, resolve_weapon_index_against,
@@ -450,7 +452,12 @@ pub(crate) fn calculate_threat_score_prepared(
         rules,
         scorer.scorer,
         pair.scorer_type,
-        &attacker_facts(scorer.scorer, scorer.scorer_mission, pair.scorer_type),
+        &attacker_facts_with_gattling_stage(
+            scorer.scorer,
+            scorer.scorer_mission,
+            pair.scorer_type,
+            entities.gattling(scorer.scorer.stable_id()).stage(),
+        ),
         Some(&candidate_as_target),
         entities,
         interner,
@@ -546,7 +553,12 @@ fn threat_score(
             rules,
             candidate,
             candidate_type,
-            &attacker_facts(candidate, candidate_mission, candidate_type),
+            &attacker_facts_with_gattling_stage(
+                candidate,
+                candidate_mission,
+                candidate_type,
+                entities.gattling(candidate.stable_id()).stage(),
+            ),
             Some(&scorer_as_target),
             entities,
             interner,
@@ -647,7 +659,17 @@ fn threat_score(
         // Weapon+B4 leptons (`0x0070CF6F`), which `CDQ ; AND EDX,0xff ;
         // ADD EAX,EDX ; SAR EAX,8` (`0x0070CF90..0x0070CF99`) divides by 256
         // toward zero.
-        |selected| selected.weapon.range_leptons / 256,
+        |selected| {
+            if rules.phobos() && !rules.ra2() && is_occupied(scorer, scorer_type) {
+                // Phobos (hook at `0x0070CF6F`) asks
+                // `WeaponTypeExt::GetRangeWithModifiers`, which answers an
+                // occupied building's range with this for any weapon. The
+                // original Red Alert 2 has no such key.
+                rules.garrison_rules.occupy_weapon_range
+            } else {
+                selected.weapon.range_leptons / 256
+            }
+        },
     );
     let beyond_range = distance.wrapping_sub(range_cells).max(0);
     score = ScoreX87::add(
@@ -1684,7 +1706,7 @@ pub(crate) struct ThreatScanOutcome {
     /// nothing ([`ScanContext::computer_detects_disguise`]).
     scenario_rng: Option<Box<SimRng>>,
     /// VERA-only: the scan refused a disguised candidate only because it was
-    /// not blinking, so a blink starting later would have it roll
+    /// not blinking. A later blink could trigger a roll or direct acquisition
     /// (`techno_ai::scan_batch`).
     met_idle_disguise: bool,
 }
@@ -1814,7 +1836,12 @@ pub(crate) fn greatest_threat(
     let scanner_mission = entities.mission_at(scanner_slot);
     let scanner_coords = object_get_coords(scanner, scanner_status.on_bridge(), terrain);
     let scan_coord = scan_coord.unwrap_or([scanner_coords.x, scanner_coords.y, scanner_coords.z]);
-    let facts = attacker_facts(scanner, scanner_mission, attacker_obj);
+    let facts = attacker_facts_with_gattling_stage(
+        scanner,
+        scanner_mission,
+        attacker_obj,
+        entities.gattling_at(scanner_slot).stage(),
+    );
     let standing = ScannerStanding::resolve(fire_world, attacker);
     // Resolve slots 0 and 1 once for this scanner so healer check, mask
     // override, fixed-weapon check, web-duration check, armed check, and
@@ -2257,7 +2284,9 @@ pub(crate) fn greatest_threat(
     let airborne = air_center
         .as_ref()
         .zip(air_extent)
-        .map(|(center, extent)| entities.airborne_in_query_order(center, radius, extent))
+        .map(|(center, extent)| {
+            entities.airborne_in_query_order(center, radius, extent, rules.phobos())
+        })
         .into_iter()
         .flatten();
     for candidate_id in airborne {
@@ -4478,10 +4507,10 @@ fn admit_weapon_and_state_gates(
         return None;
     }
 
-    if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 && candidate.has_attachments() {
+    if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 {
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            candidate.invulnerability(),
+            ctx.entities.invulnerability(candidate.stable_id()).as_ref(),
             frame,
         ) {
             return None;
@@ -4902,10 +4931,20 @@ fn admit_target_policy_and_layer_gates(
     if !ctx.attacker_obj.detect_disguise
         && let Some(disguise) = candidate.disguise_state()
     {
-        let candidate_disguised_to_attacker =
-            candidate.is_disguised_to(ctx.attacker.owner, ctx.fog, ctx.alliances(), ctx.interner);
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         let blink = disguise.blink_remaining(frame);
+        // Only local scans can use a brief observation. A global Hunt
+        // still follows its ordinary disguise rule.
+        let local = !matches!(ctx.range, ScanRange::NoCutoff);
+        let candidate_disguised_to_attacker =
+            candidate.is_disguised_to(ctx.attacker.owner, ctx.fog, ctx.alliances(), ctx.interner)
+                && !(local && crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                    ctx.standing.house,
+                    ctx.standing.human,
+                    candidate,
+                    candidate_obj,
+                    frame,
+                ));
         match crate::sim::cloak_disguise::disguise_rejects_candidate(
             candidate_disguised_to_attacker,
             false,
@@ -4916,7 +4955,13 @@ fn admit_target_policy_and_layer_gates(
             crate::sim::cloak_disguise::DisguiseGateOutcome::Reject => {
                 if candidate_disguised_to_attacker
                     && blink == 0
-                    && !ctx.standing.player_disguise_rules
+                    && (!ctx.standing.player_disguise_rules
+                        || (local && crate::sim::cloak_disguise::vera_reads_stationary_disguises(
+                            ctx.standing.house,
+                            ctx.standing.human,
+                            candidate,
+                            candidate_obj,
+                        )))
                 {
                     state.met_idle_disguise = true;
                 }

@@ -628,13 +628,13 @@ impl Resting<'_> {
             || !status.is_object_alive()
             || status.in_limbo()
             || status.is_dying()
-            || entity.active_tube().is_some()
+            || entities.active_tube_at(slot).is_some()
             || status.is_offline()
             || !entity.drain.is_idle()
             || entity.needs_warp_ai(status)
             || entities.berserk_is_active_at(slot)
             || entity.veterancy.rank_changed()
-            || entity.behind_anim().is_some()
+            || entities.rare_links_at(slot).behind_anim.is_some()
             || entity.is_falling_down()
             || self.slave_managers.get(id).is_some()
             || entity.capture_manager().is_some()
@@ -654,8 +654,8 @@ impl Resting<'_> {
                 core.attack_target(),
                 entities.passive_scan_at(slot),
             )
-            || entity
-                .invulnerability()
+            || entities
+                .invulnerability_at(slot)
                 .is_some_and(|curtain| curtain.updates(frame))
             || !entity.door_rests()
             || entity.passenger_role().cargo().is_some_and(|cargo| {

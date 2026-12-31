@@ -12,9 +12,12 @@ support:
 
 This Phobos feature is in every build. It replaces the stock rank block when
 Phobos plays, and the rules only take effect through the game's Phobos data
-([Phobos](phobos.md#the-phobos-switch)). With Phobos off, Ares insignia (when
-the rules were read the Ares way) or the stock PIPS rank drawing stays in
-place. Phobos wins when both extensions are on.
+([Phobos](phobos.md#the-phobos-switch)). With Phobos off, Ares insignia
+(when Ares plays) or the stock PIPS rank drawing stays in place. Ares's
+per-type insignia keys are read in either rules mode, so when Ares plays
+from its other keys without `ares.mix`, its rank leaf still draws the
+custom SHPs; a game with Ares off keeps the stock rank leaf. Phobos wins
+when both extensions are on.
 
 The native identity is Phobos `TechnoExt::DrawInsignia`
 (`src/Ext/Techno/Body.Visuals.cpp`) behind

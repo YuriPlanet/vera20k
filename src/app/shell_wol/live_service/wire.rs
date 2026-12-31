@@ -414,7 +414,7 @@ pub struct StartUser {
 // Deliberately no Debug: relay admission is a credential.
 #[derive(Deserialize)]
 pub struct RelayGrant {
-    pub address: std::net::SocketAddrV4,
+    pub address: std::net::SocketAddr,
     pub ticket: String,
     pub packet_key: String,
     pub payload_key: String,
@@ -467,7 +467,7 @@ pub struct WatchedUser {
 // Deliberately no Debug: a watch grant is a credential.
 #[derive(Deserialize)]
 pub struct WatchGrant {
-    pub address: std::net::SocketAddrV4,
+    pub address: std::net::SocketAddr,
     pub ticket: String,
     pub packet_key: String,
     pub payload_key: String,
@@ -850,6 +850,7 @@ mod tests {
             no_harvester_auto_attack: true,
             upgrade_crate_limit: 1024,
             extra_upgrade_crates: true,
+            computer_takeover: true,
             teams: Some(*ROOM_TEAMS.end()),
             queue: vec!["Player28".into(), "Player29".into()],
             host_rules,

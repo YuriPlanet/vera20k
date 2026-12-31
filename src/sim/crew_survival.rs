@@ -90,13 +90,15 @@
 //!   live art rebinding/reinitialization of existing buildings is not modeled.
 //! - The off-map cell a passenger past the occupy list places in keeps the
 //!   coordinate its lookup stamps (`MapClass::operator[]`); VERA's absorbed
-//!   exit reads the off-map cell's bytes without stamping it. After Phase A
-//!   such a Bio Reactor (more infantry than foundation cells) starts Phase B
-//!   past the list (open native question); VERA skips Phase B's cells.
+//!   exit reads the off-map cell's bytes without stamping it.
+//! - A cursor past the end of the original's whole occupy table (from the
+//!   `0x0` foundation's row), or past an Ares custom foundation's own list,
+//!   stops in VERA ([`Foundation::occupy_table_entry`]).
 
 mod ares_survivors;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::foundation::Foundation;
 use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -138,6 +140,17 @@ const SURVIVOR_REQUEST_Y: i32 = 0xA4;
 /// The building's foundation cells in `vt+0x108(0)` list order (the order
 /// Phase B walks), from its origin cell.
 pub(crate) use crate::sim::sim_geo::foundation_cells;
+
+/// The map cell of the pair a survivor cursor reads in the building's occupy
+/// list (`0x00442E2F..0x00442E47`, `0x00443035..0x0044305D`; 16-bit adds),
+/// `None` at a terminator.
+fn survivor_cell(origin: (u16, u16), foundation: &Foundation, cursor: usize) -> Option<(u16, u16)> {
+    let (dx, dy) = foundation.occupy_table_entry(cursor)?;
+    Some((
+        origin.0.wrapping_add_signed(dx),
+        origin.1.wrapping_add_signed(dy),
+    ))
+}
 
 /// The unit gate against `CrewEscape=` (`0x00738218..0x0073822D`: FILD,
 /// FMUL `0x007E3570`, FCOMP `Rules+0x5C0`, `TEST AH,1`). For the stock 50% it
@@ -207,6 +220,7 @@ impl Simulation {
     /// false here: its occupants were ejected before the death effects.
     fn building_crew_type(
         interner: &StringInterner,
+        session: &ScenarioSession,
         scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         houses: &Houses,
@@ -235,12 +249,13 @@ impl Simulation {
                 && scenario_rng.next_range_u32_inclusive(0, 99) < chance as u32
             {
                 return rules
-                    .side_engineer(house.side_index())
+                    .side_engineer(crew_side(session, interner, rules, house))
                     .map(|value| value.map(str::to_owned))
                     .unwrap_or_else(|| rules.general.engineer_infantry.clone());
             }
             ares_techno_crew_type(
                 scenario_rng,
+                session,
                 rules,
                 entity,
                 object,
@@ -259,7 +274,13 @@ impl Simulation {
             if !captured && scenario_rng.next_range_u32_inclusive(0, 99) < 25 && yard {
                 return rules.general.engineer_infantry.clone();
             }
-            techno_crew_type(scenario_rng, rules, house.side_index(), armed)
+            techno_crew_type(
+                scenario_rng,
+                rules,
+                crew_side(session, interner, rules, house),
+                country_side(interner, rules, house),
+                armed,
+            )
         }
     }
 
@@ -303,10 +324,11 @@ pub fn building_survivor_count(
     let Some(house) = houses.get(&entity.owner()) else {
         return 0;
     };
-    let side_divisor = rules.side_survivor_divisor(house.side_index());
+    let side = crew_side(session, interner, rules, house);
+    let side_divisor = rules.side_survivor_divisor(side);
     let divisor = match side_divisor {
         Some(divisor) => divisor,
-        None => match house.side_index() {
+        None => match side {
             0 => rules.general.allied_survivor_divisor,
             1 => rules.general.soviet_survivor_divisor,
             2 => rules.general.third_survivor_divisor,
@@ -365,7 +387,7 @@ impl Simulation {
         let owner = entity.owner();
         let origin = (entity.position.rx(), entity.position.ry());
         let captured = entity.building.has_been_captured.is_set();
-        let cells: Vec<_> = foundation_cells(origin.0, origin.1, &object.foundation).collect();
+        let foundation = &object.foundation;
         // C4AppliedBy (+0x540); the pointer-expiry broadcast clears it when
         // the planter leaves play.
         let c4_source = entity
@@ -395,21 +417,20 @@ impl Simulation {
         }
         // Phase A (0x00442DF2..0x00443011): every absorbed passenger advances
         // the foundation cursor that Phase B then continues from.
-        let cursor = self.eject_absorbed_passengers(
-            rules,
-            registry,
-            building_id,
-            c4_source,
-            &cells,
-            effects,
-        );
+        let mut cursor =
+            self.eject_absorbed_passengers(rules, registry, building_id, c4_source, effects);
 
         // Phase B (0x00443017..0x004433F4): nothing at all, smudges
         // included, when no survivor is owed.
         if count == 0 {
             return;
         }
-        for &cell in cells.iter().skip(cursor) {
+        // Only the pair under the cursor ends the walk (0x00443021..0x0044302F).
+        // Phase A steps over the terminator when more passengers leave than
+        // the foundation has cells (five from a 2x2 Bio Reactor), and the walk
+        // then runs on through the table to the next row's terminator.
+        while let Some(cell) = survivor_cell(origin, foundation, cursor) {
+            cursor += 1;
             // Original443070..443080 re-reads owner+1F6 for each cell.
             // Pending House destruction skips crew RNG, but not its smudge.
             if !self
@@ -420,6 +441,7 @@ impl Simulation {
                 && self.scenario_rng.next_range_u32_inclusive(0, chance_max) == 1
                 && let Some(crew) = Self::building_crew_type(
                     &self.interner,
+                    &self.session,
                     &mut self.scenario_rng,
                     &self.substrate,
                     &self.houses,
@@ -585,12 +607,13 @@ impl Simulation {
     /// The absorbed passengers' exit, shared by SpawnSurvivors' Phase A
     /// (`0x00442DF2..0x00443011`) and Sell's stage 1
     /// (`0x0044A389..0x0044A59E`): an `InfantryAbsorb=`/`UnitAbsorb=`
-    /// building's passengers leave in cargo order, each taking the next cell
-    /// of its occupy list `cells`. The cursor is unbounded: the passenger
-    /// after the last cell reads the list's `0x7FFF` terminator, whose cell
-    /// the Map lookup resolves to MapClass's off-map cell
+    /// building's passengers leave in cargo order, each taking the next pair
+    /// of its occupy list ([`survivor_cell`]). The cursor is unbounded: the
+    /// passenger after the last cell reads the list's `0x7FFF` terminator,
+    /// whose cell the Map lookup resolves to MapClass's off-map cell
     /// (`tools/spatial_oracle/building_sale.json` `c_absorbed_five`, a full
-    /// Bio Reactor). Returns the cursor.
+    /// Bio Reactor), and any later one the table behind it. Returns the
+    /// cursor.
     ///
     /// `killer` is the RecordKill source of a passenger that cannot leave:
     /// SpawnSurvivors' argument, the building's C4AppliedBy (`+0x540`,
@@ -602,7 +625,6 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         building_id: u64,
         killer: Option<u64>,
-        cells: &[(u16, u16)],
         effects: &mut FrameEffects<'_>,
     ) -> usize {
         let Some(building) = self.substrate.entities.get(building_id) else {
@@ -610,13 +632,15 @@ impl Simulation {
         };
         // `0x00442F2A`, `0x0044A4CA`.
         let no_survivor = building.building.no_survivor.is_set();
-        let absorbs = self
-            .object_type(building.type_ref(), rules)
-            .is_some_and(|object| object.absorbs_passengers());
+        let origin = (building.position.rx(), building.position.ry());
         let mut cursor = 0;
-        if !absorbs {
+        let Some(foundation) = self
+            .object_type(building.type_ref(), rules)
+            .filter(|object| object.absorbs_passengers())
+            .map(|object| &object.foundation)
+        else {
             return cursor;
-        }
+        };
         while let Some((passenger, _)) = self
             .substrate
             .entities
@@ -624,7 +648,7 @@ impl Simulation {
             .and_then(|building| building.passenger_role_mut().cargo_mut())
             .and_then(|cargo| cargo.unload_first())
         {
-            let cell = cells.get(cursor).copied();
+            let cell = survivor_cell(origin, foundation, cursor);
             cursor += 1;
             self.eject_absorbed_passenger(
                 rules,
@@ -641,7 +665,7 @@ impl Simulation {
     }
 
     /// One absorbed passenger. An infantryman spends the PlaceInfantryInCell
-    /// draw for its occupy-list cell (`None`: past the list, the off-map
+    /// draw for its occupy-list cell (`None`: the terminator, the off-map
     /// cell; the result is overwritten), then every passenger Unlimboes at
     /// the building Location in priority mode (no second draw), Scatters, and
     /// Hunts for a computer building owner. NoSurvivor or a refused Unlimbo
@@ -808,7 +832,12 @@ impl Simulation {
         );
         let on_bridge = entity_status.on_bridge();
         let position = entity.position;
-        let Some(side) = self.houses.get(&owner).map(|house| house.side_index()) else {
+        let Some((side, country_side)) = self.houses.get(&owner).map(|house| {
+            (
+                crew_side(&self.session, &self.interner, rules, house),
+                country_side(&self.interner, rules, house),
+            )
+        }) else {
             return;
         };
         // `InfantryClass::Unlimbo @ 0x0051DFF0` places through
@@ -863,7 +892,7 @@ impl Simulation {
             if !crew_escapes(roll, rules.general.crew_escape) {
                 return;
             }
-            techno_crew_type(&mut self.scenario_rng, rules, side, armed)
+            techno_crew_type(&mut self.scenario_rng, rules, side, country_side, armed)
         };
         let Some(crew) = crew else {
             return;
@@ -1255,8 +1284,9 @@ impl Simulation {
     }
 
     /// `new InfantryClass(type, Owner)` (the TechnoClass constructor's
-    /// Scenario draw), then Unlimbo as `unlimbo` says. A refused cell or
-    /// Unlimbo deletes the new object; its constructor draw stays spent.
+    /// Scenario draw), then Unlimbo as `unlimbo` says. A refused spot, cell or
+    /// Unlimbo deletes the new object (`0x00738381`), with no kill recorded;
+    /// its constructor draw stays spent.
     fn construct_crew(
         &mut self,
         rules: &RuleSet,
@@ -1269,7 +1299,7 @@ impl Simulation {
         let id =
             self.construct_object_limbo_at_height(crew, owner, rx, ry, 0, z, rules, effects)?;
         // Unlimbo (its test composite is `unlimbo_crew`).
-        let revealed = unlimbo_crew_request(
+        let request = unlimbo_crew_request(
             self.playfield_bounds(),
             &mut self.substrate,
             &self.interner,
@@ -1282,7 +1312,32 @@ impl Simulation {
             unlimbo,
             None,
         )
-        .is_some_and(|(request, unlimbo_facing)| {
+        // Off the floor, InfantryClass::Unlimbo skips only the spot
+        // (`0x0051E021`); every crewman still reaches ObjectClass::Unlimbo,
+        // which refuses any nonzero Can_Enter_Cell (vtable `+0x1AC`,
+        // direction and level -1) unless `[0x00A8E7AC]` is raised
+        // (`0x005F4F1B..0x005F4F44`).
+        .filter(|(request, _)| {
+            let Some(terrain) = self.map.resolved_terrain.as_ref() else {
+                return true;
+            };
+            if self.object_placement_scope.active() {
+                return true;
+            }
+            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&request.position);
+            let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
+                .lookup_world(x, y);
+            let code = self.entry_reads(rules).foot_can_enter(
+                id,
+                cell,
+                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+            );
+            if let Err(cause) = &code {
+                log::debug!("vehicle crewman {id} cannot enter: {cause}");
+            }
+            code == Ok(0)
+        });
+        let revealed = request.is_some_and(|(request, unlimbo_facing)| {
             matches!(
                 self.try_reveal_entity_with_context(
                     id,
@@ -1514,6 +1569,7 @@ impl Simulation {
         for _ in 0..count {
             let Some(crew) = Self::building_crew_type(
                 &self.interner,
+                &self.session,
                 &mut self.scenario_rng,
                 &self.substrate,
                 &self.houses,
@@ -1531,6 +1587,7 @@ impl Simulation {
                     for _ in 0..9 {
                         let Some(next) = Self::building_crew_type(
                             &self.interner,
+                            &self.session,
                             &mut self.scenario_rng,
                             &self.substrate,
                             &self.houses,
@@ -1556,6 +1613,7 @@ impl Simulation {
                 while engineer_picked && is_engineer(&crew) {
                     match Self::building_crew_type(
                         &self.interner,
+                        &self.session,
                         &mut self.scenario_rng,
                         &self.substrate,
                         &self.houses,
@@ -1665,18 +1723,65 @@ fn log_crew_scatter(id: u64, scattered: Result<bool, String>) {
     }
 }
 
+/// The side a House's crews come from (House `+0x1E8`). The House constructor
+/// starts it at -1 (`0x004F6455`) and copies the Country's for the first three
+/// sides only (`0x004F645F..0x004F648A`). Outside a campaign, CreateHouses
+/// (`0x006882C2`) builds Neutral and Special and nothing reads their side
+/// again, so retail's two, of the fourth side and the fifth, have none. Ares'
+/// constructor hook there (0x4F645F) gives every other House any side and
+/// leaves these two at -1. The House's own `side_index` keeps their Country's
+/// side for the callers that ask the HouseType.
+fn crew_side(
+    session: &ScenarioSession,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    house: &crate::sim::house_state::HouseState,
+) -> i32 {
+    let side = house.side_index();
+    let country = interner.resolve(house.house_type_id());
+    let special = session.rule_policy().bootstrap().uses_multiplayer_rules()
+        && ["Neutral", "Special"]
+            .iter()
+            .any(|name| country.eq_ignore_ascii_case(name));
+    if special && (rules.ares() || side > 2) {
+        -1
+    } else {
+        side
+    }
+}
+
+/// The side of a House's Country (HouseType `+0xBC`), or the House's own for a
+/// Country the rules do not list.
+fn country_side(
+    interner: &StringInterner,
+    rules: &RuleSet,
+    house: &crate::sim::house_state::HouseState,
+) -> i32 {
+    rules
+        .country_side_index_raw(interner.resolve(house.house_type_id()))
+        .unwrap_or_else(|| house.side_index())
+}
+
 /// `TechnoClass::GetCrew @ 0x00707D20` for a Crewed type owned by a house
-/// of `side` (House `+0x1E8`): the side's crew, Technician for any other
-/// side, and a 15% Technician roll for an armed object. A country with no
-/// `Side=` (HouseType `+0xBC == -1`) returns Technician before the roll
-/// at707D81..707D8B. Executed controls: building_sale.py --crew-type.
-fn techno_crew_type(rng: &mut SimRng, rules: &RuleSet, side: i32, armed: bool) -> Option<String> {
+/// of `side` ([`crew_side`], House `+0x1E8`): the side's crew, Technician for
+/// any other side, and a 15% Technician roll for an armed object. A country
+/// with no `Side=` ([`country_side`], HouseType `+0xBC == -1`) returns
+/// Technician before the roll at707D81..707D8B; a House without a side whose
+/// country has one still rolls. Executed controls: building_sale.py
+/// --crew-type.
+fn techno_crew_type(
+    rng: &mut SimRng,
+    rules: &RuleSet,
+    side: i32,
+    country_side: i32,
+    armed: bool,
+) -> Option<String> {
     let general = &rules.general;
     let technician = match rules.side_technician(side) {
         Some(value) => value.map(str::to_owned),
         None => general.technician.clone(),
     };
-    if side == -1 {
+    if country_side == -1 {
         return technician;
     }
     let crew = match rules.side_crew(side) {
@@ -1699,6 +1804,7 @@ fn techno_crew_type(rng: &mut SimRng, rules: &RuleSet, side: i32, armed: bool) -
 /// Side readers10021230/10021520 and1002DE60/1002E170 preserve explicit NULL.
 fn ares_techno_crew_type(
     rng: &mut SimRng,
+    session: &ScenarioSession,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
@@ -1709,7 +1815,7 @@ fn ares_techno_crew_type(
     if !object.crewed {
         return None;
     }
-    let side_index = house.side_index();
+    let side_index = crew_side(session, interner, rules, house);
     let technician = rules
         .side_technician(side_index)
         .map(|value| value.map(str::to_owned))

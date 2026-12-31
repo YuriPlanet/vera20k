@@ -45,11 +45,10 @@
 //! It marks plain buildings (no weapon, factory, super weapon or sound of
 //! their own, empty, at full health, on Guard) and standing infantry (on
 //! Guard or Area Guard, at full health, standing ready with no target,
-//! order or fear). Everything else stays awake. A game where an extension
-//! plays marks nothing ([`Simulation::extension_steps_unsorted`]): its
-//! per-visit steps are not sorted yet.
-//! A campaign marks nothing either (`TechnoClass` vt+0x4A0's shroud prelude
-//! runs every visit there).
+//! order or fear). Everything else stays awake, and so does every object an
+//! extension's per-visit step can act on ([`extension_ai_acts`]). A campaign
+//! marks nothing (`TechnoClass` vt+0x4A0's shroud prelude runs every visit
+//! there).
 //!
 //! [`Simulation::check_idle_sleep`] runs every turn the pass would skip and
 //! panics if it changed anything but the visit counters: the object, the
@@ -138,6 +137,19 @@ pub(super) struct SleepCheck {
     expected_rocking: Option<crate::sim::rocking::RockingState>,
     /// An inactive effect can still have a nonzero timer.
     expected_berserk: vera20k_sim_world::sim::combat::BerserkState,
+    /// The object's low-bridge tube column value the turn must leave.
+    expected_low_bridge_tube_state:
+        Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    /// The object's kratos aircraft-attitude column value the turn must leave.
+    expected_kratos_aircraft_attitude:
+        Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+    /// The object's gattling column value the turn must leave.
+    expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's rare-links column value the turn must leave.
+    expected_rare_links: vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
+    /// The object's invulnerability column value the turn must leave.
+    expected_invulnerability:
+        Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -452,6 +464,7 @@ impl Simulation {
             .get_in_hot_slot(id)
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let expected_rocking = self.substrate.entities.rocking(id).copied();
+        let expected_gattling = *self.substrate.entities.gattling(id);
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -466,6 +479,17 @@ impl Simulation {
             expected_voxel_recoil,
             expected_rocking,
             expected_berserk: self.substrate.entities.berserk(id),
+            expected_low_bridge_tube_state: self
+                .substrate
+                .entities
+                .low_bridge_tube_state(id),
+            expected_kratos_aircraft_attitude: self
+                .substrate
+                .entities
+                .kratos_aircraft_attitude(id),
+            expected_gattling,
+            expected_rare_links: *self.substrate.entities.rare_links(id),
+            expected_invulnerability: self.substrate.entities.invulnerability(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -515,6 +539,9 @@ pub(super) fn finish_sleep_check(
         panic!("{what}: {name:?} {id} disappeared on frame {frame}");
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
+    let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
+    let before_rare_links =
+        crate::util::sparse::Sparse::from_value(check.expected_rare_links);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
@@ -522,8 +549,16 @@ pub(super) fn finish_sleep_check(
         check.expected_voxel_recoil.as_deref(),
         check.expected_rocking.as_ref(),
         check.expected_berserk,
+        check.expected_low_bridge_tube_state.as_ref(),
+        &before_gattling,
+        check.expected_kratos_aircraft_attitude.as_ref(),
+        &before_rare_links,
+        check.expected_invulnerability.as_ref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
+    let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
+    let after_rare_links =
+        crate::util::sparse::Sparse::from_value(*store.rare_links_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -531,6 +566,11 @@ pub(super) fn finish_sleep_check(
         store.voxel_recoil_slot_at(slot).as_deref(),
         store.rocking_at(slot),
         store.berserk_at(slot),
+        store.low_bridge_tube_slot_at(slot).as_deref(),
+        &after_gattling,
+        store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+        &after_rare_links,
+        store.invulnerability_slot_at(slot).as_ref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -630,7 +670,13 @@ pub(super) fn extension_ai_acts(
     if entity.seldom.ares.bounty_display.has_pending() {
         return true;
     }
-    if rules.kratos() && object.kratos_freeze().frozen() {
+    // Kratos `AttachEffect::OnUpdate` counts its object's visits: an effect
+    // that runs, or one its type still has to give it.
+    if rules.kratos()
+        && (object.kratos_freeze().frozen()
+            || !object.kratos_attach_effect().is_empty()
+            || !entity.kratos_attach_effects().is_empty())
+    {
         return true;
     }
     if rules.phobos()
@@ -706,6 +752,7 @@ fn building_sleep(
         && !object.infantry_absorb
         && !object.overpowerable
         && !object.gap_generator
+        && !object.cloak_generator
         && !object.gate
         && !object.cloakable
         && object.powers_unit.is_none()
@@ -743,13 +790,13 @@ fn building_sleep(
         // below.
         && entity.building_art.tint_sample_is_current(
             entities.flashing_at(slot).flashed(),
-            entity.invulnerability(),
+            entities.invulnerability_at(slot).as_ref(),
             &airstrike_tint,
             false,
         )
         && entities.stage_at(slot).rate() == 0
         && !entities.stage_at(slot).changed()
-        && entity.invulnerability().is_none()
+        && entities.invulnerability_at(slot).is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
         && !entity.needs_warp_ai(status)
@@ -937,7 +984,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && !entities.berserk_is_active_at(slot)
         && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
-        && entity.invulnerability().is_none()
+        && entities.invulnerability_at(slot).is_none()
         && !view.object_custom_sounds.contains_key(&id)
         && !extension_ai_acts(entity, health_val, object, rules)
         && (!rules.ares()
@@ -1011,11 +1058,11 @@ fn infantry_rests(
         && !status.is_dying()
         && !entity.needs_warp_ai(status)
         // The tube tests return before the AI counter.
-        && entity.active_tube().is_none()
+        && entities.active_tube_at(slot).is_none()
         && entity.drain.is_idle()
         && !entity.veterancy.rank_changed()
         && !entities.rocking_updates_at(slot)
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()
         && !bombed

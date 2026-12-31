@@ -56,7 +56,7 @@
 //!   `+0xD4`/`+0xDC`, `0x00441D2F..0x00441D61`) is carried as the anim's
 //!   extra-building-scheme remap (`AnimRemap::ExtraBuildingScheme`).
 //! - Steps with no stock trigger or no VERA state: 2 (radar-spy bits `+0x210`),
-//!   3 and 4 (CloakGenerator, LaserFencePost), 10
+//!   4 (LaserFencePost), 10
 //!   (stored-ore spill; YR never fills building storage), 11 (ShakeScreen, a
 //!   bare `RET`). Step 14 (`DestroyParticleSystems=` smoke) has no stock user.
 //! - Ordinary ground weapon-fire ammo debits remain separate. The shared Ammo
@@ -1319,6 +1319,22 @@ impl Simulation {
                 rules,
                 Some(rules.overlay_registry()),
             );
+            self.apply_call_follow_ups(rules, effects);
+        }
+        // 3. A cloak generator's field drops at once.
+        if crate::sim::world::cloak_generator::step_cloak_field(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            &self.power_states,
+            building_id,
+            rules,
+            Some(rules.overlay_registry()),
+            crate::sim::world::cloak_generator::FieldVisit::Collapse,
+        ) {
             self.apply_call_follow_ups(rules, effects);
         }
         let Some((entity, hot)) = self.substrate.entities.get_with_hot(building_id) else {

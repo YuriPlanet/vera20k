@@ -21,6 +21,7 @@ use crate::app::loading::init_helpers::{
     DebugSpawnMarch, build_tile_atlas, cells_by_distance_from, debug_spawn_owner,
     parse_debug_spawn_march_env, parse_debug_spawn_units_env, theater_ext_for,
 };
+use crate::app::loading::part::{InPart, LoadPart};
 use crate::app::match_bootstrap::LoadingStartup;
 use crate::sim::scenario_bootstrap::{
     FreshScenarioPrefix, ScenarioBootstrapRng, StockOfflinePrefixProjection,
@@ -1133,11 +1134,15 @@ fn load_scenario_ext_modules(
     map_ini: &crate::rules::ini_parser::IniFile,
     mod_ai_seats: usize,
 ) -> Result<crate::sim::ext_modules::PreparedExtModules> {
-    let mod_module = crate::sim::ext_modules::PreparedExtModules::read_mod_file(assets)
+    let mod_modules = crate::sim::ext_modules::PreparedExtModules::read_mod_files(assets)
         .map_err(anyhow::Error::msg)?;
-    let mut modules = crate::sim::ext_modules::PreparedExtModules::load(
+    let borrowed: Vec<(Option<String>, &[u8])> = mod_modules
+        .iter()
+        .map(|(name, bytes)| (name.clone(), bytes.as_ref()))
+        .collect();
+    let mut modules = crate::sim::ext_modules::PreparedExtModules::load_many(
         owner.selected_rules_root(),
-        mod_module.as_deref(),
+        &borrowed,
         map_ini,
         owner.personal_rules().wasm_budget(),
         mod_ai_seats,
@@ -2254,9 +2259,11 @@ pub(crate) fn load_map_initial_with_assets(
     if full_init_entry_mode.is_network() {
         native_rules
             .as_deref_mut()
-            .ok_or_else(|| anyhow::anyhow!("network loading requires the Rules owner"))?
+            .ok_or_else(|| anyhow::anyhow!("network loading requires the Rules owner"))
+            .in_part(LoadPart::Rules)?
             .reset_for_network_match()
-            .map_err(|error| anyhow::anyhow!("reset network Rules: {error}"))?;
+            .map_err(|error| anyhow::anyhow!("reset network Rules: {error}"))
+            .in_part(LoadPart::Rules)?;
     }
     // Check RA2_QUICKPLAY env var: if it names a .map/.mpr file, load that directly.
     // UI-selected map name/path (requested_map) takes precedence.
@@ -2323,7 +2330,8 @@ pub(crate) fn load_map_initial_with_assets(
             theater_name,
             full_init_entry_mode.is_network(),
         )
-        .ok_or_else(|| anyhow::anyhow!("random map: theater {theater_name} unavailable"))?;
+        .ok_or_else(|| anyhow::anyhow!("random map: theater {theater_name} unavailable"))
+        .in_part(LoadPart::Assets)?;
 
         // Generate598A74 -> InitMap599A56 completes Full_Init before terrain
         // generation. Offline loads transfer outgoing writes; network loads
@@ -2362,7 +2370,8 @@ pub(crate) fn load_map_initial_with_assets(
             // RESIDUAL: a random map's load has no launch session here, so
             // its "mod AI" seats get no extra module memory.
             0,
-        )?;
+        )
+        .in_part(LoadPart::Rules)?;
         let terrain_rules = &generated_rules.native.rules().terrain_rules;
         let resolved = crate::map::rmg::build::ResolvedTheaterInputs::from_theater(
             &theater,
@@ -3211,7 +3220,8 @@ fn load_map_first_step(
                             if let Some(launch) = skirmish_launch_session {
                                 ext_modules
                                     .add_launch_bots(launch)
-                                    .map_err(|e| anyhow::anyhow!("Wasm bot module: {e}"))?;
+                                    .map_err(|e| anyhow::anyhow!("Wasm bot module: {e}"))
+                                    .in_part(LoadPart::Rules)?;
                             }
                             staged_simulation
                                 .install_scenario_ext_modules(
@@ -3219,7 +3229,8 @@ fn load_map_first_step(
                                     ext_modules,
                                     processed_rules_ini,
                                 )
-                                .map_err(|e| anyhow::anyhow!("Wasm extension module: {e}"))?;
+                                .map_err(|e| anyhow::anyhow!("Wasm extension module: {e}"))
+                                .in_part(LoadPart::Rules)?;
                             let (mut scenario_fill_rng, variant_main_rng) =
                                 staged_simulation.terrain_load_draws();
                             let mut scenario_fill_ranged =

@@ -110,6 +110,7 @@ pub(crate) fn service(match_state: &mut MatchState) -> bool {
         match_state.dropship_screen = None;
         return true;
     }
+    say_still_choosing(match_state);
     let (Some(screen), Some(runtime)) = (
         match_state.dropship_screen.as_mut(),
         match_state.sim_runtime.runtime(),
@@ -132,6 +133,43 @@ pub(crate) fn service(match_state: &mut MatchState) -> bool {
         }
     }
     false
+}
+
+/// In relay-ordered play a player still choosing says so every few seconds,
+/// whether they change anything or not: one who dropped out falls silent, and
+/// the others need not wait out the countdown for them. A game that lost the
+/// connection cannot say so until it is back.
+fn say_still_choosing(match_state: &mut MatchState) {
+    let (Some(live), Some(screen), Some(runtime)) = (
+        match_state.live_network.as_ref(),
+        match_state.dropship_screen.as_ref(),
+        match_state.sim_runtime.runtime(),
+    ) else {
+        return;
+    };
+    let sim = &runtime.simulation;
+    let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    let lost = live.recovery_status(now_ms as u32, sim.session().binary_frame())
+        == Some(crate::net::live_commands::NetworkRecoveryStatus::Reconnecting);
+    // The countdown stands still in a pause, and the records would pile up.
+    let paused = live.multiplayer_pause().is_some_and(|pause| pause.paused);
+    if !live.uses_sequenced_lockstep()
+        || live.restoring_match()
+        || lost
+        || paused
+        || !sim.dropship_phase_active()
+    {
+        return;
+    }
+    let Some(command) = screen.still_choosing(now_ms) else {
+        return;
+    };
+    let owner = sim.interner().resolve(screen.house()).to_owned();
+    if match_state.try_schedule_command(&owner, command).is_some()
+        && let Some(screen) = match_state.dropship_screen.as_mut()
+    {
+        screen.said_choosing(now_ms);
+    }
 }
 
 /// While the connection is down or the game catches up, the records this

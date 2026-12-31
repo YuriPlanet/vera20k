@@ -143,11 +143,11 @@ pub(crate) fn launch(
     // coordinate `0x006CD7F2..0x006CD84C` built.
     let deck = super::deck_coords(sim.map.resolved_terrain.as_ref(), (target_rx, target_ry));
     let [x, y, z] = deck;
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sim.sound_events.emit(sim.super_weapons.launched_event(
         owner,
         sw_type,
-        world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
-    });
+        crate::sim::anim_class::AnimWorldCoord { x, y, z },
+    ));
     sim.sound_events.emit(SimSoundEvent::RadarEvent {
         radar: RadarEventRequest::new(RadarEventType::ImpactSilent, target_rx, target_ry),
     });

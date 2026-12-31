@@ -1211,14 +1211,14 @@ mod tests {
         assert_eq!(
             stores
                 .projectiles
-                .pointer_expired(30, 8, ProjectileTarget::None, false),
+                .pointer_expired(30, 8, ProjectileTarget::None, false, false),
             Some((true, false))
         );
         assert!(reach(&mut index, &mut stores, 8).is_empty());
         assert_eq!(
             stores
                 .projectiles
-                .pointer_expired(31, 7, ProjectileTarget::None, false),
+                .pointer_expired(31, 7, ProjectileTarget::None, false, false),
             Some((true, false))
         );
         assert!(reach(&mut index, &mut stores, 7).is_empty());

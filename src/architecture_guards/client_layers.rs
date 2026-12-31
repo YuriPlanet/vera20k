@@ -134,6 +134,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/campaign_victory_plan.rs", Layer::Pages),
     ("app/cheat_panel/", Layer::Leaf),
     ("app/cheat_panel_runtime.rs", Layer::Input),
+    ("app/cheat_rpc/", Layer::Leaf),
     ("app/chrono_screen.rs", Layer::Presentation),
     ("app/commander_feedback.rs", Layer::Presentation),
     ("app/cooperative_round.rs", Layer::Pages),
@@ -270,6 +271,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/shell_main_menu.rs", Layer::Pages),
     ("app/shell_maps.rs", Layer::Pages),
     ("app/shell_menu.rs", Layer::Pages),
+    ("app/shell_mix_mods.rs", Layer::Pages),
     ("app/shell_mod_import.rs", Layer::Pages),
     ("app/shell_mods.rs", Layer::Pages),
     ("app/shell_movies_credits.rs", Layer::Pages),
@@ -292,6 +294,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/spawn_room.rs", Layer::Services),
     ("app/spawn_screen.rs", Layer::Leaf),
     ("app/start_probe.rs", Layer::Entry),
+    ("app/startup_popup.rs", Layer::Entry),
     ("app/state.rs", Layer::Entry),
     ("app/tactical_capture_layer/", Layer::Capture),
     ("app/telemetry_capture.rs", Layer::Entry),
@@ -1900,7 +1903,10 @@ fn assert_manifest_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
             section = line[1..line.len() - 1].trim().to_string();
             let parts: Vec<&str> = section.split('.').map(str::trim).collect();
             let dep_table = |s: &str| {
-                matches!(s, "dependencies" | "dev-dependencies" | "build-dependencies")
+                matches!(
+                    s,
+                    "dependencies" | "dev-dependencies" | "build-dependencies"
+                )
             };
             in_dep_table = parts.iter().any(|part| dep_table(part));
             // Check dotted dependency subtable name: e.g. `[dependencies.vera20k-core]`

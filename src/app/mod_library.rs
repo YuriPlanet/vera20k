@@ -8,7 +8,7 @@
 //! answer while nothing has changed.
 
 use std::cmp::Ordering;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -17,7 +17,7 @@ use anyhow::Context;
 use crate::app::lobby_http::Catalog;
 use crate::app::mods::Listed;
 use crate::app::worker::Phase;
-use crate::util::mod_library::{LibraryMod, read_catalog};
+use crate::util::mod_library::{LibraryMod, PackageKind, read_catalog};
 use crate::util::time::{Duration, Instant};
 use crate::util::version::{GAME_VERSION, compare_versions, version_serves};
 
@@ -30,6 +30,37 @@ const CATALOG: Catalog = Catalog {
     // An entry is at most about 2 KB.
     max_bytes: 8 * 1024 * 1024,
 };
+
+/// What Delete or Uninstall takes off this computer once the player agrees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removal {
+    /// Its name and version, as the player is shown them.
+    pub title: String,
+    pub place: Place,
+}
+
+impl Removal {
+    /// The title for the question, with the folder where the title does not
+    /// tell it: two mods can have the same name.
+    pub fn named(&self) -> String {
+        match &self.place {
+            Place::Folder(folder) if !folder.eq_ignore_ascii_case(&self.title) => {
+                format!("{} (Mods/{folder})", self.title)
+            }
+            _ => self.title.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// A mod's folder in `Mods`.
+    Folder(String),
+    /// A bot's or co-pilot's file.
+    File(PathBuf),
+    /// The player's mix of these mods, which stay.
+    Mix(Vec<String>),
+}
 
 /// How a mod of the library stands on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +103,8 @@ impl Standing {
 pub struct ModLibrary {
     phase: Phase<Vec<LibraryMod>>,
     mods: Vec<LibraryMod>,
+    bots: Vec<String>,
+    copilots: Vec<String>,
     open: bool,
     /// The folder last installed from here, which the Mods page then picks.
     added: Option<String>,
@@ -96,6 +129,113 @@ impl ModLibrary {
 
     pub fn mods(&self) -> &[LibraryMod] {
         &self.mods
+    }
+
+    pub fn refresh_modules(&mut self, settings: &Path) {
+        self.bots = crate::bot_files::list_wasm_files_in_dir(&settings.join("Bots"));
+        self.copilots = crate::bot_files::list_wasm_files_in_dir(&settings.join("Copilots"));
+    }
+
+    pub fn standing(&self, offered: &LibraryMod, installed: &[Listed]) -> Standing {
+        let files = match offered.kind {
+            PackageKind::Mod => return Standing::of(offered, installed),
+            PackageKind::Bot => &self.bots,
+            PackageKind::Copilot => &self.copilots,
+        };
+        let mut older = false;
+        for file in files {
+            let Some((name, version)) = file
+                .get(..file.len().saturating_sub(5))
+                .and_then(|stem| stem.rsplit_once(' '))
+            else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case(&offered.name)
+                && let Some(order) = compare_versions(version, &offered.version)
+            {
+                if order.is_ge() {
+                    return Standing::Installed;
+                }
+                older = true;
+            }
+        }
+        if offered
+            .needs
+            .as_deref()
+            .is_some_and(|v| !version_serves(GAME_VERSION, v))
+        {
+            Standing::Unplayable
+        } else if older {
+            Standing::Newer
+        } else {
+            Standing::Available
+        }
+    }
+
+    /// What Uninstall deletes for `offered`, which is [`Standing::Installed`]:
+    /// the library's own version, in the folder its download makes if several
+    /// have it, else the newest one here. `true` when that is newer than the
+    /// library's, so the player cannot download it again. `settings` is the
+    /// folder of `Bots` and `Copilots`.
+    pub fn installed_as(
+        &self,
+        offered: &LibraryMod,
+        installed: &[Listed],
+        settings: &Path,
+    ) -> Option<(Removal, bool)> {
+        let downloaded = Path::new(&offered.file_name).file_stem();
+        let newest = |found: Vec<(String, Removal)>| {
+            found
+                .into_iter()
+                .filter_map(|(version, removal)| {
+                    let newer = compare_versions(&version, &offered.version)?;
+                    newer.is_ge().then_some((version, removal, newer.is_gt()))
+                })
+                .max_by(|(a, left, a_newer), (b, right, b_newer)| {
+                    let own = |removal: &Removal| match &removal.place {
+                        Place::Folder(folder) => downloaded == Some(folder.as_ref()),
+                        Place::File(_) | Place::Mix(_) => false,
+                    };
+                    (b_newer.cmp(a_newer))
+                        .then(compare_versions(a, b).unwrap_or(Ordering::Equal))
+                        .then(own(left).cmp(&own(right)))
+                })
+                .map(|(_, removal, newer)| (removal, newer))
+        };
+        let (files, dir) = match offered.kind {
+            PackageKind::Mod => {
+                let mine = installed
+                    .iter()
+                    .filter(|row| row.name.as_ref() == Some(&offered.name));
+                return newest(
+                    mine.filter_map(|row| {
+                        let removal = Removal {
+                            title: row.title().into_owned(),
+                            place: Place::Folder(row.folder.clone()?),
+                        };
+                        Some((row.version.clone()?, removal))
+                    })
+                    .collect(),
+                );
+            }
+            PackageKind::Bot => (&self.bots, "Bots"),
+            PackageKind::Copilot => (&self.copilots, "Copilots"),
+        };
+        newest(
+            files
+                .iter()
+                .filter_map(|file| {
+                    let stem = file.get(..file.len().saturating_sub(5))?;
+                    let (name, version) = stem.rsplit_once(' ')?;
+                    let removal = Removal {
+                        title: stem.to_owned(),
+                        place: Place::File(settings.join(dir).join(file)),
+                    };
+                    name.eq_ignore_ascii_case(&offered.name)
+                        .then(|| (version.to_owned(), removal))
+                })
+                .collect(),
+        )
     }
 
     pub fn set_added(&mut self, folder: String) {
@@ -140,6 +280,7 @@ impl ModLibrary {
             Some(Ok(mods)) => {
                 log::info!("The mod library lists {} mods", mods.len());
                 self.mods = mods;
+                self.refresh_modules(cache);
             }
             Some(Err(error)) => log::info!("The mod library is unavailable: {error:#}"),
             None => return false,
@@ -204,6 +345,7 @@ mod tests {
 
     fn offered(version: &str, needs: Option<&str>) -> LibraryMod {
         LibraryMod {
+            kind: PackageKind::Mod,
             name: "Snow Rhino".into(),
             version: version.into(),
             author: None,
@@ -215,6 +357,70 @@ mod tests {
             byte_length: 1,
             installed_length: 1,
         }
+    }
+
+    #[test]
+    fn version_status_is_separate_for_mods_bots_and_copilots() {
+        let mut library = ModLibrary::default();
+        let mut item = offered("1.2", None);
+        item.kind = PackageKind::Bot;
+        item.file_name = "Snow Rhino 1.2.wasm".into();
+        let mods = [Listed::for_test("Snow Rhino", "2.0")];
+        assert_eq!(library.standing(&item, &mods), Standing::Available);
+        library.bots.push("snow rhino 1.1.wasm".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Newer);
+        item.kind = PackageKind::Copilot;
+        assert_eq!(library.standing(&item, &mods), Standing::Available);
+        library.copilots.push("Snow Rhino 1.2.wasm".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Installed);
+        item.kind = PackageKind::Bot;
+        item.needs = Some("999.0.0".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Unplayable);
+        item.needs = None;
+        library.bots.push("Snow Rhino 1.10.wasm".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Installed);
+
+        // Uninstall takes that file, not the older one or a mod of the name.
+        let settings = Path::new("settings");
+        let (removal, newer) = library.installed_as(&item, &mods, settings).unwrap();
+        assert_eq!((removal.title.as_str(), newer), ("Snow Rhino 1.10", true));
+        assert_eq!(
+            removal.place,
+            Place::File(settings.join("Bots").join("Snow Rhino 1.10.wasm"))
+        );
+        item.version = "1.11".into();
+        assert_eq!(library.installed_as(&item, &mods, settings), None);
+        // The library's own version goes before a newer one.
+        item.version = "1.1".into();
+        let (removal, newer) = library.installed_as(&item, &mods, settings).unwrap();
+        assert_eq!((removal.title.as_str(), newer), ("snow rhino 1.1", false));
+    }
+
+    #[test]
+    fn uninstall_takes_the_download_before_the_players_own_copies() {
+        let library = ModLibrary::default();
+        let item = offered("1.2", None);
+        let row = |folder: &str, version: &str| {
+            let mut row = Listed::for_test("Snow Rhino", version);
+            row.folder = Some(folder.into());
+            row
+        };
+        let takes = |rows: &[Listed]| {
+            let (removal, newer) = library.installed_as(&item, rows, Path::new("s")).unwrap();
+            let Place::Folder(folder) = removal.place else {
+                panic!("a mod is a folder");
+            };
+            (folder, newer)
+        };
+        let download = row("Snow Rhino 1.2", "1.2");
+        let (copy, work) = (row("My Copy", "1.2"), row("My Work", "1.3"));
+        for rows in [
+            [download.clone(), copy.clone(), work.clone()],
+            [work.clone(), copy, download],
+        ] {
+            assert_eq!(takes(&rows), ("Snow Rhino 1.2".to_owned(), false));
+        }
+        assert_eq!(takes(&[work]), ("My Work".to_owned(), true));
     }
 
     #[test]

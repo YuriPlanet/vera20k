@@ -384,6 +384,35 @@ impl Simulation {
         }
         bridge_state_changed
     }
+
+    /// Kratos `PlayWarheadAnim` for a script-driven damage event such as
+    /// `DamageSelf.WarheadAnim`, at an explicit impact coordinate.
+    pub(crate) fn play_kratos_warhead_anim_at(
+        &mut self,
+        rules: &RuleSet,
+        warhead: &WarheadType,
+        damage: i32,
+        location: ProjectileCoord,
+    ) {
+        if let Some((descriptor, coord)) = kratos_warhead_anim(
+            &mut self.interner,
+            &mut self.scenario_rng,
+            &self.map,
+            &self.lightning_storm,
+            rules,
+            warhead,
+            damage,
+            location,
+        ) {
+            let type_name = descriptor.type_name;
+            if let Err(error) = self.spawn_anim_at_world(rules, descriptor, coord) {
+                log::debug!(
+                    "Kratos warhead anim [{}] did not construct: {error}",
+                    self.interner.resolve(type_name)
+                );
+            }
+        }
+    }
 }
 
 fn restart_kratos_timer(

@@ -100,6 +100,40 @@ impl<'a> LiveSlot<'a> {
     pub fn berserk(&self) -> crate::sim::combat::BerserkState {
         self.store.berserk_at(self.slot)
     }
+
+    /// The object's raw low-bridge tube state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn low_bridge_tube_state(
+        &self,
+    ) -> Option<crate::sim::movement::state::LowBridgeTubeMovementState> {
+        self.store.low_bridge_tube_state_at(self.slot)
+    }
+
+    /// The object's raw Kratos aircraft attitude, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
+        self.store.kratos_aircraft_attitude_at(self.slot)
+    }
+
+    /// The object's rare Ares / Behind-indicator links, the all-`None`
+    /// default when unwritten.
+    #[inline]
+    pub fn rare_links(&self) -> &crate::sim::game_entity_state::RareEntityLinks {
+        self.store.rare_links_at(self.slot)
+    }
+
+    /// The object's Iron Curtain / Force Shield state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn invulnerability(
+        &self,
+    ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
+        self.store.invulnerability_at(self.slot)
+    }
 }
 
 impl EntityStore {

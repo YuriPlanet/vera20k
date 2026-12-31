@@ -88,6 +88,20 @@ impl StringInterner {
             serial: next_interner_serial(),
         }
     }
+    /// Copy the interner for a read-only lookup that needs one extra name
+    /// resolved (for example a stock strike warhead no spawned weapon has
+    /// interned yet). The live interner, its order and save state are untouched.
+    pub fn clone_with_extra_for_read(&self, extra: &str) -> Self {
+        let mut copy = Self {
+            to_id: self.to_id.clone(),
+            to_str: self.to_str.clone(),
+            types: self.types.clone(),
+            passive_houses: self.passive_houses.clone(),
+            serial: self.serial,
+        };
+        copy.intern(extra);
+        copy
+    }
 
     /// This interner's identity: distinct from every other interner the
     /// process makes, a clone or a load included (a clone's later ids can

@@ -20,7 +20,9 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::rules::ruleset::RuleSet;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::{AbortConfirmAction, ModalOutcome, resolve_abort_action};
-use crate::ui::shell::abort::{self, AbortButton, AbortLayout, AbortSecondary, abort_layout};
+use crate::ui::shell::abort::{
+    self, AbortButton, AbortLayout, AbortSecondary, LeftTo, abort_layout,
+};
 use crate::ui::shell::page::PageEvent;
 
 fn secondary_for(
@@ -56,14 +58,22 @@ fn secondary_for(
 }
 
 /// Latch the abort dialog's secondary option once on open; it remains fixed
-/// until the dialog closes regardless of background match updates.
+/// until the dialog closes regardless of background match updates. So does
+/// what it says about leaving `for_now`.
 pub fn on_open(
     menus: &mut MatchMenusState,
     mode: SessionMode,
     campaign_installed: bool,
     sim: Option<&crate::sim::world::Simulation>,
+    for_now: bool,
 ) {
     menus.set_abort_secondary(secondary_for(mode, campaign_installed, sim));
+    let shared = sim.is_some_and(crate::sim::world::Simulation::others_play_local_base);
+    menus.set_abort_for_now(for_now.then_some(if shared {
+        LeftTo::Others
+    } else {
+        LeftTo::Computer
+    }));
 }
 
 /// Abort dialog descriptor: no title, Resume Mission as the lower right button.
@@ -90,6 +100,7 @@ pub fn current_abort_layout(
     settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
     let secondary = menus.abort_secondary();
+    let for_now = menus.abort_for_now().is_some();
     super::dialog_page::layout(
         platform,
         renderer,
@@ -99,7 +110,7 @@ pub fn current_abort_layout(
         menus,
         rules,
         settings,
-        |w, h, shell, size| abort_layout(w, h, shell, size, secondary),
+        |w, h, shell, size| abort_layout(w, h, shell, size, secondary, for_now),
     )
 }
 

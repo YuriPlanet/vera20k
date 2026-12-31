@@ -276,6 +276,7 @@ pub fn nav_target_coordinate(
         NavTargetRef::Object { id } => id,
     };
     let entities = entity_store;
+    let active_tube = entities.active_tube(id);
     let Some(entity) = entities.get(id) else {
         // Terrain7F522C+4C is Object4104F0, which forwards virtual+48;
         // the requester does not alter its retained coordinate.
@@ -289,7 +290,7 @@ pub fn nav_target_coordinate(
         )
         .ok_or_else(|| format!("NavCom coordinate target {id} disappeared"));
     };
-    object_navigation_coordinate(entity, requester, terrain, rules, || {
+    object_navigation_coordinate(entity, active_tube, requester, terrain, rules, || {
         let id = requester.expect("Bunker only reads a non-null requester");
         let (entity, status) = entities
             .get_with_status(id)
@@ -307,6 +308,7 @@ pub fn nav_target_coordinate(
 /// `0x004DBDF0` (its tube exit, else its locomotor's retained head).
 pub(crate) fn object_navigation_coordinate(
     entity: &GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     requester: Option<u64>,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: Option<(
@@ -333,7 +335,7 @@ pub(crate) fn object_navigation_coordinate(
             requester_coordinate,
         );
     }
-    super::foot_coordinate::navigation_coordinate(entity, terrain)
+    super::foot_coordinate::navigation_coordinate(entity, active_tube, terrain)
 }
 
 impl crate::sim::world::Simulation {

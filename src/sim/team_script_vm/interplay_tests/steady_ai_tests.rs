@@ -170,12 +170,9 @@ const CURTAIN_STEP: usize = 120;
 /// fire at it (`TechnoClass::GetFireError @ 0x006FC0B0`, T16).
 fn curtain_enemy(sim: &mut Simulation) {
     let now = sim.session().binary_frame();
-    let enemy = sim
-        .entities_mut_for_test()
-        .get_mut(ENEMY)
-        .expect("the enemy tank");
     crate::sim::test_hooks::techno_iron_curtain_for_test(
-        enemy,
+        sim.entities_mut_for_test(),
+        ENEMY,
         None,
         now,
         600,

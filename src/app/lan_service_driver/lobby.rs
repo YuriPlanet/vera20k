@@ -1,6 +1,6 @@
 //! Lobby UI/AppState driver for [`crate::app::lan_service::lobby`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::app::AppState;
 use crate::app::frontend::shell_layout::ShellLayout;
@@ -157,6 +157,10 @@ fn lobby_request(
             );
         }
         LanServiceRequest::Join { game_id, observe } => {
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            if let Some(service) = match_state.lan_service.as_mut() {
+                service.stop_network_mod();
+            }
             let peer = match_state
                 .lan_service
                 .as_ref()
@@ -180,6 +184,8 @@ fn lobby_request(
                     now,
                 )?;
             } else {
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                service.stop_network_mod();
                 let session_mode = match_state.session_mode();
                 let route = frontend.chrome.shell_route();
                 let screen = frontend.chrome.screen().clone();
@@ -233,7 +239,7 @@ fn send_join_request(
     frontend: &FrontendState,
     process_assets: &ProcessAssets,
     name: &str,
-    peer: SocketAddrV4,
+    peer: SocketAddr,
     observe: bool,
 ) -> anyhow::Result<()> {
     let local = frontend.multiplayer_shell_runtime.local_participant();
@@ -267,7 +273,7 @@ pub(super) enum JoinPacket {
 /// one's row leaves before the room publishes again.
 pub(super) fn join(
     state: &mut AppState,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: &LanMessage,
     packet: JoinPacket,
 ) -> anyhow::Result<()> {

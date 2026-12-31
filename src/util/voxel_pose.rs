@@ -166,7 +166,7 @@ pub fn ground_locomotor_matrix(
 ) -> Mat4 {
     let product = |left, right| affine::matrix_product(left, right).expect("finite ground pose");
     let slope = slope_blend.map_or_else(
-        || compute_slope_rotation(if slope_type < 17 { slope_type } else { 0 }),
+        || compute_slope_rotation(slope_type),
         compute_slope_blend_rotation,
     );
     let facing = voxel_body_facing(facing_step);
@@ -216,20 +216,15 @@ pub fn compute_slope_blend_rotation(blend: VxlSlopeBlend) -> Mat4 {
         .expect("nonzero slope duration"),
     )
     .expect("finite slope fraction");
+    let row = |slope: u8| {
+        if usize::from(slope) < super::voxel_slope::SLOPE_ROWS {
+            slope
+        } else {
+            0
+        }
+    };
     slope_matrix_to_mat4(
-        super::voxel_slope::blend_matrix(
-            if blend.from_slope <= 20 {
-                blend.from_slope
-            } else {
-                0
-            },
-            if blend.to_slope <= 20 {
-                blend.to_slope
-            } else {
-                0
-            },
-            phase,
-        )
-        .expect("finite native slope interpolation"),
+        super::voxel_slope::blend_matrix(row(blend.from_slope), row(blend.to_slope), phase)
+            .expect("finite native slope interpolation"),
     )
 }

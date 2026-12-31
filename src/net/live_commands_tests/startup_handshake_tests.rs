@@ -46,6 +46,25 @@ fn start_identity_differs_by_build_and_by_rules() {
     }
 }
 
+/// A match refused at the last moment has to leave through its connection.
+#[test]
+fn a_refused_start_keeps_its_connection() {
+    let rate = NonZeroU32::new(5).unwrap();
+    let wire = transport();
+    let agreement = fixture_agreement(&wire, 0, 73, rate);
+    let prepare = |local_house| {
+        let (agreement, mode) = (agreement.clone(), LiveCommandMode::Wol);
+        LiveCommandSession::prepare(agreement, &wire, local_house, 73, rate, mode, None)
+    };
+    assert!(matches!(
+        prepare(-1).map(drop),
+        Err(LiveCommandError::InvalidLocalHouse(-1))
+    ));
+    let begin = prepare(0).expect("the same connection starts a match");
+    let address = wire.primary_addr().unwrap();
+    assert_eq!(begin(wire).primary_addr().unwrap(), address);
+}
+
 /// A byte-preserving two-socket test relay. It only loses one current READY
 /// and replays three retired datagrams; all controls, checksums and ACKs come
 /// from the production transport and reliability owners.
@@ -55,7 +74,7 @@ fn startup_ready_retries_after_release_and_old_scope_cannot_certify_rematch() {
 
     struct Proxy {
         sockets: [UdpSocket; 2],
-        endpoints: [SocketAddrV4; 2],
+        endpoints: [SocketAddr; 2],
         hold_ready: bool,
         ready_attempts: usize,
         held: Option<Vec<u8>>,
@@ -76,7 +95,7 @@ fn startup_ready_retries_after_release_and_old_scope_cannot_certify_rematch() {
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                         Err(error) => panic!("proxy receive: {error}"),
                     };
-                    assert_eq!(source, std::net::SocketAddr::V4(self.endpoints[side]));
+                    assert_eq!(source, self.endpoints[side]);
                     let packet = &packet[..len];
                     assert!(packet.starts_with(LAN_SCOPE_MAGIC));
                     let frame = &packet[CONNECTION_OFFSET..];
@@ -123,14 +142,10 @@ fn startup_ready_retries_after_release_and_old_scope_cannot_certify_rematch() {
         old_ready: None,
         old_ack: None,
     };
-    let proxy_addresses =
-        proxy
-            .sockets
-            .each_ref()
-            .map(|socket| match socket.local_addr().unwrap() {
-                std::net::SocketAddr::V4(address) => address,
-                _ => unreachable!(),
-            });
+    let proxy_addresses = proxy
+        .sockets
+        .each_ref()
+        .map(|socket| socket.local_addr().unwrap());
     let scope = |epoch| SessionScope {
         epoch: [epoch; 16],
         revision: 1,
@@ -454,7 +469,7 @@ fn initial_response_histories_clear_only_on_successful_barrier_once() {
 
     fn seed_history(
         live: &mut LiveCommandSession,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         sequence: u32,
         now: u32,
     ) {
@@ -497,9 +512,7 @@ fn initial_response_histories_clear_only_on_successful_barrier_once() {
 
     let mut wire = transport();
     let peer_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let std::net::SocketAddr::V4(peer) = peer_socket.local_addr().unwrap() else {
-        unreachable!()
-    };
+    let peer = peer_socket.local_addr().unwrap();
     wire.connections_mut().add_peer(1, peer).unwrap();
     let mut live = LiveCommandSession::new(
         fixture_agreement(&wire, 0, 73, NonZeroU32::new(5).unwrap()),
@@ -582,9 +595,7 @@ fn ordinary_wait_uses_private_response_history_with_larger_primary_global_mean()
 
     let mut wire = transport();
     let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let std::net::SocketAddr::V4(peer) = receiver.local_addr().unwrap() else {
-        unreachable!()
-    };
+    let peer = receiver.local_addr().unwrap();
     wire.connections_mut().add_peer(1, peer).unwrap();
     let mut live = LiveCommandSession::new(
         fixture_agreement(&wire, 0, 73, NonZeroU32::new(5).unwrap()),
@@ -703,9 +714,7 @@ fn ordinary_wait_uses_private_response_history_with_larger_primary_global_mean()
 fn online_initial_probe_waits_for_the_online_table_boundary() {
     let mut wire = transport();
     let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let std::net::SocketAddr::V4(peer) = receiver.local_addr().unwrap() else {
-        unreachable!()
-    };
+    let peer = receiver.local_addr().unwrap();
     wire.connections_mut().add_peer(1, peer).unwrap();
     let mut live = LiveCommandSession::new(
         fixture_agreement(&wire, 0, 73, NonZeroU32::new(5).unwrap()),
@@ -761,10 +770,7 @@ fn initial_probe_repeats_only_at_the_native_wall_clock_boundary() {
     let mut wire = transport();
     let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     receiver.set_read_timeout(Some(STALL_LIMIT)).unwrap();
-    let address = match receiver.local_addr().unwrap() {
-        std::net::SocketAddr::V4(a) => a,
-        _ => unreachable!(),
-    };
+    let address = receiver.local_addr().unwrap();
     wire.connections_mut().add_peer(1, address).unwrap();
     let mut live = LiveCommandSession::new(
         fixture_agreement(&wire, 0, 91, NonZeroU32::new(5).unwrap()),

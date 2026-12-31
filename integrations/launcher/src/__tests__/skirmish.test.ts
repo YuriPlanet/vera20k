@@ -95,13 +95,15 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
       if (change === 'folder') engine.ra2Dir = '/other';
       if (change === 'executable') engine.veraBin = '/other/vera20k';
       if (change === 'mod') user.activeMod = 'other';
-      mocks.runVeraProbe.mockRejectedValueOnce('probe unavailable');
+      // A modded launch retries the failed background check before spawning.
+      mocks.runVeraProbe.mockRejectedValue('probe unavailable');
       app.setUiLang('en');
       await flushAsync();
       expect(mocks.runVeraProbe).toHaveBeenCalledTimes(2);
       app.setTopSection('skirmish', 'skirmish');
       await app.triggerRealSkirmishLaunch();
       expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+      if (change === 'mod') expect(mocks.runVeraProbe).toHaveBeenCalledTimes(3);
       expect(engine.liveProbeJson).toBeNull();
       const saved = document.querySelector<HTMLOptionElement>('[data-sk-country] option[value="-2"]');
       expect(saved?.disabled).toBe(true);
@@ -321,7 +323,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     assertNoDuplicateIds('active room');
   });
 
-  it('clears stale liveProbeJson immediately on mod switch before new probe resolves', async () => {
+  it('commits the new mod and rules together only after the engine accepts the choice', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
     app.state.engine.liveProbeJson = sampleProbe();
@@ -352,9 +354,10 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(modBtn).not.toBeNull();
     modBtn!.click();
 
-    expect(app.state.user.activeMod).toBe('mo336');
-    expect(app.state.engine.liveProbeJson).toBeNull();
-    expect(mocks.saveConfig).toHaveBeenCalledWith(
+    expect(app.state.user.activeMod).toBeNull();
+    expect(app.state.engine.checkingMod).toBe('mo336');
+    expect(app.state.engine.liveProbeJson).toEqual(sampleProbe());
+    expect(mocks.saveConfig).not.toHaveBeenCalledWith(
       expect.objectContaining({ activeMod: 'mo336' })
     );
 
@@ -366,12 +369,96 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
       null,
       'en'
     );
-    expect(app.state.engine.liveProbeJson).toBeNull();
-
     resolveProbe({ ...sampleProbe(), mod: 'mo336' });
     await flushAsync();
     expect(app.state.engine.probing).toBe(false);
+    expect(app.state.user.activeMod).toBe('mo336');
+    expect(mocks.saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ activeMod: 'mo336', originalGame: false })
+    );
     expect(app.state.engine.liveProbeJson?.mod).toBe('mo336');
+  });
+
+  it('keeps working rules on a failed import, rejects empty country lists, and rechecks before spawning', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const { state } = app;
+    state.engine.veraBin = '/bin/vera20k';
+    state.engine.ra2Dir = '/ra2';
+    state.skirmish.mapPath = '/maps/Oceania.map';
+    state.user.activeMod = 'Working';
+    state.engine.liveProbeJson = sampleProbe();
+    mocks.importMod.mockResolvedValueOnce('Broken');
+    mocks.runVeraProbe.mockResolvedValueOnce({ ...sampleProbe(), countries: [] });
+    app.setTopSection('library', 'mods');
+    document.querySelector<HTMLButtonElement>('#mods-add-zip')!.click();
+    await flushAsync();
+    expect(mocks.importMod).toHaveBeenCalledWith('/bin/vera20k', false);
+    expect(mocks.runVeraProbe).toHaveBeenCalledWith('/bin/vera20k', '/ra2', 'Broken', null, 'en');
+    expect(state.user.activeMod).toBe('Working');
+    expect(state.engine.liveProbeJson).toEqual(sampleProbe());
+    expect(mocks.saveConfig).not.toHaveBeenCalledWith(expect.objectContaining({ activeMod: 'Broken' }));
+    mocks.importMod.mockResolvedValueOnce('Ignored');
+    mocks.runVeraProbe.mockResolvedValueOnce({
+      ...sampleProbe(), rules_parts: { ...sampleProbe().rules_parts!, settings: { mod: null } },
+    });
+    document.querySelector<HTMLButtonElement>('#mods-add-folder')!.click();
+    await flushAsync();
+    expect(mocks.importMod).toHaveBeenCalledWith('/bin/vera20k', true);
+    expect(state.user.activeMod).toBe('Working');
+    expect(mocks.saveConfig).not.toHaveBeenCalledWith(expect.objectContaining({ activeMod: 'Ignored' }));
+    mocks.runVeraProbe.mockRejectedValueOnce(new Error('Mod was removed'));
+    await app.triggerRealSkirmishLaunch();
+    expect(state.engine.liveProbeJson).toBeNull();
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+  });
+
+  it('does not launch a mod with stock countries when all its factions are hidden', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/game';
+    app.state.skirmish.mapPath = '/maps/Oceania.map';
+    app.state.user.activeMod = 'Campaign';
+    mocks.runVeraProbe.mockResolvedValueOnce({ ...sampleProbe(), countries: [
+      { index: 0, name: 'Neutral', label: 'Neutral', side: null, selectable: false },
+    ] });
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+    expect(document.getElementById('toast-root')?.textContent).toContain('no playable countries');
+  });
+
+  it('uses the play screen choice for the match and remembers an explicit return to stock', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const { state } = app;
+    state.engine.veraBin = '/bin/vera20k';
+    state.engine.ra2Dir = '/ra2';
+    state.skirmish.mapPath = '/maps/Oceania.map';
+    state.localMods = { modsDir: '/mods', available: true, mods: [{
+      folder: 'Winter Ops', title: 'Winter', version: '2', description: '', requiresAres: false, path: '/mods/Winter Ops',
+    }] };
+    app.setTopSection('skirmish');
+    const pick = async (folder: string) => {
+      const selector = document.querySelector<HTMLSelectElement>('#play-mod')!;
+      selector.value = folder;
+      selector.dispatchEvent(new Event('change', { bubbles: true }));
+      await flushAsync();
+    };
+    await pick('Winter Ops');
+    expect(state.user.activeMod).toBe('Winter Ops');
+    state.skirmish.seats[0].sideIndex = 8;
+    mocks.runVeraProbe.mockResolvedValueOnce({ ...sampleProbe(), countries: [
+      { index: 1, name: 'Winter', label: 'Winter', side: 0, selectable: true },
+    ] });
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 44 });
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(expect.objectContaining({ modFolder: 'Winter Ops' }));
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(expect.objectContaining({
+      seats: expect.arrayContaining([expect.objectContaining({ isAi: false, sideIndex: -1 })]),
+    }));
+    expect(state.skirmish.seats[0].sideIndex).toBe(8);
+    app.setTopSection('campaign');
+    expect(document.querySelector<HTMLSelectElement>('#play-mod')!.value).toBe('Winter Ops');
+    await pick('');
+    expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ activeMod: null, originalGame: true }));
   });
 
   it('keeps the featured eight-player preview separate from a 120-player variant until explicitly chosen', () => {

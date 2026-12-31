@@ -676,9 +676,9 @@ impl HealthBarMode {
     }
 }
 
-/// The HD art list (`render::hd_switch`, `[VERA] HdArt=`): Off, the original
-/// picture, or On, the HD art over the world and the HD sidebar. The HD art
-/// key (Page Up) flips the same setting in a match. Presentation only.
+/// The HD art list (`render::hd_switch`, `[VERA] HdArtWithPack=`): Off, the
+/// original picture, or On, the HD art over the world and the HD sidebar. The
+/// HD art key (Page Up) flips the same setting in a match. Presentation only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdLook {
     #[default]
@@ -689,7 +689,7 @@ pub enum HdLook {
 impl HdLook {
     const ALL: [Self; 2] = [Self::Off, Self::On];
 
-    /// The list's rows, top to bottom; the first is the default.
+    /// The list's rows, top to bottom.
     pub fn choices() -> Vec<Self> {
         Self::ALL.to_vec()
     }
@@ -709,11 +709,6 @@ impl HdLook {
             Self::Off => "VERA:HdLookOff",
             Self::On => "VERA:HdLookOn",
         })
-    }
-
-    /// The rows while no HD art pack runs: Off alone.
-    pub fn choices_without_pack() -> Vec<Self> {
-        vec![Self::Off]
     }
 }
 
@@ -1024,7 +1019,7 @@ pub enum LauncherComboId {
     HealthBars,
     /// The whole-viewport colour filter.
     ColorVision,
-    /// HD art, Off or On (`[VERA] HdArt=`).
+    /// HD art, Off or On (`[VERA] HdArtWithPack=`).
     HdLook,
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
@@ -1269,8 +1264,8 @@ pub enum LauncherCheckboxId {
     /// The music plays both editions' songs, Red Alert 2's and Yuri's
     /// Revenge's; off, each edition plays only its own. Takes effect at once.
     MixEditionPlaylists,
-    /// Far-off fights sound dull, blasts in sight carry further and the
-    /// battle gets quieter as the camera zooms out; off, the original's sound
+    /// Blasts in sight carry further and the battle gets quieter as the
+    /// camera zooms out; off, the original's sound
     /// (`audio::sfx::distance`). Takes effect at once.
     DistanceSound,
     /// Shift + left click on a mobile build cameo queues several copies.
@@ -1299,14 +1294,16 @@ pub enum LauncherCheckboxId {
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
     MinimapBeacons,
+    /// The cursors of players sharing the local House show on the battlefield.
+    TeammateCursors,
     /// The pointer stays inside the game window.
     LockCursor,
     /// The window, taskbar and Dock show VERA's artwork instead of the red star.
     VeraIcon,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    DiscordPresence,
     /// A sidebar drawn at a whole multiple draws its radar at that multiple.
     HdRadar,
-    /// A sidebar drawn at a whole multiple draws from smoothed xBR copies.
-    SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
     /// The main menu, Single Player, Movies & Credits, Skirmish and Options
@@ -1458,10 +1455,9 @@ impl Setting {
     }
 
     /// Whether this build exposes it in Options and desktop settings: the browser
-    /// build has no VSync, High Refresh Rate or HD Map Previews, only Windows has
-    /// a Graphics API to pick, and co-pilot/automation controls stay hidden from
-    /// the UI while Wasm and VERA.INI support remain active in the backend. The
-    /// [`LauncherCheckboxId::ini_only`] boxes are hidden the same way.
+    /// build has no VSync, High Refresh Rate or HD Map Previews, and only Windows
+    /// has a Graphics API to pick. The [`LauncherCheckboxId::ini_only`] boxes
+    /// stay hidden while VERA.INI still reads them.
     pub const fn available(self) -> bool {
         match self {
             Self::Checkbox(
@@ -1470,8 +1466,6 @@ impl Setting {
             Self::List(LauncherComboId::GraphicsApi) => HAS_GRAPHICS_API,
             Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
-            Self::List(LauncherComboId::Copilot)
-            | Self::Checkbox(LauncherCheckboxId::AutomationAllowed) => false,
             Self::Checkbox(id) => !id.ini_only(),
             _ => true,
         }
@@ -1559,7 +1553,7 @@ pub const ROWS: &[Row] = {
         row!(Extensions, List(Phobos), "PhobosSetting"),
         row!(Extensions, List(Copilot), "Copilot"),
         row!(
-            Gameplay,
+            Extensions,
             Checkbox(AutomationAllowed),
             "VERA:AllowAutomation",
             "VERA:AllowAutomationHelp"
@@ -1581,7 +1575,6 @@ pub const ROWS: &[Row] = {
         row!(Interface, List(Sidebar), "Sidebar"),
         row!(Interface, List(SidebarColumns), "SidebarColumns"),
         row!(Interface, Checkbox(HdRadar), "HdRadar"),
-        row!(Interface, Checkbox(SmoothSidebar), "SmoothSidebar"),
         row!(Interface, List(HealthBars), "HealthBars"),
         row!(
             Interface,
@@ -1618,6 +1611,7 @@ pub const ROWS: &[Row] = {
             Slider(EvaNotificationCompensation),
             "EvaNotificationCompensation"
         ),
+        row!(Interface, Checkbox(TeammateCursors), "TeammateCursors"),
         row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
@@ -1678,6 +1672,8 @@ pub const ROWS: &[Row] = {
         row!(General, Checkbox(WideMainMenu), "WideMainMenu"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        row!(General, Checkbox(DiscordPresence), "DiscordPresence"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
         row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
         // The features that change how the game plays, under their master
@@ -1882,8 +1878,7 @@ pub enum LauncherParentResult {
     Back,
     Keyboard,
     /// VERA's own: the Mods page, a child of the dialog as Keyboard is. The
-    /// profile is written before it opens, since Use This Mod leaves the game
-    /// from there.
+    /// profile is written before it opens, since Play leaves the game from there.
     Mods,
     /// VERA's own: the Play Profiles page, a child of the dialog as Mods is.
     Profiles,
@@ -1943,6 +1938,10 @@ impl Default for LauncherOptionsValues {
             C::HdMapPreviews,
             C::CommanderFeedback,
             C::BuildPerimeter,
+            C::DistanceSound,
+            C::TeammateCursors,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            C::DiscordPresence,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]
@@ -2242,6 +2241,11 @@ impl OptionsDialogState {
     pub fn set_copilots(&mut self, copilots: Vec<String>, selected: String) {
         self.copilots = copilots;
         self.copilot = selected;
+    }
+
+    /// Whether a co-pilot is installed or still picked.
+    pub fn has_copilot(&self) -> bool {
+        !self.copilots.is_empty() || !self.copilot.is_empty()
     }
 
     /// The Co-pilot list's rows: Off (empty), discovered `.wasm` files, and
@@ -2926,10 +2930,7 @@ mod tests {
             state.shell_checkbox_checked(C::SidebarSixTabs),
             "the tick stays"
         );
-        assert!(
-            state.checkbox_enabled(C::SmoothSidebar),
-            "other boxes stay live"
-        );
+        assert!(state.checkbox_enabled(C::HdRadar), "other boxes stay live");
         // Left Support Powers bar follows the master switch, and its sub-controls
         // require both the master switch and the left bar box.
         assert!(!state.checkbox_enabled(C::LeftSupportPowerBar));
@@ -2980,26 +2981,25 @@ mod tests {
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
         let boxes = LauncherCheckboxId::COUNT
-            // AutomationAllowed stays in LauncherCheckboxId for VERA.INI persistence
-            // while remaining hidden from the Options UI, as do the three end-game
-            // switches and Commander Clips.
-            - 1
+            // The three end-game switches and Commander Clips stay in
+            // LauncherCheckboxId for VERA.INI while hidden from the Options UI.
             - 4
+            // Allow Automation is on Extensions, which only the main menu has.
+            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
-        assert!(!placed.contains(&Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)));
         assert!(
             !placed
                 .iter()
                 .any(|s| matches!(s, Setting::Checkbox(id) if id.ini_only()))
         );
-        assert!(!placed.contains(&Setting::List(LauncherComboId::Copilot)));
-        assert!(
-            !Category::Extensions
-                .settings()
-                .contains(&Setting::List(LauncherComboId::Copilot))
-        );
+        for setting in [
+            Setting::List(LauncherComboId::Copilot),
+            Setting::Checkbox(LauncherCheckboxId::AutomationAllowed),
+        ] {
+            assert!(Category::Extensions.settings().contains(&setting));
+        }
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
         // these pages keep its list.

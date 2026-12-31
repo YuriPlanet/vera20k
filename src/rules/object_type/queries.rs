@@ -318,6 +318,13 @@ impl ObjectType {
         &self.kratos_freeze
     }
 
+    /// Kratos AE assignment keys and passenger groups for this type.
+    pub fn kratos_attach_effect(
+        &self,
+    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+        &self.kratos_attach_effect
+    }
+
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     /// While `phobos` is on every port answers from Phobos' `AlternateFLHs`.
     pub fn alternate_fire_flh(&self, port: usize, phobos: bool) -> crate::rules::flh::Flh {
@@ -2703,13 +2710,26 @@ impl ObjectType {
         self.band_selectable_in(false)
     }
 
+    /// [`Self::band_selectable_in`] with an extension hook that makes the
+    /// `0x00465D40` type query answer true (Phobos `BuildingTypeSelectable`);
+    /// Ares `MassSelectable=` (`0x00459C03`) still overrides the result.
+    pub(crate) fn band_selectable_in_with_type_query_hook(
+        &self,
+        per_factory_queues: bool,
+        type_query_hook: bool,
+    ) -> bool {
+        self.building_type_ext.mass_selectable(
+            type_query_hook
+                || self.is_1x1_with_undeploy()
+                || (per_factory_queues && self.has_factory()),
+        )
+    }
+
     /// [`Self::band_selectable`], where VERA's `PerFactoryQueues=yes` makes a
     /// factory (`Factory=`) mass selectable unless `MassSelectable=no` says
     /// otherwise (docs/en/multi-factory-production.md).
     pub fn band_selectable_in(&self, per_factory_queues: bool) -> bool {
-        self.building_type_ext.mass_selectable(
-            self.is_1x1_with_undeploy() || (per_factory_queues && self.has_factory()),
-        )
+        self.band_selectable_in_with_type_query_hook(per_factory_queues, false)
     }
 
     /// The slot the per-class House and HouseType factor getters select by the

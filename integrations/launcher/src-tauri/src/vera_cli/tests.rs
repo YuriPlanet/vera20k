@@ -1,10 +1,33 @@
 use super::*;
-use super::process::{is_unsupported_probe_lang_error, validate_probe_lang};
+use super::process::{is_unsupported_probe_lang_error, match_is_over, validate_probe_lang};
 use crate::config::EngineSettings;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+#[test]
+fn mod_args_preserve_folders_and_leave_profile_stacks_to_the_engine() {
+    assert_eq!(process::mod_args(None), ["--no-mod"]);
+    assert_eq!(process::mod_args(Some("Winter Ops")), ["--mod", "Winter Ops"]);
+    assert!(process::mod_args(Some(crate::config::PROFILE_MODS)).is_empty());
+}
+
+/// The match's record goes once there is nothing to reconnect to. It stays after a crash or a
+/// lost connection, and for a player who left for now.
+#[test]
+fn a_match_that_is_over_is_not_offered_again() {
+    for result in ["won", "lost", "draw", "quit"] {
+        assert!(match_is_over(result, 0, false), "{result}");
+    }
+    for (result, exit_code, can_return) in [
+        ("failed", 101, false),
+        ("disconnected", 13, false),
+        ("disconnected", 13, true),
+        ("quit", 0, true),
+    ] {
+        assert!(!match_is_over(result, exit_code, can_return), "{result}");
+    }
+}
 
 fn sample_skirmish_req() -> SkirmishLaunchRequest {
     SkirmishLaunchRequest {

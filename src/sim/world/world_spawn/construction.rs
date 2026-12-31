@@ -302,7 +302,10 @@ fn attach_starting_effects(
     rules: &RuleSet,
 ) {
     let mut initial = crate::sim::attach_effect::AttachEffectList::default();
-    let invulnerability = ge.invulnerability().copied();
+    // A freshly constructed object has no curtain yet; the column installs
+    // `None` when it is stored.
+    let invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> =
+        None;
     let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
         firepower: 1.0,
         armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),

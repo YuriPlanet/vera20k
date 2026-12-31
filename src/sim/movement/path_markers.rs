@@ -19,7 +19,7 @@
 //! Executed native inputs/costs: `tools/spatial_oracle/astar_hills_markers.json`.
 
 #[cfg(any(test, feature = "test-support"))]
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -68,17 +68,25 @@ impl BridgeMarkerPeer {
 #[derive(Debug, Clone, Default)]
 pub(super) struct BridgeMarkerPeerSnapshot {
     peers: BTreeMap<u64, BridgeMarkerPeer>,
+    /// The cells whose ground list holds a terrain object.
+    terrain_cells: BTreeSet<(u16, u16)>,
 }
 
 /// ID-to-facts lookup behind `UpdateBridgePassability`'s object-list walks.
 pub(super) trait BridgeMarkerPeerLookup {
     fn peer(&self, entity_id: u64) -> Option<BridgeMarkerPeer>;
+    /// Whether a terrain object, such as a tree, stands on `cell`'s ground
+    /// list (`+0xE4`), which [`OccupancyGrid`] does not hold.
+    fn has_terrain_object(&self, cell: (u16, u16)) -> bool;
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl BridgeMarkerPeerLookup for BridgeMarkerPeerSnapshot {
     fn peer(&self, entity_id: u64) -> Option<BridgeMarkerPeer> {
         self.peers.get(&entity_id).copied()
+    }
+    fn has_terrain_object(&self, cell: (u16, u16)) -> bool {
+        self.terrain_cells.contains(&cell)
     }
 }
 
@@ -91,6 +99,9 @@ pub struct LiveBridgeMarkerPeers<'a> {
     pub mover_id: u64,
     pub mover: Option<&'a BridgeMarkerPeer>,
     pub entities: &'a EntityStore,
+    /// Answers [`BridgeMarkerPeerLookup::has_terrain_object`]; the terrain
+    /// object store lives in a higher crate.
+    pub terrain_object_on: &'a dyn Fn((u16, u16)) -> bool,
     pub rules: &'a crate::rules::ruleset::RuleSet,
     pub interner: &'a StringInterner,
 }
@@ -112,6 +123,9 @@ impl BridgeMarkerPeerLookup for LiveBridgeMarkerPeers<'_> {
                 .get(entity_id)
                 .map(|entity| peer_from_entity(entity, self.rules, self.interner))
         }
+    }
+    fn has_terrain_object(&self, cell: (u16, u16)) -> bool {
+        (self.terrain_object_on)(cell)
     }
 }
 
@@ -166,6 +180,7 @@ impl<'a> DeferredBridgeMarker<'a> {
         self,
         entities: &'a EntityStore,
         raw_occupation: &'a RawCellOccupationGrid,
+        terrain_object_on: &'a dyn Fn((u16, u16)) -> bool,
     ) -> BridgeMarkerContext<'a> {
         BridgeMarkerContext {
             // PathfinderClass+0x03 is initialized to one by the process-static
@@ -175,6 +190,7 @@ impl<'a> DeferredBridgeMarker<'a> {
                 mover_id: self.mover_id,
                 mover: self.mover,
                 entities,
+                terrain_object_on,
                 rules: self.rules,
                 interner: self.interner,
             },
@@ -534,6 +550,10 @@ pub(super) fn build_bridge_passability_search(
             layer: direct_layer,
             start: 0,
         })
+    } else if !direct_deck && peers.has_terrain_object(unsigned_cell(probe)) {
+        // 0x0042ADD4 tests the head of the whole list. A tree there skips
+        // the nearby lookup, then replays no route of its own.
+        None
     } else {
         find_nearby_bridge_peer_suffix(
             peers,
@@ -617,6 +637,116 @@ pub(super) fn build_bridge_passability_search(
 mod tests {
     use super::*;
     use crate::sim::occupancy::CellListInsertion;
+
+    /// A fast mover at (5, 6) faces east to the probe (6, 6). A slower
+    /// infantryman listed on (6, 7) is stepping into the probe, and its
+    /// route goes on to (7, 6) and (8, 6).
+    fn search_beside_infantry(
+        tree: Option<(u16, u16)>,
+        deck: bool,
+        listed_on_probe: bool,
+        urgency: u8,
+    ) -> BridgeMarkerSearch {
+        use crate::sim::components::DriveCoord;
+        let mut grid = PathGrid::new(12, 12);
+        grid.set_bridge_cell_decoupled_for_test(6, 6, 0, deck, deck, 4, false);
+        let mut raw = RawCellOccupationGrid::new();
+        raw.mark_ground(6, 6, 4);
+        raw.mark_ground(4, 4, 1);
+        let height = if deck {
+            4 * GROUND_LEVEL_HEIGHT_LEPTONS
+        } else {
+            0
+        };
+        let route = [0, 2, 2];
+        let mut path_head = [0; PEER_MARKER_REPLAY_LIMIT];
+        path_head[..route.len()].copy_from_slice(&route);
+        let mut peers = BridgeMarkerPeerSnapshot::default();
+        peers.terrain_cells.extend(tree);
+        peers.peers.insert(
+            1,
+            BridgeMarkerPeer {
+                category: EntityCategory::Infantry,
+                foot_derived: true,
+                type_ref: InternedId::from_index(1),
+                speed: 4,
+                path_start: (6, 7),
+                path_head,
+                path_head_len: route.len(),
+                at_coord: super::super::at_coord::AtCoordQuery::from_state(
+                    LocomotorKind::Walk,
+                    DriveCoord::cell(6, 7, height),
+                    Some(DriveCoord::cell(6, 6, height)),
+                    Default::default(),
+                ),
+            },
+        );
+        let mut occupancy = OccupancyGrid::new();
+        occupancy.add(
+            6,
+            if listed_on_probe { 6 } else { 7 },
+            1,
+            MovementLayer::Ground,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+        build_bridge_passability_search(
+            true,
+            &peers,
+            &occupancy,
+            &raw,
+            &grid,
+            None,
+            Some(PlayfieldBounds::from_normalized_local_size(
+                10, 0, 0, 10, 10,
+            )),
+            BridgeMarkerMover {
+                current_cell: (5, 6),
+                facing: 0x4000,
+                on_bridge: deck,
+                type_ref: InternedId::from_index(0),
+                speed: 8,
+                unlisted: None,
+            },
+            urgency,
+        )
+    }
+
+    #[test]
+    fn a_tree_on_the_faced_cell_skips_the_nearby_peer_lookup() {
+        let marked = |search: &BridgeMarkerSearch| search.overlay.contains((8, 6));
+        let open = search_beside_infantry(None, false, false, 1);
+        assert_eq!(open.effective_urgency, 1);
+        assert!(marked(&open));
+
+        // No peer route is replayed, so urgency 1 falls to 0 (0x0042AECA).
+        let tree = search_beside_infantry(Some((6, 6)), false, false, 1);
+        assert_eq!(tree.effective_urgency, 0);
+        assert!(tree.overlay.is_empty());
+
+        // Urgency 2 keeps its occupation marks; the occupied probe cancels.
+        let urgent = search_beside_infantry(Some((6, 6)), false, false, 2);
+        assert_eq!(urgent.effective_urgency, 2);
+        assert!(!marked(&urgent));
+        assert!(urgent.overlay.contains((4, 4)));
+        assert!(!urgent.overlay.contains((6, 6)));
+    }
+
+    #[test]
+    fn only_a_tree_on_the_selected_list_skips_the_lookup() {
+        for (tree, deck, listed_on_probe) in [
+            // A tree elsewhere, even on the infantryman's own cell.
+            ((6, 7), false, false),
+            // The deck's list (+0xE8) does not hold the tree below.
+            ((6, 6), true, false),
+            // An infantryman already beside the tree is on the list itself.
+            ((6, 6), false, true),
+        ] {
+            let search = search_beside_infantry(Some(tree), deck, listed_on_probe, 1);
+            assert_eq!(search.effective_urgency, 1, "{tree:?} {deck}");
+            assert!(search.overlay.contains((8, 6)), "{tree:?} {deck}");
+        }
+    }
 
     fn assert_native_peer_suffix(name: &str, probe: (i16, i16), occupied: (u16, u16)) {
         // Native slot40 executions preserve the complete head/handoff query.

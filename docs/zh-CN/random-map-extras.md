@@ -102,7 +102,9 @@ ToxicHaze=70,80,120,60
 
 ## 保存的地图与代码
 
-保存的随机地图（`.SED`）会把每个未关闭的选项保存为 `[RandomMap]` 中各自的键：`VeraOreVariant=`、`VeraTownVariant=`、`VeraMood=`、`VeraRuins=`、`VeraCountryside=`、`VeraLandmark=`、`VeraFences=`、`VeraCentreGems=`、`VeraFairTech=`、`VeraRoads=`、`VeraBaseRoom=` 和 `VeraSeaAccess=`，每个都是从 1 开始的数字。六个高级滑块保存为 `VeraTechBuildings=`、`VeraDerelicts=`、`VeraDamage=`、`VeraCivilians=`、`VeraAnimals=` 和 `VeraWild=`，每个 0..100，仅大于 0 时写入。
+保存的随机地图（`.SED`）会把每个未关闭的选项保存为 `[RandomMap]` 中各自的键：`VeraOreVariant=`、`VeraTownVariant=`、`VeraMood=`、`VeraRuins=`、`VeraCountryside=`、`VeraLandmark=`、`VeraFences=`、`VeraCentreGems=`、`VeraFairTech=`、`VeraRoads=`、`VeraBaseRoom=`、`VeraSeaAccess=` 和 `VeraTownStyle=`，每个都是从 1 开始的数字。六个高级滑块保存为 `VeraTechBuildings=`、`VeraDerelicts=`、`VeraDamage=`、`VeraCivilians=`、`VeraAnimals=` 和 `VeraWild=`，每个 0..100，仅大于 0 时写入。
+
+`vera20k --generate-map`、浏览器的 `generate_map()` 与随机地图房间接受这些 `.SED` 键和共享代码，因此对话框提供的全部选项与额外项都可以在对话框之外使用。
 
 共享代码以 `VR1-` 开头，后接若干五个字符的分组。它包含生成它的 VERA20k 版本、每个选项、种子和附加内容，并以校验值结尾，因此输错的代码会被拒绝。它省略地图描述。字母不区分大小写，`I`、`L`、`O` 分别读作 `1`、`1`、`0`。来自另一个 VERA20k 版本的代码仍然可以读取，但对话框会警告地图可能不同，因为另一版本的生成器可能从相同选项构建出另一张地图。新的六滑块代码会显式标记人口字段。滑块出现之前的代码加载时六项全为零。早期开发版本用三滑块标志表示六个值。当同一串字节同时符合两种格式时，VERA 读取原始三滑块布局。
 

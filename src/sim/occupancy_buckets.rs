@@ -139,3 +139,24 @@ pub fn air_spatial_query_bucket_order(
     push_corner(&mut order, center, east, south, 1, 1);
     order.buckets.into_iter().take(order.len)
 }
+
+/// The buckets Phobos `AircraftTrackerClass_FillCurrentVector` (hook
+/// `0x412B40`) reads instead: every one the square of `radius_cells` around
+/// `center` touches, row by row and each once. The original's runs leave out
+/// buckets such as (3, 1) from the center.
+pub fn phobos_air_query_bucket_order(
+    center: (i32, i32),
+    radius_cells: i32,
+    map_width: u16,
+    map_height: u16,
+) -> impl Iterator<Item = u16> {
+    let radius = radius_cells.max(1);
+    let corner = |delta: i32| {
+        let cell = |v: i32| v.saturating_add(delta).clamp(0, i32::from(u16::MAX)) as u16;
+        air_spatial_bucket_index(cell(center.0), cell(center.1), map_width, map_height)
+    };
+    let (first, last) = (corner(-radius), corner(radius));
+    let side = AIR_SPATIAL_BUCKET_SIDE;
+    (first / side..=last / side)
+        .flat_map(move |row| (first % side..=last % side).map(move |column| row * side + column))
+}

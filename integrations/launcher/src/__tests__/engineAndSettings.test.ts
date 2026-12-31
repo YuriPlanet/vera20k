@@ -874,6 +874,23 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(false);
     app.closeModal();
 
+    // 3b. An invite to the room the player is in opens it, and leaves its settings alone
+    app.state.pendingDeepLink = null;
+    app.state.online.connected = true;
+    Object.assign(app.state.online.room, { inRoom: true, channelName: 'Friday Night 4v4' });
+    mocks.joinLobbyRoom.mockClear();
+    app.state.subTab = 'lobbies';
+    await app.handleDeepLinkAction({
+      kind: 'join',
+      roomName: 'friday night 4V4',
+      password: null,
+      raw: 'vera20k://join/friday%20night%204V4',
+    });
+    expect(app.state.subTab).toBe('room');
+    expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+    app.state.online.room.inRoom = false;
+    app.state.online.connected = false;
+
     // 4. Pasting vera20k://seed/... into Command Palette executes immediately on Enter
     app.openCommandPalette();
     const cmdInp = document.querySelector<HTMLInputElement>('#modal-root #cmd-inp')!;
@@ -932,32 +949,78 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(String((writeText.mock.calls[0] as unknown[])[0])).toContain('vera20k://join/');
   });
 
-  it('computes Discord Rich Presence states and configures opt-in RPC cleanly from Settings', async () => {
-    const lobbyPresence = computeDiscordPresence({
+  it('defaults to Discord activity, waits for preferences and yields to the running game', async () => {
+    const { createInitialLauncherState } = await import('../state/store');
+    expect(createInitialLauncherState().engine.discordRpcEnabled).toBe(true);
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const { engine, discord, user } = app.state;
+    engine.discordRpcEnabled = true;
+    app.syncDiscordPresence(true);
+    expect(mocks.setDiscordPresence).not.toHaveBeenCalled();
+    discord.preferencesLoaded = true;
+    engine.discordRpcEnabled = false;
+    app.syncDiscordPresence(true);
+    expect(mocks.setDiscordPresence).not.toHaveBeenCalled();
+    engine.discordRpcEnabled = true;
+    user.activeMod = 'Private folder';
+    app.syncDiscordPresence(true);
+    expect(mocks.setDiscordPresence).toHaveBeenCalledWith(expect.objectContaining({
+      details: 'In Launcher', state: 'Mod selected', largeImage: 'vera20k', largeText: 'VERA20K',
+    }));
+    engine.running = { pid: 24, mode: 'skirmish', label: 'Hidden', runDir: '/local', startedEpochMs: 1000 };
+    app.syncDiscordPresence();
+    expect(mocks.setDiscordPresence).toHaveBeenLastCalledWith(null);
+    engine.running = null;
+    app.syncDiscordPresence();
+    expect(mocks.setDiscordPresence).toHaveBeenLastCalledWith(expect.objectContaining({ details: 'In Launcher' }));
+    expect(JSON.stringify(mocks.setDiscordPresence.mock.calls)).not.toContain('Private folder');
+  });
+
+  it('refreshes a background Discord reconnect when opening the page without losing a draft', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.discordRpcEnabled = true;
+    app.state.discord.status = { enabled: true, connected: false, hasAppId: true, appIdSource: 'default', lastError: 'Offline' };
+    mocks.getDiscordRpcStatus.mockResolvedValueOnce({
+      enabled: true, connected: true, hasAppId: true, appIdSource: 'default', lastError: null,
+    });
+    app.openAccountModal('launcher');
+    document.querySelector<HTMLButtonElement>('[data-launcher-page="discord"]')!.click();
+    const input = document.querySelector<HTMLInputElement>('#ln-discord-app-id')!;
+    input.value = '123456789012345678';
+    await flushAsync();
+    expect(document.querySelector('[data-discord-status]')?.textContent).toContain('Connected');
+    expect(document.querySelector('[data-discord-error]')?.textContent).toBe('');
+    expect(input.isConnected && input.value).toBe('123456789012345678');
+  });
+
+  it('computes Discord Rich Presence states and configures RPC overrides from Settings', async () => {
+    const lobby = {
       running: null,
       inQuickMatchQueue: false,
       qmStartedEpochSec: null,
       inRoom: true,
-      roomName: 'Friday Night 4v4',
       roomMapName: 'Heck Freezes Over',
-      roomPartyId: 'room-1',
       roomPlayers: 6,
       roomMaxPlayers: 8,
       onlineConnected: true,
       activeMod: null,
-    });
+    };
+    const lobbyPresence = computeDiscordPresence(lobby);
     expect(lobbyPresence.details).toContain('Heck Freezes Over');
     expect(lobbyPresence.partySize).toBe(6);
     expect(lobbyPresence.partyMax).toBe(8);
+    expect(lobbyPresence.partyId).toBeUndefined();
+    expect(lobbyPresence.state).toBe('Multiplayer Room');
+    for (const roomMapName of ['/private/map', 'personal.map', 'C:\\Maps\\local']) {
+      expect(computeDiscordPresence({ ...lobby, roomMapName }).details).toBe('In Lobby — Custom Map');
+    }
 
     const qmPresence = computeDiscordPresence({
       running: null,
       inQuickMatchQueue: true,
       qmStartedEpochSec: 1700000100,
       inRoom: false,
-      roomName: '',
       roomMapName: '',
-      roomPartyId: '',
       roomPlayers: 0,
       roomMaxPlayers: 0,
       onlineConnected: true,
@@ -977,9 +1040,7 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
       inQuickMatchQueue: false,
       qmStartedEpochSec: null,
       inRoom: false,
-      roomName: '',
       roomMapName: '',
-      roomPartyId: '',
       roomPlayers: 0,
       roomMaxPlayers: 0,
       onlineConnected: true,
@@ -988,7 +1049,7 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(watchPresence.details).toBe('Watching Live Match');
     expect(watchPresence.startTimestamp).toBe(1700000200);
 
-    // Settings -> Launcher & Performance Discord RPC opt-in toggle & App ID
+    // Settings -> Launcher & Performance Discord RPC toggle & App ID
     mocks.isTauriRuntime.mockReturnValue(true);
     app.openAccountModal('launcher');
     assertNoDuplicateIds('settings/launcher-discord');

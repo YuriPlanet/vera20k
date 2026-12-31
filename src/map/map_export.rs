@@ -111,19 +111,7 @@ fn write_map_text(
     // copying a *loaded* map's ini here would repeat `[Basic]`, `[Map]` and the
     // pack sections above, and the copied `NewINIFormat`/`[OverlayPack]` would
     // follow this writer's. Filter those before wiring a save-as-map.
-    for section_name in map.ini.section_names() {
-        if section_name.eq_ignore_ascii_case("VeraDerelicts") {
-            continue; // Rebuilt below using the exported structure indices.
-        }
-        let Some(section) = map.ini.section(section_name) else {
-            continue;
-        };
-        writeln!(out, "[{section_name}]")?;
-        for (key, value) in section.raw_entries() {
-            writeln!(out, "{key}={value}")?;
-        }
-        out.push('\n');
-    }
+    push_sections(out, &map.ini, &["VeraDerelicts"])?;
 
     // The start header the map list reads for its numbered markers
     // (`0x00689D64..0x00689E62`): the projected playfield and each start.
@@ -143,27 +131,11 @@ fn write_map_text(
         out.push('\n');
     }
 
-    // The thumbnail `DecodePreviewPackToSurface @ 0x00641B00` reads: the
-    // `Size` rect's last two fields, and 24-bit RGB rows through LZO blocks.
     if let Some(preview) = preview
         && preview.width > 0
         && preview.rgba.len() == preview.width as usize * preview.height as usize * 4
     {
-        writeln!(
-            out,
-            "[Preview]\nSize=0,0,{},{}\n",
-            preview.width, preview.height
-        )?;
-        let rgb: Vec<u8> = preview
-            .rgba
-            .chunks_exact(4)
-            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-            .collect();
-        push_pack(
-            out,
-            "PreviewPack",
-            &crate::util::lzo::compress_chunks(&rgb, PACK_BLOCK),
-        )?;
+        push_preview(out, preview)?;
     }
 
     let mut waypoints: Vec<_> = map.waypoints.iter().collect();
@@ -260,8 +232,58 @@ fn write_map_text(
         &crate::util::lcw::compress_chunks(&frames, PACK_BLOCK),
     )?;
 
-    let mut cells = Vec::with_capacity(map.cells.len() * 11);
-    for cell in &map.cells {
+    push_cells(out, &map.cells)
+}
+
+/// Keep the source order of the sections and keys that the caller is not rebuilding.
+pub(super) fn push_sections(
+    out: &mut String,
+    ini: &crate::rules::ini_parser::IniFile,
+    omit: &[&str],
+) -> std::fmt::Result {
+    for section_name in ini.section_names() {
+        if omit
+            .iter()
+            .any(|name| section_name.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        let Some(section) = ini.section(section_name) else {
+            continue;
+        };
+        writeln!(out, "[{section_name}]")?;
+        for (key, value) in section.raw_entries() {
+            writeln!(out, "{key}={value}")?;
+        }
+        out.push('\n');
+    }
+    Ok(())
+}
+
+pub(super) fn push_preview(out: &mut String, preview: ExportPreview<'_>) -> std::fmt::Result {
+    writeln!(
+        out,
+        "[Preview]\nSize=0,0,{},{}\n",
+        preview.width, preview.height
+    )?;
+    let rgb: Vec<u8> = preview
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    push_pack(
+        out,
+        "PreviewPack",
+        &crate::util::lzo::compress_chunks(&rgb, PACK_BLOCK),
+    )
+}
+
+pub(super) fn push_cells(
+    out: &mut String,
+    terrain: &[crate::map::map_file::MapCell],
+) -> std::fmt::Result {
+    let mut cells = Vec::with_capacity(terrain.len() * 11);
+    for cell in terrain {
         cells.extend_from_slice(&(cell.rx as i16).to_le_bytes());
         cells.extend_from_slice(&(cell.ry as i16).to_le_bytes());
         cells.extend_from_slice(&cell.tile_index.to_le_bytes());

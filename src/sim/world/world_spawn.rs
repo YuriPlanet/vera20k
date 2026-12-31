@@ -1347,6 +1347,7 @@ impl Simulation {
                 rules,
                 overlay_registry,
                 &mut FrameEffects::default(),
+                None,
             );
             // What the Unlimbo's sight left for the world lands with it: this
             // adapter's callers place objects between frames.
@@ -2245,6 +2246,7 @@ impl Simulation {
         mut hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
         obj: Option<&ObjectType>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> u64 {
         let stable_id = ge.stable_id();
 
@@ -2267,7 +2269,7 @@ impl Simulation {
         }
         substrate
             .entities
-            .insert_with_hot_and_voxel_recoil(ge, hot, voxel_recoil);
+            .insert_with_hot_and_voxel_recoil(ge, hot, voxel_recoil, invulnerability);
         // Constructor completion and tracking keep looking up this actor.
         substrate.entities.focus(stable_id);
         if let Some(object) = obj
@@ -2354,7 +2356,7 @@ impl Simulation {
         voxel_recoil: Option<Box<VoxelRecoil>>,
         obj: Option<&ObjectType>,
     ) -> u64 {
-        Self::store_spawned_limbo(substrate, houses, ge, hot, voxel_recoil, obj)
+        Self::store_spawned_limbo(substrate, houses, ge, hot, voxel_recoil, obj, None)
     }
 
     /// Store a new object, then place it through active
@@ -2374,6 +2376,7 @@ impl Simulation {
             &mut self.houses,
             ge,
             hot,
+            None,
             None,
             None,
         );
@@ -2400,6 +2403,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> (u64, RevealOutcome) {
         let (stable_id, position) = store_with_constructor_managers(
             &mut self.substrate,
@@ -2415,6 +2419,7 @@ impl Simulation {
             voxel_recoil,
             rules,
             frame_effects,
+            invulnerability,
         );
         self.unlimbo_constructed_parent(
             stable_id,
@@ -2441,11 +2446,19 @@ fn store_with_constructor_managers(
     voxel_recoil: Option<Box<VoxelRecoil>>,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
+    invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
 ) -> (u64, RevealPosition) {
     let position = ge.position;
     let obj = entity_object_type(interner, &ge, rules);
-    let stable_id =
-        Simulation::store_spawned_limbo(substrate, houses, ge, hot, voxel_recoil, obj);
+    let stable_id = Simulation::store_spawned_limbo(
+        substrate,
+        houses,
+        ge,
+        hot,
+        voxel_recoil,
+        obj,
+        invulnerability,
+    );
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -2625,7 +2638,8 @@ impl Simulation {
                 // ScenarioInit is set (`0x004477A2..0x004477B0`), and in that
                 // arm also starts the type's animations by damage state
                 // (`0x004477DB..0x00447853`, `0x00451890`). VERA's Begin_Mode
-                // has neither: this applies the Unlimbo's Idle to an authored
+                // has neither (Grand_Opening starts those animations, a map
+                // refinery's too): this applies the Unlimbo's Idle to an authored
                 // building that is already idle, whose Begin_Mode only queued
                 // it. Trigger: every map building and convenience spawn.
                 // Effect on the body: none (same mode, same frame).
@@ -3043,8 +3057,8 @@ fn curtain_to_carry(
     }
     let source = entities.get(from)?;
     let frame = binary_frame as i32;
-    let state = source
-        .invulnerability()
+    let state = entities
+        .invulnerability(from)
         .filter(|state| state.is_active(frame))?;
     let object = interner.object_type(source.type_ref(), rules)?;
     let globals = rules.invulnerability_globals();
@@ -3081,6 +3095,11 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
+        // VERA: a computer that took a player's House over without a yard
+        // plans its base here, around what already stands.
+        let first_plan = self.houses.get(&owner_id).is_some_and(|house| {
+            house.stand_in().is_some() && house.base_plan().nodes().is_empty()
+        });
         refresh_ai_base_after_deploy(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -3107,7 +3126,10 @@ impl Simulation {
             rules,
             registry,
             frame_effects,
-        )
+        );
+        if first_plan {
+            self.adopt_standing_base(owner_id, rules);
+        }
     }
 }
 
@@ -3153,8 +3175,9 @@ pub(crate) fn refresh_ai_base_after_deploy(
         return;
     };
     // 0x005051AF: the computer's deploy requests Paranoid before base
-    // recalculation, independently of [AI] Paranoid.
-    if session.rule_policy().permits_paranoid_reactions() && !house.is_human() {
+    // recalculation, independently of [AI] Paranoid. Not VERA's computer that
+    // stands in for a player: the others stay as they were with them.
+    if session.rule_policy().permits_paranoid_reactions() && !house.is_player_seat() {
         computer_paranoid(
             playfield_bounds,
             playfield_size_height,
@@ -3639,13 +3662,13 @@ impl Simulation {
         if let Some(source) = self.substrate.entities.get(stable_id) {
             crate::sim::limpet::carry(source, &mut destination);
         }
-        destination.set_invulnerability(curtain_to_carry(
+        let carried = curtain_to_carry(
             &self.substrate.entities,
             &self.interner,
             self.session.binary_frame(),
             stable_id,
             rules,
-        ));
+        );
         // RESIDUAL: native Selects the placed building (vt+0x14C,
         // `0x007399D4`) after its Unlimbo with the voice latch cleared
         // (`0x007399BD`) and before the MCV's tag moves over (`0x007399F8`),
@@ -3669,6 +3692,7 @@ impl Simulation {
             rules,
             registry,
             frame_effects,
+            carried,
         );
         if !matches!(
             outcome,
@@ -4084,13 +4108,13 @@ impl Simulation {
             return;
         };
         let mut unit = unit;
-        unit.set_invulnerability(curtain_to_carry(
+        let carried = curtain_to_carry(
             &self.substrate.entities,
             &self.interner,
             self.session.binary_frame(),
             sid,
             rules,
-        ));
+        );
         if let Some(building) = self.substrate.entities.get(sid) {
             crate::sim::limpet::carry(building, &mut unit);
         }
@@ -4108,6 +4132,7 @@ impl Simulation {
             unit_voxel_recoil,
             rules,
             frame_effects,
+            carried,
         );
         // Selling449E74/449E80 caches the building's refund before its Limbo
         // and the new Unit's Unlimbo. Those callbacks may change the owner.
@@ -4401,7 +4426,7 @@ pub(crate) fn undeploy_building(
     .unwrap_or(false)
 }
 
-pub(crate) fn can_undeploy_building_runtime(
+pub fn can_undeploy_building_runtime(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
