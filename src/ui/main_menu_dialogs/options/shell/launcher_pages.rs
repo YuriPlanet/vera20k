@@ -309,6 +309,8 @@ pub(super) fn controls(
                 #[cfg(target_os = "android")]
                 Check::Ra2Mode,
                 Check::WideMainMenu,
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                Check::DiscordPresence,
             ]
             .into_iter()
             .filter(|&id| preference_visible(plan, id))

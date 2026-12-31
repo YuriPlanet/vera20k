@@ -18,7 +18,8 @@ text the game prints in the chat lobby, one line per `\n`. Without it the game p
 lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
 ([Official online rulesets](#official-online-rulesets)), `relay_probes`
 ([Relay probes](#relay-probes)), `campaign_rooms`
-(HostOptions `campaign` below), and `chat_box` ([Chat box](#chat-box)).
+(HostOptions `campaign` below), `computer_takeover`
+([Computer Takeover](#computer-takeover)), and `chat_box` ([Chat box](#chat-box)).
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
 UUID and bearer token. `expires_at` is a Unix timestamp in seconds by the lobby's clock,
@@ -145,7 +146,7 @@ Commands and their payloads:
 | `map_status` | `{status,revision,version,rules_digest,map_digest,effective_map_digest,staging_digest}` |
 | `advertise` | `{channel:<Channel>}` |
 | `start` | `{users:[name],revision,version,rules_digest,effective_map_digest,staging_digest}` |
-| `finish` | `{match_id,back_to_room?,result?,winners?,ended_ago?,network_quality?}` |
+| `finish` | `{match_id,back_to_room?,result?,winners?,ended_ago?,network_quality?,can_return?}` |
 | `relay_ready` | `{match_id}` |
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
@@ -762,7 +763,8 @@ same message while it is translated share one model call. Translation never wait
 for, or delays, room commands.
 
 `GET /v1/match/resume?match_id=<UUID>` requires the bearer and its own
-unfinished playing match. It returns `{match_id,cursor,relay}` with a fresh
+unfinished playing match, or one with [Computer Takeover](#computer-takeover) that its
+player left for now. It returns `{match_id,cursor,relay}` with a fresh
 short-lived ticket for the existing source/generation and the current shell cursor.
 This recovers an expired lobby event cursor without skipping gameplay: missed
 commands still come from the relay's complete journal. It shares the existing
@@ -1032,6 +1034,30 @@ by itself. A lobby without `auto_ready_option` gets no field, and the host's Aut
 stays ticked and greyed. Quick Match rooms never carry it. A LAN host's Auto-ready rides in
 its options the same way (`auto_ready`, missing is on).
 
+## Computer Takeover
+
+A lobby that lists `computer_takeover` in the sign-in's `features` takes a room's
+[Computer Takeover](computer-takeover.md): `launch.options.computer_takeover`, `true` or
+left out while it is off. Every player's match plays it. Games offer the setting online only
+there, since a lobby without the feature refuses options that carry it. A Quick Match room
+refuses it with 400 `invalid_options`, and the matches of a room that has it are unranked
+and ineligible for Survival scores.
+
+A player can leave such a match for now: their game's `finish` says `can_return: true`,
+which any other match ignores and a lobby without the feature refuses. For ten minutes,
+while the match goes on, `GET /v1/match/resume` answers them as it answers a player who
+never finished and puts them back in the match. Their session outlives the idle limit for
+as long. The way back ends when they create or join another room, enter Quick Match or sign
+out. The `finish` they send when they leave next counts in place of the first one. Any other
+`finish` is final, so a game that fell out of sync brings nobody back.
+
+On a bad connection that first `finish` can arrive after the player is back, and the lobby
+then counts them as gone again. So a game whose `renew_relay` is refused with `unknown_match`
+asks for `GET /v1/match/resume` before its ticket runs out.
+
+The lobby has no other part in it. That a player is there, that the computer plays their
+base and that they are back are orders of the match, which its relays carry like any other.
+
 ## Start prompt
 
 A lobby that lists `start_prompt` in the sign-in's `features` carries the host's call for
@@ -1203,12 +1229,24 @@ The lobby keeps a session's last three reports per relay for 30 minutes. They he
 the player's federation home and watch relay. Room pings show 9999 if the player could
 not reach the selected relay. A single miss cannot move a shared match. After two full
 checks fail at one relay while another answers, the lobby can choose an alternative
-that answered every player's latest check. The change must stay within 20 ms of the
-original route's score for each player without repeated failures. A reply ends the
-failure streak. Matches already in progress keep their routes. A request from
-another country than the last report, or 200 km or more from it, clears the session's
-reports; unless that request was the report, the lobby then sends the session
-`relay_probes_cleared`, and the game probes again without showing it.
+that answered every player's latest check. Normally this adds at most 20 ms to the
+score of any player without repeated failures. A reply ends the failure streak.
+Matches already in progress keep their routes.
+
+The lobby can request an early recheck with `relay_probes_cleared` when at least
+two independent networks miss a relay while reaching others. All current misses
+must be in one country and the relay must answer elsewhere. The lobby keeps
+the first reading. If a player repeatedly misses the selected relay and the
+regional problem persists, a new unranked match with at least two players and
+no observers can exceed the 20 ms limit as a last resort. The lobby picks the
+verified alternative that minimizes the slowest player's score, including the
+delay between linked relays. Each player's latest check of their proposed
+relay must include at least ten attempts and replies to at least half of them.
+A recent connection timeout also rules that route out.
+
+A request from a different country or at least 200 km from the last report clears
+the session's reports. Unless the request itself carried a report, the lobby sends
+`relay_probes_cleared` and the game checks again in the background.
 
 A player's network seems to block the game when no relay answered any of their reports of
 the last 30 minutes, at least two relays each missed a full check, and one of those answered
@@ -1442,7 +1480,7 @@ The survival leaderboard is separate from seasons and OS. It uses existing
 `finish` reports from public online rooms where the host left **Ranked game**
 enabled. These games do not set `timing_confirmed.ranked`. Players sign in
 to accounts and play Battle or Team Game with the official Yuri's Revenge rules,
-without personal rules, Retail pathfinding, Unit Rebalance, Dropships, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
+without personal rules, Retail pathfinding, Unit Rebalance, Dropships, Allow Automation, or Computer Takeover. The lobby matches the map's `source_sha256` to a reviewed
 library file. The defenders play on one team without shared starts, against a
 single AI in the map's designated starting position. Some maps require additional
 settings, such as Team D for the AI and zero starting units on Rubeno Tower.

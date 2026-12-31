@@ -132,6 +132,15 @@ impl<'a> LiveSlot<'a> {
     pub fn drain(&self) -> &crate::sim::credit_income_state::Drain {
         self.store.drain_at(self.slot)
     }
+
+    /// The object's Iron Curtain / Force Shield state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn invulnerability(
+        &self,
+    ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
+        self.store.invulnerability_at(self.slot)
+    }
 }
 
 impl EntityStore {

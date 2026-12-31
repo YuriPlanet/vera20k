@@ -168,6 +168,17 @@ fn structure_start_facing(
     )
 }
 
+/// Phobos `TechnoTypeExt::InitialStrength` (`Ext/Techno/Hooks.cpp:354..378`):
+/// the class Init hooks replace the constructor's starting health for every
+/// techno class. `None` keeps the native type `Strength`.
+pub(super) fn initial_health(obj: &ObjectType, rules: &RuleSet) -> i32 {
+    if rules.phobos() {
+        obj.initial_strength.unwrap_or(obj.strength)
+    } else {
+        obj.strength
+    }
+}
+
 /// Type::CreateInstance (FactoryStart4C9C70) consumes the selected typed
 /// pointer. Both broad-name and typed callers share this constructor body.
 pub(super) fn construct_resolved_runtime_techno(
@@ -191,9 +202,10 @@ pub(super) fn construct_resolved_runtime_techno(
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
 ) {
-    // Native class constructors copy signed type Strength unchanged.
+    // Native class constructors copy signed type Strength unchanged; a Phobos
+    // `InitialStrength` hook replaces it at class Init (see [`initial_health`]).
     // Original copy slices: object_health corpus / constructors.
-    let health = Health::new(obj.strength);
+    let health = Health::new(initial_health(obj, rules));
     let category = EntityCategory::from(obj.category);
     // A building's constructor direction comes from its rules rather than the
     // caller while Phobos plays; see `structure_start_facing`.
@@ -302,7 +314,10 @@ fn attach_starting_effects(
     rules: &RuleSet,
 ) {
     let mut initial = crate::sim::attach_effect::AttachEffectList::default();
-    let invulnerability = ge.invulnerability().copied();
+    // A freshly constructed object has no curtain yet; the column installs
+    // `None` when it is stored.
+    let invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> =
+        None;
     let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
         firepower: 1.0,
         armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),

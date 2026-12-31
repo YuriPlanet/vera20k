@@ -221,6 +221,39 @@ pub fn order_voice_request<'a>(
     // 6FFD42's default arm, including AreaGuard and Sabotage. Caller
     // loops own suppression of later actors; this owner spends only Main.
     if voice_field == "VoiceSpecialAttack" {
+        if rules.phobos()
+            && let Some(crate::sim::combat::TargetKind::Entity(target_id)) = target
+            && let Some(actor) = entities.get(entity_id)
+            && let Some(building) = entities.get(target_id)
+            && let Some(target_object) = interner.object_type(building.type_ref(), rules)
+            && building.category() == crate::map::entities::EntityCategory::Structure
+            && !target_object.grinding
+            && target_object.passengers > 0
+            && target_object.phobos_no_queue_up_to_enter(rules)
+            && !crate::sim::ares_tunnel::is_ares_tunnel(entities, interner, target_id, rules)
+            && match actor.category() {
+                crate::map::entities::EntityCategory::Infantry => target_object.infantry_absorb,
+                crate::map::entities::EntityCategory::Unit => target_object.unit_absorb,
+                _ => false,
+            }
+        {
+            // Phobos 0x6FFD4C: an Eaten order into a NoQueueUpToEnter
+            // absorber building speaks VoiceEnter (falling back to the
+            // VoiceMove list) instead of VoiceSpecialAttack.
+            if let Some(sound) = object.voice_enter() {
+                return crate::sim::world::Simulation::queue_voice_request(
+                    Some(sound),
+                    voices_enabled,
+                    audible_owner,
+                );
+            }
+            return voice_request_from_list(
+                main_rng,
+                object.voice_move(),
+                voices_enabled,
+                audible_owner,
+            );
+        }
         return voice_request_from_list(
             main_rng,
             &object.voice_special_attack,

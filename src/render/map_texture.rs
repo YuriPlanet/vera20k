@@ -56,6 +56,7 @@ impl MapTexture {
                 width: size[0],
                 height: size[1],
                 own_cover: false,
+                hd: None,
             };
             let rgba = Plane::pack(rgba);
             let mips = Plane::pack(mips);

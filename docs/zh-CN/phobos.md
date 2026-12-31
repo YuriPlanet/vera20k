@@ -50,6 +50,7 @@ lang: zh-CN
 - [弹头自伤](phobos-allow-damage-on-self.md)
 - [建筑类型选择](phobos-building-type-selectable.md)
 - [步兵自动部署](phobos-infantry-auto-deploy.md)
+- [初始生命值与克隆生命值](phobos-initial-strength.md)（科技类型的 `InitialStrength` 与建筑类型的 `InitialStrength.Cloning`）
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)
 - [按类型的空降仓](phobos-drop-pod.md)
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
@@ -144,6 +145,7 @@ lang: zh-CN
 - [超时空传送与移动](phobos-chrono-teleport.md)（`ChronoSparkleDisplayDelay`、建筑闪光位置、前后硬直、单位级传送动画列表与 Teleport 延迟键）
 - [自定义兵营出兵格](phobos-barracks-exit-cell.md)（建筑的 `BarracksExitCell` 替换原版首选格偏移，并把 `ExitCoord` 应用到实际选中的停靠格）
 - [建筑变更所属时同步相链接单位](phobos-building-radio-link-sync-owner.md)（`BuildingRadioLink.SyncOwner` 的全局与按建筑开关，控制建筑换主时是否带走停靠或链接的单位）
+- [免排队进出载具或建筑](phobos-no-queue-enter-unload.md)（`NoQueueUpToEnter`/`NoQueueUpToUnload` 让乘客免排队上下运输载具或进出可吸收建筑）
 - [被心控单位的命令](phobos-captive-orders.md)（被心控的单位会继续原来的攻击移动）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）

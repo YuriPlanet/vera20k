@@ -803,9 +803,10 @@ mod tests {
                 sim.substrate
                     .entities
                     .drain_sparse_at(sim.substrate.entities.slot_of(GATE).unwrap()),
+                None,
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

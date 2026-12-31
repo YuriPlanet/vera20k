@@ -240,6 +240,7 @@ mod tests {
             .map(|i| SavedSeedBrowserRow {
                 file_name: Some(PathBuf::from(format!("save{i}.bin"))),
                 description: format!("Save {i}").into(),
+                version_label: None,
                 last_write_time: (count - i) as u64,
                 visible: true,
                 loadable: true,

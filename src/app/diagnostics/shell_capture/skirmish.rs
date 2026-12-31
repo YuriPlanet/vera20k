@@ -99,6 +99,9 @@ pub(super) enum LoadingTarget {
     /// The game runs [`QUIT_AFTER_FRAMES`] frames, then Tab opens the
     /// Diplomacy dialog `0x73` through the production key path; it settled.
     Diplomacy,
+    /// The same, then a click opens VERA's list of who plays the player's own
+    /// base.
+    DiplomacyList,
     /// The game runs [`QUIT_AFTER_FRAMES`] frames, then Escape opens the
     /// offline in-game menu B5 and the route opens one of its dialogs; it
     /// settled with the pointer at rest.
@@ -1029,6 +1032,7 @@ impl SkirmishCapture {
                     | LoadingTarget::DefeatContinue
                     | LoadingTarget::DefeatReplay
                     | LoadingTarget::Diplomacy
+                    | LoadingTarget::DiplomacyList
                     | LoadingTarget::InGameMenu(_)
             )
         ) {
@@ -2264,8 +2268,10 @@ impl SkirmishCapture {
                 }
             }
             (Phase::Starting, _)
-                if self.loading == Some(LoadingTarget::Diplomacy)
-                    && *host.owners().frontend.chrome.screen() == GameScreen::InGame =>
+                if matches!(
+                    self.loading,
+                    Some(LoadingTarget::Diplomacy | LoadingTarget::DiplomacyList)
+                ) && *host.owners().frontend.chrome.screen() == GameScreen::InGame =>
             {
                 self.in_game_frames += 1;
                 if self.in_game_frames == QUIT_AFTER_FRAMES {
@@ -2274,7 +2280,7 @@ impl SkirmishCapture {
                         "action": "Tab", "dialog": 0x73, "in_game_frames": self.in_game_frames}));
                     // Rest on row 1's name, right of its text, so the status
                     // line shows that static's help.
-                    let point = {
+                    let (point, list) = {
                         let owners = host.owners_mut();
                         let shell =
                             crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
@@ -2295,16 +2301,16 @@ impl SkirmishCapture {
                                 owners.settings,
                             )
                             .context("Diplomacy has no loaded geometry")?;
-                        let name = crate::ui::shell::diplomacy::diplomacy_layout(
+                        let page = crate::ui::shell::diplomacy::diplomacy_layout(
                             shell.width,
                             shell.height,
                             shell.layout,
                             shell.button_size,
-                        )
-                        .names[1];
+                        );
+                        let name = page.names[1];
                         let point = (name.x + name.w - 8, name.y + name.h / 2);
                         Self::set_pointer(owners.match_state.input, point);
-                        point
+                        (point, page.played_by[1])
                     };
                     entry::handle_cursor_moved_in_game(host);
                     ensure!(
@@ -2316,6 +2322,12 @@ impl SkirmishCapture {
                     self.route
                         .push(json!({"frame": frame, "action": "pointer rests",
                         "dialog": 0x73, "point": [point.0, point.1]}));
+                    if self.loading == Some(LoadingTarget::DiplomacyList) {
+                        let point = super::movies::click_in_game(host, list);
+                        self.route
+                            .push(json!({"frame": frame, "action": "click on the list",
+                            "dialog": 0x73, "point": point}));
+                    }
                     self.phase = Phase::Diplomacy;
                 }
             }
@@ -2970,7 +2982,10 @@ impl SkirmishCapture {
                 && frontend.chrome.first_paint_slide().is_none()
                 && frontend.chrome.page_title().is_terminal());
         }
-        if self.loading == Some(LoadingTarget::Diplomacy) {
+        if matches!(
+            self.loading,
+            Some(LoadingTarget::Diplomacy | LoadingTarget::DiplomacyList)
+        ) {
             return Ok(self.phase == Phase::Diplomacy && self.diplomacy_frames >= 2);
         }
         if let Some(LoadingTarget::InGameMenu(target)) = self.loading {
@@ -3010,6 +3025,7 @@ impl SkirmishCapture {
                 | LoadingTarget::DefeatContinue
                 | LoadingTarget::DefeatReplay
                 | LoadingTarget::Diplomacy
+                | LoadingTarget::DiplomacyList
                 | LoadingTarget::InGameMenu(_) => CaptureLoadingFrame::First,
             };
             return Ok(self.phase == Phase::Starting

@@ -568,6 +568,8 @@ impl Simulation {
             | Command::ExitMatch
             | Command::MoveFlash { .. }
             | Command::Ally { .. }
+            | Command::HandOver { .. }
+            | Command::Presence { .. }
             | Command::RemovePlayer { .. } => self.apply_session_and_diplomacy_command(
                 ctx,
                 cmd,
@@ -2272,6 +2274,18 @@ impl Simulation {
                 if house_left && other_undefeated_humans(&self.houses, owner) == 0 {
                     flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
                 }
+                // VERA's Computer Takeover: with a teammate still playing, the
+                // computer plays the leaver's base on. Any other base goes, as
+                // the DESTRUCT before an EXIT has it: Leave sends none here.
+                if house_left && self.session.computer_takeover() {
+                    if !self.computer_takes_over_from_leaver(owner, rules, frame_effects)
+                        && self.houses[&owner].is_player_seat()
+                        && !self.session.is_observer_house(owner)
+                    {
+                        flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
+                    }
+                    self.end_abandoned_stand_ins();
+                }
                 // A Simulation without a current House (diagnostic and replay
                 // drivers) has no remote senders. A shared House's senders
                 // are told apart by their own sources. A watcher sends
@@ -2402,6 +2416,44 @@ impl Simulation {
                 }
                 Ok(())
             }
+            Command::HandOver {
+                house_index,
+                controller,
+            } => {
+                let (Some(sender), Some(house)) = (
+                    self.interner.key_id(command_owner),
+                    usize::try_from(*house_index)
+                        .ok()
+                        .and_then(|index| self.houses.order().get(index).copied()),
+                ) else {
+                    return Err(CommandRefusal::Other);
+                };
+                CommandRefusal::Other.unless(self.hand_house_over(
+                    sender,
+                    house,
+                    *controller,
+                    rules,
+                    frame_effects,
+                ))
+            }
+            // VERA: a player's game says that they are here, or leave for now.
+            Command::Presence { here, reached } => {
+                let Some(owner) = self.interner.key_id(command_owner) else {
+                    return Err(CommandRefusal::Other);
+                };
+                let Some(player) = executing_sender(&self.session, &self.houses, sender, owner)
+                else {
+                    return Err(CommandRefusal::Other);
+                };
+                CommandRefusal::Other.unless(self.hear_player(
+                    owner,
+                    player,
+                    *here,
+                    *reached,
+                    rules,
+                    frame_effects,
+                ))
+            }
             Command::RemovePlayer { source } => {
                 // EventClass::Execute 0x004C7B73: IsHumanControlled
                 // (0x0050B730, House+0x1EC outside mode 0), then
@@ -2415,18 +2467,29 @@ impl Simulation {
                 let Some(owner) = command_sender_owner(&self.session, &self.houses, source) else {
                     return Err(CommandRefusal::Other);
                 };
+                // VERA: a player who was away too long still has a place here.
                 if !self.session.wol_tournament_game()
                     && !self
                         .houses
                         .get(&owner)
-                        .is_some_and(|house| house.is_human())
+                        .is_some_and(|house| house.is_human() || house.player_may_return())
                 {
                     return Err(CommandRefusal::Other);
                 }
                 // VERA shared control: a House another player still controls
-                // survives losing one of them.
+                // survives losing one of them. VERA's Computer Takeover: so
+                // does one whose teammate still plays, with the computer.
                 if !house_keeps_other_sender(&self.session, &self.houses, owner, source) {
-                    flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
+                    if self.session.computer_takeover() {
+                        self.houses
+                            .get_mut(&owner)
+                            .expect("sender's House")
+                            .mark_left_game();
+                    }
+                    if !self.computer_takes_over_from_leaver(owner, rules, frame_effects) {
+                        flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
+                    }
+                    self.end_abandoned_stand_ins();
                 }
                 // REMOVEPLAYER is synchronized source loss, distinct from
                 // DESTRUCT/defeat: a connected WOL observer remains a publisher.
@@ -2689,7 +2752,7 @@ impl Simulation {
                             return None;
                         }
                         if crate::sim::superweapon::invulnerability::is_invulnerable(
-                            b.invulnerability(),
+                            self.substrate.entities.invulnerability(*target_building_id).as_ref(),
                             self.session.binary_frame(),
                         ) {
                             return None;

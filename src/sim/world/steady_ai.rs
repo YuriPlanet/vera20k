@@ -654,8 +654,8 @@ impl Resting<'_> {
                 core.attack_target(),
                 entities.passive_scan_at(slot),
             )
-            || entity
-                .invulnerability()
+            || entities
+                .invulnerability_at(slot)
                 .is_some_and(|curtain| curtain.updates(frame))
             || !entity.door_rests()
             || entity.passenger_role().cargo().is_some_and(|cargo| {

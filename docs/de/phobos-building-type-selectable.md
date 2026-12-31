@@ -23,18 +23,20 @@ Die ID-Übereinstimmung der Typauswahl (`0x00732C30`) lässt ein Objekt eines au
 
 Der `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`-Hook von Phobos bei `0x00465D40` sorgt dafür, dass die Antwort wahr ist, während der ID-Abgleich ausgeführt wird und `[General] BuildingTypeSelectable` gesetzt ist, sodass CanBeSelectedNow jedes Gebäude zulässt, das seine TechnoClass-Prüfungen besteht. Der Hook kehrt sofort zurück, wenn Ares nicht geladen ist (`AresHelper::CanUseAres`), da beide dieselbe Region patchen, sodass VERA den Schalter in jedem Build liest, ihn aber erst wirken lässt, wenn Phobos und Ares laufen.
 
-Die Arbeitsmethode im Original – halten Sie die zweite T-Taste gedrückt und klicken Sie auf das Gebäude – führt nie den ID-Abgleich durch, weshalb er bereits Gebäude erreicht hat; das Tippen und die Seitenleistenschaltfläche führen beide `UICommands_TypeSelect` aus, das ist der Pfad, den der Hook patcht.
+Die Arbeitsmethode im Original – die zweite T-Taste gedrückt halten und auf das Gebäude klicken oder ein Band darüberziehen – führt nie den ID-Abgleich durch, weshalb sie bereits Gebäude erreichte; das Tippen und die Seitenleistenschaltfläche führen beide `UICommands_TypeSelect` aus, das ist der Pfad, den der Hook patcht.
 
 ## Wo VERA20K es besitzt
 
 - `rules/ruleset/general.rs` - `GeneralRules::building_type_selectable`, der
   Phobos-Schlüssel und sein Standardwert.
-- `rules/ruleset/country_side.rs` - `RuleSet::structure_type_selectable`, das
-  Zulassungsprädikat: der Retail-Test `UndeploysInto=` oder jedes Gebäude mit
-  eingeschaltetem Schalter, Ares und Phobos.
-- `app/input/entity_pick.rs` - `type_select_candidates` fragt das Prädikat nach einer Struktur anstelle des hartcodierten `UndeploysInto`-Tests. Sowohl Aufrufer des Taps (der T-Taste und der TypeSelect-Schaltfläche der Seitenleiste) als auch der kartenweiten Bühne durchlaufen ihn.
-
-## Reste
-
-- Wenn der Schalter aktiviert ist, wendet natives CanBeSelectedNow weiterhin seine TechnoClass-Prüfungen (`0x006FC030`) auf jedes Gebäude an; VERA nimmt jedes Gebäude dieser Art auf. Auslöser: Ein Gebäude, das diese Prüfungen ablehnt, während der Schalter eingeschaltet ist; Wirkung: Es schließt sich der Typauswahl an; selten, nur Präsentation.
-- Der gehaltene T-Klick und der T-gehaltene Bandzug erreichen Gebäude, ohne überhaupt nach dem Prädikat zu fragen, und diese Taste ändert daran nichts. Ihr Zugang ist die gewöhnliche Typgruppe, daher wird der Schalter nur auf der Schaltfläche „Tippen“ und „Seitenleiste“ angezeigt.
+- `rules/ruleset/country_side.rs` - `RuleSet::building_type_select_admission`,
+  die Gebäudetyp-Zulassung: RA2s reiner ID-Abgleich oder der unabhängige
+  `UndeploysInto=`-Zweig aus YR lässt ohne Prüfung zu; die Typabfrage von
+  `CanBeSelectedNow` (Phobos-Schalter, Ares `MassSelectable=`,
+  `ConsideredVehicle=` und `PerFactoryQueues=yes`) verlangt weiterhin, dass die
+  Instanz ihre TechnoClass-Prüfungen besteht.
+- `app/input/entity_pick.rs` - `type_select_candidates` fragt die Zulassung für
+  eine Struktur ab und wendet `selection_techno_prefix` (die
+  TechnoClass-Prüfungen `0x006FC030`) auf den `CanBeSelectedNow`-Zweig an.
+  Sowohl die Aufrufer des Taps (die T-Taste und die TypeSelect-Schaltfläche
+  der Seitenleiste) als auch die kartenweite Bühne durchlaufen sie.

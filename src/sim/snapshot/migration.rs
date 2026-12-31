@@ -80,6 +80,50 @@ pub enum MigrationError {
     Decode(#[from] save_codec::Error),
 }
 
+/// Layouts that shipped with a release, and the label shown beside saves in
+/// that layout. Adjacent releases sharing one layout name both releases.
+const RELEASED_LAYOUT_VERSIONS: &[(u32, &str)] = &[
+    (0xFD30_A463, "v0.3.8/v0.3.9"),
+    (0x9BB2_0D64, "v0.4.0"),
+    (0xCADF_6067, "v0.4.1"),
+    (0x9909_B4E7, "v0.4.2"),
+    (0xC347_5E7D, "v0.4.3"),
+    (0xD745_1610, "v0.4.4"),
+    (0xCB17_F74B, "v0.4.5"),
+    (0xE4D8_B70C, "v0.4.6"),
+    (0x9F61_3D16, "v0.4.7"),
+    (0xCD11_912E, "v0.4.8"),
+    (0xC63F_75CC, "v0.4.9"),
+    (0xDAF7_AA05, "v0.5.0"),
+    (0xE752_322A, "v0.5.1"),
+    (0xE6BC_4DF9, "v0.5.2"),
+    (0x8FD1_415D, "v0.5.3"),
+    (0xBCC8_2534, "v0.5.4"),
+];
+
+/// The release label shown beside a saved game. New saves carry their writer's
+/// version in the header; older saves fall back to their saved layout id, and
+/// `current_version` labels this build's not-yet-released layout.
+pub fn save_version_label(header: &GameSnapshotHeader, current_version: &str) -> Option<String> {
+    let stored = header.build_version.trim();
+    if !stored.is_empty() {
+        return Some(if stored.starts_with('v') {
+            stored.to_owned()
+        } else {
+            format!("v{stored}")
+        });
+    }
+    if header.layout == snapshot_layout() {
+        Some(format!("v{current_version}"))
+    } else {
+        RELEASED_LAYOUT_VERSIONS
+            .iter()
+            .find_map(|&(released, version)| {
+                (released == header.layout).then_some(version.to_owned())
+            })
+    }
+}
+
 /// Whether the header names a supported source for this build. Eligibility
 /// only uses metadata. Conversion must still validate the saved world.
 pub fn supports(header: &GameSnapshotHeader) -> bool {
@@ -323,6 +367,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         save_codec::deserialize_with_remainder(&bytes)?;
     let header_len = bytes.len() - world.len();
     header.description = description.to_owned();
+    header.build_version = crate::util::version::GAME_VERSION.to_owned();
     if !keep_rules_hash {
         header.rules_hash = CONVERTED_RULES_HASH;
     }

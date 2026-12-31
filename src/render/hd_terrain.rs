@@ -31,7 +31,9 @@
 use std::path::PathBuf;
 
 use super::atlas_mips::SrgbTables;
-use super::hd_art::{TwinSwap, compose_rgba_twin};
+use super::hd_art::{TwinSwap, compose_rgba_twin_scaled};
+#[cfg(all(test, tests_render_a_r))]
+use super::hd_art::compose_rgba_twin;
 use super::hd_loader::HdLoader;
 use crate::util::time::{Duration, Instant};
 
@@ -90,22 +92,41 @@ fn average_light(four: [[u8; 4]; 4], srgb: &SrgbTables) -> [u8; 4] {
     [colour(0), colour(1), colour(2), alpha as u8]
 }
 
-/// A picture's twin texels, premultiplied, level after level: `art` (2x), by
-/// its own alpha when `own`, else by the 1x picture's (`compose_rgba_twin`).
-/// Each level averages the one before, a missing row or column as clear: the
-/// 1x one plainly, the smaller ones as light ([`average_light`]).
-fn twin_chain(
+/// Whether `native` (1x RGBA) is a pure black shadow stencil (as produced by
+/// `bridge_atlas::shadow_stencil_to_rgba`), which gains a smooth 2x outline
+/// automatically when `own_cover` is enabled and no custom picture is present.
+fn is_shadow_stencil(native: &[u8]) -> bool {
+    let mut has_cover = false;
+    for px in native.chunks_exact(4) {
+        if px[3] > 0 {
+            if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                return false;
+            }
+            has_cover = true;
+        }
+    }
+    has_cover
+}
+
+/// A picture's twin texels, premultiplied, level after level at `target_scale`
+/// (2 or 4): `art` (`art_scale`x), by its own alpha when `own` (2x), else by
+/// the 1x picture's (`compose_rgba_twin_scaled`). Pure shadow stencils without
+/// pack art gain a smooth 2x cover automatically when `own` is true.
+fn twin_chain_scaled(
     native: &[u8],
     size: [u32; 2],
-    art: Option<&[u8]>,
+    art: Option<(&[u8], u32)>,
+    target_scale: u32,
     own: bool,
     debug: [u8; 3],
     levels: u32,
     srgb: &SrgbTables,
 ) -> Vec<u8> {
-    let full = size.map(|side| side * 2);
-    let mut chain = match art.filter(|art| own && art.len() == (full[0] * full[1] * 4) as usize) {
-        Some(art) => art
+    let full = size.map(|side| side * target_scale);
+    let mut chain = match art.filter(|&(bytes, art_scale)| {
+        own && art_scale == target_scale && bytes.len() == (full[0] * full[1] * 4) as usize
+    }) {
+        Some((art, _)) => art
             .as_chunks::<4>()
             .0
             .iter()
@@ -115,7 +136,12 @@ fn twin_chain(
                 [r, g, b, alpha]
             })
             .collect(),
-        None => compose_rgba_twin(native, size, art, debug),
+        None if own && target_scale == 2 && is_shadow_stencil(native) => {
+            let mask: Vec<bool> = native.chunks_exact(4).map(|px| px[3] > 0).collect();
+            let cover = super::hd_outline::smooth_cover(&mask, size.map(|side| side as usize));
+            cover.into_iter().flat_map(|a| [0, 0, 0, a]).collect()
+        }
+        None => compose_rgba_twin_scaled(native, size, art, target_scale, debug),
     };
     let mut start = 0;
     for level in 1..levels {
@@ -133,7 +159,7 @@ fn twin_chain(
                         [0; 4]
                     }
                 });
-                chain.extend(if level == 1 {
+                chain.extend(if level == 1 && target_scale == 2 {
                     [0, 1, 2, 3].map(|channel| {
                         let sum: u32 = four.iter().map(|texel| u32::from(texel[channel])).sum();
                         ((sum + 2) / 4) as u8
@@ -141,6 +167,64 @@ fn twin_chain(
                 } else {
                     average_light(four, srgb)
                 });
+            }
+        }
+        start = end;
+    }
+    chain
+}
+
+#[cfg(all(test, tests_render_a_r))]
+fn twin_chain(
+    native: &[u8],
+    size: [u32; 2],
+    art: Option<&[u8]>,
+    own: bool,
+    debug: [u8; 3],
+    levels: u32,
+    srgb: &SrgbTables,
+) -> Vec<u8> {
+    twin_chain_scaled(native, size, art.map(|bytes| (bytes, 2)), 2, own, debug, levels, srgb)
+}
+
+/// Premultiplied mip chain for a 4x object picture (`art`, `4*w x 4*h` RGBA,
+/// own alpha cover): level 0 is 4x, level 1 is 2x, level 2 is 1x, and further
+/// levels downsample in linear light (`average_light`).
+pub(crate) fn twin_chain_4x(
+    size: [u32; 2],
+    art: &[u8],
+    debug: [u8; 3],
+    levels: u32,
+    srgb: &SrgbTables,
+) -> Vec<u8> {
+    let full = size.map(|side| side * 4);
+    let mut chain: Vec<u8> = art
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, alpha]| {
+            let lit = |c: u8| ((u32::from(c) * u32::from(alpha) + 127) / 255) as u8;
+            let [r, g, b] = super::hd_art::debug_tint([r, g, b], debug).map(lit);
+            [r, g, b, alpha]
+        })
+        .collect();
+    let mut start = 0;
+    for level in 1..levels {
+        let [from_w, from_h] = level_size(full, level - 1).map(|side| side as usize);
+        let [w, h] = level_size(full, level).map(|side| side as usize);
+        let end = chain.len();
+        for y in 0..h {
+            for x in 0..w {
+                let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
+                    let (x, y) = (2 * x + dx, 2 * y + dy);
+                    if x < from_w && y < from_h {
+                        let at = start + (y * from_w + x) * 4;
+                        [chain[at], chain[at + 1], chain[at + 2], chain[at + 3]]
+                    } else {
+                        [0; 4]
+                    }
+                });
+                chain.extend(average_light(four, srgb));
             }
         }
         start = end;
@@ -358,6 +442,13 @@ pub struct RgbaTwin {
     objects: (PathBuf, std::collections::HashSet<u64>),
     /// Whether a picture of that folder cuts itself out by its own alpha.
     own_cover: bool,
+    /// Whether this twin may promote itself lazily to 4x when `terrain/` has
+    /// any 4x picture (used for `TileAtlas`, while `OverlayAtlas`/`BridgeAtlas`
+    /// use the compact `OverlayHd4x` shelf).
+    allow_4x: bool,
+    /// Active twin scale (2 by default; promoted to 4 lazily if `allow_4x`
+    /// finds any 4x tile picture and `size * 4` fits in GPU limits).
+    scale: u32,
     levels: u32,
     srgb: std::sync::Arc<SrgbTables>,
     /// The 1x page's encoded RGBA, until every picture's art is back.
@@ -411,6 +502,8 @@ impl RgbaTwin {
             dir,
             objects: (objects_dir, objects),
             own_cover,
+            allow_4x: !own_cover,
+            scale: 2,
             levels: (mip_levels + 1).min(deepest),
             srgb: std::sync::Arc::new(SrgbTables::new()),
             rgba,
@@ -439,7 +532,7 @@ impl RgbaTwin {
         rgba
     }
 
-    /// Where picture `index`'s art is in the pack, its size there, the
+    /// Where picture `index`'s art is in the pack, its 1x size, the
     /// picture's own 1x RGBA, and whether the art cuts itself out.
     fn art_path(&self, index: usize) -> (PathBuf, [u32; 2], Vec<u8>, bool) {
         let (origin, size) = self.pictures[index];
@@ -450,26 +543,49 @@ impl RgbaTwin {
         let dir = if object { objects } else { &self.dir };
         (
             dir.join(format!("{hash:016x}.png")),
-            size.map(|v| v * 2),
+            size,
             native,
             object && self.own_cover,
         )
     }
 
-    /// Put `chain`, picture `index`'s texels (`twin_chain`), on the twin.
+    /// True if any picture on this page has a 4x file in `terrain/` (stops on
+    /// the first match; only called lazily when HD Art is turned ON).
+    fn has_any_4x_picture(&self) -> bool {
+        let terrain_names = object_names(&self.dir);
+        if terrain_names.is_empty() {
+            return false;
+        }
+        for &(origin, size) in &self.pictures {
+            let native = self.picture(origin, size);
+            let hash = tile_hash(size[0], size[1], &native);
+            if !terrain_names.contains(&hash) {
+                continue;
+            }
+            let path = self.dir.join(format!("{hash:016x}.png"));
+            let want = [size[0].saturating_mul(4), size[1].saturating_mul(4)];
+            if super::hd_loader::read_picture_header_size(&path) == Some(want) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Put `chain`, picture `index`'s texels (`twin_chain_scaled`), on the twin.
     fn put_chain(&self, queue: &wgpu::Queue, texture: &wgpu::Texture, index: usize, chain: &[u8]) {
         let Some(&(origin, size)) = self.pictures.get(index) else {
             return;
         };
+        let scale = self.scale;
         let mut start = 0;
         for level in 0..self.levels {
             // Shadow stencils stand closer than the deeper levels' texels
             // (`atlas_mips::AtlasLayoutOptions::needs_mips`): they read the
             // first two only (`cover_texel` in `sprite_source.wgsl`).
-            if origin.iter().any(|at| (at * 2) % (1 << level) != 0) {
+            if origin.iter().any(|at| (at * scale) % (1 << level) != 0) {
                 return;
             }
-            let [width, height] = level_size(size.map(|side| side * 2), level);
+            let [width, height] = level_size(size.map(|side| side * scale), level);
             let end = start + (width * height * 4) as usize;
             let Some(texels) = chain.get(start..end).filter(|texels| !texels.is_empty()) else {
                 return;
@@ -479,8 +595,8 @@ impl RgbaTwin {
                     texture,
                     mip_level: level,
                     origin: wgpu::Origin3d {
-                        x: (origin[0] * 2) >> level,
-                        y: (origin[1] * 2) >> level,
+                        x: (origin[0] * scale) >> level,
+                        y: (origin[1] * scale) >> level,
                         z: 0,
                     },
                     aspect: wgpu::TextureAspect::All,
@@ -532,8 +648,23 @@ impl RgbaTwin {
         make: impl FnOnce(&wgpu::TextureView) -> wgpu::BindGroup,
     ) -> bool {
         if on && !self.left_out && self.texture.is_none() {
-            let size = self.size.map(|side| side * 2);
             let max = device.limits().max_texture_dimension_2d;
+            if self.allow_4x {
+                let size4 = self.size.map(|side| side.saturating_mul(4));
+                if size4[0] <= max && size4[1] <= max && self.has_any_4x_picture() {
+                    self.scale = 4;
+                    // 4x, 2x, 1x mip levels for zoom >= 100%.
+                    self.levels = self.levels.max(3).min(MAX_LEVELS);
+                } else if (size4[0] > max || size4[1] > max) && self.has_any_4x_picture() {
+                    log::warn!(
+                        "HD art: {} 4x twin ({}x{}) exceeds GPU max {max} px; keeping 2x twin",
+                        self.label,
+                        size4[0],
+                        size4[1]
+                    );
+                }
+            }
+            let size = self.size.map(|side| side * self.scale);
             if size[0] > max || size[1] > max {
                 log::warn!(
                     "HD art: the {} twin ({}x{}) is past this GPU's {max} px; it stays 1x",
@@ -565,8 +696,9 @@ impl RgbaTwin {
                 self.binding = Some(make(&texture.create_view(&Default::default())));
                 self.texture = Some(texture);
                 log::info!(
-                    "HD art: {} twin {}x{}, {} pictures",
+                    "HD art: {} {}x twin {}x{}, {} pictures",
                     self.label,
+                    self.scale,
                     size[0],
                     size[1],
                     self.pictures.len()
@@ -589,21 +721,47 @@ impl RgbaTwin {
                         let (origin, size) = self.pictures[index];
                         let native = self.picture(origin, size);
                         let (debug, levels, srgb) = (self.debug, self.levels, &self.srgb);
-                        let chain = twin_chain(&native, size, None, false, debug, levels, srgb);
+                        let smooth_shadow =
+                            self.own_cover && self.scale == 2 && is_shadow_stencil(&native);
+                        let chain = twin_chain_scaled(
+                            &native,
+                            size,
+                            None,
+                            self.scale,
+                            smooth_shadow,
+                            debug,
+                            levels,
+                            srgb,
+                        );
                         self.put_chain(queue, texture, index, &chain);
                     }
                 }
                 self.generation += 1;
             }
             if on && self.asked < self.pictures.len() {
+                let target_scale = self.scale;
+                let scales: &[u32] = if self.allow_4x { &[4, 2] } else { &[2] };
                 if super::hd_art::read_at_once() {
                     for index in self.asked..self.pictures.len() {
                         let (path, size, native, own) = self.art_path(index);
-                        let art = super::hd_loader::read_picture(&path, size);
-                        let size = self.pictures[index].1;
+                        let loaded = super::hd_loader::read_picture_scaled(&path, size, scales);
                         let (debug, levels, srgb) = (self.debug, self.levels, &self.srgb);
-                        let art = art.as_deref();
-                        let chain = twin_chain(&native, size, art, own, debug, levels, srgb);
+                        let art = loaded.as_ref().map(|(s, bytes)| (bytes.as_slice(), *s));
+                        let use_own = own
+                            || (self.own_cover
+                                && target_scale == 2
+                                && art.is_none()
+                                && is_shadow_stencil(&native));
+                        let chain = twin_chain_scaled(
+                            &native,
+                            size,
+                            art,
+                            target_scale,
+                            use_own,
+                            debug,
+                            levels,
+                            srgb,
+                        );
                         self.put_chain(queue, texture, index, &chain);
                         self.generation += 1;
                     }
@@ -617,21 +775,22 @@ impl RgbaTwin {
                     {
                         let index = self.asked;
                         let (path, size, native, own) = self.art_path(index);
-                        let (native_size, debug, levels) =
-                            (self.pictures[index].1, self.debug, self.levels);
+                        let (debug, levels) = (self.debug, self.levels);
                         let srgb = std::sync::Arc::clone(&self.srgb);
                         self.loader
                             .get_or_insert_with(|| HdLoader::new("HD terrain reader"))
-                            .request_prepared(
+                            .request_prepared_scaled(
                                 index as u64,
                                 path,
                                 size,
-                                Box::new(move |art| {
-                                    let art = art?;
-                                    Some(twin_chain(
+                                scales.to_vec(),
+                                Box::new(move |loaded| {
+                                    let (art_scale, art) = loaded?;
+                                    Some(twin_chain_scaled(
                                         &native,
-                                        native_size,
-                                        Some(&art),
+                                        size,
+                                        Some((&art, art_scale)),
+                                        target_scale,
                                         own,
                                         debug,
                                         levels,
@@ -660,6 +819,387 @@ impl RgbaTwin {
         self.swap.set(slot, binding, on);
         on && binding.is_some()
     }
+}
+
+/// Candidate overlay/terrain sprite that exists in `objects/` and may carry a
+/// 4x picture (`4*w x 4*h`). Scanned lazily only when HD Art is turned ON.
+pub(crate) struct Overlay4xCandidate<K, E> {
+    pub key: K,
+    pub entry: E,
+    pub hash: u64,
+    pub size: [u32; 2],
+    pub indices: Vec<u8>,
+}
+
+struct Packed4xSlot<K, E> {
+    key: K,
+    entry: E,
+    hash: u64,
+    origin: [u32; 2],
+    size: [u32; 2],
+}
+
+/// Compact per-map 4x GPU page for `OverlayAtlas` sprites whose pack file in
+/// `objects/<hash>.png` is `4*w x 4*h`. Allocates zero GPU memory and performs
+/// zero header reads while HD Art is off or when no 4x object files exist.
+pub(crate) struct OverlayHd4x<K, E> {
+    objects_dir: PathBuf,
+    candidates: Vec<Overlay4xCandidate<K, E>>,
+    debug: [u8; 3],
+    srgb: std::sync::Arc<SrgbTables>,
+    scanned: bool,
+    slots: Vec<Packed4xSlot<K, E>>,
+    page_size: [u32; 2],
+    levels: u32,
+    texture: Option<super::batch::BatchTexture>,
+    gpu_texture: Option<wgpu::Texture>,
+    loader: Option<HdLoader>,
+    asked: usize,
+    complete: bool,
+    active: bool,
+    generation: u64,
+    entries: crate::util::lookup_hash::LookupMap<K, E>,
+}
+
+impl<K: std::hash::Hash + Eq + Clone, E: Clone> OverlayHd4x<K, E> {
+    /// Create a lazy 4x page holder for `candidates` whose hashes exist in
+    /// `objects/`. Returns `None` when `objects/` or `candidates` is empty.
+    pub fn new(candidates: Vec<Overlay4xCandidate<K, E>>, debug: [u8; 3]) -> Option<Self> {
+        if candidates.is_empty() {
+            return None;
+        }
+        let objects_dir = super::hd_art::pack_subdir("objects")?;
+        if !objects_dir.is_dir() {
+            return None;
+        }
+        Some(Self {
+            objects_dir,
+            candidates,
+            debug,
+            srgb: std::sync::Arc::new(SrgbTables::new()),
+            scanned: false,
+            slots: Vec::new(),
+            page_size: [0, 0],
+            levels: 1,
+            texture: None,
+            gpu_texture: None,
+            loader: None,
+            asked: 0,
+            complete: false,
+            active: false,
+            generation: 0,
+            entries: Default::default(),
+        })
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn entry(&self, key: &K) -> Option<&E> {
+        if !self.active {
+            return None;
+        }
+        self.entries.get(key)
+    }
+
+    pub fn texture(&self) -> Option<&super::batch::BatchTexture> {
+        self.texture.as_ref()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Update the 4x page for this frame. When `draws` is false (HD Art off or
+    /// zoomed too far out), performs no I/O or GPU work and deactivates entries.
+    pub fn bind(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &super::batch::BatchRenderer,
+        draws: bool,
+        mut make_entry: impl FnMut(&E, [u32; 2], [u32; 2], [u32; 2]) -> E,
+    ) {
+        if !draws {
+            if self.active {
+                self.active = false;
+                self.generation += 1;
+            }
+            return;
+        }
+        if !self.scanned {
+            self.scanned = true;
+            self.init_layout(device, queue, batch);
+        }
+        if let Some(gpu_tex) = &self.gpu_texture {
+            let (mut uploaded, started) = (0, Instant::now());
+            while uploaded < UPLOAD_BYTES_PER_FRAME && started.elapsed() < UPLOAD_TIME_PER_FRAME {
+                let Some(loaded) = self.loader.as_mut().and_then(HdLoader::take) else {
+                    break;
+                };
+                if let Some(chain) = loaded.rgba {
+                    uploaded += chain.len();
+                    self.put_chain(queue, gpu_tex, loaded.key as usize, &chain);
+                }
+            }
+            if self.asked < self.slots.len() {
+                if super::hd_art::read_at_once() {
+                    for index in self.asked..self.slots.len() {
+                        let slot = &self.slots[index];
+                        let path = self.objects_dir.join(format!("{:016x}.png", slot.hash));
+                        let want = slot.size.map(|s| s * 4);
+                        if let Some(art) = super::hd_loader::read_picture(&path, want) {
+                            let chain =
+                                twin_chain_4x(slot.size, &art, self.debug, self.levels, &self.srgb);
+                            self.put_chain(queue, gpu_tex, index, &chain);
+                        }
+                    }
+                    self.asked = self.slots.len();
+                } else {
+                    while self.asked < self.slots.len()
+                        && self
+                            .loader
+                            .as_ref()
+                            .is_none_or(|loader| loader.in_flight() < MAX_IN_FLIGHT)
+                    {
+                        let index = self.asked;
+                        let slot = &self.slots[index];
+                        let path = self.objects_dir.join(format!("{:016x}.png", slot.hash));
+                        let size = slot.size;
+                        let want = size.map(|s| s * 4);
+                        let (debug, levels) = (self.debug, self.levels);
+                        let srgb = std::sync::Arc::clone(&self.srgb);
+                        self.loader
+                            .get_or_insert_with(|| HdLoader::new("HD 4x object reader"))
+                            .request_prepared(
+                                index as u64,
+                                path,
+                                want,
+                                Box::new(move |art| {
+                                    let art = art?;
+                                    Some(twin_chain_4x(size, &art, debug, levels, &srgb))
+                                }),
+                            );
+                        self.asked += 1;
+                    }
+                }
+            }
+            if !self.complete
+                && self.asked == self.slots.len()
+                && self
+                    .loader
+                    .as_ref()
+                    .is_none_or(|loader| loader.in_flight() == 0)
+            {
+                self.loader = None;
+                self.complete = true;
+                let page_size = self.page_size;
+                self.entries.reserve(self.slots.len());
+                for slot in &self.slots {
+                    let e = make_entry(&slot.entry, slot.origin, slot.size, page_size);
+                    self.entries.insert(slot.key.clone(), e);
+                }
+                self.slots.clear();
+                self.slots.shrink_to_fit();
+            }
+        }
+        if self.complete && !self.active {
+            self.active = true;
+            self.generation += 1;
+        }
+    }
+
+    fn init_layout(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &super::batch::BatchRenderer,
+    ) {
+        const ALIGN: u32 = 16;
+        const GAP: u32 = 4;
+        let max_native = device.limits().max_texture_dimension_2d / 4;
+        let candidates = std::mem::take(&mut self.candidates);
+        let mut matched: Vec<Overlay4xCandidate<K, E>> = Vec::new();
+        let mut header_cache: std::collections::HashMap<u64, Option<[u32; 2]>> =
+            std::collections::HashMap::new();
+        for cand in candidates {
+            let want = cand.size.map(|s| s * 4);
+            let actual = *header_cache.entry(cand.hash).or_insert_with(|| {
+                let path = self.objects_dir.join(format!("{:016x}.png", cand.hash));
+                super::hd_loader::read_picture_header_size(&path)
+            });
+            if actual == Some(want)
+                && cand.size[0] + GAP <= max_native
+                && cand.size[1] + GAP <= max_native
+            {
+                matched.push(cand);
+            }
+        }
+        if matched.is_empty() {
+            return;
+        }
+        // Sort tallest first for tight shelf packing.
+        matched.sort_by(|a, b| b.size[1].cmp(&a.size[1]).then(b.size[0].cmp(&a.size[0])));
+        let align_up = |v: u32| v.div_ceil(ALIGN) * ALIGN;
+        let total_area: u64 = matched
+            .iter()
+            .map(|c| u64::from(align_up(c.size[0] + GAP)) * u64::from(align_up(c.size[1] + GAP)))
+            .sum();
+        let max_w = matched
+            .iter()
+            .map(|c| align_up(c.size[0] + GAP))
+            .max()
+            .unwrap_or(ALIGN);
+        let target_w = ((total_area as f64).sqrt() * 1.15).ceil() as u32;
+        let page_w = align_up(target_w.max(max_w).max(64)).min(max_native / ALIGN * ALIGN);
+
+        let mut x = 0u32;
+        let mut y = 0u32;
+        let mut row_h = 0u32;
+        let mut placed: Vec<(Overlay4xCandidate<K, E>, [u32; 2])> = Vec::with_capacity(matched.len());
+        for cand in matched {
+            let sw = align_up(cand.size[0] + GAP);
+            let sh = align_up(cand.size[1] + GAP);
+            if x > 0 && x + sw > page_w {
+                y += row_h;
+                x = 0;
+                row_h = 0;
+            }
+            if y + sh > max_native {
+                log::warn!(
+                    "HD art: 4x overlay page reached GPU limit ({}x{}); skipping remaining 4x objects",
+                    page_w * 4,
+                    max_native * 4
+                );
+                break;
+            }
+            placed.push((cand, [x, y]));
+            x += sw;
+            row_h = row_h.max(sh);
+        }
+        let page_h = align_up((y + row_h).max(64)).min(max_native / ALIGN * ALIGN);
+        if placed.is_empty() || page_w == 0 || page_h == 0 {
+            return;
+        }
+        let mut index_plane = vec![0u8; (page_w * page_h) as usize];
+        for (cand, [ox, oy]) in &placed {
+            let [w, h] = cand.size;
+            for row in 0..h as usize {
+                let src = row * w as usize;
+                let dst = (*oy as usize + row) * page_w as usize + *ox as usize;
+                if src + w as usize <= cand.indices.len()
+                    && dst + w as usize <= index_plane.len()
+                {
+                    index_plane[dst..dst + w as usize]
+                        .copy_from_slice(&cand.indices[src..src + w as usize]);
+                }
+            }
+        }
+        let tex_w = page_w * 4;
+        let tex_h = page_h * 4;
+        // Up to 6 levels (4x, 2x, 1x, 0.5x, 0.25x, 0.125x), bounded by alignment (ALIGN*4 = 64 -> 7 levels).
+        let levels = 6u32.min(tex_w.min(tex_h).ilog2() + 1);
+        let gpu_tex = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("HD art overlay 4x page"),
+            size: wgpu::Extent3d {
+                width: tex_w,
+                height: tex_h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = gpu_tex.create_view(&Default::default());
+        let index_view =
+            super::batch::source_index_texture_on_device(device, queue, &index_plane, page_w, page_h);
+        let bind_group = batch.create_twin_binding(device, &view, &index_view, true);
+        let batch_tex = super::batch::BatchTexture {
+            bind_group,
+            view,
+            source_indices: index_view,
+            width: page_w,
+            height: page_h,
+            own_cover: true,
+            hd: None,
+        };
+        log::info!(
+            "HD art: overlay 4x page {}x{} ({} mip levels), {} sprites",
+            tex_w,
+            tex_h,
+            levels,
+            placed.len()
+        );
+        self.slots = placed
+            .into_iter()
+            .map(|(cand, origin)| Packed4xSlot {
+                key: cand.key,
+                entry: cand.entry,
+                hash: cand.hash,
+                origin,
+                size: cand.size,
+            })
+            .collect();
+        self.page_size = [page_w, page_h];
+        self.levels = levels;
+        self.texture = Some(batch_tex);
+        self.gpu_texture = Some(gpu_tex);
+    }
+
+    fn put_chain(&self, queue: &wgpu::Queue, texture: &wgpu::Texture, index: usize, chain: &[u8]) {
+        let Some(slot) = self.slots.get(index) else {
+            return;
+        };
+        let full = slot.size.map(|s| s * 4);
+        let mut start = 0;
+        for level in 0..self.levels {
+            if slot.origin.iter().any(|at| (at * 4) % (1 << level) != 0) {
+                return;
+            }
+            let [width, height] = level_size(full, level);
+            let end = start + (width * height * 4) as usize;
+            let Some(texels) = chain.get(start..end).filter(|texels| !texels.is_empty()) else {
+                return;
+            };
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: level,
+                    origin: wgpu::Origin3d {
+                        x: (slot.origin[0] * 4) >> level,
+                        y: (slot.origin[1] * 4) >> level,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                texels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            start = end;
+        }
+    }
+}
+
+/// Public helper exposing the hash set of files inside `objects/` for
+/// [`OverlayAtlas`] 4x candidate filtering without opening any image files.
+pub(crate) fn pack_object_names() -> std::collections::HashSet<u64> {
+    super::hd_art::pack_subdir("objects")
+        .map(|dir| object_names(&dir))
+        .unwrap_or_default()
 }
 
 #[cfg(all(test, tests_render_a_r))]
@@ -807,6 +1347,7 @@ mod tests {
                 width: SIDE,
                 height: SIDE,
                 own_cover: own,
+                hd: None,
             };
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             let white = wgpu::LoadOp::Clear(wgpu::Color::WHITE);
@@ -883,5 +1424,70 @@ mod tests {
             assert_eq!(&with_art[4..8], &[90, 80, 70, 255]);
         }
         assert_eq!(&with_art[3 * 4..4 * 4], &[0; 4]);
+    }
+
+    #[test]
+    fn black_shadow_stencil_gains_smooth_2x_cover_without_pack_art() {
+        // 4x4 diagonal shadow stencil (black RGB, 0/255 alpha).
+        let mut native = vec![0u8; 4 * 4 * 4];
+        for y in 0..4usize {
+            for x in 0..4usize {
+                if x >= y {
+                    native[(y * 4 + x) * 4 + 3] = 255;
+                }
+            }
+        }
+        assert!(is_shadow_stencil(&native));
+        let srgb = SrgbTables::new();
+        let chain = twin_chain(&native, [4, 4], None, true, [0; 3], 2, &srgb);
+        // Level 0 is 8x8 RGBA; smooth_cover produces intermediate alpha along the diagonal.
+        let level0 = &chain[..8 * 8 * 4];
+        let has_smooth = level0
+            .chunks_exact(4)
+            .any(|px| px[3] > 0 && px[3] < 255 && px[0] == 0 && px[1] == 0 && px[2] == 0);
+        assert!(has_smooth, "expected smooth intermediate alpha on shadow diagonal");
+    }
+
+    #[test]
+    fn twin_chain_4x_builds_linear_mip_levels() {
+        let srgb = SrgbTables::new();
+        let art = [[200, 100, 50, 255]; 8 * 4].concat(); // 4x of 2x1
+        let chain = twin_chain_4x([2, 1], &art, [0; 3], 3, &srgb);
+        // Level 0: 8x4 (32 px), Level 1: 4x2 (8 px), Level 2: 2x1 (2 px)
+        assert_eq!(chain.len(), (32 + 8 + 2) * 4);
+        assert_eq!(&chain[..4], &[200, 100, 50, 255]);
+        assert_eq!(&chain[32 * 4..32 * 4 + 4], &[200, 100, 50, 255]);
+    }
+
+    #[test]
+    fn tile_twin_4x_keeps_1x_cutout_and_handles_mixed_scales() {
+        let srgb = SrgbTables::new();
+        // 2x1 native tile: left pixel opaque, right pixel transparent.
+        let native = [10, 20, 30, 255, 0, 0, 0, 0];
+        // 4x art (8x4) on a 4x twin keeps 4x RGB on left 4x4 and transparent on right 4x4.
+        let art4 = [[180, 120, 60, 255]; 8 * 4].concat();
+        let chain4 =
+            twin_chain_scaled(&native, [2, 1], Some((&art4, 4)), 4, false, [0; 3], 3, &srgb);
+        assert_eq!(chain4.len(), (32 + 8 + 2) * 4);
+        if !crate::render::hd_switch::env_override().is_some_and(|(_, debug)| debug) {
+            assert_eq!(&chain4[0..4], &[180, 120, 60, 255]);
+        }
+        assert_eq!(&chain4[4 * 4..5 * 4], &[0, 0, 0, 0]);
+        // 2x art (4x2) mixed into a 4x twin doubles 2x2 cleanly inside opaque 1x cutout.
+        let art2 = [[80, 160, 240, 255]; 4 * 2].concat();
+        let chain_mix =
+            twin_chain_scaled(&native, [2, 1], Some((&art2, 2)), 4, false, [0; 3], 3, &srgb);
+        if !crate::render::hd_switch::env_override().is_some_and(|(_, debug)| debug) {
+            assert_eq!(&chain_mix[0..4], &[80, 160, 240, 255]);
+        }
+        assert_eq!(&chain_mix[4 * 4..5 * 4], &[0, 0, 0, 0]);
+        // 4x art downsampled onto a 2x twin (GPU limit fallback) keeps crisp 2x instead of 1x.
+        let chain_down =
+            twin_chain_scaled(&native, [2, 1], Some((&art4, 4)), 2, false, [0; 3], 2, &srgb);
+        assert_eq!(chain_down.len(), (8 + 2) * 4);
+        if !crate::render::hd_switch::env_override().is_some_and(|(_, debug)| debug) {
+            assert_eq!(&chain_down[0..4], &[180, 120, 60, 255]);
+        }
+        assert_eq!(&chain_down[2 * 4..3 * 4], &[0, 0, 0, 0]);
     }
 }

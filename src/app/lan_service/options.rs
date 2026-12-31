@@ -153,6 +153,8 @@ struct StockRoomSettings {
     upgrade_crate_limit: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     extra_upgrade_crates: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    computer_takeover: bool,
     ally_change_allowed: bool,
     #[serde(
         default,

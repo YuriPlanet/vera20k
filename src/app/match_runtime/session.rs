@@ -387,6 +387,23 @@ pub enum NetworkSendRequest {
     CooperativeGo,
 }
 
+/// VERA: whether the player at this machine can come back to the online
+/// match it plays once they have left it. The computer plays their base until
+/// they do ([`crate::sim::stand_in`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WayBack {
+    /// They can't: leaving is for good.
+    #[default]
+    None,
+    /// The launcher that started this game offers it to them.
+    Offered,
+    /// Their game has told the match that they leave for now, and closes once
+    /// the match knows.
+    Leaving,
+    /// They left for now, and nothing gives up their place.
+    Kept,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkSession {
     official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
@@ -416,6 +433,7 @@ struct NetworkSession {
     proposed_seed: Option<u32>,
     max_ahead_frames: Option<i32>,
     return_context: NetworkReturnContext,
+    way_back: WayBack,
     phase: NetworkPhase,
 }
 
@@ -704,6 +722,7 @@ impl MatchSession {
             proposed_seed: None,
             max_ahead_frames: None,
             return_context,
+            way_back: WayBack::None,
             phase: NetworkPhase::lobby(),
         });
     }

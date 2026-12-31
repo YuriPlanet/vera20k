@@ -133,7 +133,7 @@ import {
   registerModalHostHooks,
   renderLaunchOverlay,
 } from './views/modals/modalHost';
-import { renderModsProbe } from './views/mods';
+import { bindModPicker, renderModsProbe } from './views/mods';
 import { patchOpenLobbiesTelemetryDom, renderOpenLobbies } from './views/openLobbies';
 import { openMasteredMapInLauncher, renderProfile } from './views/profile';
 import {
@@ -311,6 +311,7 @@ function setTopSection(section: string, preferredSub?: string): void {
   if (nextSub === 'profile' || nextSub === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
   renderAll();
   if (nextSub === 'maps' && state.mapLibView === 'online') void onlineCtrl.ensureOnlineMapCatalog(false);
+  if (nextSub === 'mods') void engineCtrl.refreshMods();
 }
 
 function setSubTab(id: string): void {
@@ -322,6 +323,7 @@ function setSubTab(id: string): void {
   if (id === 'profile' || id === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
   renderAll();
   if (id === 'maps' && state.mapLibView === 'online') void onlineCtrl.ensureOnlineMapCatalog(false);
+  if (id === 'mods') void engineCtrl.refreshMods();
 }
 
 function openActiveRoom(): void {
@@ -547,6 +549,10 @@ const audioCtrl = createAudioAndPresenceController({
 });
 
 const engineCtrl = createEngineController({
+  onModChanged: () => {
+    if (state.user.activeMod && isQuickMatchQueued()) leaveQuickMatchQueueIfActive(true);
+    onlineCtrl.refreshRoomMod();
+  },
   renderAll: () => renderAll(),
   setTopSection: (s, sub) => setTopSection(s, sub),
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
@@ -1132,10 +1138,11 @@ function renderAll(): void {
           renderAll,
           setTopSection,
           openSetup: () => commandModals.openAccountModal('install'),
-          isQuickMatchQueued,
-          leaveQuickMatchQueueIfActive,
+          selectMod: engineCtrl.selectMod,
+          canChangeMod: engineCtrl.canChangeMod,
+          openGameMenu: engineCtrl.triggerRealDirectLaunch,
           refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
-          refreshLocalCatalogs: () => engineCtrl.refreshLocalCatalogs(),
+          refreshMods: engineCtrl.refreshMods,
         });
       } else if (state.subTab === 'replays') {
         renderReplays(stage, {
@@ -1172,6 +1179,7 @@ function renderAll(): void {
           triggerRealSkirmishLaunch: () => engineCtrl.triggerRealSkirmishLaunch(),
         });
       }
+      bindModPicker(stage, engineCtrl.selectMod, () => setTopSection('library', 'mods'), engineCtrl.canChangeMod());
       if (savedScroll) {
         restoreScrollPositions(stage, savedScroll);
       } else {
@@ -1437,6 +1445,7 @@ function wireStaticListeners(): void {
     });
     window.addEventListener('focus', () => {
       audioCtrl.setLauncherWindowFocused(true);
+      if (state.subTab === 'mods' && !state.engine.importingMod) void engineCtrl.refreshMods();
       checkForInterruptedGame();
       earthCtrl?.setPaused('window-blur', false);
     });
@@ -1596,7 +1605,7 @@ async function boot(): Promise<void> {
     state.engine.shareLauncherCounts = cfg.shareLauncherCounts === true;
     state.engine.skippedEngineVersion = cfg.skippedEngineVersion ?? null;
     state.engine.skippedLauncherVersion = cfg.skippedLauncherVersion ?? null;
-    state.engine.discordRpcEnabled = cfg.discordRpcEnabled ?? false;
+    state.engine.discordRpcEnabled = cfg.discordRpcEnabled ?? true;
     state.engine.discordAppId = cfg.discordAppId ?? null;
     state.engine.audioCuesEnabled = cfg.audioCuesEnabled ?? true;
     state.engine.audioCuesVolume = clampAudioVolume(cfg.audioCuesVolume ?? 70);
@@ -1663,7 +1672,9 @@ async function boot(): Promise<void> {
     state.user.avatarId = normalizeAvatarId(cfg.avatarId);
     const humanSeat = state.skirmish.seats.find((s) => !s.isAi);
     if (humanSeat) humanSeat.name = state.user.name;
-    state.user.activeMod = cfg.activeMod;
+    state.user.activeMod = cfg.activeMod ?? null;
+    state.user.originalGame = cfg.originalGame === true;
+    state.discord.preferencesLoaded = true;
     const parsedCfgLang = normalizeUiLang(cfg.uiLang);
     state.savedUiLang = parsedCfgLang;
     if (!parsedUrlLang) {
@@ -1846,6 +1857,7 @@ export const __test = {
   performSignOut: onlineCtrl.performSignOut,
   joinAsSpectator: roomActions.joinAsSpectator,
   leaveActiveRoom: roomActions.leaveActiveRoom,
+  refreshRejoinOffer: onlineCtrl.refreshRejoinOffer,
   triggerResumeOnlineMatch: onlineCtrl.triggerResumeOnlineMatch,
   ensureHostMapProbed: onlineCtrl.ensureHostMapProbed,
   toggleRoomJoinQueue: roomActions.toggleRoomJoinQueue,

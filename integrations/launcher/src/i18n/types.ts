@@ -206,6 +206,8 @@ export interface Translations {
     optMcvRepacks: string;
     optNoHarv: string;
     optExtraUpgradeCrates: string;
+    optComputerTakeover: string;
+    computerTakeoverHelp: string;
     upgradeCrateLimit: string;
     upgradeCrateLimitOff: string;
     optTerrainDeform: string;

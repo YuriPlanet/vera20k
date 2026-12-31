@@ -65,11 +65,17 @@ pub struct HdFrame {
 }
 
 impl HdFrame {
-    /// The frame of `size` 1x pixels as it goes up to its page: its index
-    /// plane, then its colours, each with a clear texel round it.
+    /// The frame of `size` 1x pixels as it goes up to its 2x page: its index
+    /// plane, then its colours, each with a 1-texel clear border round it.
     pub fn pack(&self, size: [u32; 2]) -> Vec<u8> {
-        let mut packed = with_border(&self.indices, size, 1);
-        packed.append(&mut with_border(&self.texels, size, 4));
+        self.pack_scaled(size, 2, 1)
+    }
+
+    /// The frame of `size` 1x pixels at `scale` (2 or 4) with a clear rim of
+    /// `border` texels on each side.
+    pub fn pack_scaled(&self, size: [u32; 2], scale: u32, border: usize) -> Vec<u8> {
+        let mut packed = with_border_scaled(&self.indices, size, scale, border, 1);
+        packed.append(&mut with_border_scaled(&self.texels, size, scale, border, 4));
         packed
     }
 }
@@ -78,23 +84,31 @@ impl HdFrame {
 /// cover of its smooth outline alone, with a clear texel round it.
 pub fn pack_shadow(indices: &[u8], size: [u32; 2]) -> Vec<u8> {
     let mask: Vec<bool> = indices.iter().map(|&index| index != 0).collect();
-    with_border(
+    with_border_scaled(
         &smooth_cover(&mask, size.map(|side| side as usize)),
         size,
+        2,
+        1,
         1,
     )
 }
 
-/// `plane`, twice `size` with `bytes` a texel, and a clear texel round it:
-/// filtering reads that far, and another frame may have lain there.
-fn with_border(plane: &[u8], size: [u32; 2], bytes: usize) -> Vec<u8> {
-    let [width, height] = size.map(|side| 2 * side as usize);
-    let across = (width + 2) * bytes;
-    let mut bordered = vec![0u8; across * (height + 2)];
+/// `plane` (`scale * size` with `bytes` a texel) padded with `border` clear
+/// texels on every side so filtering never reads into a neighbour's slot.
+fn with_border_scaled(
+    plane: &[u8],
+    size: [u32; 2],
+    scale: u32,
+    border: usize,
+    bytes: usize,
+) -> Vec<u8> {
+    let [width, height] = size.map(|side| scale as usize * side as usize);
+    let across = (width + 2 * border) * bytes;
+    let mut bordered = vec![0u8; across * (height + 2 * border)];
     if width > 0 {
         let rows = plane.chunks_exact(width * bytes);
-        for (row, out) in rows.zip(bordered.chunks_exact_mut(across).skip(1)) {
-            out[bytes..bytes + row.len()].copy_from_slice(row);
+        for (row, out) in rows.zip(bordered.chunks_exact_mut(across).skip(border)) {
+            out[border * bytes..border * bytes + row.len()].copy_from_slice(row);
         }
     }
     bordered
@@ -448,6 +462,158 @@ pub fn compose(indices: &[u8], size: [u32; 2], art: Option<&[u8]>, reference: &[
     frame
 }
 
+/// Emissive palette range (`240..=254`) that stays full-bright under world
+/// lighting: never selected as a synthetic fallback index for 4x art unless
+/// the 1x pixel itself was already emissive.
+const EMISSIVE: std::ops::RangeInclusive<u8> = 240..=254;
+
+/// Radius (in 1x pixels) around 1x house-colour pixels within which 4x art
+/// texels matching the reference red ramp are assigned house-colour indices.
+const HOUSE_REACH_4X: i32 = 3;
+
+/// Compose a 4x SHP frame (`art`, `4*w x 4*h` RGBA in `reference`'s palette)
+/// onto a 4x HD page, keeping the 4x picture's own smooth alpha silhouette and
+/// assigning crisp per-4x-texel house-colour and palette indices.
+pub fn compose_4x(indices: &[u8], size: [u32; 2], art: &[u8], reference: &[u8]) -> HdFrame {
+    let [width, height] = size.map(|side| side as usize);
+    let across = width * 4;
+    let down = height * 4;
+    let texels = across * down;
+    let mut frame = HdFrame {
+        indices: vec![0; texels],
+        texels: vec![0; texels * 4],
+    };
+    if texels == 0
+        || indices.len() != width * height
+        || art.len() != texels * 4
+        || reference.len() < 1024
+    {
+        return frame;
+    }
+    let reference = Reference::new(reference);
+    let frame_has_house = reference.owned && indices.iter().any(|&i| HOUSE.contains(&i));
+    let mut near_house = vec![false; width * height];
+    if frame_has_house {
+        for py in 0..height {
+            for px in 0..width {
+                if !HOUSE.contains(&indices[py * width + px]) {
+                    continue;
+                }
+                let y0 = (py as i32 - HOUSE_REACH_4X).max(0) as usize;
+                let y1 = (py as i32 + HOUSE_REACH_4X).min(height as i32 - 1) as usize;
+                let x0 = (px as i32 - HOUSE_REACH_4X).max(0) as usize;
+                let x1 = (px as i32 + HOUSE_REACH_4X).min(width as i32 - 1) as usize;
+                for ny in y0..=y1 {
+                    for nx in x0..=x1 {
+                        near_house[ny * width + nx] = true;
+                    }
+                }
+            }
+        }
+    }
+    // Valid non-house, non-emissive fallback palette entries for non-clipping diffs.
+    let safe_indices: Vec<(u8, [f32; 3])> = (1u8..=255)
+        .filter(|i| !(reference.owned && HOUSE.contains(i)) && !EMISSIVE.contains(i))
+        .map(|i| (i, reference.colour(i)))
+        .collect();
+
+    let max_diff = |a: [f32; 3], b: [f32; 3]| -> f32 {
+        (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max)
+    };
+    let nearest_safe = |colour: [f32; 3]| -> u8 {
+        safe_indices
+            .iter()
+            .min_by(|(_, a), (_, b)| distance(colour, *a).total_cmp(&distance(colour, *b)))
+            .map_or(1, |&(idx, _)| idx)
+    };
+    let nearest_1x_non_house = |px: usize, py: usize| -> u8 {
+        let mut best = (i32::MAX, 0u8);
+        let y0 = (py as i32 - 2).max(0) as usize;
+        let y1 = (py as i32 + 2).min(height as i32 - 1) as usize;
+        let x0 = (px as i32 - 2).max(0) as usize;
+        let x1 = (px as i32 + 2).min(width as i32 - 1) as usize;
+        for ny in y0..=y1 {
+            for nx in x0..=x1 {
+                let idx = indices[ny * width + nx];
+                if idx == 0 || (reference.owned && HOUSE.contains(&idx)) || EMISSIVE.contains(&idx)
+                {
+                    continue;
+                }
+                let d = (nx as i32 - px as i32).pow(2) + (ny as i32 - py as i32).pow(2);
+                if d < best.0 {
+                    best = (d, idx);
+                }
+            }
+        }
+        best.1
+    };
+
+    for y in 0..down {
+        let py = y / 4;
+        for x in 0..across {
+            let at = y * across + x;
+            let alpha = art[at * 4 + 3];
+            if alpha == 0 {
+                continue;
+            }
+            let raw_rgb = [art[at * 4], art[at * 4 + 1], art[at * 4 + 2]];
+            let mut colour =
+                super::hd_art::debug_tint(raw_rgb, super::hd_art::SHP_DEBUG).map(f32::from);
+            let px = x / 4;
+            let own = indices[py * width + px];
+            let is_house = frame_has_house
+                && near_house[py * width + px]
+                && colour[0] > colour[1].max(colour[2]) * 1.55 + 14.0
+                && colour[0] > 32.0
+                && reference.from_ramp(colour) < 48.0;
+            let index = if is_house {
+                let peak = colour.into_iter().fold(0.0, f32::max);
+                HOUSE
+                    .min_by(|&a, &b| {
+                        (peak - reference.peak(a))
+                            .abs()
+                            .total_cmp(&(peak - reference.peak(b)).abs())
+                    })
+                    .unwrap_or(HOUSE.start)
+            } else if own != 0 && EMISSIVE.contains(&own) && max_diff(colour, reference.colour(own)) <= 220.0 {
+                own
+            } else {
+                let candidate = if own != 0
+                    && !(reference.owned && HOUSE.contains(&own))
+                    && !EMISSIVE.contains(&own)
+                {
+                    own
+                } else {
+                    nearest_1x_non_house(px, py)
+                };
+                let chosen = if candidate != 0 && max_diff(colour, reference.colour(candidate)) <= 220.0 {
+                    candidate
+                } else {
+                    nearest_safe(colour)
+                };
+                if frame_has_house && near_house[py * width + px] {
+                    let entry = reference.colour(chosen);
+                    let bleed = (0..3)
+                        .map(|c| (colour[c] - entry[c]) * reference.hue[c])
+                        .sum::<f32>()
+                        - BLEED;
+                    if bleed > 0.0 {
+                        for c in 0..3 {
+                            colour[c] = (colour[c] - bleed * reference.hue[c]).clamp(0.0, 255.0);
+                        }
+                    }
+                }
+                chosen
+            };
+            let index = reference.stand_ins[usize::from(index)];
+            let [r, g, b] = stored(index, colour, &reference);
+            frame.indices[at] = index;
+            frame.texels[at * 4..at * 4 + 4].copy_from_slice(&[r, g, b, alpha]);
+        }
+    }
+    frame
+}
+
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
@@ -668,5 +834,38 @@ mod tests {
                 assert_eq!(shadow[at], colour[3]);
             }
         }
+    }
+
+    #[test]
+    fn compose_4x_keeps_own_alpha_and_assigns_house_and_safe_indices() {
+        let (reference, size) = (reference(), [4, 2]);
+        // Left half non-house (5), right half house (20).
+        let indices = [5, 5, 20, 20, 5, 5, 20, 20];
+        let mut art = vec![0u8; 16 * 8 * 4];
+        for y in 0..8usize {
+            for x in 0..16usize {
+                let at = (y * 16 + x) * 4;
+                if x < 2 {
+                    // Transparent rim stays zero alpha.
+                    art[at..at + 4].copy_from_slice(&[0, 0, 0, 0]);
+                } else if x < 8 {
+                    // Non-house blue pixel with soft alpha edge.
+                    art[at..at + 4].copy_from_slice(&[40, 80, 120, if x == 2 { 128 } else { 255 }]);
+                } else {
+                    // Vibrant red house-colour pixel matching reference ramp.
+                    art[at..at + 4].copy_from_slice(&[190, 0, 0, 255]);
+                }
+            }
+        }
+        let frame = compose_4x(&indices, size, &art, &reference);
+        assert_eq!(frame.indices.len(), 16 * 8);
+        assert_eq!(frame.texels[0 * 4 + 3], 0);
+        assert_eq!(frame.texels[2 * 4 + 3], 128);
+        assert_eq!(frame.indices[4], 5);
+        assert!(HOUSE.contains(&frame.indices[10]));
+        // Pack at 4x with 2-texel clear border: (16+4) x (8+4) = 240 texels -> 1200 bytes.
+        let packed = frame.pack_scaled(size, 4, 2);
+        assert_eq!(packed.len(), 20 * 12 * 5);
+        assert_eq!(packed[0], 0);
     }
 }

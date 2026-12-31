@@ -117,6 +117,237 @@ fn rules() -> RuleSet {
     .expect("building entry rules")
 }
 
+fn no_queue_rules() -> RuleSet {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{RULES}\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n"
+    ));
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str(ART))
+        .expect("no-queue building entry rules")
+}
+
+#[test]
+fn no_queue_absorber_boards_an_eaten_vehicle_instead_of_destroying_it() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "UABSORB", "YuriCountry", 16, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 14, 10);
+    sim.foot_set_location_marked(
+        tank,
+        crate::sim::components::DriveCoord::cell(16, 10, 0),
+        &rules,
+        None,
+    );
+    {
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(tank)
+            .expect("tank");
+        hot.mission_mut().set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Eaten),
+            0,
+        );
+    }
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .expect("tank")
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
+    let health = sim.substrate.entities.health(tank).unwrap().current();
+    assert!(
+        sim.foot_per_cell_eaten(
+            tank,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap()
+    );
+    assert!(
+        entity(&sim, building)
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| cargo.passengers().contains(&tank)),
+        "the NoQueue absorber boards the Eaten vehicle"
+    );
+    assert!(sim.substrate.entities.in_limbo(tank));
+    assert_eq!(
+        sim.substrate.entities.health(tank).unwrap().current(),
+        health
+    );
+}
+
+#[test]
+fn no_queue_eaten_grinding_building_boards_instead_of_grinding() {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{}\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n",
+        RULES.replace(
+            "[UABSORB]\nStrength=700\nUnitAbsorb=yes\nPassengers=5\nSizeLimit=15\n",
+            "[UABSORB]\nStrength=700\nUnitAbsorb=yes\nPassengers=5\nSizeLimit=15\nGrinding=yes\n",
+        )
+    ));
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str(ART))
+        .expect("no-queue grinding rules");
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "UABSORB", "YuriCountry", 16, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 14, 10);
+    sim.foot_set_location_marked(
+        tank,
+        crate::sim::components::DriveCoord::cell(16, 10, 0),
+        &rules,
+        None,
+    );
+    {
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(tank)
+            .expect("tank");
+        hot.mission_mut().set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Eaten),
+            0,
+        );
+    }
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .expect("tank")
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
+    let health = sim.substrate.entities.health(tank).unwrap().current();
+    assert!(
+        sim.foot_per_cell_eaten(
+            tank,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap()
+    );
+    assert!(
+        entity(&sim, building)
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| cargo.passengers().contains(&tank)),
+        "Phobos per-cell hooks do not exclude Grinding buildings; CAN_LOAD ROGER boards the Eaten vehicle"
+    );
+    assert!(sim.substrate.entities.in_limbo(tank));
+    assert_eq!(
+        sim.substrate.entities.health(tank).unwrap().current(),
+        health,
+        "boarding preserves the vehicle instead of grinding it"
+    );
+}
+
+#[test]
+fn no_queue_bio_reactor_seek_commences_eaten_immediately() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
+    let foot = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    assert!(seek(&mut sim, &rules, foot));
+    let (entity, hot) = sim.substrate.entities.get_with_hot(foot).expect("foot");
+    assert_eq!(
+        hot.mission().current().known(),
+        Some(crate::sim::mission::MissionType::Eaten),
+        "Phobos 0x4DFC83 queues the absorber mission with commence_now = true"
+    );
+    assert_eq!(
+        entity.navigation.nav_com(),
+        Some(crate::sim::components::NavTargetRef::object(reactor))
+    );
+}
+
+#[test]
+fn no_queue_building_flag_is_reported_without_passenger_capacity() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "GAPOWR", "YuriCountry", 16, 10);
+    assert!(
+        crate::sim::no_queue::building_no_queue_up_to_enter(
+            &sim.substrate.entities,
+            &sim.interner,
+            building,
+            &rules,
+        ),
+        "the building NoQueue hook itself does not require Passengers > 0"
+    );
+}
+
+fn no_queue_rules_with_building(kind: &str, building_ini: &str) -> RuleSet {
+    let rules = RULES.replace("[BuildingTypes]\n", &format!("[BuildingTypes]\n6={kind}\n"));
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{rules}\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n{building_ini}"
+    ));
+    let art = format!("{ART}\n[{kind}]\nFoundation=2x2\n");
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str(&art))
+        .expect("no-queue building rules")
+}
+
+#[test]
+fn no_queue_grinder_with_passengers_is_skipped_by_find_grinder() {
+    let rules = no_queue_rules_with_building(
+        "GGRIND",
+        "[GGRIND]\nStrength=600\nGrinding=yes\nPassengers=1\n",
+    );
+    let (mut sim, _) = arena(&rules);
+    let _grinder = spawn(&mut sim, &rules, "GGRIND", "YuriCountry", 16, 10);
+    let foot = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    assert!(
+        !sim.foot_enter_grinder(foot, &rules),
+        "Phobos 0x4DFB28 skips a NoQueueUpToEnter grinder with Passengers > 0"
+    );
+}
+
+#[test]
+fn no_queue_grinding_bio_absorber_is_skipped_by_find_bio_reactor() {
+    let rules = no_queue_rules_with_building(
+        "GBIO",
+        "[GBIO]\nStrength=600\nInfantryAbsorb=yes\nGrinding=yes\nPassengers=5\nSizeLimit=15\n",
+    );
+    let (mut sim, _) = arena(&rules);
+    let _reactor = spawn(&mut sim, &rules, "GBIO", "YuriCountry", 16, 10);
+    let foot = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    assert!(
+        !seek(&mut sim, &rules, foot),
+        "Phobos 0x4DFC39 skips a NoQueueUpToEnter Grinding=yes bio absorber"
+    );
+}
+
+#[test]
+fn no_queue_building_click_requires_can_load_before_repair_action() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "YAPOWR", "Americans", 16, 10);
+    let conscript = spawn(&mut sim, &rules, "E1", "Americans", 14, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "Americans", 14, 12);
+    let click = |sim: &Simulation, actor| {
+        sim.entry_click_action_for_test(
+            actor,
+            building,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules,
+        )
+    };
+    assert_eq!(
+        click(&sim, conscript),
+        Some(crate::sim::world::EntryClickAction::Grind),
+        "CAN_LOAD ROGER on an empty NoQueue infantry absorber is overridden to Grind"
+    );
+    assert_eq!(
+        click(&sim, tank),
+        Some(crate::sim::world::EntryClickAction::NoEnter),
+        "a unit CAN_LOAD cannot absorb in an infantry-only building is NoEnter, not Grind"
+    );
+    absorb(&mut sim, &rules, building, 5);
+    assert_eq!(
+        click(&sim, conscript),
+        None,
+        "a full NoQueue absorber's CAN_LOAD None leaves the base action instead of Grind"
+    );
+}
+
 /// The flat arena with the computer YuriCountry and the human Americans.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = Simulation::with_seed(0x4DFB70);
@@ -905,7 +1136,13 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
             .is_empty()
     );
     assert!(!sim.substrate.entities.in_limbo(passenger));
-    assert!(sim.substrate.entities.status(passenger).unwrap().cell_marked());
+    assert!(
+        sim.substrate
+            .entities
+            .status(passenger)
+            .unwrap()
+            .cell_marked()
+    );
     assert_eq!(sim.scenario_rng.logical_state(), successful_state);
     let building_coords = crate::sim::movement::ground_pose::object_get_coords(
         entity(&sim, reactor),

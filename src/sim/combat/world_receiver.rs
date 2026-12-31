@@ -912,15 +912,13 @@ fn area_isolation_dispatches(
 ) -> bool {
     !isolation_armed
         || !event.near_center_ic_isolation_eligible
-        || entities
-            .get(event.target_id)
+        || entities.get(event.target_id).is_some_and(|_| {
             // 0x00489A4F: vt+0x160 IsIronCurtained (0x0041BF40).
-            .is_some_and(|target| {
-                crate::sim::superweapon::invulnerability::is_invulnerable(
-                    target.invulnerability(),
-                    current_tick as u32,
-                )
-            })
+            crate::sim::superweapon::invulnerability::is_invulnerable(
+                entities.invulnerability(event.target_id).as_ref(),
+                current_tick as u32,
+            )
+        })
 }
 
 /// `Apply_area_damage @ 0x00489280`'s per-record dispatch gates

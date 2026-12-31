@@ -1011,8 +1011,8 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     // Switching mods clears stale campaign search filter
     app.state.campaign.search = 'WRONG SIDE';
     document.querySelector<HTMLButtonElement>('[data-select-mod=""]')!.click();
-    expect(app.state.campaign.search).toBe('');
     await flushAsync();
+    expect(app.state.campaign.search).toBe('');
 
     // Clean up
     app.state.lang = 'en';
@@ -2599,6 +2599,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
         const modBtn = document.querySelector<HTMLButtonElement>('[data-select-mod="mo336"]');
         expect(modBtn).not.toBeNull();
         modBtn!.click();
+        await flushAsync();
         expect(app.state.user.activeMod).toBe('mo336');
         expect(app.state.qm.searching).toBe(false);
         expect(app.state.online.qm.inQueue).toBe(false);

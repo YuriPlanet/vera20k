@@ -43,12 +43,14 @@ pub enum Domain { Production, Placement, Forces, Abilities }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Subject { domain: Domain, actor: Option<u64> }
 
+/// What the game sends by itself to keep a network match together, such as
+/// that its player is here (`sim::stand_in`).
 pub(super) fn network_bookkeeping(entry:&CommandEnvelope)->bool {
     match &entry.payload {
         Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
             matches!(record.opcode(), crate::sim::command_queue::FRAMEINFO_EVENT_OPCODE
                 | crate::sim::command::FRAME_SYNC_OPCODE | crate::sim::command::TIMING_OPCODE
-                | crate::sim::command::PROCESS_TIME_OPCODE),
+                | crate::sim::command::PROCESS_TIME_OPCODE | crate::sim::command::VERA_PRESENCE_OPCODE),
         _=>false,
     }
 }
@@ -112,7 +114,8 @@ fn manual_hold(command: &Command) -> ManualHold<'_> {
         // Selection, menus, chat-like and session events command nothing.
         C::Select { .. } | C::SelectGesture { .. } | C::AssignControlGroup { .. } | C::MoveFlash { .. }
         | C::SetGameSpeed { .. } | C::LiveGameSpeed { .. } | C::SetLatencyFudge { .. } | C::OpenOptions
-        | C::Cheer | C::ModuleMessage { .. } | C::Ally { .. } | C::RemovePlayer { .. } => ManualHold::Nothing,
+        | C::Cheer | C::ModuleMessage { .. } | C::Ally { .. } | C::RemovePlayer { .. }
+        | C::HandOver { .. } | C::Presence { .. } => ManualHold::Nothing,
         C::Move { entity_id, .. } | C::MoveToObject { entity_id, .. } | C::Stop { entity_id }
         | C::AttackMove { entity_id, .. } | C::Guard { entity_id, .. } | C::DeployMcv { entity_id }
         | C::UndeployBuilding { entity_id } | C::SellBuilding { entity_id } | C::ToggleRepair { entity_id }

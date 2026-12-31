@@ -65,6 +65,8 @@ pub(super) struct WorldInstances {
     /// For each smudge, how many walk-ordered terrain tiles draw before it
     /// (`render::smudge::VisibleSmudges::cuts`).
     pub smudge_cuts: Vec<u32>,
+    /// Per smudge, the overlay atlas page (`0` = primary 1x/2x, `1` = compact 4x).
+    pub smudge_pages: Vec<u8>,
     pub bridge_body_shadow: Vec<SpriteInstance>,
     /// Actual particle pieces observed by the existing map diagnostic policy.
     pub particle_draws: Option<Vec<instances::ParticleDrawObservation>>,
@@ -421,7 +423,7 @@ pub(super) fn build_world_instances(
     // Smudges: static crater/scorch decals on top of terrain, under entities.
     // Registered SmudgeType SHPs share the live OverlayAtlas and Cell light
     // grid with the ordinary ground drawing consumers.
-    let smudges = build_smudge_instances(
+    let (smudges, smudge_pages) = build_smudge_instances(
         match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         sw,
@@ -1290,6 +1292,7 @@ pub(super) fn build_world_instances(
         building_status_text,
         smudge,
         smudge_cuts,
+        smudge_pages,
         bridge_body_shadow,
         particle_draws,
         cell_sparkles,
@@ -1381,7 +1384,7 @@ fn build_smudge_instances(
     sw: f32,
     sh: f32,
     smooth_lighting: bool,
-) -> crate::render::smudge::VisibleSmudges {
+) -> (crate::render::smudge::VisibleSmudges, Vec<u8>) {
     let (sim, rules) = match (
         match_state
             .sim_runtime
@@ -1390,16 +1393,16 @@ fn build_smudge_instances(
         rules,
     ) {
         (Some(s), Some(r)) => (s, r),
-        _ => return Default::default(),
+        _ => return (Default::default(), Vec::new()),
     };
     let Some(grid) = sim.smudge_grid() else {
-        return Default::default();
+        return (Default::default(), Vec::new());
     };
     let Some(resolved_terrain) = sim.resolved_terrain() else {
-        return Default::default();
+        return (Default::default(), Vec::new());
     };
     let Some(atlas) = match_state.match_presentation.atlases().overlay_atlas() else {
-        return Default::default();
+        return (Default::default(), Vec::new());
     };
     // Resolve (smudge_type_id, frame_offset) → atlas placement.
     // Smudge SHPs are registered into the OverlayAtlas under
@@ -1413,21 +1416,23 @@ fn build_smudge_instances(
     // type's name key once a frame.
     let placements = std::cell::RefCell::new(vec![None; rules.smudge_types.len()]);
     let lookup = |type_id: u16, _frame: u8| -> Option<TilePlacement> {
-        *placements
-            .borrow_mut()
-            .get_mut(usize::from(type_id))?
-            .get_or_insert_with(|| {
-                let def = rules.smudge_types.get(type_id)?;
-                let entry = atlas.get(&crate::render::overlay_atlas::smudge_key(&def.name))?;
-                Some(TilePlacement {
+        let mut cache = placements.borrow_mut();
+        let entry = cache.get_mut(usize::from(type_id))?.get_or_insert_with(|| {
+            let def = rules.smudge_types.get(type_id)?;
+            let entry = atlas.get(&crate::render::overlay_atlas::smudge_key(&def.name))?;
+            Some((
+                TilePlacement {
                     uv_origin: entry.uv_origin,
                     uv_size: entry.uv_size,
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
-                })
-            })
+                },
+                entry.page,
+            ))
+        });
+        entry.map(|(placement, _)| placement)
     };
-    crate::render::smudge::build_visible_instances_with_smooth(
+    let visible = crate::render::smudge::build_visible_instances_with_smooth(
         grid,
         &rules.smudge_types,
         resolved_terrain,
@@ -1439,7 +1444,19 @@ fn build_smudge_instances(
         sw,
         sh,
         smooth_lighting,
-    )
+    );
+    let cache = placements.borrow();
+    let pages = visible
+        .type_ids
+        .iter()
+        .map(|&tid| {
+            cache
+                .get(usize::from(tid))
+                .and_then(|slot| slot.flatten())
+                .map_or(0, |(_, page)| page)
+        })
+        .collect();
+    (visible, pages)
 }
 
 // ---------------------------------------------------------------------------
