@@ -990,7 +990,8 @@ pub(crate) fn plan_with_roster(
         && !situation.save_for_mcv
         && situation.approach != Approach::LastStand
         && !land_raid(view, profiles)
-        && (launchers == 0 || (!situation.income_inactive && screen >= 3 * launchers));
+        && (launchers == 0 || (!situation.income_inactive && screen >= 3 * launchers))
+        && !super::supply::pending(sim, view).any(|id| profiles.get(id).is_some_and(bombardment));
     let mut priority_ship = None;
     let mobile_drain=|p:&Profile|p.flies && p.drains_buildings && !p.airport_bound
         && p.speed>0 && p.hits_ground() && p.rate_vs_buildings()>0;
