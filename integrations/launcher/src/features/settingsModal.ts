@@ -68,6 +68,7 @@ export interface SettingsModalContext {
   updateSummary: string;
   hasPendingUpdate: boolean;
   discordStatus: DiscordRpcStatus | null;
+  refreshDiscordStatus: () => Promise<void>;
   discordPreview: string;
   shortVersionLabel: () => string;
   isTauri: boolean;
@@ -463,6 +464,24 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       ['appearance', text('appearance')], ['music', text('music')], ['alerts', text('alerts')],
       ['updates', text('updates')], ['discord', 'Discord'],
     ];
+    const discordError = () => ctx.engine.discordRpcEnabled ? ctx.discordStatus?.lastError || '' : '';
+    const discordBadge = () => `<span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note ${
+              !ctx.engine.discordRpcEnabled
+                ? 'bg-[#1a2234] text-[#8eaad0]'
+                : ctx.discordStatus?.connected
+                  ? 'bg-[#0c3120] border border-[#34d399]/40 text-[#6ee7b7]'
+                  : ctx.discordStatus?.hasAppId === false
+                    ? 'bg-[#3a2508] border border-[#f59e0b]/50 text-[#fcd34d]'
+                    : 'bg-[#0e2340] text-[#8ab2dc]'
+            }">${esc(
+              !ctx.engine.discordRpcEnabled
+                ? L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt')
+                : ctx.discordStatus?.connected
+                  ? L('Connected ✓', '已连接 Discord ✓', 'Verbunden ✓', 'เชื่อมต่อแล้ว ✓', 'Đã kết nối ✓')
+                  : ctx.discordStatus?.hasAppId === false
+                    ? L('App ID needed', '需填写 App ID', 'App-ID fehlt', 'ต้องใส่ App ID', 'Cần App ID')
+                    : L('Discord not running', '未检测到 Discord', 'Discord läuft nicht', 'ยังไม่ได้เปิด Discord', 'Chưa mở Discord')
+            )}</span>`;
     const launcherTabHtml = `
       <div class="launcher-layout">
         <nav class="launcher-index" aria-label="${esc(text('launcher'))}">
@@ -762,23 +781,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
             <div class="settings-note text-[#8ab2dc] font-mono">${esc(ctx.discordPreview)}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note ${
-              !ctx.engine.discordRpcEnabled
-                ? 'bg-[#1a2234] text-[#8eaad0]'
-                : ctx.discordStatus?.connected
-                  ? 'bg-[#0c3120] border border-[#34d399]/40 text-[#6ee7b7]'
-                  : ctx.discordStatus?.hasAppId === false
-                    ? 'bg-[#3a2508] border border-[#f59e0b]/50 text-[#fcd34d]'
-                    : 'bg-[#0e2340] text-[#8ab2dc]'
-            }">${esc(
-              !ctx.engine.discordRpcEnabled
-                ? L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt')
-                : ctx.discordStatus?.connected
-                  ? L('Connected ✓', '已连接 Discord ✓', 'Verbunden ✓', 'เชื่อมต่อแล้ว ✓', 'Đã kết nối ✓')
-                  : ctx.discordStatus?.hasAppId === false
-                    ? L('App ID needed', '需填写 App ID', 'App-ID fehlt', 'ต้องใส่ App ID', 'Cần App ID')
-                    : L('Discord not running', '未检测到 Discord', 'Discord läuft nicht', 'ยังไม่ได้เปิด Discord', 'Chưa mở Discord')
-            )}</span>
+            <span data-discord-status>${discordBadge()}</span>
             <button id="ln-join-discord" class="btn-steel h-7 px-2.5 rounded-[2px] font-semibold cursor-pointer">${esc(
               L('Join Discord', '加入 Discord', 'Discord beitreten', 'เข้าร่วม Discord', 'Vào Discord')
             )}</button>
@@ -813,11 +816,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           )}</button>
         </div>
         </details>
-        ${
-          ctx.engine.discordRpcEnabled && ctx.discordStatus?.lastError
-            ? `<div class="settings-note text-[#fbbf24]">${esc(ctx.discordStatus.lastError)}</div>`
-            : ''
-        }
+        <div data-discord-error class="settings-note text-[#fbbf24] empty:hidden">${esc(discordError())}</div>
       </div>
           </section>
         </div>
@@ -857,6 +856,15 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         for (const tab of tabs) tab.setAttribute('aria-current', tab.dataset.launcherPage === page ? 'page' : 'false');
         for (const panel of panels) panel.hidden = panel.dataset.launcherPanel !== page;
         root.querySelector('.launcher-pages')!.scrollTop = 0;
+        if (page === 'discord' && ctx.isTauri && ctx.engine.discordRpcEnabled) {
+          const badge = root.querySelector<HTMLElement>('[data-discord-status]')!;
+          const error = root.querySelector<HTMLElement>('[data-discord-error]')!;
+          void ctx.refreshDiscordStatus().then(() => {
+            if (closed || !badge.isConnected) return;
+            badge.innerHTML = discordBadge();
+            error.textContent = discordError();
+          });
+        }
       };
       for (const tab of tabs) tab.onclick = () => select(tab.dataset.launcherPage!);
       select(launcherPage);

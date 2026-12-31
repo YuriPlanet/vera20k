@@ -418,6 +418,32 @@ describe('Host room settings', () => {
       app.closeModal();
     });
 
+    it.each([null, 'syncing'] as const)('reports the new rules even when room options do not change (previous sync %s)', async (sync) => {
+      const rm = app.state.online.room;
+      event('options', settings(7));
+      await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+      tanyaIsReady(7);
+      rm.localSync = sync;
+      mocks.sendLobbyCommand.mockClear();
+      const digest = 'd'.repeat(64);
+      mocks.probeRoomMap.mockResolvedValueOnce({ ...probe, rulesDigest: digest });
+      app.state.localMods = { modsDir: '/mods', available: true, mods: [{
+        folder: 'Winter', title: 'Winter', version: '1', description: '', path: '/mods/Winter', requiresAres: false,
+      }] };
+      app.openActiveRoom();
+      const picker = document.querySelector<HTMLSelectElement>('#play-mod')!;
+      picker.value = 'Winter';
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'map_status', expect.objectContaining({ revision: 7, rules_digest: digest })
+      ));
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready', expect.objectContaining({ revision: 7, rules_digest: digest, ready: true })
+      );
+      expect(rm.localSync).toBeNull();
+      expect(rm.readyMap).toMatchObject({ Halvor: true, Tanya: true });
+    });
+
     it('waits for every launcher to report ready, and asks for a report it missed', async () => {
       app.state.online.room.revision = 7;
       await app.startOnlineRoomMatch();
@@ -1101,6 +1127,25 @@ describe('Host room settings', () => {
       await app.startOnlineRoomMatch();
       expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
     });
+  });
+
+  it('shows only the mod factions and never publishes an unavailable stock country as a concrete index', () => {
+    app.state.user.activeMod = 'Winter';
+    app.state.engine.liveProbeJson = { ...sampleProbe(), countries: [
+      { index: 0, name: 'Neutral', label: 'Neutral', side: null, selectable: false },
+      { index: 1, name: 'Ice', label: 'Ice & Snow', side: 1, selectable: true },
+    ] };
+    const room = app.state.activeRoom;
+    room.seats[0].country = 'Russia';
+    room.seats[1].country = 'Ice & Snow';
+    app.openActiveRoom();
+    const picker = document.querySelector<HTMLSelectElement>('[data-seat-country]')!;
+    expect(Array.from(picker.options, option => option.value)).toEqual(['Random', 'Ice & Snow']);
+    const opts = app.buildHostOptionsPayload();
+    expect(opts.launch).toMatchObject({ humans: expect.arrayContaining([
+      expect.objectContaining({ slot: expect.objectContaining({ country_random: true }) }),
+      expect.objectContaining({ slot: expect.objectContaining({ country: 1, country_random: false }) }),
+    ]) });
   });
 
   it('checks the selected custom room mod and ignores a late stock map result', async () => {

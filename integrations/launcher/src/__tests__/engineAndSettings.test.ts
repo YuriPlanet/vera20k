@@ -976,6 +976,23 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(JSON.stringify(mocks.setDiscordPresence.mock.calls)).not.toContain('Private folder');
   });
 
+  it('refreshes a background Discord reconnect when opening the page without losing a draft', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.discordRpcEnabled = true;
+    app.state.discord.status = { enabled: true, connected: false, hasAppId: true, appIdSource: 'default', lastError: 'Offline' };
+    mocks.getDiscordRpcStatus.mockResolvedValueOnce({
+      enabled: true, connected: true, hasAppId: true, appIdSource: 'default', lastError: null,
+    });
+    app.openAccountModal('launcher');
+    document.querySelector<HTMLButtonElement>('[data-launcher-page="discord"]')!.click();
+    const input = document.querySelector<HTMLInputElement>('#ln-discord-app-id')!;
+    input.value = '123456789012345678';
+    await flushAsync();
+    expect(document.querySelector('[data-discord-status]')?.textContent).toContain('Connected');
+    expect(document.querySelector('[data-discord-error]')?.textContent).toBe('');
+    expect(input.isConnected && input.value).toBe('123456789012345678');
+  });
+
   it('computes Discord Rich Presence states and configures RPC overrides from Settings', async () => {
     const lobby = {
       running: null,

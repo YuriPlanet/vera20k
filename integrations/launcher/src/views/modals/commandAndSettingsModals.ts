@@ -1,5 +1,6 @@
 import {
   configureDiscordRpc,
+  getDiscordRpcStatus,
   detectInstall,
   exportDiagnosticsZip,
   isTauriRuntime,
@@ -147,6 +148,11 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         get hasPendingUpdate() {
           return getPendingUpdateSummary().hasAny;
+        },
+        async refreshDiscordStatus() {
+          const previous = state.discord.status;
+          const status = await getDiscordRpcStatus().catch(() => null);
+          if (status && state.discord.status === previous) state.discord.status = status;
         },
         get discordStatus() {
           return state.discord.status;

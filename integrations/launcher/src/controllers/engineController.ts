@@ -1245,6 +1245,10 @@ export function createEngineController(deps: EngineControllerDeps) {
     try {
       await loadMatchDefaults();
       const selectableIndices = getSelectableCountries().map((c) => c.index);
+      if (!selectableIndices.length) {
+        showToast(playText('noModCountries'), 'warning');
+        return;
+      }
       const sidePools = skirmishSidePools(state.engine.liveProbeJson?.countries);
       const countries: number[] = [];
       for (const seat of sk.seats) {

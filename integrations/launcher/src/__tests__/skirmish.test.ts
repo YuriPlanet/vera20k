@@ -412,6 +412,20 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(mocks.launchSkirmish).not.toHaveBeenCalled();
   });
 
+  it('does not launch a mod with stock countries when all its factions are hidden', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/game';
+    app.state.skirmish.mapPath = '/maps/Oceania.map';
+    app.state.user.activeMod = 'Campaign';
+    mocks.runVeraProbe.mockResolvedValueOnce({ ...sampleProbe(), countries: [
+      { index: 0, name: 'Neutral', label: 'Neutral', side: null, selectable: false },
+    ] });
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+    expect(document.getElementById('toast-root')?.textContent).toContain('no playable countries');
+  });
+
   it('uses the play screen choice for the match and remembers an explicit return to stock', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     const { state } = app;
