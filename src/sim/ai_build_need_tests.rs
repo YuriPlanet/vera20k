@@ -785,6 +785,31 @@ fn a_held_base_drops_its_other_orders_for_its_income() {
     }
 }
 
+/// While no ore is in reach, VERA AI drops nothing for a miner. The original
+/// computers' mark for it can be out of date.
+#[test]
+fn a_held_base_buys_no_miner_without_ore_in_reach() {
+    use crate::rules::vera_ai::AiProfile;
+    for (profile, no_ore, left) in [
+        (AiProfile::Vera, true, "MCV 1000"),
+        (AiProfile::Vera, false, ""),
+        (AiProfile::Original, true, ""),
+    ] {
+        let (mut sim, rules, owner) = fixture_with(rules_from(&player_rules()), 10_000);
+        let base = [("YARD", (10, 10)), ("WEAP", (18, 10)), ("REFN", (14, 10))];
+        let ids = held_base(&mut sim, &rules, owner, &base);
+        begins(&mut sim, &rules, ids[1], ("MCV", 1_000));
+        set_credits(&mut sim, owner, 1_000);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.play_ai_profile(profile, &rules, 0, 0);
+        house.set_harvester_no_ore_for_test(no_ore);
+
+        manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+
+        assert_eq!(orders(&sim, &rules, &ids), left, "{profile:?} {no_ore}");
+    }
+}
+
 /// The base's power: what its plants give and its buildings take.
 fn set_power(sim: &mut Simulation, owner: InternedId, output: i32, drain: i32) {
     let mut power = PowerState::default();
@@ -795,37 +820,45 @@ fn set_power(sim: &mut Simulation, owner: InternedId, output: i32, drain: i32) {
 }
 
 /// [`player_rules`] with a power plant that gives 200 for 800 credits. A
-/// refinery takes `drain`.
+/// refinery needs one to be ordered, and takes `drain`.
 fn rules_with_power(drain: i32) -> RuleSet {
     let plant = "[POWR]\nStrength=750\nPower=200\nCost=800\nTechLevel=1\nOwner=Americans\n";
     rules_from(
         &player_rules()
             .replace("[AI]\n", "[AI]\nBuildPower=POWR\n")
             .replace("5=BUNKER\n", "5=BUNKER\n6=POWR\n")
-            .replace("[REFN]\n", &format!("[REFN]\nPower=-{drain}\n"))
+            .replace(
+                "[REFN]\n",
+                &format!("[REFN]\nPrerequisite=POWR\nPower=-{drain}\n"),
+            )
             .replace("[HARV]", &format!("{plant}[HARV]")),
     )
 }
 
-/// A refinery takes the yard and the power for it. Without the power a plant
-/// comes first, and the money has to cover both. A refinery that takes no
-/// power waits for the plant under way if the base is short of it.
+/// A refinery takes the yard. Without the power for it a plant comes first if
+/// the money covers both, else the refinery at once if a plant stands. One
+/// that takes no power waits for the plant under way if the base is short of
+/// it.
 #[test]
 fn a_held_base_drops_its_units_for_a_refinery_and_its_power() {
-    for (yard, drain, output, credits, begun, left, choice) in [
-        (true, 50, 200, 999, "", "MCV 1000", ""),
-        (true, 50, 200, 1_000, "", "", "REFN"),
-        (true, 50, 199, 1_799, "", "MCV 1000", ""),
-        (true, 50, 199, 1_800, "", "", "POWR"),
-        (true, 50, 199, 1_499, "POWR", "POWR 300, MCV 1000", "POWR"),
-        (true, 50, 199, 1_500, "POWR", "POWR 300", "POWR"),
-        (true, 0, 149, 1_500, "POWR", "POWR 300", "POWR"),
-        (true, 0, 149, 1_499, "POWR", "", "REFN"),
-        (false, 50, 200, 1_000, "", "MCV 1000", ""),
+    for (lost, drain, output, credits, begun, left, choice) in [
+        ("", 50, 200, 999, "", "MCV 1000", ""),
+        ("", 50, 200, 1_000, "", "", "REFN"),
+        ("", 50, 199, 999, "", "MCV 1000", ""),
+        ("", 50, 199, 1_000, "", "", "REFN"),
+        ("", 50, 199, 1_799, "", "", "REFN"),
+        ("", 50, 199, 1_800, "", "", "POWR"),
+        ("", 50, 199, 1_499, "POWR", "", "REFN"),
+        ("", 50, 199, 1_500, "POWR", "POWR 300", "POWR"),
+        ("", 0, 149, 1_500, "POWR", "POWR 300", "POWR"),
+        ("", 0, 149, 1_499, "POWR", "", "REFN"),
+        ("POWR", 50, 0, 1_799, "", "MCV 1000", ""),
+        ("POWR", 50, 0, 1_800, "", "", "POWR"),
+        ("YARD", 50, 200, 1_000, "", "MCV 1000", ""),
     ] {
-        let case = format!("{yard} {drain} {output} {credits} {begun}");
+        let case = format!("{lost} {drain} {output} {credits} {begun}");
         let (mut sim, rules, owner) = fixture_with(rules_with_power(drain), 10_000);
-        let base = [("YARD", (10, 10)), ("WEAP", (18, 10))];
+        let base = [("YARD", (10, 10)), ("WEAP", (18, 10)), ("POWR", (22, 10))];
         let ids = held_base(&mut sim, &rules, owner, &base);
         set_power(&mut sim, owner, output, 150);
         if !begun.is_empty() {
@@ -833,8 +866,8 @@ fn a_held_base_drops_its_units_for_a_refinery_and_its_power() {
         }
         begins(&mut sim, &rules, ids[1], ("MCV", 1_000));
         set_credits(&mut sim, owner, credits);
-        if !yard {
-            sim.despawn_entity_for_test(ids[0]);
+        if let Some(at) = base.iter().position(|(name, _)| *name == lost) {
+            sim.despawn_entity_for_test(ids[at]);
         }
 
         // A second look finds the same.
@@ -853,6 +886,33 @@ fn a_held_base_drops_its_units_for_a_refinery_and_its_power() {
         let planned = sim.houses[&owner].base_plan().nodes().len() - base.len();
         assert_eq!(planned, usize::from(left.is_empty()), "{case}");
     }
+}
+
+/// A replay takes only the new plan from the recording. It finds by itself
+/// which orders the base dropped.
+#[test]
+fn a_replay_drops_a_held_bases_orders_alike() {
+    let (mut live, rules, owner) = fixture_with(rules_with_power(50), 10_000);
+    let base = [("YARD", (10, 10)), ("WEAP", (18, 10))];
+    let ids = held_base(&mut live, &rules, owner, &base);
+    set_power(&mut live, owner, 199, 150);
+    begins(&mut live, &rules, ids[1], ("MCV", 1_000));
+    set_credits(&mut live, owner, 1_800);
+    let mut viewer = live.clone();
+    live.begin_action_capture().unwrap();
+    viewer.play_computer_inputs().unwrap();
+
+    manage_build_queue(&mut live, &rules, owner, None, &mut FrameEffects::default());
+    let recorded = live.take_frame_actions().computers;
+    assert_eq!(recorded.len(), 1);
+    viewer.queue_computer_inputs(&recorded).unwrap();
+    manage_build_queue(&mut viewer, &rules, owner, None, &mut FrameEffects::default());
+
+    viewer.check_computer_inputs().unwrap();
+    assert_eq!(orders(&viewer, &rules, &ids), "");
+    let (seen, played) = (&live.houses[&owner], &viewer.houses[&owner]);
+    assert_eq!(played.base_plan(), seen.base_plan());
+    assert_eq!(viewer.state_hash(), live.state_hash());
 }
 
 /// A base that is short of power goes on with a power plant as well as the

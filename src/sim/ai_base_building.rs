@@ -422,6 +422,12 @@ impl HouseAiProduction {
         self.mode = mode;
     }
 
+    /// VERA: chooses `building` itself, whatever the base planner would put
+    /// first.
+    pub(crate) fn choose_building(&mut self, building: i32) {
+        self.building_choice = building;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
         self.mode = mode;

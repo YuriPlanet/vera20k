@@ -87,6 +87,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::miner::no_ore_rescan::takes_no_ore_fixes;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::power_system::PowerState;
 use crate::sim::production::ProductionState;
@@ -696,9 +697,9 @@ struct Order<'r> {
 /// drops the other orders, as a cancelled one pays back all it has cost. The
 /// way back is the rebuild or what is under way: that, a refinery that comes
 /// with the harvester, or a unit that deploys into the refinery. Of several it
-/// takes the one that still costs least, and a building that lacks the power
-/// for it takes a power plant first. A base that can't pay for any goes on as
-/// it is.
+/// takes the one that still costs least. A building that lacks the power for it
+/// takes a power plant first, if the money covers both. A base that can't pay
+/// for any goes on as it is.
 fn rebuild_for_player(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -715,40 +716,47 @@ fn rebuild_for_player(
             || object.free_unit.as_deref().is_some_and(is_wanted)
             || object.deploys_into.as_deref().is_some_and(is_wanted)
     };
-    if goes_up(sim, rules, owner, brings_income) {
+    let house = &sim.houses[&owner];
+    // Without ore in reach a harvester would only stand there.
+    let no_ore = wanted.category == ObjectCategory::Vehicle
+        && house.harvester_no_ore()
+        && takes_no_ore_fixes(house, rules, sim.session.rule_policy());
+    if no_ore || goes_up(sim, rules, owner, brings_income) {
         return;
     }
-    let (next, afterwards) = match power_plant_ahead_of(sim, rules, owner, wanted) {
-        Some(plant) => (Rebuild::PowerPlant(plant), price),
-        None => (rebuild, 0),
-    };
 
     let orders = orders_of(sim, rules, owner);
     let money = available_money(&sim.houses, owner);
     let in_all = orders
         .iter()
         .fold(money, |sum, order| sum.saturating_add(order.paid));
-    // Each way back: the order it goes on with, what it still costs and what
-    // it has cost.
-    let under_way = orders.iter().filter_map(|order| {
-        let is_next = matches!(next, Rebuild::PowerPlant(_)) && order.object.power > 0;
-        let still = if brings_income(order.object) {
-            order.owed
-        } else if is_next {
-            order.owed.saturating_add(afterwards)
-        } else {
-            return None;
-        };
-        Some((Some(order), still, order.paid))
-    });
-    let afresh = can_start(sim, rules, owner, next.object()).then(|| {
-        let cost = cost_of(&sim.interner, &sim.houses, owner, next.object(), rules);
-        (None, cost.saturating_add(afterwards), 0)
-    });
-    let Some((begun, still, paid)) = under_way
-        .chain(afresh)
-        .filter(|&(_, still, paid)| still.saturating_add(paid) <= in_all)
-        .min_by_key(|&(_, still, _)| still)
+    // The way back by `next`, with `afterwards` to pay after it: the order it
+    // goes on with, what it still costs and what it has cost.
+    let way_back = |next: Rebuild<'_>, afterwards: i32| {
+        let under_way = orders.iter().filter_map(|order| {
+            let is_next = matches!(next, Rebuild::PowerPlant(_)) && order.object.power > 0;
+            let still = if brings_income(order.object) {
+                order.owed
+            } else if is_next {
+                order.owed.saturating_add(afterwards)
+            } else {
+                return None;
+            };
+            Some((Some(order), still, order.paid))
+        });
+        let afresh = can_start(sim, rules, owner, next.object()).then(|| {
+            let cost = cost_of(&sim.interner, &sim.houses, owner, next.object(), rules);
+            (None, cost.saturating_add(afterwards), 0)
+        });
+        under_way
+            .chain(afresh)
+            .filter(|&(_, still, paid)| still.saturating_add(paid) <= in_all)
+            .min_by_key(|&(_, still, _)| still)
+    };
+    let plant = power_plant_ahead_of(sim, rules, owner, wanted).map(Rebuild::PowerPlant);
+    let plant_first = plant.and_then(|plant| Some((plant, way_back(plant, price)?)));
+    let Some((next, (begun, still, paid))) =
+        plant_first.or_else(|| Some((rebuild, way_back(rebuild, 0)?)))
     else {
         return;
     };
@@ -1160,6 +1168,13 @@ fn plan_rebuild(
         .base_plan_mut()
         .insert_rebuild_node(index, node, slot_zero, drop_later_same_type);
     house.ai_production_mut().set_mode(1);
+    // VERA: [`rebuild_for_player`] has seen to the power it lacks.
+    if house.player_may_return() {
+        house
+            .ai_production_mut()
+            .choose_building(node.type_or_control);
+        return true;
+    }
     choose_building(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
