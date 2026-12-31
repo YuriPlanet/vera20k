@@ -536,6 +536,48 @@ fn fs_shell_smooth(input: VertexOutput) -> @location(0) vec4f {
     return shade_color(input, encoded, index, tactical_a_at(input.position.xy));
 }
 
+// VERA's HD art (`render::hd_interface`): a draw from a page of interface art
+// reads the page's HD twin, bound in its place, with the page itself at
+// `source_house` to tell the twin's scale. The quad's source rectangle rounds
+// to whole texels as the twin's pictures lie, so a picture drawn at the twin's
+// scale is one texel a pixel; at any other, a pixel is the average of the
+// texels under it, weighed by their coverage.
+@fragment
+fn fs_shell_hd(input: VertexOutput) -> @location(0) vec4f {
+    let page = vec2f(textureDimensions(source_house));
+    let dims = vec2f(textureDimensions(t_sprite));
+    let scale = dims.x / page.x;
+    let one = input.source_rect.xy;
+    let other = one + input.source_rect.zw;
+    let low = clamp(round(min(one, other) * page * scale), vec2f(0.0), dims - 1.0);
+    let high = clamp(round(max(one, other) * page * scale), low + 1.0, dims);
+    let part = saturate((input.uv - min(one, other)) / max(abs(input.source_rect.zw), vec2f(1e-9)));
+    let texel = low + part * (high - low);
+    // At most four texels each way: a page's twin is at most 4x.
+    let reach = 0.5 * clamp(abs(vec2f(dpdx(texel.x), dpdy(texel.y))), vec2f(1.0), vec2f(3.0));
+    let from_texel = texel - reach;
+    let to_texel = texel + reach;
+    let first = floor(from_texel + 0.001);
+    var sum = vec4f(0.0);
+    var area = 0.0;
+    for (var y = 0; y < 4; y++) {
+        let row = first.y + f32(y);
+        let down = min(to_texel.y, row + 1.0) - max(from_texel.y, row);
+        for (var x = 0; x < 4; x++) {
+            let column = first.x + f32(x);
+            let across = min(to_texel.x, column + 1.0) - max(from_texel.x, column);
+            if across > 0.001 && down > 0.001 {
+                let at = clamp(vec2f(column, row), low, high - 1.0);
+                let sample = textureLoad(t_sprite, vec2i(at), 0);
+                sum += vec4f(srgb_encode(sample.rgb) * sample.a, sample.a) * (across * down);
+                area += across * down;
+            }
+        }
+    }
+    let encoded = vec4f(sum.rgb / max(sum.a, 1e-6), sum.a / max(area, 1e-6));
+    return shade_color(input, encoded, 0u, tactical_a_at(input.position.xy));
+}
+
 // VERA (`render::ui_pictures`): a client module layer that shows a picture
 // file is drawn through the composition's encoded view
 // (`BatchRenderer::draw_ui_encoded`), so a partly covered pixel blends with

@@ -533,6 +533,31 @@ carries the [`network_quality`](lobby-protocol.md) report of a match that was pl
 every opponent had left (`opponents_left`); a service that refuses that field gets the same `finish`
 again without it.
 
+### Coming back
+
+A player whose game ends without leaving the match (a crash) can return within ten minutes: the
+launcher starts another game with `ResumePings`, `ResumeCursor` and a fresh grant
+([Networking](Networking.md#current-production-path)). With `[Relay] LeaveKeepsPlace=Yes` a
+launcher says that it offers the same to a player who quits. It then also needs the match's
+recovery file, in the folder `VERA20K_REJOIN_DIRECTORY` names.
+
+The game keeps the player's place only where the computer plays their base meanwhile. The room has
+[Computer Takeover](computer-takeover.md) on, the match has begun and is undecided, the player's
+base still stands, and somebody else plays on. The game then tells the other players' games that its
+player leaves for now, and closes its relay connection without a Leave. It leaves the recovery file
+in place and adds `"can_return": true` to `spawn_result.json` and to the lobby's `finish`. `result`
+says `quit` or `disconnected`, as for any player who leaves. In every other case, and without the
+key, quitting is final and neither has `can_return`.
+
+A game that crashes, is stopped or can't open sends no `finish`, and the lobby then counts its
+player as still there and keeps the others' room closed after the match. In a match with Computer
+Takeover the launcher sends it instead, with `disconnected` and `can_return`, and waits for the
+answer before it asks for the way back.
+
+`LeaveKeepsPlace` cannot go with a watch ticket. A build from before it ignores the key.
+
+### Probing a room
+
 Probe the room to learn what the game will report to it:
 
 ```sh
@@ -586,8 +611,9 @@ AdmissionTimeout=60                     ; optional
 ```
 
 The ticket alone makes the game a watcher (relay README "Watchers"): a player's ticket starts a
-player, byte for byte as before. `ResumePings`, `ResumeCursor`, `Federation` and `BackToRoom` are
-refused with a watch ticket: a watcher joins one relay and is nobody returning. The ticket and
+player, byte for byte as before. `ResumePings`, `ResumeCursor`, `Federation`, `BackToRoom` and
+`LeaveKeepsPlace` are refused with a watch ticket: a watcher joins one relay and is nobody
+returning. The ticket and
 certificate must be `MatchId`'s, and the certificate must name all `PlayerCount` humans.
 
 A match of one human against AI is watchable only when the relay orders it: its certificate must be

@@ -271,6 +271,7 @@ impl<'a> EntryReadContext<'a> {
             self.entities.mission_at(slot),
             core.foot_occupation_enabled().get(),
             frame,
+            self.entities.invulnerability_at(slot),
         ))
     }
 
@@ -2136,9 +2137,24 @@ fn full_foot_entry_inner<'a>(
                 // on Cloning vats but is infantry-only there, so a Cloning
                 // building is never a vehicle eater (no RA2 tank grinding).
                 let refund_eater = bt.grinding;
+                // Phobos 0x73F63F (`UnitClass::IsCellOccupied` hook): a
+                // `NoQueueUpToEnter` building with `UnitAbsorb=` and
+                // `Passengers > 0` lets an Eaten vehicle into its cell so the
+                // per-cell hook can ask CAN_LOAD and board it. Ares tunnels
+                // keep their stock path.
+                let no_queue_eater = bt.unit_absorb
+                    && bt.passengers > 0
+                    && bt.phobos_no_queue_up_to_enter(live.rules)
+                    && !crate::sim::ares_tunnel::is_ares_tunnel(
+                        live.entities,
+                        live.interner,
+                        blocker_id,
+                        live.rules,
+                    );
                 if mover.object_target_is(blocker_id)
                     && ((mission == Some(MissionType::Enter) && absorber)
-                        || (mission == Some(MissionType::Eaten) && refund_eater))
+                        || (mission == Some(MissionType::Eaten)
+                            && (refund_eater || no_queue_eater)))
                     && !b.warped_out()
                 {
                     return Ok(0);

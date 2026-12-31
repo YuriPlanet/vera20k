@@ -32,6 +32,7 @@ impl Columns {
         self.rare_links.reserve(additional);
         self.shield.reserve(additional);
         self.saved_shield.reserve(additional);
+        self.invulnerability.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -52,6 +53,7 @@ impl Columns {
         rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
         shield: Option<Box<crate::sim::shield_state::ShieldState>>,
         saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -77,6 +79,7 @@ impl Columns {
         edit.write(&mut self.rare_links, rare_links);
         edit.write(&mut self.shield, shield);
         edit.write(&mut self.saved_shield, saved_shield);
+        edit.write(&mut self.invulnerability, invulnerability);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -86,7 +89,7 @@ impl EntityStore {
     /// Insert or replace a constructed actor. The pointer-expiry index reads
     /// all its names, including any written before it entered this store.
     pub fn insert_with_hot(&mut self, entity: GameEntity, hot: HotRow) -> u64 {
-        self.insert_with_hot_and_voxel_recoil(entity, hot, None, None, None)
+        self.insert_with_hot_and_voxel_recoil(entity, hot, None, None, None, None)
     }
 
     /// Insert or replace a constructed actor together with its staged
@@ -102,6 +105,7 @@ impl EntityStore {
         voxel_recoil: Option<Box<VoxelRecoil>>,
         shield: Option<Box<crate::sim::shield_state::ShieldState>>,
         saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     ) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
@@ -126,6 +130,7 @@ impl EntityStore {
             Sparse::EMPTY,
             shield,
             saved_shield,
+            invulnerability,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -175,6 +180,9 @@ impl EntityStore {
         // hole, so a deferred hole never resurrects a stored shield.
         let _ = std::mem::replace(&mut cols.shield[slot], None);
         let _ = std::mem::replace(&mut cols.saved_shield[slot], None);
+        // Reset invulnerability before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored curtain.
+        cols.invulnerability[slot] = None;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -210,6 +218,7 @@ impl EntityStore {
             cols.rare_links[dest] = std::mem::take(&mut cols.rare_links[src]);
             cols.shield[dest] = std::mem::take(&mut cols.shield[src]);
             cols.saved_shield[dest] = std::mem::take(&mut cols.saved_shield[src]);
+            cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -228,6 +237,7 @@ impl EntityStore {
         cols.rare_links.truncate(kept);
         cols.shield.truncate(kept);
         cols.saved_shield.truncate(kept);
+        cols.invulnerability.truncate(kept);
     }
 }
 
@@ -257,6 +267,7 @@ impl serde::Serialize for EntityStore {
                     self.rare_links_sparse_at(slot),
                     self.shield_slot_at(slot).as_deref(),
                     self.saved_shield_slot_at(slot).as_deref(),
+                    self.invulnerability_slot_at(slot).as_ref(),
                 ),
             )?;
         }
@@ -283,6 +294,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 rare_links,
                 shield,
                 saved_shield,
+                invulnerability,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -298,6 +310,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 rare_links,
                 shield,
                 saved_shield,
+                invulnerability,
             );
         }
         Ok(store)

@@ -589,6 +589,9 @@ impl App {
         };
         // HD art can be on only when the mod brings an HD art pack.
         crate::render::hd_art::refresh_pack_available();
+        crate::render::hd_switch::set_interface(
+            crate::app::presentation::sidebar_surface::hd_art_on(&options_profile).0,
+        );
         let (window_width, window_height, window_visible) =
             startup_window_projection(profile_screen, capture_dimensions);
         let window_visible = window_visible && !hidden_spawn_window;

@@ -410,6 +410,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never parked a shield.
                     None,
+                    // This store never installed invulnerability.
+                    None,
                 ),
             )
         })
@@ -1709,6 +1711,7 @@ fn insert_with_recoil(
         make_entity(id),
         HotRow::constructed(0, 100),
         recoil,
+        None,
         None,
         None,
     );
@@ -3053,6 +3056,158 @@ fn kratos_aircraft_attitude_writes_wake_ungated_and_reads_do_not() {
     assert!(!store.contains(42));
 }
 
+fn invulnerability_for_test(
+    start: i32,
+    duration: i32,
+    kind: crate::sim::superweapon::invulnerability_state::InvulnKind,
+) -> crate::sim::superweapon::invulnerability_state::InvulnerabilityState {
+    crate::sim::superweapon::invulnerability_state::InvulnerabilityState::new(
+        crate::sim::timer::CdTimer::started(start, duration),
+        kind,
+    )
+}
+
+#[test]
+fn invulnerability_interleaved_some_and_none_and_middle_insert() {
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.invulnerability(1).is_none());
+    assert!(store.invulnerability(5).is_none());
+    assert!(store.invulnerability(42).is_none());
+
+    let first = invulnerability_for_test(10, 100, InvulnKind::IronCurtain);
+    store.set_invulnerability(1, Some(first));
+    assert_eq!(store.invulnerability(1), Some(first));
+    assert!(store.invulnerability(5).is_none());
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    let third = invulnerability_for_test(20, 200, InvulnKind::ForceShield);
+    store.set_invulnerability(3, Some(third));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.invulnerability_at(slot), Some(third));
+    assert_eq!(
+        store.invulnerability_slot_at(slot).as_ref(),
+        Some(&third)
+    );
+    assert_eq!(store.invulnerability(1), Some(first));
+    assert!(store.invulnerability(5).is_none());
+}
+
+#[test]
+fn invulnerability_replace_resets_and_remove_deferred_compaction() {
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_invulnerability(2, Some(invulnerability_for_test(10, 100, InvulnKind::IronCurtain)));
+    store.set_invulnerability(4, Some(invulnerability_for_test(20, 200, InvulnKind::ForceShield)));
+    assert!(store.invulnerability(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(
+        store.invulnerability(2).is_none(),
+        "replace resets invulnerability to None"
+    );
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.invulnerability(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.invulnerability(4).is_none());
+}
+
+#[test]
+fn invulnerability_clone_is_independent() {
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_invulnerability(1, Some(invulnerability_for_test(10, 100, InvulnKind::IronCurtain)));
+    let mut clone = store.clone();
+    store.set_invulnerability(1, Some(invulnerability_for_test(20, 200, InvulnKind::ForceShield)));
+    assert_eq!(
+        clone.invulnerability(1),
+        Some(invulnerability_for_test(10, 100, InvulnKind::IronCurtain))
+    );
+    assert!(clone.invulnerability(2).is_none());
+    assert_eq!(
+        store.invulnerability(1),
+        Some(invulnerability_for_test(20, 200, InvulnKind::ForceShield))
+    );
+}
+
+#[test]
+fn invulnerability_round_trip_some_none_and_default_without_attachments() {
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3] {
+        store.insert(make_entity(id));
+    }
+    store.set_invulnerability(1, Some(invulnerability_for_test(10, 100, InvulnKind::IronCurtain)));
+    store.set_invulnerability(2, Some(invulnerability_for_test(20, 200, InvulnKind::ForceShield)));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(
+            restored.invulnerability(id),
+            store.invulnerability(id)
+        );
+        // An invulnerability-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn invulnerability_writes_wake_ungated_and_reads_do_not() {
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.invulnerability(1).is_none());
+    assert!(store.invulnerability_at(slot).is_none());
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // Setting `None` on an already-`None` row wakes anyway.
+    store.set_invulnerability(1, None);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // The peek-gated tint step hands out only a curtain that updates.
+    let frame = 10;
+    let state = invulnerability_for_test(frame, 100, InvulnKind::IronCurtain);
+    assert!(store.invulnerability_mut_if(1, frame).is_none());
+    assert_eq!(store.hand_outs(), hand_outs + 1, "peek-gated miss wakes nothing");
+    store.set_invulnerability(1, Some(state));
+    let hand_outs = store.hand_outs();
+    assert!(store.invulnerability_mut_if(1, frame).is_some());
+    assert_eq!(store.hand_outs(), hand_outs + 1, "admitted tint step wakes once");
+
+    // Absent ids are no-ops.
+    store.set_invulnerability(42, Some(state));
+    assert!(!store.contains(42));
+}
+
 #[test]
 fn gattling_interleaved_stored_and_absent_and_middle_insert() {
     use crate::sim::combat::gattling_state::GattlingState;
@@ -3495,6 +3650,39 @@ fn rare_links_insert_reads_default_and_replace_resets_and_remove_deferred_compac
     assert_eq!(store.slot_ids(), [1, 2, 3]);
     store.insert(make_entity(4));
     assert!(!store.rare_links_is_stored(4));
+}
+
+#[test]
+fn a_survivor_keeps_its_curtain_and_links_across_a_middle_hole() {
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
+
+    let mut store = store_of([1, 2, 3, 4]);
+    let shield = invulnerability_for_test(20, 200, InvulnKind::ForceShield);
+    let weapon = rare_links_super_for_test();
+    store.set_invulnerability(3, Some(shield));
+    store.attach_ares_super_target(3, weapon, Some((7, 8)));
+    store.retain_behind_anim(3, 777);
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    store.set_defer_compaction(false);
+    store.compact();
+
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+    let survivor = store.live_slot(1).unwrap();
+    assert_eq!(survivor.invulnerability(), Some(shield));
+    assert_eq!(survivor.rare_links().behind_anim, Some(777));
+    assert_eq!(store.invulnerability(4), None);
+    assert!(!store.rare_links_is_stored(4));
+
+    // The animation callback must only clear the matching indicator.
+    let (actor, links) = store.get_mut_with_rare_links(3).unwrap();
+    actor.attached_anim_expired(778, links);
+    assert_eq!(links.behind_anim, Some(777));
+    actor.attached_anim_expired(777, links);
+    assert_eq!(links.behind_anim, None);
+    assert_eq!(links.ares_super_weapon, Some(weapon));
+    assert_eq!(links.ares_super_target, Some((7, 8)));
+    assert_eq!(store.invulnerability(3), Some(shield));
 }
 
 #[test]

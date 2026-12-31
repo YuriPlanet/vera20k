@@ -57,6 +57,34 @@ async function launchMission() {
 }
 
 describe('Independent mode preferences', () => {
+  it('reads options and launches the selected mod campaign and game menu with its folder name', async () => {
+    const folder = 'Ice Files';
+    const scenario = 'ICE01.MAP';
+    const { state } = app;
+    state.engine.ra2Valid = true;
+    state.localMods = { modsDir: '/mods', available: true, mods: [{
+      folder, title: 'Winter', version: '1', description: '', path: '/mods/Ice Files', requiresAres: false,
+    }] };
+    mocks.runVeraProbe.mockResolvedValue({
+      ...sampleProbe(),
+      campaigns: [{ id: 'ICE', name: 'Winter', scenario, missions: [{ scenario, name: 'Ice', briefing: '' }] }],
+    });
+    app.setTopSection('campaign');
+    choose('play-mod', folder);
+    await flushAsync();
+    expect(gameOptions).toHaveBeenLastCalledWith({ ...target, modFolder: folder }, { defaultsOnly: true });
+    expect(state.campaign.selectedScenario).toBe(scenario);
+    expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      activeMod: folder, playPreferences: expect.objectContaining({ campaignScenario: scenario }),
+    }));
+    await launchMission();
+    expect(mocks.launchCampaign).toHaveBeenCalledWith(expect.objectContaining({ scenario, modFolder: folder }));
+    app.setTopSection('library', 'mods');
+    document.getElementById('mods-play')!.click();
+    await flushAsync();
+    expect(mocks.launchVeraDirect).toHaveBeenCalledWith(target.veraBin, target.ra2Dir, folder);
+  });
+
   it('keeps an unset speed through setup and preserves Unlimited once chosen', async () => {
     app.state.skirmish.gameSpeed = null;
     const earlySave = JSON.stringify(buildSavedSkirmishSetup());

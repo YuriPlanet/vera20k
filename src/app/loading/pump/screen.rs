@@ -14,6 +14,7 @@ use super::{
     loading_asset_manager,
 };
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::cheat_panel::streamer::Rematch;
 use crate::app::loading::campaign_presentation::CampaignLoadingPresentation;
 use crate::app::loading::composition::LoadingCompositionSnapshot;
 use crate::app::match_bootstrap::LoadingStartup;
@@ -31,6 +32,8 @@ pub(crate) struct LoadingScreen {
     consumed_buttons: Vec<CampaignButton>,
     /// The loading attempt, parked here between the loader's steps.
     attempt: Option<LoadingSession>,
+    /// Only an audience victory or defeat can attach a feed to this load.
+    audience_rematch: Option<Rematch>,
     /// Advanced when a frame is presented with no attempt parked, and reset
     /// with the loading presentation. Nothing reads it.
     progress: LoadingProgressState,
@@ -41,6 +44,7 @@ impl Default for LoadingScreen {
         Self {
             consumed_buttons: Vec::new(),
             attempt: None,
+            audience_rematch: None,
             progress: LoadingProgressState::standard_skirmish(),
         }
     }
@@ -108,6 +112,14 @@ impl LoadingScreen {
         true
     }
 
+    pub(crate) fn continue_audience(&mut self, series: Rematch) {
+        self.audience_rematch = Some(series);
+    }
+
+    pub(crate) fn take_audience_rematch(&mut self) -> Option<Rematch> {
+        self.audience_rematch.take()
+    }
+
     /// Whether a loading attempt is parked here.
     pub(crate) fn is_loading(&self) -> bool {
         self.attempt.is_some()
@@ -145,6 +157,8 @@ impl LoadingScreen {
         next: LoadingSession,
         now_ms: u64,
     ) {
+        // An interrupted rematch can never attach to an unrelated launch.
+        self.audience_rematch = None;
         let correlation = next.stage.startup().accepted().map(|s| s.correlation);
         startup.begin(correlation);
         self.retire(assets);
@@ -170,6 +184,7 @@ impl LoadingScreen {
         policy: LoadingFailurePolicy,
     ) -> LoadingFailurePolicy {
         self.retire(assets);
+        self.audience_rematch = None;
         if policy != LoadingFailurePolicy::InstallGenericFallback {
             startup.clear();
         }

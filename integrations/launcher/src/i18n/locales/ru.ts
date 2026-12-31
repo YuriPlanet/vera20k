@@ -100,6 +100,9 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'Сборка МСЦ',
       optNoHarv: 'Без автоатаки харвестеров',
       optExtraUpgradeCrates: 'Доп. ящики улучшений',
+      optComputerTakeover: 'Замена компьютером',
+      computerTakeoverHelp:
+        'Если игрок выходит или теряет связь, за его базу играет компьютер, пока он не вернётся. Без рейтинга.',
       upgradeCrateLimit: 'Лимит ящиков улучшений',
       upgradeCrateLimitOff: 'Выкл.',
       optTerrainDeform: 'Деформация местности',
@@ -1057,7 +1060,6 @@ export const RU_LOCALE: ExtraLocaleBundle = {
     "Resources": "Ресурсы",
     "Restart": "Перезапуск",
     "Restore": "Восстановить",
-    "Resume Match": "Вернуться в матч",
     "Retail Assets (ra2_dir)": "Оригинальные файлы (ra2_dir)",
     "Retail Default": "Как в оригинале",
     "Retail YR": "Оригинальная YR",

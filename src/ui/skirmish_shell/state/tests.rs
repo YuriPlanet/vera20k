@@ -1017,3 +1017,49 @@ fn initialized_smaller_map_resets_start_positions_past_capacity() {
         LaunchStartPosition::Position(3)
     );
 }
+
+#[test]
+fn client_free_for_all_resets_teams_and_locks_only_the_selected_mode() {
+    use crate::skirmish_launch::LaunchTeam;
+
+    let maps = [test_map_entry_with_starts("duel.map", 2)];
+    let mut modes = stock_skirmish_modes();
+    let ffa = modes.iter_mut().find(|m| m.id == 2).unwrap();
+    ffa.client_teams.force_no_teams = true;
+    ffa.client_teams.disable_build_off_ally = true;
+    ffa.client_teams.disable_ingame_allying = true;
+    let mut shell = controlled_country_shell();
+    shell.set_build_off_ally(true);
+    shell.launch_options_base.ally_change_allowed = true;
+    repair_teams_for_selected_mode(&mut shell, &modes);
+    initialize_rows_for_selected_map(&mut shell, &maps);
+    apply_combo_selection_for_test(
+        &mut shell,
+        SkirmishComboId::AiType(0),
+        SkirmishComboItem::AiType(SkirmishAiRowType::Hard),
+    );
+    assert_eq!(shell.opponents[0].team, 3);
+    let saved = SkirmishSavedSetup::capture(&shell, &maps);
+    shell.set_selected_mode(2.into());
+    repair_teams_for_selected_mode(&mut shell, &modes);
+    saved.apply(&mut shell, &maps);
+    for id in [
+        SkirmishComboId::Team(0),
+        SkirmishComboId::Team(1),
+        SkirmishComboId::TeamMenu,
+    ] {
+        assert!(!combo_open(&shell, id));
+    }
+    let build = SkirmishCheckboxId::BuildOffAlly0x69d;
+    shell.set_checkbox(build, true);
+    assert!(!shell.checkbox(build));
+    let session = launch_session(&shell, &maps, &modes, false).unwrap();
+    assert_eq!(session.local_slot().team, LaunchTeam::None);
+    assert_eq!(session.opponents[0].team, LaunchTeam::None);
+    assert!(!session.options.build_off_ally && !session.options.ally_change_allowed);
+    shell.set_selected_mode(1.into());
+    repair_teams_for_selected_mode(&mut shell, &modes);
+    assert!(combo_open(&shell, SkirmishComboId::Team(1)));
+    assert!(shell.checkbox(build));
+    assert_eq!(shell.opponents[0].team, 3);
+}

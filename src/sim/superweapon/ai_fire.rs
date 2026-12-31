@@ -249,6 +249,7 @@ pub(crate) fn try_fire(
     ) {
         return;
     }
+    let mut held_converter = false;
     for name in &rules.super_weapon_order {
         let Some(sw) = rules.super_weapon(name) else {
             continue;
@@ -266,6 +267,29 @@ pub(crate) fn try_fire(
         }
         if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
             continue;
+        }
+        // The commander takes the first usable charged converter in rules
+        // order. Other converters can still target enemies during assembly.
+        if sw.kind == SuperWeaponKind::GeneticConverter
+            && sim.houses.get(&owner).is_some_and(|h| h.plays_commander())
+        {
+            use crate::sim::commander_state::{MUTATION_TIMEOUT, STAGE_MUTATION};
+            let instance = &sim.super_weapons[&owner][&sw_type_id];
+            let gathering = !held_converter
+                && !sw.use_charge_drain
+                && instance.is_active()
+                && !instance.is_suspended()
+                && sim.houses[&owner].vera_commander().is_some_and(|c| {
+                    c.army.orders.values().any(|o| {
+                        o.kind == STAGE_MUTATION
+                            && sim.session.battle_frame().saturating_sub(o.frame) < MUTATION_TIMEOUT
+                    })
+                });
+            // Playback still consumes every hold in older recordings.
+            if sim.computer_inputs.hold_converter(owner, sw_type_id, gathering) {
+                held_converter = true;
+                continue;
+            }
         }
         // VERA AI drops its paratroopers itself, where it sees fit, before
         // any target search draws on the RNG (`ParaDrops=`,

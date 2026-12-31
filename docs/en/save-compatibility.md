@@ -1,20 +1,39 @@
 # Player save compatibility
 
 The stock desktop game supports player saves from v0.3.8 onward. A matching
-save goes through the ordinary loader. For a supported older layout, select
-the file in either load menu and choose Convert. The save dialog opens with
-the empty slot selected and the original description ready to edit. Use it
-to create a new slot, or select a compatible save and confirm the overwrite.
-Older saves stay visible for reference. Conversion backs up the original
-and selects the result in the load list. Choose Load to resume the game.
-After confirming an overwrite during conversion, the previous contents of
-the destination slot can be recovered from `saves/backups/replaced/`.
+save goes through the ordinary loader. A save in a supported older layout is
+converted to this build's layout in memory when loaded, so Load works directly
+and the original file is left untouched; the next ordinary save writes the
+current layout. Convert remains available in either load menu to write a
+separate upgraded slot: the save dialog opens with the empty slot selected and
+the original description ready to edit. Use it to create a new slot, or select
+a compatible save and confirm the overwrite. Older saves stay visible for
+reference. Conversion backs up the original and selects the result in the
+load list. After confirming an overwrite during conversion, the previous
+contents of the destination slot can be recovered from
+`saves/backups/replaced/`.
 
-Loading requires the resources used by the save. A converted save keeps
-its saved processed rules but not the old writer's rules digest: it loads
-with the rules and assets this game has, and its next ordinary save records
-the current digest. A save from a modded game should be converted with the
-same mod installed.
+The saved-game list appends the save's recorded build version after the
+description (for example `(v0.5.3)`). New saves and saves written by Convert
+record the version of the build that wrote them in the snapshot header. Older
+saves without that field fall back to the release mapped to their layout, and
+this build's own layout shows this build's version. The label is display-only
+and is not saved in the description. `build_version` records the game build
+only; a mod's name and version are not stored. A save from a modded game
+carries its processed rules, including the extension switches and inputs the
+match ran with, and ordinary Wasm module slots carry their saved module binary
+and state, so restoring uses that saved module code instead of the currently
+installed `rules.wasm`. The installed mod still has to provide the matching
+resources the load binds (fixed ART is checked against the save), so load a
+modded save with the same mod and assets.
+
+Loading requires the resources used by the save. Ordinary single-player loads
+use the save's retained processed rules; the recorded rules digest is
+provenance, so a build that computes a different digest still loads the save
+and logs a warning. The offline cheat profile keeps its exact digest check.
+Converted saves record `CONVERTED_RULES_HASH`; their next ordinary save records
+the current digest. A save from a modded game should be loaded or converted
+with the same mod installed.
 
 A loaded game keeps its crates. gamemd's player load clears every CRATE and
 WCRATE overlay (`CellClass::Load`) and empties all crate slots (Map's no-init
@@ -34,8 +53,9 @@ warp-in timer, which gamemd's load clears (P103, the Chrono Legionnaire).
 Compare the source and target with `snapshot-layout --describe` to see the
 saved fields, types and enum variant order. Review their meaning too,
 since adjacent releases can share both the layout ID and description.
-A change to the rules digest needs no conversion step: converted saves
-carry `CONVERTED_RULES_HASH` and skip the comparison.
+A change to the rules digest needs no conversion step: ordinary single-player
+loads keep the save's retained processed rules even when the current digest
+differs, and converted saves carry `CONVERTED_RULES_HASH`.
 
 Every save layout has one `Writer` entry in `HISTORY` in
 [the save history](../../src/sim/snapshot/migration/history.rs). It names
@@ -239,6 +259,15 @@ id they were saved with.
 Layout `0xA335AD26` adds `ActionHeld::routines` to store engine-side Wasm micro
 routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
 earlier layout converts with an empty routine map.
+
+Layout `0xF88A2CE0` adds the writing build's version (`build_version`) to the
+snapshot and its header. Layout `0x97E304EA` merges that change with the
+Kratos AttachEffect layout, layout `0x9B2E75EB` merges it with main's
+cloak-field layout `0xC0F5D3D6`, and layout `0xD86A0673` merges it with VERA's
+Computer Takeover layout `0xE94AE689`; these merge layouts add no saved
+fields. Earlier saves migrate with an empty version field; the converter then
+records this build's version in the converted snapshot, while an untouched
+older file in the list falls back to its layout's release.
 
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it

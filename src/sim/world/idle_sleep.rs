@@ -150,6 +150,9 @@ pub(super) struct SleepCheck {
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The object's rare-links column value the turn must leave.
     expected_rare_links: vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
+    /// The object's invulnerability column value the turn must leave.
+    expected_invulnerability:
+        Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -491,6 +494,7 @@ impl Simulation {
             expected_saved_shield: self.substrate.entities.saved_shield(id).cloned(),
             expected_gattling,
             expected_rare_links: *self.substrate.entities.rare_links(id),
+            expected_invulnerability: self.substrate.entities.invulnerability(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -556,6 +560,7 @@ pub(super) fn finish_sleep_check(
         &before_rare_links,
         check.expected_shield.as_ref(),
         check.expected_saved_shield.as_ref(),
+        check.expected_invulnerability.as_ref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -574,6 +579,7 @@ pub(super) fn finish_sleep_check(
         &after_rare_links,
         store.shield_slot_at(slot).as_deref(),
         store.saved_shield_slot_at(slot).as_deref(),
+        store.invulnerability_slot_at(slot).as_ref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -794,13 +800,13 @@ fn building_sleep(
         // below.
         && entity.building_art.tint_sample_is_current(
             entities.flashing_at(slot).flashed(),
-            entity.invulnerability(),
+            entities.invulnerability_at(slot).as_ref(),
             &airstrike_tint,
             false,
         )
         && entities.stage_at(slot).rate() == 0
         && !entities.stage_at(slot).changed()
-        && entity.invulnerability().is_none()
+        && entities.invulnerability_at(slot).is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
         && !entity.needs_warp_ai(status)
@@ -988,7 +994,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && !entities.berserk_is_active_at(slot)
         && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
-        && entity.invulnerability().is_none()
+        && entities.invulnerability_at(slot).is_none()
         && !view.object_custom_sounds.contains_key(&id)
         && !extension_ai_acts(entities.shield_at(slot).is_some(), entity, health_val, object, rules)
         && (!rules.ares()

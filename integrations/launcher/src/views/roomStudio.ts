@@ -1,3 +1,4 @@
+import { modPickerHtml } from './mods';
 import { roomPreferences } from '../state/playPreferences';
 import { freshRoomOptions } from '../state/store';
 import { persistConfig } from '../state/persistence';
@@ -43,11 +44,13 @@ import {
 } from '../ui/mapPreviews';
 import {
   computeRoomOdds,
+  countryIndexToLabel,
   enforceRoomBansOnSeats,
   getActiveRoomSpawns,
   getColorByIndex,
   getColorLabel,
   getRoomColorPalette,
+  getSelectableCountries,
   isCountryBannedInRoom,
   lobbyHostLabel,
   localizeRoomTitle,
@@ -58,6 +61,7 @@ import {
   setActiveRoomGameMode,
   speedCodeToLabel,
 } from '../ui/rosterAndLobbyFormat';
+import { reconnectLabel } from './onlineAlerts';
 
 export interface RoomStudioViewContext {
   renderAll: () => void;
@@ -188,6 +192,12 @@ function paintReadiness(stage: HTMLElement, live: boolean) {
   }
 }
 
+/** Whether the player can go back into a match that is still on. */
+function offersResume(liveRoom: boolean): boolean {
+  const { room, resumableMatch, rejoinOffer } = state.online;
+  return !state.engine.running && Boolean((liveRoom && room.activeMatchId) || resumableMatch || rejoinOffer);
+}
+
 /**
  * Targeted in-place DOM update for high-frequency Room Studio ticks (`ready`, `map_status`,
  * `ladder` rating/badge updates, `timing_confirmed` / `relay_renewed` resume button state,
@@ -238,12 +248,11 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
   // 2. Resume match CTA host (`relay_renewed` / `timing_confirmed`)
   const resumeHost = stage.querySelector<HTMLElement>('[data-room-resume-host]');
   if (resumeHost) {
-    const showResume =
-      !state.engine.running && ((liveRoom && Boolean(rm.activeMatchId)) || Boolean(state.online.resumableMatch));
+    const showResume = offersResume(liveRoom);
     const existingBtn = resumeHost.querySelector('#room-resume-match-btn');
     if (showResume && !existingBtn) {
       resumeHost.innerHTML = `<button id="room-resume-match-btn" class="btn-amber h-8 px-3 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
-        L('Resume Match', '重连恢复对局', 'Match fortsetzen', 'กลับเข้าแมตช์ต่อ', 'Vào lại trận')
+        reconnectLabel()
       )}</button>`;
     } else if (!showResume && existingBtn) {
       resumeHost.innerHTML = '';
@@ -335,6 +344,9 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const rm = state.online.room;
   const isHost = !liveRoom || rm.isHost;
   const map = MAPS[r.mapId] || MAPS.heck;
+  const roomCountries = state.user.activeMod && !rm.isQuickMatch && state.engine.liveProbeJson?.countries
+    ? ['Random', ...getSelectableCountries().map(country => countryIndexToLabel(country.index))]
+    : COUNTRIES;
   const roomPreview = getActiveRoomMapPreview(map);
   const liveMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
   const liveMapName = liveRoom
@@ -413,6 +425,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   if (r.options.noHarvesterAutoAttack) activeExtraRoomTags.push(t.optNoHarv);
   if (roomOnlineMode.allies_allowed && !r.options.allyChangeAllowed) activeExtraRoomTags.push(L('No Allies', '禁结盟', 'Keine Bündnisse', 'ห้ามพันธมิตร', 'Cấm liên minh'));
   if (r.options.extraUpgradeCrates) activeExtraRoomTags.push(t.optExtraUpgradeCrates);
+  if (r.options.computerTakeover) activeExtraRoomTags.push(t.optComputerTakeover);
 
   const groups =
     r.teamsCount === 0
@@ -445,6 +458,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(localizeRoomTitle(r.name, r.nameZh, r.nameDe))}</h1>
           ${liveRoom ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#0b2a1c]/85 border border-[#36e388]/50 text-[#5ef0a2]">LIVE · ${esc(lobbyHostLabel())}</span>` : ''}
           ${rm.isQuickMatch ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#241b07] border border-[#f59e0b]/50 text-[#fbbf24]">${esc(L('QUICK MATCH', '快速匹配', 'SCHNELLSPIEL', 'จับคู่ด่วน', 'ĐẤU NHANH'))}</span>` : ''}
+          ${rm.isQuickMatch ? '' : modPickerHtml()}
           <span data-room-uploading-host class="contents">${mapUploadStatus()}</span>
 
         </div>
@@ -458,9 +472,9 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <span data-room-resume-host class="contents">${
-          !state.engine.running && ((liveRoom && Boolean(rm.activeMatchId)) || Boolean(state.online.resumableMatch))
+          offersResume(liveRoom)
             ? `<button id="room-resume-match-btn" class="btn-amber h-8 px-3 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
-                L('Resume Match', '重连恢复对局', 'Match fortsetzen', 'กลับเข้าแมตช์ต่อ', 'Vào lại trận')
+                reconnectLabel()
               )}</button>`
             : ''
         }</span>
@@ -591,10 +605,12 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                           <span class="inline-flex items-center gap-1.5 shrink-0">
                             ${renderFlagSvg(resolveCountryFlagCode(seat.country), { width: 18, height: 12 })}
                             <select data-seat-country="${safeSeatId}" ${!canEditSeat ? 'disabled' : ''} class="inline-select h-6 pl-2 text-[13px] w-24 xl:w-28 cursor-pointer ${!canEditSeat ? 'opacity-55' : ''}">
-                              ${COUNTRIES.map((c) => {
+                              ${roomCountries.map((c) => {
                                 const banned = isCountryBannedInRoom(c);
                                 const fl = resolveCountryFlagCode(c);
-                                return `<option value="${c}"${fl ? ` data-flag="${fl}"` : ''} ${seat.country === c ? 'selected' : ''} ${banned ? 'disabled' : ''}>${esc(tr().countries[c] || c)}${banned ? ' ✕' : ''}</option>`;
+                                const labels = tr().countries;
+                                const label = Object.hasOwn(labels, c) ? labels[c as keyof typeof labels] : c;
+                                return `<option value="${esc(c)}"${fl ? ` data-flag="${fl}"` : ''} ${seat.country === c ? 'selected' : ''} ${banned ? 'disabled' : ''}>${esc(label)}${banned ? ' ✕' : ''}</option>`;
                               }).join('')}
                             </select>
                           </span>
@@ -880,6 +896,12 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
               ${renderRoomSwitch('data-opt-toggle="noHarvesterAutoAttack"', t.optNoHarv, r.options.noHarvesterAutoAttack, !isHost)}
               ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomOnlineMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomOnlineMode.allies_allowed)}
               ${renderRoomSwitch('data-opt-toggle="extraUpgradeCrates"', t.optExtraUpgradeCrates, r.options.extraUpgradeCrates, !isHost)}
+              ${
+                // A lobby from before it refuses the room's options.
+                state.online.features.includes('computer_takeover')
+                  ? `<div title="${esc(t.computerTakeoverHelp)}">${renderRoomSwitch('data-opt-toggle="computerTakeover"', t.optComputerTakeover, r.options.computerTakeover, !isHost)}</div>`
+                  : ''
+              }
             </div>
           </div>
         </div>
@@ -1196,7 +1218,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       }
       if (target.closest('#room-resume-match-btn')) {
         if (state.engine.running) return;
-        if (state.online.resumableMatch) {
+        if (state.online.resumableMatch ?? state.online.rejoinOffer) {
           void ctx.triggerResumeOnlineMatch();
           return;
         }

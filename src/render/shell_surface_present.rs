@@ -57,6 +57,9 @@ pub struct ShellSurfacePresenter {
     pipeline: wgpu::RenderPipeline,
     /// The same presentation that reads `effects` (`fs_effects`).
     effects_pipeline: wgpu::RenderPipeline,
+    /// The surface as it was drawn (`fs_whole`), for VERA's HD art; None on
+    /// the WebGL2 fallback, which has none.
+    whole_pipeline: Option<wgpu::RenderPipeline>,
     surface_format: wgpu::TextureFormat,
     encoded_format: wgpu::TextureFormat,
     width: u32,
@@ -119,6 +122,8 @@ impl ShellSurfacePresenter {
             encoded_format,
             "fs_effects",
         );
+        let whole_pipeline = (!super::gpu::webgl_fallback(gpu.device()))
+            .then(|| create_pipeline(gpu.device(), &bind_group_layout, encoded_format, "fs_whole"));
         let targets = create_targets(
             gpu.device(),
             &bind_group_layout,
@@ -144,6 +149,7 @@ impl ShellSurfacePresenter {
             effects_bind_group: targets.effects_bind_group,
             pipeline,
             effects_pipeline,
+            whole_pipeline,
             surface_format,
             encoded_format,
             width: gpu.config().width,
@@ -227,8 +233,14 @@ impl ShellSurfacePresenter {
 
     /// Quantize the completed shell and copy its encoded bytes to the surface,
     /// or to a smaller target (a zoomed match frame) from the top-left corner.
+    /// With VERA's HD art drawing the interface it keeps all its colours.
     pub fn encode_present(&self, encoder: &mut wgpu::CommandEncoder, destination: &wgpu::Texture) {
-        self.encode_present_with_group(encoder, destination, &self.pipeline, &self.bind_group);
+        let whole = self
+            .whole_pipeline
+            .as_ref()
+            .filter(|_| super::hd_switch::interface());
+        let pipeline = whole.unwrap_or(&self.pipeline);
+        self.encode_present_with_group(encoder, destination, pipeline, &self.bind_group);
     }
 
     /// Present with native 16-bit surface effects. The effects buffer is

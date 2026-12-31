@@ -804,9 +804,11 @@ mod tests {
                 None,
                 // Nor a parked shield.
                 None,
+                // Nor invulnerability.
+                None,
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _, _, _, _, _, _, _, _) =
+            let (restored, restored_hot, _, _, _, _, _, _, _, _, _, _, _) =
                 crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)

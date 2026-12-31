@@ -649,20 +649,16 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
                 .spawn_object("MTNK", "Americans", 10, 20, 0, &rules)
                 .unwrap();
             if input["receiver"] == "iron_curtain" {
-                world
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .set_invulnerability(Some(
-                        crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
-                            crate::sim::timer::CdTimer::started(
-                                input["ic_start"].as_i64().unwrap() as i32,
-                                input["ic_duration"].as_i64().unwrap() as i32,
-                            ),
-                            crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+                world.substrate.entities.set_invulnerability(
+                    id,
+                    Some(crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
+                        crate::sim::timer::CdTimer::started(
+                            input["ic_start"].as_i64().unwrap() as i32,
+                            input["ic_duration"].as_i64().unwrap() as i32,
                         ),
-                    ));
+                        crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+                    )),
+                );
             }
             Some(id)
         } else {

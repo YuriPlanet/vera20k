@@ -30,6 +30,7 @@ export type SettingsTab = 'install' | 'game' | 'engine' | 'launcher';
 export interface SettingsModalContext {
   lang: UiLang;
   activeMod: string | null;
+  modsDir?: string | null;
   refreshGameRules: () => Promise<boolean>;
   online: {
     lobbyUrl: string;
@@ -67,6 +68,7 @@ export interface SettingsModalContext {
   updateSummary: string;
   hasPendingUpdate: boolean;
   discordStatus: DiscordRpcStatus | null;
+  refreshDiscordStatus: () => Promise<void>;
   discordPreview: string;
   shortVersionLabel: () => string;
   isTauri: boolean;
@@ -237,6 +239,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     const text = (key: Parameters<typeof playText>[0]) => playText(key, ctx.lang);
     const es = ctx.engine.engineSettings;
     const dataDir = ctx.engine.veraDataDir;
+    const modsDir = ctx.modsDir || (dataDir && joinSubdir(dataDir, 'Mods'));
     const fallbackPlaylist = getMenuMusicPlaylist(ctx.engine.menuMusicExtraTracks);
     const musicTrackState = ctx.getMenuMusicTrackState?.() ?? {
       track: fallbackPlaylist[0],
@@ -332,13 +335,13 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
       </div>
       ${
-        ctx.isTauri && (dataDir || ctx.engine.ra2Dir)
+        ctx.isTauri && (dataDir || modsDir || ctx.engine.ra2Dir)
           ? `<div class="space-y-1.5">
               <span class="text-[#94bce6]">${esc(L('Reveal Folders', '在文件管理器中打开目录', 'Ordner anzeigen', 'เปิดโฟลเดอร์ในระบบ', 'Mở thư mục'))}</span>
               <div class="flex flex-wrap gap-1.5">
                 ${dataDir ? `<button data-open-dir="${esc(dataDir)}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('VERA20k Data', 'VERA 数据目录', 'VERA20k-Daten', 'ข้อมูล VERA20k', 'Dữ liệu VERA20k'))}</button>` : ''}
                 ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Maps'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Maps', '地图 Maps', 'Karten', 'แผนที่ Maps', 'Bản đồ Maps'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Mods'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Mods', '模组 Mods', 'Mods', 'ม็อด Mods', 'Bản Mod'))}</button>` : ''}
+                ${modsDir ? `<button data-open-dir="${esc(modsDir)}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Mods', '模组 Mods', 'Mods', 'ม็อด Mods', 'Bản Mod'))}</button>` : ''}
                 ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'replays'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Replays', '录像 Replays', 'Replays', 'รีเพลย์', 'Phát lại'))}</button>` : ''}
                 ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'logs'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Logs', '日志 Logs', 'Protokolle', 'บันทึก Logs', 'Nhật ký Logs'))}</button>` : ''}
                 ${ctx.engine.ra2Dir ? `<button data-open-dir="${esc(ctx.engine.ra2Dir)}" data-create-dir="0" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('RA2 Folder', '原版 RA2 目录', 'RA2-Ordner', 'โฟลเดอร์ RA2', 'Thư mục RA2'))}</button>` : ''}
@@ -461,6 +464,24 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       ['appearance', text('appearance')], ['music', text('music')], ['alerts', text('alerts')],
       ['updates', text('updates')], ['discord', 'Discord'],
     ];
+    const discordError = () => ctx.engine.discordRpcEnabled ? ctx.discordStatus?.lastError || '' : '';
+    const discordBadge = () => `<span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note ${
+              !ctx.engine.discordRpcEnabled
+                ? 'bg-[#1a2234] text-[#8eaad0]'
+                : ctx.discordStatus?.connected
+                  ? 'bg-[#0c3120] border border-[#34d399]/40 text-[#6ee7b7]'
+                  : ctx.discordStatus?.hasAppId === false
+                    ? 'bg-[#3a2508] border border-[#f59e0b]/50 text-[#fcd34d]'
+                    : 'bg-[#0e2340] text-[#8ab2dc]'
+            }">${esc(
+              !ctx.engine.discordRpcEnabled
+                ? L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt')
+                : ctx.discordStatus?.connected
+                  ? L('Connected ✓', '已连接 Discord ✓', 'Verbunden ✓', 'เชื่อมต่อแล้ว ✓', 'Đã kết nối ✓')
+                  : ctx.discordStatus?.hasAppId === false
+                    ? L('App ID needed', '需填写 App ID', 'App-ID fehlt', 'ต้องใส่ App ID', 'Cần App ID')
+                    : L('Discord not running', '未检测到 Discord', 'Discord läuft nicht', 'ยังไม่ได้เปิด Discord', 'Chưa mở Discord')
+            )}</span>`;
     const launcherTabHtml = `
       <div class="launcher-layout">
         <nav class="launcher-index" aria-label="${esc(text('launcher'))}">
@@ -760,23 +781,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
             <div class="settings-note text-[#8ab2dc] font-mono">${esc(ctx.discordPreview)}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note ${
-              !ctx.engine.discordRpcEnabled
-                ? 'bg-[#1a2234] text-[#8eaad0]'
-                : ctx.discordStatus?.connected
-                  ? 'bg-[#0c3120] border border-[#34d399]/40 text-[#6ee7b7]'
-                  : !ctx.discordStatus?.hasAppId
-                    ? 'bg-[#3a2508] border border-[#f59e0b]/50 text-[#fcd34d]'
-                    : 'bg-[#0e2340] text-[#8ab2dc]'
-            }">${esc(
-              !ctx.engine.discordRpcEnabled
-                ? L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt')
-                : ctx.discordStatus?.connected
-                  ? L('Connected ✓', '已连接 Discord ✓', 'Verbunden ✓', 'เชื่อมต่อแล้ว ✓', 'Đã kết nối ✓')
-                  : !ctx.discordStatus?.hasAppId
-                    ? L('App ID needed', '需填写 App ID', 'App-ID fehlt', 'ต้องใส่ App ID', 'Cần App ID')
-                    : L('Discord not running', '未检测到 Discord', 'Discord läuft nicht', 'ยังไม่ได้เปิด Discord', 'Chưa mở Discord')
-            )}</span>
+            <span data-discord-status>${discordBadge()}</span>
             <button id="ln-join-discord" class="btn-steel h-7 px-2.5 rounded-[2px] font-semibold cursor-pointer">${esc(
               L('Join Discord', '加入 Discord', 'Discord beitreten', 'เข้าร่วม Discord', 'Vào Discord')
             )}</button>
@@ -786,24 +791,24 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <input id="ln-discord-rpc" type="checkbox" ${ctx.engine.discordRpcEnabled ? 'checked' : ''} class="accent-[#3698ff]" />
           <span class="settings-note">${esc(
             L(
-              'Enable local Discord Rich Presence (shows lobby, Quick Match queue, match, and watch status)',
-              '启用本地 Discord Rich Presence（显示房间、排位队列、对局与观战状态）',
-              'Lokale Discord Rich Presence aktivieren (zeigt Lobby-, Schnellspiel-, Match- und Zuschauerstatus)',
-              'เปิดแสดงสถานะบน Discord (แสดงห้อง คิวจับคู่ด่วน แมตช์ และการชมสด)',
-              'Bật Discord Rich Presence (hiển thị phòng, hàng chờ Đấu Nhanh, trận đấu và trạng thái xem)'
+              'Show launcher, lobby and Quick Match activity on Discord. In-game activity has its own setting.',
+              '在 Discord 显示启动器、大厅和快速匹配状态。游戏内状态可单独设置。',
+              'Launcher, Lobby und Schnellsuche in Discord anzeigen. Im Spiel gilt eine eigene Einstellung.',
+              'แสดงสถานะตัวเปิดเกม ห้อง และคิวจับคู่ด่วนใน Discord ตั้งค่าสถานะในเกมแยกได้',
+              'Hiện trình khởi chạy, phòng và hàng chờ Đấu Nhanh trên Discord. Trong game có cài đặt riêng.'
             )
           )}</span>
         </label>
-        <details class="settings-extra" ${ctx.engine.discordRpcEnabled && (!ctx.discordStatus?.hasAppId || ctx.discordStatus.lastError) ? 'open' : ''}>
+        <details class="settings-extra" ${ctx.engine.discordRpcEnabled && ctx.discordStatus?.hasAppId === false ? 'open' : ''}>
           <summary>${esc(text('advanced'))}</summary>
         <div class="flex items-center gap-2">
           <input id="ln-discord-app-id" value="${esc(ctx.engine.discordAppId || '')}" placeholder="${esc(
             L(
-              'Discord Application ID (17-22 digits, or set VERA20K_DISCORD_APP_ID)',
-              'Discord Application ID（17-22 位数字，留空使用环境变量）',
-              'Discord-Anwendungs-ID (17–22 Ziffern oder VERA20K_DISCORD_APP_ID setzen)',
-              'Discord Application ID (ตัวเลข 17–22 หลัก หรือใช้ VERA20K_DISCORD_APP_ID)',
-              'Discord Application ID (17–22 chữ số hoặc đặt biến VERA20K_DISCORD_APP_ID)'
+              'Optional Discord App ID (defaults to VERA20K)',
+              'Discord 应用 ID（可选，默认为 VERA20K）',
+              'Optionale Discord-App-ID (Standard VERA20K)',
+              'Discord App ID (ไม่บังคับ ค่าเริ่มต้น VERA20K)',
+              'Discord App ID (tùy chọn, mặc định VERA20K)'
             )
           )}" class="sc-input flex-1 h-7 px-2 rounded-[2px] font-mono settings-note" />
           <button id="ln-discord-apply" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note font-semibold cursor-pointer shrink-0">${esc(
@@ -811,11 +816,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           )}</button>
         </div>
         </details>
-        ${
-          ctx.engine.discordRpcEnabled && ctx.discordStatus?.lastError
-            ? `<div class="settings-note text-[#fbbf24]">${esc(ctx.discordStatus.lastError)}</div>`
-            : ''
-        }
+        <div data-discord-error class="settings-note text-[#fbbf24] empty:hidden">${esc(discordError())}</div>
       </div>
           </section>
         </div>
@@ -855,6 +856,15 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         for (const tab of tabs) tab.setAttribute('aria-current', tab.dataset.launcherPage === page ? 'page' : 'false');
         for (const panel of panels) panel.hidden = panel.dataset.launcherPanel !== page;
         root.querySelector('.launcher-pages')!.scrollTop = 0;
+        if (page === 'discord' && ctx.isTauri && ctx.engine.discordRpcEnabled) {
+          const badge = root.querySelector<HTMLElement>('[data-discord-status]')!;
+          const error = root.querySelector<HTMLElement>('[data-discord-error]')!;
+          void ctx.refreshDiscordStatus().then(() => {
+            if (closed || !badge.isConnected) return;
+            badge.innerHTML = discordBadge();
+            error.textContent = discordError();
+          });
+        }
       };
       for (const tab of tabs) tab.onclick = () => select(tab.dataset.launcherPage!);
       select(launcherPage);

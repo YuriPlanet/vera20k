@@ -20,6 +20,9 @@ pub struct WindowFocus {
     /// freezes the match is `focus_freeze_active`; input admission and the
     /// `WM_ACTIVATEAPP` audio-output gate read this flag directly.
     window_active: bool,
+    /// The dashboard can keep an offline match active without taking
+    /// keyboard, scrolling or pointer ownership away from its own window.
+    dashboard_active: bool,
     /// Recheck X11 input focus while a keyboard grab masks real focus events.
     #[cfg(target_os = "linux")]
     x11_focus_recheck: Option<crate::util::time::Instant>,
@@ -48,6 +51,7 @@ impl WindowFocus {
     pub(super) fn new(pause_on_focus_loss: bool) -> Self {
         Self {
             window_active: true,
+            dashboard_active: false,
             #[cfg(target_os = "linux")]
             x11_focus_recheck: None,
             pause_on_focus_loss,
@@ -57,9 +61,18 @@ impl WindowFocus {
         }
     }
 
-    /// Whether this application owns the foreground.
+    /// Whether the battlefield itself may receive input.
     pub fn window_active(&self) -> bool {
         self.window_active
+    }
+
+    pub fn set_dashboard_active(&mut self, active: bool) {
+        self.dashboard_active = active;
+    }
+
+    /// Both windows belong to the same match for simulation, audio and radar.
+    pub fn application_active(&self) -> bool {
+        self.window_active || self.dashboard_active
     }
 
     /// Whether the window has no visible surface.
@@ -196,5 +209,27 @@ impl PlatformState {
             return true;
         }
         false
+    }
+}
+
+#[cfg(all(test, tests_app_leaf))]
+mod tests {
+    use super::WindowFocus;
+
+    #[test]
+    fn viewer_gifts_focus_keeps_the_match_running_but_never_claims_game_input() {
+        let mut focus = WindowFocus::new(true);
+        assert!(focus.application_active());
+        focus.activation_edge(false);
+        assert!(!focus.application_active());
+        focus.set_dashboard_active(true);
+        assert!(focus.application_active());
+        assert!(!focus.window_active());
+        focus.set_dashboard_active(false);
+        assert!(!focus.application_active());
+        focus.activation_edge(true);
+        focus.set_dashboard_active(true);
+        focus.set_dashboard_active(false);
+        assert!(focus.application_active() && focus.window_active());
     }
 }

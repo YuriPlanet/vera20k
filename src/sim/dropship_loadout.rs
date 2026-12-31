@@ -1120,7 +1120,7 @@ impl crate::sim::world::Simulation {
             .filter(|&house| {
                 self.houses
                     .get(&house)
-                    .is_some_and(|state| state.is_human() && !state.is_defeated())
+                    .is_some_and(|state| state.is_player_seat() && !state.is_defeated())
                     && !self.session.is_observer_house(house)
                     && loadouts.opens_at_start(house)
             })
@@ -1250,9 +1250,10 @@ impl crate::sim::world::Simulation {
             || (self.session.tick() == 0 && loadouts.phase_length == 0 && loadouts.enabled())
     }
 
-    /// The match rate the loadout phase runs at. Network TIMING overrides
-    /// the stored game speed; an invalid zero rate falls back to that speed.
-    pub fn dropship_frames_per_second(&self) -> u32 {
+    /// The match rate the loadout phase runs at, and a player's signs are
+    /// counted in ([`crate::sim::stand_in`]). Network TIMING overrides the
+    /// stored game speed; an invalid zero rate falls back to that speed.
+    pub fn match_frames_per_second(&self) -> u32 {
         self.session
             .network_command_timing()
             .map(|timing| u32::from(timing.frames_per_second()))
@@ -1276,7 +1277,7 @@ impl crate::sim::world::Simulation {
         };
         phase.frames += 1;
         // A frame's length as the pacer keeps it, in whole milliseconds.
-        phase.elapsed_ms += (1000 / self.dropship_frames_per_second()).max(1);
+        phase.elapsed_ms += (1000 / self.match_frames_per_second()).max(1);
         let limited = self.dropship_choosing_limited(&rules.general);
         if let LoadoutCountdown::Choosing(left) = phase.countdown(&rules.general, limited) {
             let players = self.dropship_players();

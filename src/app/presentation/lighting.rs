@@ -1471,7 +1471,7 @@ fn paintball_look<'a>(
     entity: &'a crate::app::presentation::frame::ObjectRecord,
     sim: &Simulation,
 ) -> Option<&'a crate::sim::kratos_attach_effect::KratosAePaintballLook> {
-    let look = entity.kratos_ae_stats().paintball.as_ref()?;
+    let look = entity.details().paintball.as_ref()?;
     if entity.berserk
         || crate::sim::superweapon::invulnerability::is_invulnerable(
             entity.details().invulnerability.as_ref(),

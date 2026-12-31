@@ -29,6 +29,8 @@ export function roomPreferences(saved: unknown): ActiveRoomOptions {
   for (const key of Object.keys(clean.bans) as (keyof typeof clean.bans)[]) {
     clean.bans[key] = source.bans?.[key] === true;
   }
+  // It makes a room unranked, so a host turns it on for one room at a time.
+  clean.computerTakeover = false;
   return clean;
 }
 

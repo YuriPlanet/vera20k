@@ -1086,6 +1086,7 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
             &rules,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            None,
         );
         assert!(matches!(outcome, RevealOutcome::Revealed { .. }));
         assert!(sim.substrate.occupancy.contains_entity(6, 5, id));
@@ -1252,6 +1253,7 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
             &rules,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            None,
         );
         assert!(matches!(outcome, RevealOutcome::Revealed { .. }));
         sim.object_conceal(id);

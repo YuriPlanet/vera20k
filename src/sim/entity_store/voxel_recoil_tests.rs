@@ -57,6 +57,7 @@ fn store_with(recoil: Option<Box<VoxelRecoil>>) -> EntityStore {
         recoil,
         None,
         None,
+        None,
     );
     store
 }

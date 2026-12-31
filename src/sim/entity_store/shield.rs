@@ -186,6 +186,6 @@ impl EntityStore {
         shield: Option<Box<ShieldState>>,
         saved_shield: Option<Box<ShieldState>>,
     ) -> u64 {
-        self.insert_with_hot_and_voxel_recoil(entity, hot, None, shield, saved_shield)
+        self.insert_with_hot_and_voxel_recoil(entity, hot, None, shield, saved_shield, None)
     }
 }

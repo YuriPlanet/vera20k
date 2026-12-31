@@ -547,6 +547,7 @@ impl Simulation {
                 slot.kratos_aircraft_attitude(),
                 slot.shield(),
                 slot.saved_shield(),
+                slot.invulnerability(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1174,6 +1175,12 @@ fn hash_houses<'a>(
             house.player_control().hash(hasher);
         }
         (house.difficulty() as i32).hash(hasher);
+        // VERA's stand-in for a player, folded only while there is one.
+        if let Some(stand_in) = house.stand_in() {
+            b"house-stand-in-v1".hash(hasher);
+            (stand_in.difficulty() as i32).hash(hasher);
+            stand_in.player_left().hash(hasher);
+        }
         // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
         // without it hashes as before.
         match house.ai_profile() {
@@ -1605,6 +1612,7 @@ fn entity_digest(
     >,
     shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
     saved_shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1625,6 +1633,7 @@ fn entity_digest(
         slot.rare_links(),
         shield,
         saved_shield,
+        invulnerability,
         slave_managers,
         spawn_managers,
         miners,

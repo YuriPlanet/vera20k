@@ -167,6 +167,7 @@ impl ModsPage<'_> {
     fn prompt(self) -> &'static str {
         match self.shown {
             Shown::Installed => mods_shell::PROMPT_KEY,
+            Shown::Mix if self.mods.editing_mix() => "VERA:MixSaveHelp",
             Shown::Mix => mix_mods_shell::PROMPT_KEY,
             Shown::Library => get_mods_shell::PROMPT_KEY,
         }
@@ -380,10 +381,13 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
             break;
         };
         let id = gui.id_of(child).and_then(|id| u16::try_from(id).ok());
-        let label = labels
-            .iter()
-            .flatten()
-            .find_map(|&(button, key)| (id == Some(button)).then_some(key));
+        let label = match id {
+            Some(mods_shell::PROMPT_TEXT) if page.shown == Shown::Mix => Some(page.prompt()),
+            _ => labels
+                .iter()
+                .flatten()
+                .find_map(|&(button, key)| (id == Some(button)).then_some(key)),
+        };
         if let Some(key) = label {
             // Buttons render `Prop::Label` ahead of `Prop::Text`, so update
             // `Prop::Label` with the string key to flip it cleanly.
@@ -691,6 +695,30 @@ mod tests {
     use crate::app::mods::Mods;
 
     #[test]
+    fn the_mix_caption_tracks_the_list_hint_when_reusing_the_dialog() {
+        let mut mods = Mods::default();
+        let mut dialogs = DialogController::default();
+        let dialog = mix_mods_shell::DIALOG;
+        dialogs.ensure_active(dialog);
+        let root = dialogs.root_in(dialog).unwrap();
+        crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, mix_mods_shell::nodes);
+        mods.edit_mix(&["Gamma".into(), "Alpha".into()]);
+        for expected in ["VERA:MixSaveHelp", mix_mods_shell::PROMPT_KEY] {
+            let page = ModsPage {
+                mods: &mods,
+                shown: Shown::Mix,
+            };
+            sync_texts(page, &mut dialogs, None);
+            assert_eq!(page.prompt(), expected);
+            assert_eq!(
+                dialogs.prop(dialog, mods_shell::PROMPT_TEXT, Prop::Label),
+                Some(&Value::Text(expected.to_owned()))
+            );
+            mods.clear_draft();
+        }
+    }
+
+    #[test]
     fn the_mods_page_names_its_button_edit_mix_for_a_selected_mix() {
         let mut mix_row = Listed::for_test("Favourites", "1.0");
         mix_row.folder = None;
@@ -718,6 +746,7 @@ mod tests {
             mods: &mods,
             shown: Shown::Mix,
         };
+        assert_eq!(mix_page.prompt(), mix_mods_shell::PROMPT_KEY);
         assert_eq!(
             mix_page.texts(Some(1)).2,
             [
@@ -730,6 +759,7 @@ mod tests {
             mods: &mods,
             shown: Shown::Mix,
         };
+        assert_eq!(editing.prompt(), "VERA:MixSaveHelp");
         assert_eq!(
             editing.texts(Some(1)).2,
             [

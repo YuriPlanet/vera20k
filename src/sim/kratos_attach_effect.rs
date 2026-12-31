@@ -434,11 +434,8 @@ pub(crate) fn attach_one(
     // Native `AttachEffect::Attach` (AttachEffect.cpp:372): an active curtain
     // rejects attachment unless the effect penetrates it.
     if !effect.penetrates_iron_curtain {
-        let invulnerability = entities
-            .get(target)
-            .and_then(|entity| entity.invulnerability());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            invulnerability,
+            entities.invulnerability(target).as_ref(),
             gate.frame.max(0) as u32,
         ) {
             return KratosAeAttachResult::Filtered;

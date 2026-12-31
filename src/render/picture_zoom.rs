@@ -224,6 +224,7 @@ impl PictureHdPage {
             width: self.size[0],
             height: self.size[1],
             own_cover: false,
+            hd: None,
         }
     }
 }

@@ -4278,9 +4278,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
         .set_building_upgrades_for_test(1, [Some(upgrade), None, None]);
     let frame = sim.session().binary_frame() as i32;
     sim.entities_mut_for_test()
-        .get_mut(shielded)
-        .expect("shielded target")
-        .set_invulnerability(Some(
+        .set_invulnerability(shielded, Some(
             crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(frame, 1000),
                 crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -5405,9 +5403,7 @@ fn standard_mind_control_and_visible_enemy_invulnerable_are_legal() {
     let frame = sim.session().binary_frame() as i32;
     for id in [own_invuln, visible_invuln, hidden_invuln] {
         sim.entities_mut_for_test()
-            .get_mut(id)
-            .expect("invulnerable entity")
-            .set_invulnerability(Some(
+            .set_invulnerability(id, Some(
                 crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
                     crate::sim::timer::CdTimer::started(frame, 1000),
                     crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -6515,9 +6511,7 @@ fn standard_own_superweapon_facts_are_own_only() {
     // transport both drop the actor; restoring exits the clause.
     let frame = sim.session().binary_frame() as i32;
     sim.entities_mut_for_test()
-        .get_mut(actor)
-        .expect("own chrono actor")
-        .set_invulnerability(Some(
+        .set_invulnerability(actor, Some(
             crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(frame, 1000),
                 crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -6529,9 +6523,7 @@ fn standard_own_superweapon_facts_are_own_only() {
         assert!(page.found.is_empty(), "invulnerable actor must not be chrono eligible");
     });
     sim.entities_mut_for_test()
-        .get_mut(actor)
-        .expect("own chrono actor")
-        .set_invulnerability(None);
+        .set_invulnerability(actor, None);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (page, status) = host.find(&query, 64).unwrap();
         assert_eq!(status, Status::Ok);
@@ -7447,9 +7439,7 @@ fn standard_can_engage_by_and_c4_plantable_by_are_own_visible_pairs() {
     sim.resolve_type_handles(&rules);
     let frame = sim.session().binary_frame() as i32;
     sim.entities_mut_for_test()
-        .get_mut(enemy_invuln)
-        .expect("enemy invuln")
-        .set_invulnerability(Some(
+        .set_invulnerability(enemy_invuln, Some(
             crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(frame, 1000),
                 crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -9092,17 +9082,15 @@ fn standard_own_control_and_service_observations_are_private() {
     let frame = scene.sim.session().binary_frame();
     let object = scene.rules.object("MTNK").expect("MTNK");
     crate::sim::test_hooks::techno_iron_curtain_for_test(
-        scene.sim.entities_mut_for_test().get_mut(own).unwrap(),
+        scene.sim.entities_mut_for_test(),
+        own,
         Some(object),
         frame,
         120,
         crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
         false,
     );
-    let expected = crate::sim::superweapon::invulnerability::ares_curtain_time_left_for_test(
-        scene.sim.entities().get(own).unwrap(),
-        frame,
-    ) as i64;
+    let expected = scene.sim.entities().ares_curtain_time_left(own, frame) as i64;
     assert!(expected > 0);
     scene.sim.with_module_host(&scene.rules, source, |host| {
         assert_eq!(
@@ -10817,13 +10805,13 @@ fn round31_state_properties_are_acl_safe() {
         assert_eq!(host.get(visible as i64, property_id("AttachEffectRemaining").unwrap()).unwrap(), HIDDEN);
     });
     let frame = scene.sim.session().binary_frame() as i32;
-    scene.sim.entities_mut_for_test().get_mut(own).unwrap().set_invulnerability(Some(
+    scene.sim.entities_mut_for_test().set_invulnerability(own, Some(
         crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
             crate::sim::timer::CdTimer::started(frame, 100),
             crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
         ),
     ));
-    scene.sim.entities_mut_for_test().get_mut(visible).unwrap().set_invulnerability(Some(
+    scene.sim.entities_mut_for_test().set_invulnerability(visible, Some(
         crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
             crate::sim::timer::CdTimer::started(frame, 100),
             crate::sim::superweapon::invulnerability::InvulnKind::ForceShield,

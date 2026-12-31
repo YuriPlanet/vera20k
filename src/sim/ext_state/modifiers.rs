@@ -85,8 +85,8 @@
 //!   restores the exact native word when the last such modifier goes. The
 //!   store keeps that native word while the property holds (`native_rots`,
 //!   saved), and the engine's later type-rate writes on the body
-//!   (conversion, a Carryall's drop) go through
-//!   [`set_body_rot`], which updates it. A rate change during a
+//!   (conversion, a Carryall's drop, Phobos' Magnetron lift and its end) go
+//!   through [`set_body_rot`], which updates it. A rate change during a
 //!   turn is native `Set_ROT`: the turn keeps its start and its frame count,
 //!   so it still ends when it would have, and the heading in between is
 //!   resampled at the new rate (it jumps; a rate above the remaining arc
@@ -604,8 +604,9 @@ impl Modifier {
 
 /// The engine's type-rate write on an object's body facing after
 /// construction (`Set_ROT @ 0x004C9680` with a type's `ROT=`): Ares'
-/// type conversion and a Carryall's drop. A module `ROTMultiplier` on
-/// the object scales the new native rate; without one this is
+/// type conversion, a Carryall's drop, and with Phobos a Magnetron lift
+/// (the Jumpjet's `JumpjetTurnRate=`) and its end. A module `ROTMultiplier`
+/// on the object scales the new native rate; without one this is
 /// `set_rot` itself. The class constructor's write
 /// ([`GameEntity::set_body_facing_rot`]) needs no module: a new object
 /// holds no modifier.

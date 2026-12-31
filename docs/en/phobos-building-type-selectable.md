@@ -34,30 +34,23 @@ Ares is not loaded (`AresHelper::CanUseAres`), because both patch the same
 region, so VERA gates the switch on Ares and Phobos at run time; the key is a
 Phobos key in every build.
 
-The working method in vanilla - hold the second T press and click the building -
-never runs the ID match, which is why it already reached buildings; the tap and
-the sidebar button both run `UICommands_TypeSelect`, which is the path the hook
-patches.
+The working method in vanilla - hold the second T press and click or band-drag
+over the building - never runs the ID match, which is why it already reached
+buildings; the tap and the sidebar button both run `UICommands_TypeSelect`,
+which is the path the hook patches.
 
 ## Where VERA20K owns it
 
 - `rules/ruleset/general.rs` - `GeneralRules::building_type_selectable`, the
   Phobos key and its default.
-- `rules/ruleset/country_side.rs` - `RuleSet::structure_type_selectable`, the
-  admission predicate: the retail `UndeploysInto=` test, or every building with
-  the switch, Ares and Phobos on.
-- `app/input/entity_pick.rs` - `type_select_candidates` asks the predicate for
-  a structure instead of the hardcoded `UndeploysInto` test. Both callers of
-  the tap (the T key and the sidebar's TypeSelect button) and the map-wide
-  stage run through it.
-
-## Residuals
-
-- With the switch on, native CanBeSelectedNow still applies its TechnoClass
-  checks (`0x006FC030`) to each building; VERA admits every building of the
-  type. Trigger: a building those checks refuse while the switch is on;
-  effect: it joins the type selection; rare, presentation only.
-- The held-T click and the T-held band drag reach buildings without asking the
-  predicate at all, and this key does not change that. Their admission is the
-  ordinary type group, so the switch only shows on the tap and the sidebar
-  button.
+- `rules/ruleset/country_side.rs` - `RuleSet::building_type_select_admission`,
+  the building type admission: RA2's ID-only match or YR's independent
+  `UndeploysInto=` arm admits unconditionally; `CanBeSelectedNow`'s type query
+  (the Phobos switch, Ares `MassSelectable=`, `ConsideredVehicle=` and
+  `PerFactoryQueues=yes`) still requires the instance to pass its TechnoClass
+  checks.
+- `app/input/entity_pick.rs` - `type_select_candidates` asks the admission for
+  a structure and applies `selection_techno_prefix` (the `0x006FC030`
+  TechnoClass checks) to the `CanBeSelectedNow` arm. Both callers of the tap
+  (the T key and the sidebar's TypeSelect button) and the map-wide stage run
+  through it.

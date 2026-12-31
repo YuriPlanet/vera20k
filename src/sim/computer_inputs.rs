@@ -19,6 +19,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::{FrameEffects, Simulation};
+use crate::skirmish_launch::AiDifficulty;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -95,6 +96,8 @@ enum Input {
         planned: bool,
         selection: Selection,
     },
+    // Appended to preserve the tags of existing recordings.
+    HoldConverter { owner: InternedId, weapon: InternedId },
 }
 
 /// What one frame's bots and computer players did.
@@ -120,6 +123,7 @@ impl Input {
             Self::LastStand { .. } => "last stand",
             Self::Orders(_) => "orders",
             Self::Rebuild { .. } => "economy rebuild",
+            Self::HoldConverter { .. } => "reserve a charged converter",
         }
     }
 }
@@ -164,6 +168,24 @@ impl ComputerInputs {
             anyhow::bail!("unconsumed computer decision: {}", input.kind());
         }
         Ok(())
+    }
+
+    // An action replay has no private commander orders. Record the
+    // decision where automatic fire would otherwise consume the charge.
+    pub(crate) fn hold_converter(&mut self, owner: InternedId, weapon: InternedId, live: bool) -> bool {
+        if self.playing() {
+            if matches!(self.pending.front(), Some(Input::HoldConverter { owner:o, weapon:w })
+                if *o==owner && *w==weapon)
+            {
+                self.pending.pop_front();
+                return true;
+            }
+            return false;
+        }
+        if live && self.capturing() {
+            self.push(Input::HoldConverter { owner, weapon });
+        }
+        live
     }
 
     pub(crate) fn record_groups(&mut self, groups: &[Vec<CommandEnvelope>]) {
@@ -366,16 +388,25 @@ impl Simulation {
                 .houses
                 .get_mut(id)
                 .ok_or_else(|| anyhow::anyhow!("unknown house"))?;
+            // A player's seat has a computer only while one stands in there
+            // (`crate::sim::stand_in`), whatever it has in the fresh world.
+            let level = house.stand_in_level();
             ensure!(
                 house.vera_commander().is_none()
-                    && fresh
-                        .houses
-                        .get(id)
-                        .is_some_and(|h| h.recorded_commander().is_some() == stance.is_some()),
+                    && fresh.houses.get(id).is_some_and(|fresh| {
+                        let commanded = if house.is_player_seat() {
+                            level == Some(AiDifficulty::Vera)
+                        } else {
+                            fresh.recorded_commander().is_some()
+                        };
+                        fresh.is_player_seat() == house.is_player_seat()
+                            && commanded == stance.is_some()
+                    }),
                 "computer identity differs"
             );
             if let Some(active) = stance {
-                let crate_entry = fresh.houses[id].commander_allows_crate_entry();
+                let crate_entry =
+                    level.is_some() || fresh.houses[id].commander_allows_crate_entry();
                 house.start_recorded_commander(active, crate_entry);
             }
         }
@@ -517,7 +548,8 @@ impl Simulation {
                 admits_commander(&self.houses, &self.ext_modules, owner, domain)
             };
             match input {
-                Input::Production { .. } | Input::Refused { .. } | Input::Site { .. } => {
+                Input::Production { .. } | Input::Refused { .. } | Input::Site { .. }
+                | Input::HoldConverter { .. } => {
                     self.computer_inputs.pending.push_front(input);
                     break;
                 }
@@ -1034,6 +1066,20 @@ mod tests {
             .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
         let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
         (sim, rules, owner)
+    }
+
+    #[test]
+    fn converter_reservation_replays_once_for_the_correct_weapon() {
+        let (mut sim, _, owner) = scene();
+        let weapon = sim.interner.intern("Converter");
+        let mut inputs = ComputerInputs { mode: Mode::Record, ..Default::default() };
+        assert!(inputs.hold_converter(owner,weapon,true));
+        assert!(!inputs.hold_converter(owner,weapon,false));
+        inputs.mode=Mode::Playback;
+        assert!(!inputs.hold_converter(weapon,owner,true));
+        assert!(inputs.hold_converter(owner,weapon,false));
+        assert!(!inputs.hold_converter(owner,weapon,true));
+        inputs.check().unwrap();
     }
 
     #[test]

@@ -107,6 +107,7 @@ pub(super) fn hash_entity(
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
     saved_shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -799,7 +800,7 @@ pub(super) fn hash_entity(
         0u8.hash(hasher);
     }
 
-    if let Some(inv) = entity.invulnerability() {
+    if let Some(inv) = invulnerability {
         1u8.hash(hasher);
         inv.hash_state(hasher);
     } else {
