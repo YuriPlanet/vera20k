@@ -1182,10 +1182,9 @@ fn spawn_translator(client: &Client, output: &Sender<Response>) -> Option<Sender
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const MAX_REPLAY_BYTES: u64 = 24 * 1024 * 1024;
 
-/// Sends the lobby a finished match's replay, which it shows on vera20k.org if
-/// anyone could join that match. Its own thread and agent: a slow upload holds
-/// up neither the match's `finish` nor the player. A lobby from before this
-/// answers 404, one that does not want this match 409. Nobody hears of either.
+/// Sends the lobby the replay it asked for of a finished match, which it shows
+/// on vera20k.org. Its own thread and agent: a slow upload holds up neither the
+/// match's `finish` nor the player, who hears nothing of a refusal.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn share_replay(client: &Client, match_id: String, path: PathBuf, sending: Arc<()>) {
     let Some(token) = client.token.clone().filter(|_| !client.watching) else {

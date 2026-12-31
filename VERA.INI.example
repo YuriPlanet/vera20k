@@ -30,6 +30,10 @@ TranslucentFog=no
 HighTerrainBuildingLift=no
 InputDelayTicks=15
 PauseOnFocusLoss=no
+; After a Quick Match game, or one in a room without a password, send its replay
+; to VERA20K, where anyone can watch it at vera20k.org/replays with its players'
+; names. Another player's game can still send that match.
+ShareReplays=yes
 ; Retain finished diagnostic replays in replays/. When no, every segment in
 ; replays/ stays plain .json (never gzipped, never deleted) so the newest match
 ; is easy to spot in Explorer by name and modification time. When yes, older

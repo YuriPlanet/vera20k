@@ -176,7 +176,8 @@ impl LiveService {
             match_id: None,
             switching_room: None,
             finishing: None,
-            sharing: Default::default(),
+            replay_wanted: None,
+            sharing: None,
             leaving: None,
             logging_out: None,
             next_renewal_attempt: None,
@@ -858,8 +859,14 @@ impl LiveService {
         self.finishing = Some(self.retrying_command("finish", payload, now));
     }
 
-    /// Send the lobby the replay of the match this game just played. The lobby
-    /// decides whether it is one to show; a launcher's own game service gets none.
+    /// The lobby takes the replay of this match, which it does only for one to
+    /// show (docs/en/lobby-protocol.md "Match replays").
+    pub fn want_replay(&mut self, match_id: &str) {
+        self.replay_wanted = Some(match_id.to_owned());
+    }
+
+    /// Send the lobby the replay of the match this game just played, if the
+    /// lobby asked for it. A launcher's own game service gets none.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub fn share_replay(&mut self, path: &std::path::Path) {
         let watched = self.watching.is_some() || self.was_spawned_watch;
@@ -867,11 +874,15 @@ impl LiveService {
             .match_id
             .clone()
             .filter(|_| self.vera_lobby && !watched)
+            .filter(|id| self.replay_wanted.as_ref() == Some(id))
         else {
             return;
         };
         let sending = Arc::new(());
-        self.sharing = Arc::downgrade(&sending);
+        self.sharing = Some((
+            Arc::downgrade(&sending),
+            Instant::now() + super::REPLAY_EXIT_WAIT,
+        ));
         let _ = self.requests.send(http::Request::ShareReplay {
             match_id,
             path: path.to_owned(),
@@ -879,8 +890,11 @@ impl LiveService {
         });
     }
 
-    pub fn sharing_replay(&self) -> bool {
-        self.sharing.strong_count() != 0
+    /// Whether a closing game still waits for its replay's upload.
+    pub fn sharing_replay(&self, now: Instant) -> bool {
+        self.sharing
+            .as_ref()
+            .is_some_and(|(sending, until)| sending.strong_count() != 0 && now < *until)
     }
 
     /// A lobby match this game plays, loads or shows the score of, whose

@@ -95,6 +95,8 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     if let Some(path) = &replay
         && state.config.replay_config().share
+        // Watchers have the game's own rules, not this mod's.
+        && state.frontend.mods.active().is_none()
     {
         crate::app::shell_wol::share_replay(state.frontend.wol.as_mut(), path);
     }

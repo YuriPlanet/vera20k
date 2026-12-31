@@ -325,7 +325,7 @@ Event kinds and payloads:
 | `chat` | `{from:<Member>,text,private,action,sent_at,ansi?,quick_match?,phrases?,visit?}` |
 | `game_started` | `{match_id,revision,version,rules_digest,seed,users:[{player_id,name,flags,source_index}],relay:<RelayGrant>}` |
 | `start_confirmed` | `{match_id}` |
-| `timing_confirmed` | `{match_id,pings:[integer],relay:<RelayGrant>,ranked?}` |
+| `timing_confirmed` | `{match_id,pings:[integer],relay:<RelayGrant>,ranked?,replay?}` |
 | `relay_renewed` | `{match_id,relay:<RelayGrant>}` |
 | `watch_started` | `{match_id,revision,version,rules_digest,staging_digest,seed,tournament,quick_coop,users:[{name,flags,source_index}],options:<HostOptions>,pings:[integer],delay_seconds,playing_since,ranked?,relay:<WatchGrant>}` |
 | `watch_renewed` | `{match_id,relay:<WatchGrant>}` |
@@ -1197,19 +1197,22 @@ ticket, so the lobby lists only matches on relays it knows let watchers in.
 
 `POST /v1/matches/{match_id}/replay` with the player's bearer and the `.vrep` file as an
 `application/octet-stream` body with its length, at most 24 MiB, gives the lobby the replay of a
-match the caller played. A game sends it once, when the file is written, before or after `finish`,
-and ignores every answer: 200 when it is stored, 409 `unknown_match` for a match that takes none,
-429 `rate_limited` after a player's second try, 400 `invalid_replay` for another kind of file, and
-404 from a lobby without replays. A match takes replays when two people or more were in it and its
-room had no password: Quick Match and custom rooms, guests' included, but no clan room, generated
-map, campaign or co-op mission. The lobby keeps the longest one it gets until an hour after the
-match, as the game of a player who left early recorded only part of it.
+match the caller played. A game sends it only when that match's `timing_confirmed` had
+`replay:true`, which a lobby without replays never sends, and only without a mod, whose rules
+nobody watching has. It sends it once, when the file is written, before or after `finish`, and
+ignores every answer: 200 for a replay, 409 `unknown_match` for a match that takes none, 429
+`rate_limited` after a player's second try and 400 `invalid_replay` for another kind of file. A
+match takes replays when two people or more were in it and its room had no password: Quick Match and
+custom rooms, guests' included, but no clan room, generated map, campaign or co-op mission, and no
+more than 30 matches a day from one network. The lobby keeps the longest one it gets until an hour
+after the match, as the game of a player who left early recorded only part of it, but none longer
+than the match had time for.
 
 `GET /v1/replays` needs no bearer and returns `{replays}`, the newest 100 of the last 30 days:
 `{file,kind,map,mode,players:[name],computers,started,seconds,bytes,version,commit,layout}`.
 `kind` is `quick` or `custom`, `started` a Unix time in seconds, and `version`, `commit` and `layout`
-name the build that recorded it, the only one that can play it. A match is listed only once every
-player left it, so nobody can look into one still in play. The file is at
+name the build that recorded it, the only one that can play it. A match is listed if it and its
+replay lasted a minute, and only once every player left it, so nobody can look into one still in play. The file is at
 `GET /v1/replays/files/{file}.vrep`.
 
 ## Relay probes

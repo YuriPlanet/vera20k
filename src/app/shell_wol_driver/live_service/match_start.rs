@@ -798,7 +798,7 @@ fn spawned_exit_due(
     if !spawned.mark_cleanup_begun() {
         begin_spawned_exit_cleanup(service, result, opponents_left, now);
     }
-    service.cleanup_settled() && !service.sharing_replay() || now >= deadline
+    service.cleanup_settled() && !service.sharing_replay(now) || now >= deadline
 }
 
 /// The relay admission's progress: the relay socket once it is ready, a

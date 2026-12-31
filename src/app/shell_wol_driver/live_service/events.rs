@@ -809,6 +809,9 @@ pub(super) fn decide(
                 relay: wire::RelayGrant,
                 #[serde(default)]
                 ranked: bool,
+                /// The lobby takes this match's replay.
+                #[serde(default)]
+                replay: bool,
             }
             let timing: TimingConfirmed = decode(payload)?;
             if service.given_up_start() == Some(timing.match_id.as_str()) {
@@ -828,6 +831,9 @@ pub(super) fn decide(
             )?;
             if timing.ranked {
                 log::info!("Online match {} is ranked", timing.match_id);
+            }
+            if timing.replay {
+                service.want_replay(&timing.match_id);
             }
             effects.push(Effect::Start(match_start::Step::Timed {
                 match_id: timing.match_id,

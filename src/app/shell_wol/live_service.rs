@@ -65,6 +65,10 @@ pub(crate) const RELAY_ADMISSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Peer measurements and ordinary command timeouts keep their shorter window.
 pub const RELAY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a launcher's game stays open for its replay's upload: the launcher
+/// starts no other match meanwhile, and another player's game sends one too.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(super) const REPLAY_EXIT_WAIT: Duration = Duration::from_secs(10);
 /// The most `ended_ago` VERA20K Online's lobby accepts in a `finish`, a day.
 const ENDED_AGO_LIMIT: u64 = 24 * 60 * 60;
 /// Gameplay grants (timing confirmation, `relay_renewed`, match resume) are
@@ -384,8 +388,16 @@ pub struct LiveService {
     // the original room. Resend the same ID when the outcome is uncertain.
     switching_room: Option<RetryingCommand>,
     finishing: Option<RetryingCommand>,
-    /// Alive while a match's replay is on its way to the lobby.
-    sharing: std::sync::Weak<()>,
+    /// The match whose replay the lobby asked for (`timing_confirmed`'s `replay`).
+    /// A browser game records none.
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        allow(dead_code)
+    )]
+    replay_wanted: Option<String>,
+    /// Alive while a match's replay is on its way to the lobby, and until when
+    /// a closing game waits for it.
+    sharing: Option<(std::sync::Weak<()>, Instant)>,
     leaving: Option<RetryingCommand>,
     logging_out: Option<RetryingCommand>,
     /// Renewal deadlines on the low 32 bits of frame_pacer::wall_clock_ms.
