@@ -565,6 +565,16 @@ pub(crate) fn apply_pause_menu_action(
     action: PauseMenuAction,
 ) {
     match action {
+        PauseMenuAction::OpenViewerGifts => {
+            if crate::app::cheat_panel_runtime::viewer_gifts_available(
+                frontend.chrome.screen(),
+                match_state.cheat_admission_facts(),
+                &match_state.sim_runtime,
+            ) {
+                match_state.cheat_panel_mut().open_gifts_for_match();
+                platform.window.request_redraw();
+            }
+        }
         PauseMenuAction::Resume | PauseMenuAction::ToggleCheatMenu => {
             if action == PauseMenuAction::ToggleCheatMenu {
                 let facts = match_state.cheat_admission_facts();

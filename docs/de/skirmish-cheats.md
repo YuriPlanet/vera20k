@@ -32,16 +32,19 @@ Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `
 
 1. Starten Sie **TikFinity Desktop**
    auf dem Spielcomputer und prüfen Sie dort die Verbindung zu TikTok LIVE.
-2. Aktivieren Sie **Zuschauergeschenke** unter **Gefecht → Spieloptionen**.
-   Starten Sie ein Offline-Gefecht. Die Cheatcodes dürfen ausgeschaltet
-   bleiben. Für das **Zuschauerduell** ist ein neues Gefecht gegen genau
-   einen KI-Gegner nötig.
+2. Wählen Sie im Offline-Gefecht auf dem Desktop **Esc → Zuschauergeschenke**
+   oder drücken Sie **Strg+Alt+V**, um das Fenster ohne Spielpause zu öffnen.
+   Die Cheatcodes können ausgeschaltet bleiben. Für den automatischen Start
+   des Fensters aktivieren Sie **Zuschauergeschenke** unter
+   **Gefecht → Spieloptionen**. Für das **Zuschauerduell** ist ein neues Gefecht gegen
+   genau einen KI-Gegner nötig.
 3. Wählen Sie im Fenster **Zuschauergeschenke** unter **Spielen** einen
    **Modus**. Das Spiel erkennt TikFinity Desktop automatisch am lokalen
    Port 21213. Unter **Zuschauerhilfe** können Sie die Regeln kostenlos
    ansehen, im Spiel einblenden oder für den Chat kopieren. Mit den Pfeilen
    blättern Sie durch längere Listen.
-4. Klicken Sie auf **Interaktionen starten**. Die kompakte Ansicht zeigt die
+4. Wenn Sie das Fenster über Esc geöffnet haben, setzen Sie zuerst das
+   Spiel fort. Klicken Sie auf **Interaktionen starten**. Die kompakte Ansicht zeigt die
    letzten drei Interaktionen und im Zuschauerduell auch Runde und Spielstand.
    **Live** bedeutet, dass das Spiel Geschenke annimmt. Prüfen Sie die
    Übertragung in TikFinity. Geschenke vor dem Start und während einer
@@ -78,6 +81,11 @@ und die Zuschauerverstärkungen greifen automatisch an. Auf getrennten Inseln la
 Niederlage beginnt auf derselben Karte die nächste Runde mit denselben
 Teams und dem bisherigen Punktestand. **Stopp** vor dem Rundenende
 oder Verlassen des Spiels beendet die Serie.
+
+Der zuletzt gewählte Modus bleibt auch nach einem Neustart erhalten.
+Ein Moduswechsel lässt Ihre eigenen Regeln unverändert. In jedem neuen
+Gefecht starten Sie die Interaktionen selbst. Nur eine laufende Serie
+im Zuschauerduell wird automatisch fortgesetzt.
 
 **Eigene Regeln** verwendet `StreamerGifts.json` neben `VERA.INI`.
 Stoppen Sie die Interaktionen und wählen Sie **Anpassen**. Wählen Sie

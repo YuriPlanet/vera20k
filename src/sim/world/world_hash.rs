@@ -413,6 +413,10 @@ impl Simulation {
                         b"phobos-auto-death-objects-v1".hash(h);
                         self.auto_death_objects.ids().hash(h);
                     }
+                    if !self.transport_reloaders.is_empty() {
+                        b"phobos-transport-reloaders-v1".hash(h);
+                        self.transport_reloaders.ids().hash(h);
+                    }
                     // The objects waiting for deletion, in order and with
                     // duplicates kept, after their count.
                     self.substrate.pending_delete.hash_state(h);

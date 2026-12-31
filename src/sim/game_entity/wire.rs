@@ -145,8 +145,9 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
-        kratos_aircraft_attitude:
-            Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+        kratos_aircraft_attitude: Option<
+            &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
+        >,
         rare_links: &'a Sparse<RareEntityLinks>,
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
@@ -877,9 +878,6 @@ mod tests {
         let plain_restored: EntityStore = save_codec::deserialize(&plain_bytes).unwrap();
         assert_eq!(plain_restored.foot_air(17), None);
         assert_eq!(plain_restored.air_spatial_enter_order(17), 17);
-        assert_eq!(
-            save_codec::serialize(&plain_restored).unwrap(),
-            plain_bytes
-        );
+        assert_eq!(save_codec::serialize(&plain_restored).unwrap(), plain_bytes);
     }
 }

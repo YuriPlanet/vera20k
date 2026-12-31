@@ -21,11 +21,11 @@ use crate::sim::building_power::ares_refresh_temporal_factories;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::world::bridge_orchestrator::refresh_bridges_after_crate_regeneration;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimFireEvent;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::bridge_orchestrator::refresh_bridges_after_crate_regeneration;
 use crate::sim::world::command_schedule::issue_generated_frame_commands;
 use crate::sim::world::command_schedule::transfer_local_commands;
 use crate::sim::world::gated::FrameStepTrace;
@@ -713,6 +713,9 @@ impl Simulation {
                 // object pass; a limboed Ares initial payload is absent from
                 // the live walk, so this sweep is its only AutoDeath visit.
                 self.update_auto_death_objects_in_limbo(rules, effects);
+                // Phobos `UpdateTransportReloaders` (`Ext/Scenario/Body.cpp:112-121`,
+                // `:293-301`) follows the AutoDeath sweep at the same hook.
+                self.update_transport_reloaders(rules);
                 if !self.map.ice_charges.is_empty() {
                     frame.bridge_state_changed |=
                         self.tick_ice_charges(rules, overlay_registry, effects);

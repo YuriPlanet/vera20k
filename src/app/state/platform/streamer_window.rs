@@ -372,7 +372,7 @@ impl PlatformState {
                 ..
             } if event.state.is_pressed() => {
                 let mods = dashboard.modifiers;
-                if panel.dashboard_shortcut(mods, &event) {
+                if panel.dashboard_shortcut(mods, event.physical_key, event.repeat) {
                     return;
                 }
                 let text = if mods.control_key() || mods.super_key() {

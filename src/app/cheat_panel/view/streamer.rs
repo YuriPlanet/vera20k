@@ -306,8 +306,8 @@ impl Canvas<'_> {
 
     fn notice(&mut self, key: &str, y: f32, end: f32) {
         let color = match key {
-            "VERA:StreamReplay" | "VERA:StreamGamePaused" => GOLD,
-            "VERA:StreamCopyError" => RED,
+            "VERA:StreamReplay" | "VERA:StreamGamePaused" | "VERA:StreamResumeToStart" => GOLD,
+            "VERA:StreamCopyError" | "VERA:StreamModeSaveFailed" => RED,
             _ => self.theme.highlight,
         };
         self.label(
@@ -781,7 +781,10 @@ impl Canvas<'_> {
             );
             self.stepper(Button::Location, &m.location(edit.waypoint), None);
         }
-        if self.hovered(Button::Test)
+        if let Some((key @ "VERA:StreamModeSaveFailed", _)) = m.dashboard.feedback {
+            // The preset file can succeed even if saving the mode failed.
+            self.notice(key, 364., CONTENT);
+        } else if self.hovered(Button::Test)
             || matches!(m.dashboard.feedback, Some(("VERA:StreamReplay", _)))
         {
             self.label(

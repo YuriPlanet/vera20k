@@ -736,6 +736,12 @@ impl App {
                 ))
             .then(|| match_state.cheat_panel().is_open());
             match_state.menus.set_pause_cheat_menu(cheat_menu);
+            let gifts = crate::app::cheat_panel_runtime::viewer_gifts_available(
+                frontend.chrome.screen(),
+                match_state.cheat_admission_facts(),
+                &match_state.sim_runtime,
+            );
+            match_state.menus.set_pause_menu_viewer_gifts(gifts);
             match_state
                 .menus
                 .set_pause_menu_has_saves(persistence.repository.has_browser_entry());
@@ -1618,7 +1624,7 @@ impl App {
         // Audience War. An abort also has a score page but no verdict.
         let series = state.match_state.cheat_panel_mut().take_audience();
         if let (Some(outcome), Some(mut series)) = (verdict, series)
-            && state.settings.viewer_gifts()
+            && (state.settings.viewer_gifts() || state.match_state.cheat_panel().gifts_for_match())
             && !state.exit.saying_goodbye()
             && state.match_state.session_mode()
                 == crate::app::match_runtime::session::SessionMode::Skirmish

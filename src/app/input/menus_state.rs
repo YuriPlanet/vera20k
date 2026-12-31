@@ -28,6 +28,7 @@ pub struct MatchMenusState {
     pause_menu_has_saves: bool,
     /// Panel visibility at menu entry, absent when the match disallows cheats.
     pause_cheat_menu: Option<bool>,
+    pause_menu_viewer_gifts: bool,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground` (default no),
     /// applied to the active-game shell's background rectangle.
     center_pause_menu_background: bool,
@@ -67,6 +68,7 @@ impl Default for MatchMenusState {
             modal_latch: true,
             pause_menu_has_saves: false,
             pause_cheat_menu: None,
+            pause_menu_viewer_gifts: false,
             center_pause_menu_background: false,
             connection_ui: DialogController::default(),
             pause_menu_template: PauseMenuTemplate::default(),
@@ -122,6 +124,14 @@ impl MatchMenusState {
 
     pub fn set_pause_menu_has_saves(&mut self, has_saves: bool) {
         self.pause_menu_has_saves = has_saves;
+    }
+
+    pub fn pause_menu_viewer_gifts(&self) -> bool {
+        self.pause_menu_viewer_gifts
+    }
+
+    pub fn set_pause_menu_viewer_gifts(&mut self, available: bool) {
+        self.pause_menu_viewer_gifts = available;
     }
 
     pub fn center_pause_menu_background(&self) -> bool {

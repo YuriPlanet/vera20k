@@ -33,6 +33,7 @@ mod native_type_reader_tests;
 mod npatch_switch_tests;
 mod object_image_tests;
 mod object_type_tests;
+mod phobos_transport_tests;
 mod planning_rules_tests;
 mod process_owner_tests;
 mod projectile_art_tests;

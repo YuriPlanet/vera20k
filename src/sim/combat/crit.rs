@@ -868,6 +868,48 @@ fn crit_effects(
     true
 }
 
+/// Phobos open-topped damage factors for an open-topped passenger
+/// (`InOpenToppedTransport`). `transport` is `Transporter`'s type
+/// `OpenTopped.DamageMultiplier` (or the `[CombatDamage]` global),
+/// `passenger` is the entity's own type `OpenTransport.DamageMultiplier`
+/// (or its global), and `has_transporter` mirrors `Techno+0x11C != null`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenToppedDamageFactors {
+    pub transport: f32,
+    pub passenger: f32,
+    pub has_transporter: bool,
+}
+
+/// Compute the Phobos `OpenTopped.DamageMultiplier` / `OpenTransport.DamageMultiplier`
+/// factors. Returns `None` when Phobos is off or `entity` is not in an
+/// open-topped transport; callers then keep the stock global stage.
+pub(crate) fn open_topped_damage_factors(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&ObjectType>,
+) -> Option<OpenToppedDamageFactors> {
+    if !rules.phobos() || !entity.passenger_role().in_open_transport() {
+        return None;
+    }
+    let global = &rules.garrison_rules;
+    let transporter = entity.passenger_role().transporter();
+    let transport_factor = transporter
+        .and_then(|id| entities.get(id))
+        .and_then(|transport| interner.object_type(transport.type_ref(), rules))
+        .and_then(ObjectType::open_topped_damage_multiplier)
+        .unwrap_or(global.open_topped_damage_multiplier);
+    let passenger_factor = object
+        .and_then(ObjectType::open_transport_damage_multiplier)
+        .unwrap_or(global.open_transport_damage_multiplier);
+    Some(OpenToppedDamageFactors {
+        transport: transport_factor,
+        passenger: passenger_factor,
+        has_transporter: transporter.is_some(),
+    })
+}
+
 /// `TechnoExt::GetCurrentFirepowerMultiplier` (`Body.cpp:195..223`):
 /// `Techno+0x158`-adjacent `FirepowerMultiplier`, the house bias, the
 /// AttachEffect firepower products (Phobos and Kratos), the FIREPOWER rank stage, then the Phobos
@@ -923,23 +965,12 @@ pub(crate) fn current_firepower_multiplier(
                     .unwrap_or(rules.garrison_rules.bunker_damage_multiplier),
             );
         }
-    } else if entity.passenger_role().in_open_transport()
-        && let Some(transport_id) = entity.passenger_role().inside_transport_id()
-        && let Some(transport) = entities.get(transport_id)
-        && let Some(transport_object) = interner.object_type(transport.type_ref(), rules)
+    } else if let Some(factors) =
+        open_topped_damage_factors(entities, interner, rules, entity, object)
+        && factors.has_transporter
     {
-        multiplier *= f64::from(
-            transport_object
-                .open_topped_damage_multiplier()
-                .unwrap_or(rules.garrison_rules.open_topped_damage_multiplier),
-        );
-        if let Some(object) = object {
-            multiplier *= f64::from(
-                object
-                    .open_transport_damage_multiplier()
-                    .unwrap_or(rules.garrison_rules.open_transport_damage_multiplier),
-            );
-        }
+        multiplier *= f64::from(factors.transport);
+        multiplier *= f64::from(factors.passenger);
     }
     multiplier
 }

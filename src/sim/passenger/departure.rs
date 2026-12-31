@@ -99,6 +99,21 @@ pub fn depart_cargo_head(
         );
     }
     let (passenger_id, passenger_size) = removed.ok_or(DepartureFailure::NoCargo)?;
+    // Phobos `FootClass_LeaveTransport` (`0x4DE722`, right after
+    // CargoClass::RemoveFirstPassenger): erase reloader entries and revert a
+    // SyncOwner passenger to its original owner before the attempt. Only
+    // FootClass carriers (Unit/Infantry/Aircraft) run that hook; building
+    // cargo paths such as Hospital/Absorber do not.
+    let carrier_is_foot = sim
+        .substrate
+        .entities
+        .get(transport_id)
+        .is_some_and(|transport| {
+            transport.category() != crate::map::entities::EntityCategory::Structure
+        });
+    if carrier_is_foot {
+        sim.leave_transport_hook(rules, transport_id, passenger_id, effects);
+    }
     if route == DepartureRoute::Hospital
         && let Some(passenger) = sim.substrate.entities.get_mut(passenger_id)
     {
@@ -153,6 +168,10 @@ pub fn depart_cargo_head(
             route,
             failure,
         );
+        // The retry calls `CargoClass::AddPassenger` (`0x004733A0`), which
+        // bypasses the Phobos EnterTransport hook at `TechnoClass::AddPassenger`
+        // (`0x71067B`). `FootClass_LeaveTransport` (`0x4DE722`) already removed
+        // any reloader entry, so do not register the passenger again here.
     }
     result
 }
