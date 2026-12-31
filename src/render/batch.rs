@@ -104,6 +104,7 @@ impl GroundPipelineMaker {
             &crate::render::tactical_shader::world_source(&ground_shader()),
             &[Some(&self.camera), Some(&self.tiles), Some(&layout)],
             self.format,
+            None,
         );
         GroundPipeline { pipeline, layout }
     }
@@ -1558,13 +1559,27 @@ impl BatchRenderer {
 
     /// Create a new BatchRenderer. Compiles shader, creates pipeline and camera uniform.
     pub fn new(gpu: &GpuContext) -> Self {
-        Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
+        Self::new_with_device_and_cache(
+            gpu.device(),
+            gpu.queue(),
+            gpu.surface_format(),
+            gpu.pipeline_cache(),
+        )
     }
 
     pub fn new_with_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
+    ) -> Self {
+        Self::new_with_device_and_cache(device, queue, surface_format, None)
+    }
+
+    pub fn new_with_device_and_cache(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+        pipeline_cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let shader: wgpu::ShaderModule =
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1842,249 +1857,6 @@ impl BatchRenderer {
                 immediate_size: 0,
             });
 
-        // Overlay pipeline: depth write ON, LessEqual compare.
-        // Used for UI/debug passes that intentionally update depth.
-        let overlay_pipeline: wgpu::RenderPipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Batch Pipeline (Overlay Write)"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_depth"),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-
-        // Passthrough pipeline for non-wall overlays: depth compare Always, no write.
-        // Tiles without embedded Z-data (flag 0x02 at cell header byte 36) skip
-        // Z-testing entirely. Ore, gems, and terrain objects have no Z-data, so
-        // they paint unconditionally over terrain.
-        let passthrough = |label, vertex, fragment| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vertex),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let overlay_passthrough_pipeline =
-            passthrough("Batch Pipeline (Overlay Passthrough)", "vs_main", "fs_main");
-        let frame_passthrough_pipeline =
-            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_frame");
-        let smooth_chrome_pipeline = passthrough(
-            "Batch Pipeline (Smooth Chrome)",
-            "vs_main",
-            "fs_shell_smooth",
-        );
-        let hd_chrome_pipeline =
-            passthrough("Batch Pipeline (HD Chrome)", "vs_main", "fs_shell_hd");
-        // A pass on the composition's encoded (unorm) view: no depth, its
-        // own target format, the stored bytes blended as they are.
-        let ui_encoded_pipelines =
-            (surface_format.has_srgb_suffix() && !super::gpu::webgl_fallback(device)).then(|| {
-                let encoded = |label, fragment| {
-                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                        label: Some(label),
-                        layout: Some(&pipeline_layout),
-                        vertex: wgpu::VertexState {
-                            module: &shader,
-                            entry_point: Some("vs_main"),
-                            buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: INSTANCE_STRIDE,
-                                step_mode: wgpu::VertexStepMode::Instance,
-                                attributes: &instance_attrs,
-                            })],
-                            compilation_options: Default::default(),
-                        },
-                        fragment: Some(wgpu::FragmentState {
-                            module: &shader,
-                            entry_point: Some(fragment),
-                            targets: &[Some(wgpu::ColorTargetState {
-                                format: surface_format.remove_srgb_suffix(),
-                                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                                write_mask: wgpu::ColorWrites::ALL,
-                            })],
-                            compilation_options: Default::default(),
-                        }),
-                        primitive: wgpu::PrimitiveState {
-                            topology: wgpu::PrimitiveTopology::TriangleList,
-                            ..Default::default()
-                        },
-                        depth_stencil: None,
-                        multisample: wgpu::MultisampleState::default(),
-                        multiview_mask: None,
-                        cache: None,
-                    })
-                };
-                [
-                    encoded("Batch Pipeline (UI Encoded)", "fs_ui_encoded"),
-                    encoded("Batch Pipeline (UI Picture)", "fs_ui_picture"),
-                ]
-            });
-        // Surface stores at neutral A (the ground marks).
-        let surface_store_pipeline = passthrough(
-            "Batch Pipeline (Surface Stores)",
-            "vs_main",
-            "fs_surface_store",
-        );
-        // The block pipeline first: the point one's binding shadows the fn.
-        let stroke_block_pipeline =
-            stroke_pipeline(device, &camera_bind_group_layout, surface_format, true);
-        let stroke_pipeline =
-            stroke_pipeline(device, &camera_bind_group_layout, surface_format, false);
-
-        // Building bodies stamp their silhouette here so the post-shroud
-        // selection-bracket redraw can be clipped by the art it stands behind.
-        // Colour is masked off entirely, so this pass cannot perturb the
-        // painter's-order compositing the Ground band depends on — only the
-        // depth attachment changes.
-        #[cfg(test)]
-        let depth_stamp_pipeline: wgpu::RenderPipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Batch Pipeline (Depth Stamp)"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_depth"),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        // The whole point: contribute depth, never colour.
-                        write_mask: wgpu::ColorWrites::empty(),
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-
-        // Read-only counterpart: bracket pixels compare against whatever the
-        // stamp left and drop the ones that lose, but never write depth
-        // themselves — gamemd gates its own line Z-store behind a caller flag
-        // that this path leaves clear.
-        let depth_test_pipeline: wgpu::RenderPipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Batch Pipeline (Depth Test)"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_depth"),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-
         // Z-depth bind group layout: color texture + sampler + R8 depth + sRGB
         // mip view + 16-byte mip parameters uniform (`x = max_lod`).
         let zdepth_texture_bind_group_layout: wgpu::BindGroupLayout = device
@@ -2145,18 +1917,6 @@ impl BatchRenderer {
                 contents: bytemuck::cast_slice(&[0.0f32; 4]),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-
-        // Z-depth pipeline: per-pixel depth via frag_depth, Less compare.
-        let zdepth_pipeline = zdepth_pipeline(
-            device,
-            "ZDepth",
-            &crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
-            &[
-                Some(&camera_bind_group_layout),
-                Some(&zdepth_texture_bind_group_layout),
-            ],
-            surface_format,
-        );
 
         // Z-shape bind group layout (group 2 of the zsprite pipelines): the
         // z-shape and the skip table.
@@ -2226,106 +1986,6 @@ impl BatchRenderer {
                 ],
             });
 
-        // Per-pixel Z-tested SHP pipelines: native row Z + optional z-shape.
-        let zsprite_shader: wgpu::ShaderModule =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ZSprite Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::tactical_shader::sprite_source(ZSPRITE_SHADER).into(),
-                ),
-            });
-        let zsprite_pipeline_layout: wgpu::PipelineLayout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("ZSprite Pipeline Layout"),
-                bind_group_layouts: &[
-                    Some(&camera_bind_group_layout),
-                    Some(&texture_bind_group_layout),
-                    Some(&zshape_bind_group_layout),
-                ],
-                immediate_size: 0,
-            });
-        let zsprite_color = wgpu::ColorTargetState {
-            format: surface_format,
-            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-            write_mask: wgpu::ColorWrites::ALL,
-        };
-        let make_zsprite_pipeline =
-            |label: &str,
-             fragment: &str,
-             targets: &[Option<wgpu::ColorTargetState>],
-             depth_write_enabled: bool| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&zsprite_pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &zsprite_shader,
-                        entry_point: Some("vs_main"),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: INSTANCE_STRIDE,
-                            step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &instance_attrs,
-                        })],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &zsprite_shader,
-                        entry_point: Some(fragment),
-                        targets,
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(depth_write_enabled),
-                        // Sprite leaves test `z < zbuf` (strict).
-                        depth_compare: Some(wgpu::CompareFunction::Less),
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-        let plain_target = [Some(zsprite_color.clone())];
-        let zsprite_read_pipeline: wgpu::RenderPipeline = make_zsprite_pipeline(
-            "ZSprite Pipeline (read-only)",
-            "fs_main",
-            &plain_target,
-            false,
-        );
-        let zsprite_write_pipeline: wgpu::RenderPipeline = make_zsprite_pipeline(
-            "ZSprite Pipeline (read + write)",
-            "fs_write",
-            &plain_target,
-            true,
-        );
-        let zsprite_counted_pipelines = (!crate::render::gpu::webgl_fallback(device)).then(|| {
-            let unless_covered = wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            };
-            let targets = [
-                Some(zsprite_color.clone()),
-                // A body clears the count of a pixel it covers, or most of.
-                Some(wgpu::ColorTargetState {
-                    format: SHADOW_COUNT_FORMAT,
-                    blend: Some(wgpu::BlendState {
-                        color: unless_covered,
-                        alpha: unless_covered,
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                }),
-            ];
-            [("fs_counted", false), ("fs_counted_write", true)].map(|(fragment, write)| {
-                make_zsprite_pipeline("ZSprite Pipeline (counted)", fragment, &targets, write)
-            })
-        });
-
         // Bind group layout for the unit-atlas R8Uint texture (voxel sprite path).
         // No sampler — read via textureLoad with integer coords. Binding 1 is
         // VERA's HD page beside it (`sprite_voxel_shader.wgsl` `voxel_byte_at`),
@@ -2384,131 +2044,606 @@ impl BatchRenderer {
                 ],
             });
 
-        // Voxel sprite pipeline: 3 bind groups (camera, atlas R8Uint, PaletteSet).
-        // Same vertex layout as the existing batch pipelines.
-        // Depth: write OFF, compare Less — the native VXL cache blit reaches
-        // the read-only leaf `0x00497fd0` (`z < zbuf`, no store), so voxel
-        // bodies test against terrain and building Z but never write.
-        let voxel_shader: wgpu::ShaderModule =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Voxel Sprite Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::tactical_shader::world_source(VOXEL_SPRITE_SHADER).into(),
-                ),
+        struct BatchGroupPipelines {
+            overlay_pipeline: wgpu::RenderPipeline,
+            overlay_passthrough_pipeline: wgpu::RenderPipeline,
+            frame_passthrough_pipeline: wgpu::RenderPipeline,
+            smooth_chrome_pipeline: wgpu::RenderPipeline,
+            hd_chrome_pipeline: wgpu::RenderPipeline,
+            ui_encoded_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+            surface_store_pipeline: wgpu::RenderPipeline,
+            stroke_block_pipeline: wgpu::RenderPipeline,
+            stroke_pipeline: wgpu::RenderPipeline,
+            #[cfg(test)]
+            depth_stamp_pipeline: wgpu::RenderPipeline,
+            depth_test_pipeline: wgpu::RenderPipeline,
+        }
+
+        let build_batch_group = || {
+            // Overlay pipeline: depth write ON, LessEqual compare.
+            // Used for UI/debug passes that intentionally update depth.
+            let overlay_pipeline: wgpu::RenderPipeline =
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Batch Pipeline (Overlay Write)"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_depth"),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: INSTANCE_STRIDE,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &instance_attrs,
+                        })],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: surface_format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: pipeline_cache,
+                });
+
+            // Passthrough pipeline for non-wall overlays: depth compare Always, no write.
+            // Tiles without embedded Z-data (flag 0x02 at cell header byte 36) skip
+            // Z-testing entirely. Ore, gems, and terrain objects have no Z-data, so
+            // they paint unconditionally over terrain.
+            let passthrough = |label, vertex, fragment| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vertex),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: INSTANCE_STRIDE,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &instance_attrs,
+                        })],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fragment),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: surface_format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::Always),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: pipeline_cache,
+                })
+            };
+            let overlay_passthrough_pipeline =
+                passthrough("Batch Pipeline (Overlay Passthrough)", "vs_main", "fs_main");
+            let frame_passthrough_pipeline =
+                passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_frame");
+            let smooth_chrome_pipeline = passthrough(
+                "Batch Pipeline (Smooth Chrome)",
+                "vs_main",
+                "fs_shell_smooth",
+            );
+            let hd_chrome_pipeline =
+                passthrough("Batch Pipeline (HD Chrome)", "vs_main", "fs_shell_hd");
+            // A pass on the composition's encoded (unorm) view: no depth, its
+            // own target format, the stored bytes blended as they are.
+            let ui_encoded_pipelines =
+                (surface_format.has_srgb_suffix() && !super::gpu::webgl_fallback(device)).then(|| {
+                    let encoded = |label, fragment| {
+                        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                            label: Some(label),
+                            layout: Some(&pipeline_layout),
+                            vertex: wgpu::VertexState {
+                                module: &shader,
+                                entry_point: Some("vs_main"),
+                                buffers: &[Some(wgpu::VertexBufferLayout {
+                                    array_stride: INSTANCE_STRIDE,
+                                    step_mode: wgpu::VertexStepMode::Instance,
+                                    attributes: &instance_attrs,
+                                })],
+                                compilation_options: Default::default(),
+                            },
+                            fragment: Some(wgpu::FragmentState {
+                                module: &shader,
+                                entry_point: Some(fragment),
+                                targets: &[Some(wgpu::ColorTargetState {
+                                    format: surface_format.remove_srgb_suffix(),
+                                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                                    write_mask: wgpu::ColorWrites::ALL,
+                                })],
+                                compilation_options: Default::default(),
+                            }),
+                            primitive: wgpu::PrimitiveState {
+                                topology: wgpu::PrimitiveTopology::TriangleList,
+                                ..Default::default()
+                            },
+                            depth_stencil: None,
+                            multisample: wgpu::MultisampleState::default(),
+                            multiview_mask: None,
+                            cache: pipeline_cache,
+                        })
+                    };
+                    [
+                        encoded("Batch Pipeline (UI Encoded)", "fs_ui_encoded"),
+                        encoded("Batch Pipeline (UI Picture)", "fs_ui_picture"),
+                    ]
+                });
+            // Surface stores at neutral A (the ground marks).
+            let surface_store_pipeline = passthrough(
+                "Batch Pipeline (Surface Stores)",
+                "vs_main",
+                "fs_surface_store",
+            );
+            // The block pipeline first: the point one's binding shadows the fn.
+            let stroke_block_pipeline = stroke_pipeline(
+                device,
+                &camera_bind_group_layout,
+                surface_format,
+                true,
+                pipeline_cache,
+            );
+            let stroke_pipeline = stroke_pipeline(
+                device,
+                &camera_bind_group_layout,
+                surface_format,
+                false,
+                pipeline_cache,
+            );
+
+            // Building bodies stamp their silhouette here so the post-shroud
+            // selection-bracket redraw can be clipped by the art it stands behind.
+            // Colour is masked off entirely, so this pass cannot perturb the
+            // painter's-order compositing the Ground band depends on — only the
+            // depth attachment changes.
+            #[cfg(test)]
+            let depth_stamp_pipeline: wgpu::RenderPipeline =
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Batch Pipeline (Depth Stamp)"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_depth"),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: INSTANCE_STRIDE,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &instance_attrs,
+                        })],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: surface_format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            // The whole point: contribute depth, never colour.
+                            write_mask: wgpu::ColorWrites::empty(),
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: pipeline_cache,
+                });
+
+            // Read-only counterpart: bracket pixels compare against whatever the
+            // stamp left and drop the ones that lose, but never write depth
+            // themselves — gamemd gates its own line Z-store behind a caller flag
+            // that this path leaves clear.
+            let depth_test_pipeline: wgpu::RenderPipeline =
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Batch Pipeline (Depth Test)"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_depth"),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: INSTANCE_STRIDE,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &instance_attrs,
+                        })],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: surface_format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: pipeline_cache,
+                });
+
+            BatchGroupPipelines {
+                overlay_pipeline,
+                overlay_passthrough_pipeline,
+                frame_passthrough_pipeline,
+                smooth_chrome_pipeline,
+                hd_chrome_pipeline,
+                ui_encoded_pipelines,
+                surface_store_pipeline,
+                stroke_block_pipeline,
+                stroke_pipeline,
+                #[cfg(test)]
+                depth_stamp_pipeline,
+                depth_test_pipeline,
+            }
+        };
+
+        let build_zsprite_group = || {
+            // Z-depth pipeline: per-pixel depth via frag_depth, Less compare.
+            let zdepth_pipeline = zdepth_pipeline(
+                device,
+                "ZDepth",
+                &crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
+                &[
+                    Some(&camera_bind_group_layout),
+                    Some(&zdepth_texture_bind_group_layout),
+                ],
+                surface_format,
+                pipeline_cache,
+            );
+
+            // Per-pixel Z-tested SHP pipelines: native row Z + optional z-shape.
+            let zsprite_shader: wgpu::ShaderModule =
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("ZSprite Shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        crate::render::tactical_shader::sprite_source(ZSPRITE_SHADER).into(),
+                    ),
+                });
+            let zsprite_pipeline_layout: wgpu::PipelineLayout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("ZSprite Pipeline Layout"),
+                    bind_group_layouts: &[
+                        Some(&camera_bind_group_layout),
+                        Some(&texture_bind_group_layout),
+                        Some(&zshape_bind_group_layout),
+                    ],
+                    immediate_size: 0,
+                });
+            let zsprite_color = wgpu::ColorTargetState {
+                format: surface_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            };
+            let make_zsprite_pipeline =
+                |label: &str,
+                 fragment: &str,
+                 targets: &[Option<wgpu::ColorTargetState>],
+                 depth_write_enabled: bool| {
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&zsprite_pipeline_layout),
+                        vertex: wgpu::VertexState {
+                            module: &zsprite_shader,
+                            entry_point: Some("vs_main"),
+                            buffers: &[Some(wgpu::VertexBufferLayout {
+                                array_stride: INSTANCE_STRIDE,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes: &instance_attrs,
+                            })],
+                            compilation_options: Default::default(),
+                        },
+                        fragment: Some(wgpu::FragmentState {
+                            module: &zsprite_shader,
+                            entry_point: Some(fragment),
+                            targets,
+                            compilation_options: Default::default(),
+                        }),
+                        primitive: wgpu::PrimitiveState {
+                            topology: wgpu::PrimitiveTopology::TriangleList,
+                            ..Default::default()
+                        },
+                        depth_stencil: Some(wgpu::DepthStencilState {
+                            format: wgpu::TextureFormat::Depth32Float,
+                            depth_write_enabled: Some(depth_write_enabled),
+                            // Sprite leaves test `z < zbuf` (strict).
+                            depth_compare: Some(wgpu::CompareFunction::Less),
+                            stencil: wgpu::StencilState::default(),
+                            bias: wgpu::DepthBiasState::default(),
+                        }),
+                        multisample: wgpu::MultisampleState::default(),
+                        multiview_mask: None,
+                        cache: pipeline_cache,
+                    })
+                };
+            let plain_target = [Some(zsprite_color.clone())];
+            let zsprite_read_pipeline: wgpu::RenderPipeline = make_zsprite_pipeline(
+                "ZSprite Pipeline (read-only)",
+                "fs_main",
+                &plain_target,
+                false,
+            );
+            let zsprite_write_pipeline: wgpu::RenderPipeline = make_zsprite_pipeline(
+                "ZSprite Pipeline (read + write)",
+                "fs_write",
+                &plain_target,
+                true,
+            );
+            let zsprite_counted_pipelines = (!crate::render::gpu::webgl_fallback(device)).then(|| {
+                let unless_covered = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                let targets = [
+                    Some(zsprite_color.clone()),
+                    // A body clears the count of a pixel it covers, or most of.
+                    Some(wgpu::ColorTargetState {
+                        format: SHADOW_COUNT_FORMAT,
+                        blend: Some(wgpu::BlendState {
+                            color: unless_covered,
+                            alpha: unless_covered,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ];
+                [("fs_counted", false), ("fs_counted_write", true)].map(|(fragment, write)| {
+                    make_zsprite_pipeline("ZSprite Pipeline (counted)", fragment, &targets, write)
+                })
             });
-        let voxel_sprite_pipeline_layout: wgpu::PipelineLayout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Voxel Sprite Pipeline Layout"),
+
+            (
+                zdepth_pipeline,
+                zsprite_read_pipeline,
+                zsprite_write_pipeline,
+                zsprite_counted_pipelines,
+            )
+        };
+
+        let build_voxel_group = || {
+            // Voxel sprite pipeline: 3 bind groups (camera, atlas R8Uint, PaletteSet).
+            // Same vertex layout as the existing batch pipelines.
+            // Depth: write OFF, compare Less — the native VXL cache blit reaches
+            // the read-only leaf `0x00497fd0` (`z < zbuf`, no store), so voxel
+            // bodies test against terrain and building Z but never write.
+            let voxel_shader: wgpu::ShaderModule =
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Voxel Sprite Shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        crate::render::tactical_shader::world_source(VOXEL_SPRITE_SHADER).into(),
+                    ),
+                });
+            let voxel_sprite_pipeline_layout: wgpu::PipelineLayout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Voxel Sprite Pipeline Layout"),
+                    bind_group_layouts: &[
+                        Some(&camera_bind_group_layout),
+                        Some(&unit_atlas_bind_group_layout),
+                        Some(&voxel_palette_bind_group_layout),
+                    ],
+                    immediate_size: 0,
+                });
+            let snapshot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Terrain snapshot and unit coverage"),
+                entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                }),
+            });
+            let visible_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Visible unit palette lookup"),
                 bind_group_layouts: &[
                     Some(&camera_bind_group_layout),
                     Some(&unit_atlas_bind_group_layout),
                     Some(&voxel_palette_bind_group_layout),
+                    Some(&snapshot_layout),
                 ],
                 immediate_size: 0,
             });
-        let snapshot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Terrain snapshot and unit coverage"),
-            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }),
-        });
-        let visible_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Visible unit palette lookup"),
-            bind_group_layouts: &[
-                Some(&camera_bind_group_layout),
-                Some(&unit_atlas_bind_group_layout),
-                Some(&voxel_palette_bind_group_layout),
-                Some(&snapshot_layout),
-            ],
-            immediate_size: 0,
-        });
-        let voxel_pipeline = |label, layout, vertex, fragment, depth_compare, coverage: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: &voxel_shader,
-                    entry_point: Some(vertex),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &voxel_shader,
-                    entry_point: Some(fragment),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: if coverage {
-                            wgpu::TextureFormat::R32Uint
-                        } else {
-                            surface_format
-                        },
-                        blend: (!coverage).then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(depth_compare),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+            let voxel_pipeline = |label, layout, vertex, fragment, depth_compare, coverage: bool| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState {
+                        module: &voxel_shader,
+                        entry_point: Some(vertex),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: INSTANCE_STRIDE,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &instance_attrs,
+                        })],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &voxel_shader,
+                        entry_point: Some(fragment),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: if coverage {
+                                wgpu::TextureFormat::R32Uint
+                            } else {
+                                surface_format
+                            },
+                            blend: (!coverage).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(depth_compare),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: pipeline_cache,
+                })
+            };
 
-        let sprite = |label, vertex, fragment, depth| {
-            voxel_pipeline(
-                label,
+            let sprite = |label, vertex, fragment, depth| {
+                voxel_pipeline(
+                    label,
+                    &voxel_sprite_pipeline_layout,
+                    vertex,
+                    fragment,
+                    depth,
+                    false,
+                )
+            };
+            let less = wgpu::CompareFunction::Less;
+            let voxel_sprite_pipeline = sprite("Voxel Sprite Pipeline", "vs_main", "fs_main", less);
+            let voxel_group_pipeline = sprite("Voxel unit parts", "vs_group", "fs_main", less);
+            let voxel_passthrough_pipeline = sprite(
+                "Voxel Color/A Only Pipeline",
+                "vs_main",
+                "fs_unread",
+                wgpu::CompareFunction::Always,
+            );
+            let voxel_coverage_pipeline = voxel_pipeline(
+                "Voxel body coverage",
                 &voxel_sprite_pipeline_layout,
-                vertex,
-                fragment,
-                depth,
+                "vs_ordered_group",
+                "fs_coverage",
+                less,
+                true,
+            );
+            let voxel_visible_pipeline = voxel_pipeline(
+                "Visible voxel parts",
+                &visible_layout,
+                "vs_ordered_group",
+                "fs_visible_group",
+                less,
                 false,
+            );
+
+            (
+                snapshot_layout,
+                voxel_sprite_pipeline,
+                voxel_group_pipeline,
+                voxel_passthrough_pipeline,
+                voxel_coverage_pipeline,
+                voxel_visible_pipeline,
             )
         };
-        let less = wgpu::CompareFunction::Less;
-        let voxel_sprite_pipeline = sprite("Voxel Sprite Pipeline", "vs_main", "fs_main", less);
-        let voxel_group_pipeline = sprite("Voxel unit parts", "vs_group", "fs_main", less);
-        let voxel_passthrough_pipeline = sprite(
-            "Voxel Color/A Only Pipeline",
-            "vs_main",
-            "fs_unread",
-            wgpu::CompareFunction::Always,
+
+        #[cfg(target_os = "horizon")]
+        let (batch_group, zsprite_group, voxel_group) = std::thread::scope(|scope| {
+            let zsprite_handle = std::thread::Builder::new()
+                .name("horizon-zsprite-pipe".to_owned())
+                .stack_size(4 * 1024 * 1024)
+                .spawn_scoped(scope, build_zsprite_group);
+            let voxel_handle = std::thread::Builder::new()
+                .name("horizon-voxel-pipe".to_owned())
+                .stack_size(4 * 1024 * 1024)
+                .spawn_scoped(scope, build_voxel_group);
+            let batch_group = build_batch_group();
+            let zsprite_group = match zsprite_handle {
+                Ok(h) => h.join().expect("horizon zsprite pipeline worker panicked"),
+                Err(_) => build_zsprite_group(),
+            };
+            let voxel_group = match voxel_handle {
+                Ok(h) => h.join().expect("horizon voxel pipeline worker panicked"),
+                Err(_) => build_voxel_group(),
+            };
+            (batch_group, zsprite_group, voxel_group)
+        });
+        #[cfg(not(target_os = "horizon"))]
+        let (batch_group, zsprite_group, voxel_group) = (
+            build_batch_group(),
+            build_zsprite_group(),
+            build_voxel_group(),
         );
-        let voxel_coverage_pipeline = voxel_pipeline(
-            "Voxel body coverage",
-            &voxel_sprite_pipeline_layout,
-            "vs_ordered_group",
-            "fs_coverage",
-            less,
-            true,
-        );
-        let voxel_visible_pipeline = voxel_pipeline(
-            "Visible voxel parts",
-            &visible_layout,
-            "vs_ordered_group",
-            "fs_visible_group",
-            less,
-            false,
-        );
+
+        let BatchGroupPipelines {
+            overlay_pipeline,
+            overlay_passthrough_pipeline,
+            frame_passthrough_pipeline,
+            smooth_chrome_pipeline,
+            hd_chrome_pipeline,
+            ui_encoded_pipelines,
+            surface_store_pipeline,
+            stroke_block_pipeline,
+            stroke_pipeline,
+            #[cfg(test)]
+            depth_stamp_pipeline,
+            depth_test_pipeline,
+        } = batch_group;
+        let (
+            zdepth_pipeline,
+            zsprite_read_pipeline,
+            zsprite_write_pipeline,
+            zsprite_counted_pipelines,
+        ) = zsprite_group;
+        let (
+            snapshot_layout,
+            voxel_sprite_pipeline,
+            voxel_group_pipeline,
+            voxel_passthrough_pipeline,
+            voxel_coverage_pipeline,
+            voxel_visible_pipeline,
+        ) = voxel_group;
 
         Self {
             static_preview_atlases: false,
@@ -4796,6 +4931,7 @@ fn zdepth_pipeline(
     shader: &str,
     layouts: &[Option<&wgpu::BindGroupLayout>],
     format: wgpu::TextureFormat,
+    pipeline_cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
@@ -4843,7 +4979,7 @@ fn zdepth_pipeline(
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache: pipeline_cache,
     })
 }
 
@@ -4883,6 +5019,7 @@ fn stroke_pipeline(
     camera_layout: &wgpu::BindGroupLayout,
     format: wgpu::TextureFormat,
     blocks: bool,
+    pipeline_cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Surface strokes"),
@@ -4939,7 +5076,7 @@ fn stroke_pipeline(
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache: pipeline_cache,
     })
 }
 

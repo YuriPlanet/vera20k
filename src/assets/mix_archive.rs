@@ -401,12 +401,37 @@ impl MixArchive {
         })
     }
 
-    #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+    #[cfg(target_os = "wasi")]
     fn open_file(path: &Path) -> Result<Self, AssetError> {
         if let Some(sealed) = EncryptedFile::open_path(path)? {
             return Self::decrypted(sealed);
         }
         Self::from_data(MixData::from_owned(std::fs::read(path)?))
+    }
+
+    #[cfg(target_os = "horizon")]
+    fn open_file(path: &Path) -> Result<Self, AssetError> {
+        if let Some(sealed) = EncryptedFile::open_path(path)? {
+            return Self::decrypted(sealed);
+        }
+        let file = File::open(path)?;
+        let raw_len = file.metadata()?.len();
+        let len = usize::try_from(raw_len).map_err(|_| AssetError::InvalidMixHeader {
+            reason: format!("File too large: {raw_len} bytes"),
+        })?;
+        // Keep tiny MIX files in RAM to avoid holding extra file descriptors;
+        // open larger archives on demand so startup reads only headers/indexes
+        // instead of pulling >1 GB of retail MIX data from the SD card.
+        const HORIZON_EAGER_MIX_BYTES: usize = 256 * 1024;
+        if len <= HORIZON_EAGER_MIX_BYTES {
+            drop(file);
+            return Self::from_data(MixData::from_owned(std::fs::read(path)?));
+        }
+        Self::from_external(
+            external::RangeFile::File(Arc::new(std::sync::Mutex::new(file))),
+            0,
+            len,
+        )
     }
 
     #[cfg(not(any(

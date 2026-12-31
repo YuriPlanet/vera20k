@@ -41,15 +41,21 @@ pub(super) enum RangeFile {
     Page(ExternalFile),
     /// An encrypted archive, decrypted as read.
     Decrypted(Arc<EncryptedFile>),
+    /// A plain archive on Horizon (Switch), where `memmap2` is unavailable and
+    /// eager `fs::read` would pull >1 GB of retail MIX archives into RAM at
+    /// startup. Reads the header/index at open and each entry on first use.
+    #[cfg(target_os = "horizon")]
+    File(Arc<std::sync::Mutex<std::fs::File>>),
 }
 
 impl RangeFile {
     #[cfg_attr(
         not(any(
             all(any(test, feature = "test-support"), feature = "wasm"),
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "horizon"
         )),
-        allow(dead_code, reason = "only the browser's Reread reads into a caller's buffer")
+        allow(dead_code, reason = "only the browser's Reread and Horizon RangeFile::File read into a caller's buffer")
     )]
     fn read_at(&self, offset: u64, into: &mut [u8]) -> io::Result<()> {
         match self {
@@ -59,6 +65,15 @@ impl RangeFile {
             ))]
             Self::Page(file) => file.read_at(offset, into),
             Self::Decrypted(file) => file.read_at(offset, into),
+            #[cfg(target_os = "horizon")]
+            Self::File(file) => {
+                use std::io::{Read, Seek, SeekFrom};
+                let mut guard = file
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.seek(SeekFrom::Start(offset))?;
+                guard.read_exact(into)
+            }
         }
     }
 
@@ -70,6 +85,12 @@ impl RangeFile {
             ))]
             Self::Page(file) => file.read_vec(offset, len),
             Self::Decrypted(file) => file.read_vec(offset, len),
+            #[cfg(target_os = "horizon")]
+            Self::File(_) => {
+                let mut buf = vec![0u8; len];
+                self.read_at(offset, &mut buf)?;
+                Ok(buf)
+            }
         }
     }
 
@@ -82,6 +103,8 @@ impl RangeFile {
             ))]
             Self::Page(file) => file.read_shared(offset, len),
             Self::Decrypted(file) => file.read_vec(offset, len).map(Arc::from),
+            #[cfg(target_os = "horizon")]
+            Self::File(_) => self.read_vec(offset, len).map(Arc::from),
         }
     }
 }

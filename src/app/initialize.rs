@@ -384,7 +384,7 @@ impl App {
                 log::warn!("Could not install the optional VERA20k Extended mod: {error}");
             }
             let maps_dir = config.paths.downloaded_maps_dir();
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "horizon")))]
             if let Err(error) = crate::map::installed::install_desktop_map(&maps_dir) {
                 log::warn!(
                     "Could not install {} in {}: {error}",
@@ -919,7 +919,7 @@ impl App {
     }
 
     fn initialize_with_gpu(
-        gpu: GpuContext,
+        #[cfg_attr(not(target_os = "horizon"), allow(unused_mut))] mut gpu: GpuContext,
         window: super::state::PlatformWindow,
         game_config: Option<GameConfig>,
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -947,6 +947,220 @@ impl App {
         phobos_setting: crate::util::phobos_launch::PhobosSetting,
     ) -> Result<InitializationStep> {
         let personal_rules = options_profile.personal_rules();
+        #[cfg(target_os = "horizon")]
+        let horizon_pipeline_cache_state: Option<(std::path::PathBuf, usize)> = {
+            const MAX_CACHE_BYTES: u64 = 32 * 1024 * 1024;
+            let cache_path = game_config.as_ref().and_then(|cfg| {
+                let key = gpu.pipeline_cache_key()?;
+                let safe: String = key
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                Some(
+                    cfg.paths
+                        .settings_dir()
+                        .join("shader-cache")
+                        .join(format!("nvk-{safe}.bin")),
+                )
+            });
+            let seed = cache_path.as_ref().and_then(|path| {
+                crate::util::content_crypt::read_bounded(path, MAX_CACHE_BYTES).ok()
+            });
+            let seed_len = seed.as_ref().map_or(0, Vec::len);
+            gpu.init_pipeline_cache(seed.as_deref());
+            cache_path.map(|path| (path, seed_len))
+        };
+        #[cfg(target_os = "horizon")]
+        let mut horizon_startup_progress = if capture_dimensions.is_none() && !map_picture {
+            gpu.set_color_vision_matrix(options_profile.color_vision_matrix());
+            let mut progress = startup_splash::HorizonStartupProgress::new(
+                &gpu,
+                options_profile.font().uses_noto(),
+                game_config.as_ref().map(|cfg| cfg.paths.ra2_dir.as_path()),
+            );
+            let _ = progress.present(&gpu, 0.02);
+            crate::app::startup_timing::mark("horizon progress visible");
+            Some(progress)
+        } else {
+            None
+        };
+        #[cfg(target_os = "horizon")]
+        let (
+            crate::app::renderer_state::PendingRendererParts {
+                batch_renderer,
+                status_screen_fill,
+                status_card_glow,
+                terrain_build,
+                smooth_lightmap,
+                combat_light_renderer,
+                performance_overlay,
+                window_ui,
+                depth_view,
+                shell_surface_presenter,
+            },
+            mut startup_asset_manager,
+        ) = {
+            // Overlap BatchRenderer + Terrain pipeline compilation with SD-card
+            // MIX archive mounting while the main thread animates the progress
+            // bar every 16 ms.
+            let batch_handle = {
+                let device = gpu.device().clone();
+                let queue: wgpu::Queue = wgpu::Queue::clone(gpu.queue());
+                let surface_format = gpu.surface_format();
+                let pipeline_cache = gpu.pipeline_cache().cloned();
+                std::thread::Builder::new()
+                    .name("horizon-batch-init".to_string())
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn(move || {
+                        let batch = crate::render::batch::BatchRenderer::new_with_device_and_cache(
+                            &device,
+                            &queue,
+                            surface_format,
+                            pipeline_cache.as_ref(),
+                        );
+                        crate::app::startup_timing::mark("batch renderer ready");
+                        let terrain_build =
+                            crate::render::terrain_draw::TerrainRendererBuild::spawn(
+                                crate::render::terrain_draw::TerrainRenderDependencies::new(
+                                    &device,
+                                    &queue,
+                                    surface_format,
+                                    &batch,
+                                )
+                                .with_pipeline_cache(pipeline_cache),
+                            );
+                        (batch, terrain_build)
+                    })
+                    .ok()
+            };
+
+            let asset_handle = game_config.as_ref().map(|config| {
+                crate::assets::asset_manager::reset_horizon_archive_progress();
+                let ra2_dir = config.paths.ra2_dir.clone();
+                let mod_dir = mods.dir().map(std::path::Path::to_path_buf);
+                let media_mode = startup_options.media_archive_mode;
+                let resources_for_thread = resources.clone();
+                std::thread::Builder::new()
+                    .name("horizon-asset-init".to_string())
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn(move || {
+                        AssetManager::with_mod_and_ares(
+                            &ra2_dir,
+                            mod_dir.as_deref(),
+                            media_mode,
+                            ares_setting,
+                            &resources_for_thread.archives,
+                        )
+                        .and_then(|assets| assets.with_resource_config(&resources_for_thread))
+                    })
+            });
+
+            if let Some(progress) = horizon_startup_progress.as_mut() {
+                loop {
+                    let batch_done = batch_handle.as_ref().is_none_or(|h| h.is_finished());
+                    let asset_done = match asset_handle.as_ref() {
+                        Some(Ok(h)) => h.is_finished(),
+                        _ => true,
+                    };
+                    if batch_done && asset_done {
+                        break;
+                    }
+                    let archives = crate::assets::asset_manager::horizon_archive_progress();
+                    let archive_frac = (archives as f32 / 26.0).min(1.0);
+                    let batch_frac = if batch_done { 1.0 } else { 0.0 };
+                    let time_creep = (progress.elapsed_secs() / 24.0).min(0.82);
+                    let work_target = 0.04 + archive_frac * 0.56 + batch_frac * 0.24;
+                    let target = work_target.max(0.04 + time_creep * 0.78).min(0.84);
+                    let _ = progress.present(&gpu, target);
+                    std::thread::sleep(crate::util::time::Duration::from_millis(16));
+                }
+            }
+
+            let (batch_renderer, terrain_build) = match batch_handle {
+                Some(handle) => match handle.join() {
+                    Ok(pair) => pair,
+                    Err(_) => {
+                        log::warn!("horizon-batch-init thread panicked; rebuilding on main thread");
+                        let batch = crate::render::batch::BatchRenderer::new(&gpu);
+                        let terrain_build =
+                            crate::render::terrain_draw::TerrainRendererBuild::spawn(
+                                crate::render::terrain_draw::TerrainRenderDependencies::new(
+                                    gpu.device(),
+                                    gpu.queue(),
+                                    gpu.surface_format(),
+                                    &batch,
+                                )
+                                .with_pipeline_cache(gpu.pipeline_cache().cloned()),
+                            );
+                        (batch, terrain_build)
+                    }
+                },
+                None => {
+                    let batch = crate::render::batch::BatchRenderer::new(&gpu);
+                    let terrain_build = crate::render::terrain_draw::TerrainRendererBuild::spawn(
+                        crate::render::terrain_draw::TerrainRenderDependencies::new(
+                            gpu.device(),
+                            gpu.queue(),
+                            gpu.surface_format(),
+                            &batch,
+                        )
+                        .with_pipeline_cache(gpu.pipeline_cache().cloned()),
+                    );
+                    (batch, terrain_build)
+                }
+            };
+
+            let parts = crate::app::renderer_state::RendererParts::finish_from_batch_and_terrain(
+                &gpu,
+                batch_renderer,
+                terrain_build,
+            )?;
+
+            let startup_asset_manager = match asset_handle {
+                Some(Ok(handle)) => {
+                    let res = match handle.join() {
+                        Ok(res) => res,
+                        Err(_) => Err(crate::assets::error::AssetError::Io(
+                            std::io::Error::other("horizon startup asset thread panicked"),
+                        )),
+                    };
+                    startup_asset_or_error(
+                        res.with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
+                        &mut main_menu_shell_error,
+                    )
+                }
+                Some(Err(err)) => {
+                    log::warn!("Could not spawn Horizon startup asset thread: {err}");
+                    game_config.as_ref().and_then(|config| {
+                        startup_asset_or_error(
+                            AssetManager::with_mod_and_ares(
+                                &config.paths.ra2_dir,
+                                mods.dir(),
+                                startup_options.media_archive_mode,
+                                ares_setting,
+                                &resources.archives,
+                            )
+                            .and_then(|assets| assets.with_resource_config(&resources))
+                            .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
+                            &mut main_menu_shell_error,
+                        )
+                    })
+                }
+                None => None,
+            };
+
+            if let Some(progress) = horizon_startup_progress.as_mut() {
+                let _ = progress.present(&gpu, 0.86);
+            }
+            (parts, startup_asset_manager)
+        };
+        #[cfg(not(target_os = "horizon"))]
         let crate::app::renderer_state::PendingRendererParts {
             batch_renderer,
             status_screen_fill,
@@ -964,99 +1178,6 @@ impl App {
             .map(|cfg| u64::from(cfg.gameplay.input_delay_ticks))
             .unwrap_or_else(|| u64::from(crate::util::config::default_input_delay_ticks()));
         let sidebar_layout_spec = SidebarChromeLayoutSpec::stock();
-        #[cfg(target_os = "horizon")]
-        let mut horizon_startup_progress = if capture_dimensions.is_none() && !map_picture {
-            gpu.set_color_vision_matrix(options_profile.color_vision_matrix());
-            let mut progress = startup_splash::HorizonStartupProgress::new(
-                &gpu,
-                &batch_renderer,
-                options_profile.font().uses_noto(),
-                game_config.as_ref().map(|cfg| cfg.paths.ra2_dir.as_path()),
-            );
-            let _ = progress.present(
-                &gpu,
-                &batch_renderer,
-                &shell_surface_presenter,
-                &depth_view,
-                0.02,
-            );
-            Some(progress)
-        } else {
-            None
-        };
-        #[cfg(target_os = "horizon")]
-        let mut startup_asset_manager = game_config.as_ref().and_then(|config| {
-            let result = if let Some(progress) = horizon_startup_progress.as_mut() {
-                crate::assets::asset_manager::reset_horizon_archive_progress();
-                let ra2_dir = config.paths.ra2_dir.clone();
-                let mod_dir = mods.dir().map(std::path::Path::to_path_buf);
-                let media_mode = startup_options.media_archive_mode;
-                let resources_for_thread = resources.clone();
-                match std::thread::Builder::new()
-                    .name("horizon-asset-init".to_string())
-                    .stack_size(8 * 1024 * 1024)
-                    .spawn(move || {
-                        AssetManager::with_mod_and_ares(
-                            &ra2_dir,
-                            mod_dir.as_deref(),
-                            media_mode,
-                            ares_setting,
-                            &resources_for_thread.archives,
-                        )
-                        .and_then(|assets| assets.with_resource_config(&resources_for_thread))
-                    }) {
-                    Ok(handle) => {
-                        while !handle.is_finished() {
-                            let archives =
-                                crate::assets::asset_manager::horizon_archive_progress();
-                            let archive_frac = (archives as f32 / 26.0).min(1.0);
-                            let time_creep = (progress.elapsed_secs() / 28.0).min(0.82);
-                            let target = (0.04 + archive_frac * 0.78)
-                                .max(0.04 + time_creep * 0.76)
-                                .min(0.84);
-                            let _ = progress.present(
-                                &gpu,
-                                &batch_renderer,
-                                &shell_surface_presenter,
-                                &depth_view,
-                                target,
-                            );
-                            std::thread::sleep(crate::util::time::Duration::from_millis(16));
-                        }
-                        match handle.join() {
-                            Ok(res) => res,
-                            Err(_) => Err(crate::assets::error::AssetError::Io(
-                                std::io::Error::other("horizon startup asset thread panicked"),
-                            )),
-                        }
-                    }
-                    Err(err) => {
-                        log::warn!("Could not spawn Horizon startup asset thread: {err}");
-                        AssetManager::with_mod_and_ares(
-                            &config.paths.ra2_dir,
-                            mods.dir(),
-                            startup_options.media_archive_mode,
-                            ares_setting,
-                            &resources.archives,
-                        )
-                        .and_then(|assets| assets.with_resource_config(&resources))
-                    }
-                }
-            } else {
-                AssetManager::with_mod_and_ares(
-                    &config.paths.ra2_dir,
-                    mods.dir(),
-                    startup_options.media_archive_mode,
-                    ares_setting,
-                    &resources.archives,
-                )
-                .and_then(|assets| assets.with_resource_config(&resources))
-            };
-            startup_asset_or_error(
-                result.with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
-                &mut main_menu_shell_error,
-            )
-        });
         #[cfg(not(target_os = "horizon"))]
         let mut startup_asset_manager = game_config.as_ref().and_then(|config| {
             startup_asset_or_error(
@@ -1072,16 +1193,6 @@ impl App {
                 &mut main_menu_shell_error,
             )
         });
-        #[cfg(target_os = "horizon")]
-        if let Some(progress) = horizon_startup_progress.as_mut() {
-            let _ = progress.present(
-                &gpu,
-                &batch_renderer,
-                &shell_surface_presenter,
-                &depth_view,
-                0.86,
-            );
-        }
         // This is the game the launch plays (`util::ares_launch`).
         if let Some(assets) = &mut startup_asset_manager {
             assets.set_kratos_setting(kratos_setting);
@@ -1186,13 +1297,7 @@ impl App {
             if skip_black_clear {
                 #[cfg(target_os = "horizon")]
                 if let Some(progress) = horizon_startup_progress.as_mut() {
-                    let _ = progress.present(
-                        &gpu,
-                        &batch_renderer,
-                        &shell_surface_presenter,
-                        &depth_view,
-                        0.90,
-                    );
+                    let _ = progress.present(&gpu, 0.90);
                 }
             } else {
                 match startup_splash::render_and_present(
@@ -1279,13 +1384,7 @@ impl App {
             }
             #[cfg(target_os = "horizon")]
             if let Some(progress) = horizon_startup_progress.as_mut() {
-                let _ = progress.present(
-                    &gpu,
-                    &batch_renderer,
-                    &shell_surface_presenter,
-                    &depth_view,
-                    0.94,
-                );
+                let _ = progress.present(&gpu, 0.94);
             }
             // With a splash, load the shell during its minimum display time.
             InitializationStep::pending(window.clone(), move || {
@@ -1424,6 +1523,13 @@ impl App {
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 let config = config.with_profile_lock(profile_lock);
                 let high_terrain_lift = config.high_terrain_building_lift();
+                #[cfg(target_os = "horizon")]
+                if let Some(progress) = horizon_startup_progress.as_mut() {
+                    while !terrain_build.is_finished() {
+                        let _ = progress.present(&gpu, 0.98);
+                        std::thread::sleep(crate::util::time::Duration::from_millis(16));
+                    }
+                }
                 let terrain_draw_renderer =
                     crate::app::renderer_state::PendingRendererParts::finish_terrain(
                         terrain_build,
@@ -1431,13 +1537,29 @@ impl App {
                     );
                 crate::app::startup_timing::mark("terrain renderer ready");
                 #[cfg(target_os = "horizon")]
+                if let Some((cache_path, seed_len)) = horizon_pipeline_cache_state.as_ref()
+                    && let Some(bytes) = gpu.pipeline_cache_data()
+                    && !bytes.is_empty()
+                    && bytes.len() != *seed_len
+                {
+                    if let Some(parent) = cache_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    match std::fs::write(cache_path, &bytes) {
+                        Ok(()) => log::info!(
+                            "Saved Horizon Vulkan pipeline cache: {} bytes -> {}",
+                            bytes.len(),
+                            cache_path.display()
+                        ),
+                        Err(err) => log::warn!(
+                            "Could not save Horizon Vulkan pipeline cache to {}: {err}",
+                            cache_path.display()
+                        ),
+                    }
+                }
+                #[cfg(target_os = "horizon")]
                 if let Some(mut progress) = horizon_startup_progress.take() {
-                    progress.finish(
-                        &gpu,
-                        &batch_renderer,
-                        &shell_surface_presenter,
-                        &depth_view,
-                    );
+                    progress.finish(&gpu);
                 }
                 let replay_retention = config.replay_config();
                 let mut match_diagnostics =

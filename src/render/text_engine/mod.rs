@@ -868,6 +868,101 @@ impl TextEngine {
 
     /// Draw GAME.FNT glyph `id` with its pen at `pen` (device pixels: left
     /// edge, top of the line), every font pixel `scale` device pixels.
+    /// Rasterize a single line of localized text directly to an RGBA8 pixel
+    /// buffer on the CPU (with optional drop shadow) for Horizon's early
+    /// cold-startup progress screen before `BatchRenderer` finishes compiling.
+    #[cfg(target_os = "horizon")]
+    pub fn rasterize_rgba_line(
+        &mut self,
+        text: &str,
+        scale: f32,
+        color: [u8; 3],
+        shadow_offset: u32,
+    ) -> (u32, u32, Vec<u8>) {
+        self.atlas.begin_frame(None);
+        let shaped = self.shape_weighted(text, 0, Fit::NONE, false);
+        let mut quads = Vec::new();
+        let pad_x = 4.0f32;
+        let pad_y = 4.0f32;
+        for line in &shaped.lines {
+            self.emit_line(line, [pad_x, pad_y], scale, 0.0, |_| Some([1.0; 3]), &mut quads);
+        }
+        let mut max_x = 1usize;
+        let mut max_y = 1usize;
+        for quad in &quads {
+            let rx = (quad.position[0].max(0.0) + quad.size[0]).ceil() as usize;
+            let ry = (quad.position[1].max(0.0) + quad.size[1]).ceil() as usize;
+            max_x = max_x.max(rx);
+            max_y = max_y.max(ry);
+        }
+        let shadow = shadow_offset as usize;
+        let w = (max_x + shadow + 4).clamp(1, 2048);
+        let h = (max_y + shadow + 4).clamp(1, 256);
+        let [atlas_w, atlas_h] = self.atlas.size();
+        let atlas_wf = atlas_w as f32;
+        let atlas_hf = atlas_h as f32;
+        let mut alpha_buf = vec![0u8; w * h];
+        for quad in &quads {
+            let tex_x = (quad.uv_origin[0] * atlas_wf).round() as u32;
+            let tex_y = (quad.uv_origin[1] * atlas_hf).round() as u32;
+            let qw = quad.size[0].round().max(0.0) as usize;
+            let qh = quad.size[1].round().max(0.0) as usize;
+            let dst_x0 = quad.position[0].round() as isize;
+            let dst_y0 = quad.position[1].round() as isize;
+            for row in 0..qh {
+                let sy = tex_y + row as u32;
+                let dy = dst_y0 + row as isize;
+                if sy >= atlas_h || dy < 0 || dy as usize >= h {
+                    continue;
+                }
+                for col in 0..qw {
+                    let sx = tex_x + col as u32;
+                    let dx = dst_x0 + col as isize;
+                    if sx >= atlas_w || dx < 0 || dx as usize >= w {
+                        continue;
+                    }
+                    let a = self.atlas.alpha_at(sx, sy);
+                    if a == 0 {
+                        continue;
+                    }
+                    let dst = &mut alpha_buf[dy as usize * w + dx as usize];
+                    *dst = (u32::from(a) + u32::from(*dst) * (255 - u32::from(a)) / 255) as u8;
+                }
+            }
+        }
+        let mut rgba = vec![0u8; w * h * 4];
+        if shadow > 0 {
+            for y in 0..h.saturating_sub(shadow) {
+                for x in 0..w.saturating_sub(shadow) {
+                    let a = alpha_buf[y * w + x];
+                    if a == 0 {
+                        continue;
+                    }
+                    let idx = ((y + shadow) * w + (x + shadow)) * 4;
+                    rgba[idx + 3] = ((u32::from(a) * 210) / 255) as u8;
+                }
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let fg_a = u32::from(alpha_buf[y * w + x]);
+                if fg_a == 0 {
+                    continue;
+                }
+                let idx = (y * w + x) * 4;
+                let bg_a = u32::from(rgba[idx + 3]);
+                let out_a = fg_a + bg_a * (255 - fg_a) / 255;
+                if out_a > 0 {
+                    rgba[idx] = ((u32::from(color[0]) * fg_a) / out_a) as u8;
+                    rgba[idx + 1] = ((u32::from(color[1]) * fg_a) / out_a) as u8;
+                    rgba[idx + 2] = ((u32::from(color[2]) * fg_a) / out_a) as u8;
+                    rgba[idx + 3] = out_a as u8;
+                }
+            }
+        }
+        (w as u32, h as u32, rgba)
+    }
+
     pub fn place_original_glyph(
         &mut self,
         id: u16,
