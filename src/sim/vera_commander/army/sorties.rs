@@ -94,9 +94,7 @@ pub(super) fn plan<'a>(
         };
         // A distant teleporter can vanish several times before a jet
         // reaches weapon range. Intercept it locally instead.
-        if tuning.next_gen && profile.teleport_move && profile.speed > 0
-            && sim.interner().object_type(object.type_id, rules).is_some_and(|t| t.teleporter)
-            && distance_sq(from, object.cell) > (lead.ground_range.clamp(0, 64) + TURN_NEAR).pow(2)
+        if tuning.next_gen && out_of_reach(profile, lead, from, object.cell)
         {
             continue;
         }
@@ -291,9 +289,14 @@ fn priority_does_not_pay_for_lost_airframes() {
     assert!(!pays(500, 1000, 200, 600));
 }
 
-/// A static gun engaging the column can be worth a second pass. A
+pub(super) fn out_of_reach(p: &Profile, jet: &Profile, from: (u16,u16), cell: (u16,u16)) -> bool {
+    p.teleport_move && p.speed > 0
+        && distance_sq(from, cell) > (jet.ground_range.clamp(0, 64) + TURN_NEAR).pow(2)
+}
+
+/// A gun engaging the column can be worth a second pass. A
 /// lone jet still needs a realistic finish within those two passes.
-fn blocks_advance(view: &View, profiles: &Profiles, target: &Seen, gun: &Profile, damage: i64) -> bool {
+pub(super) fn blocks_advance(view: &View, profiles: &Profiles, target: &Seen, gun: &Profile, damage: i64) -> bool {
     damage.saturating_mul(2) >= i64::from(target.hp)
         && super::super::national::blocks_column(view, profiles, target, gun)
 }
@@ -304,9 +307,10 @@ fn terminal_fire(dangers: &Dangers, profiles: &Profiles, fire: &[i64], hp: i64, 
         .iter()
         .zip(fire)
         .filter(|(threat, _)| {
-            profiles.get(threat.type_id).is_some_and(|p| {
-                p.air_range > 0 && distance_sq(threat.cell, cell) <= (p.air_range.min(64) + 1).pow(2)
-            })
+            let reach = if threat.cargo.is_empty() {
+                profiles.get(threat.type_id).map_or(0, |p| p.air_range)
+            } else { threat.range(profiles) };
+            reach > 0 && distance_sq(threat.cell, cell) <= (reach.min(64) + 1).pow(2)
         })
         .map(|(_, rate)| *rate)
         .sum::<i64>()
@@ -508,8 +512,10 @@ pub(super) fn fly(
             && matches!(now, FlightLeg::Out | FlightLeg::Attacking)
             && target.and_then(|id| view.contact(id)).is_some_and(|e| {
                 let d = distance_sq(unit.cell, e.cell);
-                d > 3 * 3 && d <= STRIKE_NEAR * STRIKE_NEAR
-                    && costly_run(dangers, profiles, unit, e, strike)
+                profiles.get(e.type_id).zip(profiles.get(unit.type_id))
+                    .is_some_and(|(p, jet)| out_of_reach(p, jet, unit.cell, e.cell))
+                    || (d > 3 * 3 && d <= STRIKE_NEAR * STRIKE_NEAR
+                        && costly_run(dangers, profiles, unit, e, strike))
             }));
         let redirect = recall && matches!(now, FlightLeg::Out | FlightLeg::Attacking);
         if recall {
@@ -542,7 +548,12 @@ pub(super) fn fly(
                     return None;
                 }
                 let p = profiles.get(e.type_id)?;
-                if (p.teleport_move && p.speed > 0 && sim.interner().object_type(e.type_id, rules).is_some_and(|t|t.teleporter)) || p.kind == Kind::Other || jet.sortie_vs(p) < i64::from(e.hp)
+                if (p.teleport_move && p.speed > 0) || p.kind == Kind::Other || p.flies
+                    || jet.rate_vs(p) <= 0 || jet.direct_load[p.armor] < e.hp
+                    || memory.objects.values().any(|aa| {
+                        profiles.get(aa.type_id).is_some_and(|gun| gun.rate_vs(jet) > 0
+                            && distance_sq(aa.cell, e.cell) <= (gun.air_range.clamp(0,64) + 1).pow(2))
+                    })
                     || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
                     || bridges::spare_site(sim, rules, view, profiles, state, e)
                     || view.own.iter().any(|u| u.id != unit.id && !u.airborne

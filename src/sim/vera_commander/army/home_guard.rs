@@ -477,7 +477,15 @@ pub(super) fn screen<'a>(
             let index = pool.iter().position(|u| u.kind == kind).unwrap_or(0);
             let u = pool.remove(index);
             let free = |cell| posts.iter().all(|&p| separate(cell, p));
-            let at = if distance_sq(u.cell, home) <= 10 * 10 && free(u.cell) {
+            let post = state.orders.get(&u.id)
+                .filter(|o| o.kind == super::MOVE && orders.duty_of(state, u.id) == Some(Duty::Guard))
+                .map(|o| super::decode_cell_key(o.target))
+                .filter(|&cell| distance_sq(cell, home) <= 10 * 10 && free(cell)
+                    && !orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
+                    && unit_reaches(sim, profiles, u, cell, 0));
+            let at = if let Some(post) = post {
+                post
+            } else if distance_sq(u.cell, home) <= 10 * 10 && free(u.cell) {
                 u.cell
             } else {
                 let Some(cell) = ring
@@ -501,6 +509,8 @@ pub(super) fn screen<'a>(
             }
             if u.cell != at {
                 orders.during(Duty::Guard, |o| o.move_to_exact(state, u, at));
+            } else if matches!(u.mission, Some(super::MissionType::Move | super::MissionType::AttackMove)) {
+                orders.during(Duty::Guard, |o| o.park(state, u, at));
             }
             orders.hold(u.id);
             guards.push(u);

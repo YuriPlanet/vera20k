@@ -13,6 +13,7 @@ const RULES: &str = "\
 1=MINER
 2=HEALER
 [HEALER]
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
 Primary=Maverick
 SelfHealing=yes
 Strength=500
@@ -25,7 +26,6 @@ Speed=6
 Strength=90
 Cost=1600
 Primary=Maverick
-Teleporter=yes
 Speed=5
 Locomotor={4A582747-9839-11d1-B709-00A024DDAFD1}
 [BuildingTypes]
@@ -55,10 +55,12 @@ Refinery=yes
 Strength=1000
 Cost=3000
 [MINER]
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
 Harvester=yes
 Strength=1000
 Cost=1500
 [GI]
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
 Primary=Maverick
 Strength=100
 Cost=200
@@ -74,6 +76,7 @@ Speed=14
 Armor=light
 Primary=Maverick
 [TANK]
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
 Strength=300
 Cost=800
 Speed=6
@@ -1145,4 +1148,24 @@ fn a_teleporter_is_only_intercepted_locally() {
         a.strike(&BrainTuning { next_gen: true, ..air_routes() }, &mut state);
         assert_eq!(state.strike_target, expected);
     }
+}
+
+
+#[test]
+fn a_local_intercept_ends_when_the_victim_jumps_out_of_reach() {
+    let mut a = arena(&[(1, (10, 10))]);
+    a.sees(50, "JUMPER", (14, 12));
+    let mut state = ArmyState::default();
+    let tuning = BrainTuning { next_gen: true, ..air_routes() };
+    a.strike(&tuning, &mut state);
+    assert_eq!(state.strike_target, Some(50));
+    a.next_think(|u| {
+        u.airborne = true;
+        u.cell = (13, 12);
+        u.mission = Some(MissionType::Attack);
+    });
+    a.view.seen[0].cell = (80, 70);
+    let commands = a.strike(&tuning, &mut state);
+    assert_eq!(state.strike_target, None);
+    assert!(commands.iter().all(|c| !matches!(c, Command::Attack { target_id: 50, .. })));
 }

@@ -184,6 +184,11 @@ pub(super) fn strike_air(
             let Some(profile) = profiles.get(object.type_id) else {
                 continue;
             };
+            if tuning.next_gen && profiles.get(ready[0].type_id).is_some_and(|jet|
+                sorties::out_of_reach(profile, jet, ready[0].cell, object.cell))
+            {
+                continue;
+            }
             if matches!(profile.kind, Kind::Other) || object.invulnerable {
                 continue;
             }
@@ -246,6 +251,10 @@ pub(super) fn strike_air(
                 hp,
                 score,
             );
+            let score = if tuning.next_gen && score.1 > 0
+                && sorties::blocks_advance(view, profiles, object, profile, sortie) {
+                (4, score.1)
+            } else { score };
             if best.is_none_or(|(s, other, _)| score > s || score == s && id < other.id) {
                 best = Some((score, object, anti_air == 0));
             }

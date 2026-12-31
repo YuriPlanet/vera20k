@@ -33,12 +33,17 @@ pub(super) fn skip(rules: &RuleSet, ty: &ObjectType, p: &model::Profile) -> bool
 pub(super) fn blocks_column(
     view: &view::View, profiles: &model::Profiles, target: &view::Seen, gun: &model::Profile,
 ) -> bool {
-    target.kind.building() && !target.invulnerable && gun.ground_range > 0
+    !target.invulnerable && !gun.flies && gun.ground_range > 0
         && view.own.iter().any(|u| {
-            u.kind.fights() && !u.docked && !u.invulnerable
-                && model::distance_sq(u.cell, target.cell) <= (gun.ground_range.clamp(0, 64) + 3).pow(2)
-                && profiles.get(u.type_id).is_some_and(|p| !p.flies && p.hits_ground()
-                    && gun.rate_vs(p) > 0 && gun.ground_range > p.ground_range)
+            if u.docked || u.invulnerable || u.hp <= 0 { return false; }
+            profiles.get(u.type_id).is_some_and(|p| {
+                let range = gun.damaging_range[p.armor].clamp(0, 64);
+                let gap = model::distance_sq(u.cell, target.cell);
+                !p.flies && range > 0 && gun.rate_vs(p) > 0
+                    && ((u.kind.building() && gap <= range.pow(2))
+                        || (u.kind.fights() && p.hits_ground() && gap <= (range + 3).pow(2)
+                            && range > p.damaging_range[gun.armor]))
+            })
         })
 }
 
@@ -116,9 +121,8 @@ pub(super) fn expansion(
     );
     let airfield = || {
         if losses { return None; }
-        let count=view.own.iter().filter(|u| profiles.get(u.type_id)
-            .zip(sim.interner().object_type(u.type_id,rules))
-            .is_some_and(|(p,ty)|strike_jet(ty,p))).count();
+        let count = view.own.iter().filter(|u|
+            profiles.get(u.type_id).is_some_and(|p| p.airport_bound)).count();
         if !full_airfields(factories.airfields, factories.docks, count) {
             return None;
         }
@@ -126,7 +130,7 @@ pub(super) fn expansion(
             .airfield_plan_indices()
             .iter()
             .filter_map(|&idx| rules.building_type_at(idx))
-            .find(|b| !b.naval && !site_failed(h, b.base_plan_type_index) && roster.can_build(sim, rules, b))
+            .find(|b| !b.naval && b.helipad && b.number_of_docks > 0 && !site_failed(h, b.base_plan_type_index) && roster.can_build(sim, rules, b))
     };
     let building = if need_strike {
         airfield().or(cannon)?
