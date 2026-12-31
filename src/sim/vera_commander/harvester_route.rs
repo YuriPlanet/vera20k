@@ -962,7 +962,9 @@ fn ground_fire(
     // A closing enemy can get inside a gun's minimum range. Do not
     // count on passive defense if the engine may never take the shot.
     if defending && (!ty.can_passive_acquire || !hit.can_passively_acquire()
-        || gun.minimum_range_leptons > 0 || gun.suicide
+        || gun.minimum_range_leptons > 0 || gun.suicide || ty.ammo > 0
+        || (!unit.category().is_structure() && !ty.opportunity_fire
+            && hot.mission().effective().known() != Some(MissionType::Guard))
         || unit.emp_remaining() > 0 || hot.status().is_offline()
         || (unit.category().is_structure() && !unit.building_online())
         || !target_type.legal_target)

@@ -2288,6 +2288,7 @@ fn a_refinery_only_stands_its_ground_when_its_gun_can_win_safely() {
         ("PATCH", "Primary=Mortar\n", 5, 1000, 1, true),
         ("PATCH", "Primary=SiteGun\nCanPassiveAquire=no\n", 5, 1000, 1, true),
         ("PATCH", armed, 5, 80, 1, true),
+        ("PATCH", "Primary=SiteGun\nAmmo=1\n", 5, 1000, 1, true),
     ] {
         let mut rules = miner_site_rules(range, defense);
         rules.set_buildup_control_for_test("PATCH", [0, 17, 3]);
@@ -2313,6 +2314,26 @@ fn a_refinery_only_stands_its_ground_when_its_gun_can_win_safely() {
                 | Command::Move { entity_id, .. } if entity_id == id)
         });
         assert_eq!(escaping, should_escape, "{site}, range {range}, hp {health}, count {count}, {defense}");
+    }
+}
+
+#[test]
+fn a_moving_miner_needs_opportunity_fire_to_defend_itself() {
+    use crate::sim::components::NavTargetRef;
+    for enabled in [true, false] {
+        let defense = format!("Primary=SiteGun\nOpportunityFire={enabled}\n");
+        let rules = miner_site_rules(5, &defense);
+        let (mut sim, owner) = arena(&rules, &[], &[], &[]);
+        let id = sim.spawn_object("RIG", "Russians", 30, 36, 0, &rules).unwrap();
+        sim.spawn_object("HTNK", "Americans", 37, 36, 0, &rules).unwrap();
+        sim.entities_mut_for_test().mission_mut_for_test(id).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        sim.entity_mut_for_test(id).unwrap().navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(8, 36)));
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let v = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let escape = super::refinery_escape(&sim, &rules, &v, &profiles, v.unit(id).unwrap());
+        assert_eq!(escape.is_none(), enabled);
     }
 }
 
