@@ -333,6 +333,7 @@ fn trigger_creation_refuses_a_full_module_until_a_trigger_is_removed() {
         name: None,
         orders: &mut orders,
         rules_ini: None,
+        read_batch: None,
     };
     let (first, status) = host.create_trigger(&def).expect("valid trigger");
     assert_eq!(status, Status::Ok);

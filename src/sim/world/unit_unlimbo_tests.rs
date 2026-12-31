@@ -1145,6 +1145,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             owner,
             ProductionCategory::Vehicle,
             production::ProductionCancellation::Category(ProductionCategory::Vehicle),
+            None, // the existing oracle uses the non-witness ExitObject entry
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(

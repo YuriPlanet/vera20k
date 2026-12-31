@@ -1848,6 +1848,9 @@ pub(crate) struct StatusViewport {
     pub size: [f32; 2],
     /// Existing sandbox view policy; ordinary retail views ask the Cell owner.
     pub ignore_visibility: bool,
+    /// The House colour while a player sharing the House has this object
+    /// selected (`teammate_cursor_marks::TeammateSelection`).
+    pub teammate_tint: Option<[f32; 3]>,
 }
 
 impl StatusViewport {
@@ -1887,6 +1890,9 @@ pub(crate) struct TechnoExtras {
     pub background: Option<SpriteInstance>,
     /// Phobos mobile shield PIPBRD/E00, before the shield and health fills.
     pub shield_background: Option<SpriteInstance>,
+    /// VERA: a teammate's health bar, a solid House colour quad inside
+    /// `background` in place of the health pips.
+    pub teammate_bar: Option<SpriteInstance>,
     /// Plain600 PIPS commands: shield, health, then any garrison occupants.
     pub fills: Vec<SpriteInstance>,
     /// Plain600 PIPS2 scale commands, after this parent's health.
@@ -1925,6 +1931,7 @@ impl TechnoExtras {
             rank_insignia: _,
             background,
             shield_background,
+            teammate_bar,
             fills,
             scale,
             self_heal,
@@ -1942,6 +1949,7 @@ impl TechnoExtras {
             && rank.is_none()
             && background.is_none()
             && shield_background.is_none()
+            && teammate_bar.is_none()
             && fills.is_empty()
             && scale.is_empty()
             && self_heal.is_none()
@@ -1970,6 +1978,7 @@ impl TechnoExtras {
             .chain(&mut self.rank)
             .chain(&mut self.background)
             .chain(&mut self.shield_background)
+            .chain(&mut self.teammate_bar)
             .chain(&mut self.fills)
             .chain(&mut self.scale)
             .chain(&mut self.self_heal)
@@ -2003,6 +2012,7 @@ impl TechnoExtras {
         if hidden & hide::HEALTH_BARS != 0 {
             self.background = None;
             self.shield_background = None;
+            self.teammate_bar = None;
             self.fills.clear();
             self.health_text = StatusTextOverlayInstances::default();
             self.health_text_shapes = None;
@@ -2031,6 +2041,7 @@ impl TechnoExtras {
             .shield_background
             .take()
             .filter(|pip| viewport.contains(pip));
+        self.teammate_bar = self.teammate_bar.take().filter(|bar| viewport.contains(bar));
         self.fills.retain(|pip| viewport.contains(pip));
         self.scale.retain(|pip| viewport.contains(pip));
         self.self_heal = self.self_heal.take().filter(|pip| viewport.contains(pip));
@@ -2814,6 +2825,13 @@ pub(crate) fn techno_extras_for_parent(
         permanent,
         ares,
     );
+    let teammate_tint = viewport
+        .teammate_tint
+        .filter(|_| !entity.selected && !entity.category().is_structure());
+    let (draw_background, draw_health) = (
+        draw_background || teammate_tint.is_some(),
+        draw_health || teammate_tint.is_some(),
+    );
     if !draw_health {
         return strip;
     }
@@ -2969,6 +2987,19 @@ pub(crate) fn techno_extras_for_parent(
         );
     }
     let filled = filled_count(object.strength, num_pips as i32) as u32;
+    if let Some(tint) = teammate_tint.filter(|_| !object.health_bar_hide_pips()) {
+        // Two pixels a pip, as the pips it stands in for.
+        let [left, top, _, _] = foot_select_bracket(sx, sy, infantry);
+        strip.teammate_bar = Some(SpriteInstance {
+            position: [left, top + delta + 1.0],
+            size: [filled as f32 * 2.0, 2.0],
+            uv_origin: [0.0, 0.0],
+            uv_size: [1.0, 1.0],
+            tint,
+            alpha: 1.0,
+            ..Default::default()
+        });
+    }
     //6F69B1..69F3 compares independently: <=red overrides <=yellow. These
     // are direct ratio comparisons, unlike Building's positive-HP red gate.
     use crate::util::native_x87::MaskedX87Ordering::Greater;
@@ -2989,7 +3020,7 @@ pub(crate) fn techno_extras_for_parent(
     };
     // Phobos `HealthBar.HidePips=` (`0x6F683C` at `0x6F6A58`) skips the
     // mobile health pips after the shield bar and DigitalDisplay have drawn.
-    let hide_pips = object.health_bar_hide_pips();
+    let hide_pips = object.health_bar_hide_pips() || teammate_tint.is_some();
     if !hide_pips {
         strip.fills.reserve(filled as usize);
         // After any Phobos shield pips.

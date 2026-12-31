@@ -454,6 +454,13 @@ pub fn place_production_with_overlays<'k>(
             sim.production
                 .factories()
                 .player_building_factories(owner_id, category)
+                .filter(|(building_id, _)| {
+                    super::per_factory::player_factory_holder_admits(
+                        &sim.substrate.entities,
+                        *building_id,
+                        owner_id,
+                    )
+                })
                 .filter_map(|(_, factory)| factory.view().complete_object())
                 .find(|obj| requested_type_id.is_none_or(|tid| obj.type_id == tid))
         })
@@ -568,7 +575,7 @@ pub fn place_production_with_overlays<'k>(
         ) {
             return Err(CommandRefusal::CannotPlace);
         }
-        let (exit, clone_ticket) = super::production_queue::exit_paid_product(
+        let (exit, clone_ticket, receiver) = super::production_queue::exit_paid_product(
             sim,
             rules,
             super::FactoryHolder::House(owner_id, category),
@@ -619,6 +626,7 @@ pub fn place_production_with_overlays<'k>(
                 owner_id,
                 category,
                 cancellation,
+                receiver,
                 effects,
             );
             super::production_queue::finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
@@ -685,32 +693,58 @@ pub fn place_production_with_overlays<'k>(
     // Original PLACE4FB1DA keeps Object::FindFactory(0,0)'s yard through
     // HELLO, Unlimbo (including the wall arm), the child's C message and the
     // yard's FirstContact BREAK. The House factory owns the completed object.
-    let Some(yard) = super::object_find_factory(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
-        rules,
-        held.entity_id(),
-        false,
-        false,
-    ) else {
-        // HouseClass::Place_Production4FB1E4 returns early before clear/retry
-        // when no active Construction Yard exists (e.g. yard selling or lost).
-        // Drop the matching saved pending foundation while leaving the held
-        // product and any unrelated active cursor untouched.
-        sim.lifecycle_outputs
-            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
-                owner: owner_id,
-                category,
-                cell: (rx, ry),
-            });
-        return Err(CommandRefusal::CannotPlace);
+    // PerFactoryQueues=yes: the completed building lives in its exact holding
+    // yard's PlayerBuilding slot. That holder is the receiver/producer for
+    // HELLO, radio/Birth attribution and promotion; FindFactory cannot name a
+    // different yard when the primary changes between completion and PLACE.
+    let per_factory_yard = held.per_factory_holder().and_then(|holder| match holder {
+        super::FactoryHolder::PlayerBuilding(building_id, _) => Some(building_id),
+        _ => None,
+    });
+    let yard = if let Some(building_id) = per_factory_yard {
+        if !super::per_factory::player_factory_holder_admits(
+            &sim.substrate.entities,
+            building_id,
+            owner_id,
+        ) {
+            sim.lifecycle_outputs
+                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                    owner: owner_id,
+                    category,
+                    cell: (rx, ry),
+                });
+            return Err(CommandRefusal::CannotPlace);
+        }
+        building_id
+    } else {
+        let Some(yard) = super::object_find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            held.entity_id(),
+            false,
+            false,
+        ) else {
+            // HouseClass::Place_Production4FB1E4 returns early before clear/retry
+            // when no active Construction Yard exists (e.g. yard selling or lost).
+            // Drop the matching saved pending foundation while leaving the held
+            // product and any unrelated active cursor untouched.
+            sim.lifecycle_outputs
+                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                    owner: owner_id,
+                    category,
+                    cell: (rx, ry),
+                });
+            return Err(CommandRefusal::CannotPlace);
+        };
+        yard
     };
     crate::sim::radio::transmit(
         sim,
@@ -1609,7 +1643,7 @@ pub(crate) fn entity_provides_build_area_for_relation(
 }
 
 /// Relation-from-owner-id wrapper for callers with an [`InternedId`].
-pub(crate) fn entity_provides_build_area_for_owner(
+pub fn entity_provides_build_area_for_owner(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
     existing: &ObjectType,
@@ -1913,7 +1947,7 @@ pub fn build_area_reach_cells(obj: &ObjectType) -> i32 {
     obj.adjacent.saturating_add(1).saturating_add(span)
 }
 
-fn cell_in_build_area_ring(
+pub fn cell_in_build_area_ring(
     placed: (u16, u16, u16, u16),
     provider_cell: (u16, u16),
     adjacent: i32,

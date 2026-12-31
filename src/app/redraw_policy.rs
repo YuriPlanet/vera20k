@@ -165,6 +165,11 @@ pub(crate) fn still_frame<R>(
                 tooltip,
                 sidebar_view: presentation.sidebar().projection().view_revision(),
                 messages: match_state.messages.messages().len(),
+                teammate_cursors: if settings.teammate_cursors() {
+                    presentation.teammate_cursors().picture_key(clock.wall_ms())
+                } else {
+                    0
+                },
                 detail_fps: detail.frame_rate(),
                 talk_bubble: presentation.effects().talk_bubble().shown(clock.wall_ms()),
                 atlas_growths: presentation.atlases().atlas_growth_published(),
@@ -489,6 +494,7 @@ mod tests {
                 tooltip: None,
                 sidebar_view: 0,
                 messages: 1,
+                teammate_cursors: 0,
                 detail_fps: 15,
                 talk_bubble: false,
                 atlas_growths: 0,
