@@ -798,6 +798,15 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
+            phobos_no_queue_up_to_enter: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("NoQueueUpToEnter", None)
+            }),
+            phobos_no_queue_up_to_unload: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("NoQueueUpToUnload", None)
+            }),
+            phobos_no_queue_up_to_enter_board_distance: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_int("NoQueueUpToEnter.BoardDistance", None),
+            ),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),
