@@ -75,6 +75,10 @@ JumpjetDeviation=                   ; Ganzzahl in Lepton, erbt vom Zieltyp
   des Anhebens ausfiel oder zurückkam, behält nicht mehr den vorherigen Zustand.
 - Bei ausgeschaltetem Phobos wird das Override geleert, und die gewöhnlichen
   Jumpjet-Werte des Zieltyps gelten.
+- Bei eingeschaltetem Phobos beendet ein Fahrzeug, das beim Drehen angehoben
+  wird, die Drehung mit `JumpjetTurnRate` (Hook `0x0054AE44`). Nach der Landung
+  gilt wieder sein `ROT` (`0x0054DAC4`). Ohne Phobos dreht es durchgehend mit
+  `ROT`.
 
 ## Zuständigkeit in VERA20K
 

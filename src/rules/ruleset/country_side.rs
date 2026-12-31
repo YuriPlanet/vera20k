@@ -7,7 +7,8 @@ use crate::rules::warhead_type::WarheadType;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 use super::{
-    CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet, STOCK_UNKNOWN_INSIGNIA, SideIdx,
+    BuildingTypeSelectAdmission, CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet,
+    STOCK_UNKNOWN_INSIGNIA, SideIdx,
 };
 
 impl RuleSet {
@@ -761,35 +762,40 @@ impl RuleSet {
             .unwrap_or(self.mind_control.mind_control_link_visible_to_house)
     }
 
-    /// Type-select admission for a structure.
+    /// Type-select ID-match admission for a structure type.
     ///
-    /// The native ID match (`0x00732C30`) admits a building of a listed type
-    /// when CanBeSelectedNow (vt+0x13C) answers true or its type has
-    /// `UndeploysInto=` (`0x00732C61..0x00732C83`). A building's
-    /// CanBeSelectedNow (`0x00459C00`) first asks `0x00465D40`, true only for
-    /// a 1x1 `UndeploysInto=` type, so retail YR admits exactly the
-    /// `UndeploysInto=` buildings. RA2's ID match (game.exe `0x006F7610`)
-    /// compares IDs only, and its candidate filter (`0x006F6FE0`) has no
-    /// building test, so in RA2 mode every building of a listed type is
-    /// admitted. Phobos's hook makes `0x00465D40` answer true
-    /// during the ID match under `BuildingTypeSelectable`, with Ares and Phobos
-    /// running, which gives YR the same practical answer.
-    /// RESIDUAL: with the Phobos switch on, native still applies
-    /// CanBeSelectedNow's TechnoClass checks (`0x006FC030`); this admits every
-    /// building of the type.
-    pub fn structure_type_selectable(&self, id: &str) -> bool {
+    /// The native ID match (`0x00732C30`) admits a building when its
+    /// `CanBeSelectedNow` virtual (`0x00459C00`) answers true or when its type
+    /// has `UndeploysInto=` (`0x00732C61..0x00732C83`). CanBeSelectedNow first
+    /// asks the type test `0x00465D40`; Ares `MassSelectable=` (`0x00459C03`)
+    /// overrides that answer, and Phobos `BuildingTypeSelectable` makes it true
+    /// during the ID match while Ares and Phobos run. The caller still applies
+    /// the TechnoClass checks (`0x006FC030`) to the `CanBeSelectedNow` arm.
+    /// RA2's ID match compares IDs only, and YR's `UndeploysInto=` arm bypasses
+    /// CanBeSelectedNow, so both admit without those checks.
+    pub fn building_type_select_admission(&self, id: &str) -> BuildingTypeSelectAdmission {
         if self.ra2() {
-            return true;
+            return BuildingTypeSelectAdmission::Unconditional;
         }
-        if self.ares && self.phobos && self.general.building_type_selectable {
-            return true;
+        let phobos_hook = self.ares && self.phobos && self.general.building_type_selectable;
+        let Some(object) = self.object(id) else {
+            return if phobos_hook {
+                BuildingTypeSelectAdmission::CanBeSelectedNow
+            } else {
+                BuildingTypeSelectAdmission::Refused
+            };
+        };
+        if object.undeploys_into.is_some() {
+            return BuildingTypeSelectAdmission::Unconditional;
         }
-        // VERA `PerFactoryQueues=yes`: T also selects factories of a type.
-        self.object(id).is_some_and(|object| {
-            object.is_1x1_with_undeploy()
-                || object.undeploys_into.is_some()
-                || (self.general.per_factory_queues && object.has_factory())
-        })
+        if object.band_selectable_in_with_type_query_hook(
+            self.general.per_factory_queues,
+            phobos_hook,
+        ) {
+            BuildingTypeSelectAdmission::CanBeSelectedNow
+        } else {
+            BuildingTypeSelectAdmission::Refused
+        }
     }
 
     /// Phobos `[AudioVisual] MissingCameo=`: the file a cameo with no art

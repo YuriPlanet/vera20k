@@ -671,6 +671,7 @@ pub(crate) use house_base::house_grinders;
 pub(crate) use house_base::house_occupiables;
 pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
+pub(crate) use house_base::plan_standing_base;
 #[cfg(test)]
 pub(crate) use house_base::trigger_auto_base_building;
 pub use house_defeat::civilian_side_house;
@@ -899,6 +900,7 @@ pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
 pub(crate) use world_commands::begin_wall_sale;
+pub(crate) use world_commands::command_sender;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]

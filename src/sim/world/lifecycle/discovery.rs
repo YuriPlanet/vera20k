@@ -84,21 +84,24 @@ pub(crate) fn discover_building_owner_after_unlimbo(
 
 /// Each native network process compares one PlayerPtr. VERA represents
 /// every admitted human's map, so use the same immutable human House order
-/// for its compact discovery history. Human identity is fixed before map
-/// objects are constructed; ownership changes never reclassify this order.
+/// for its compact discovery history. A player's House is fixed before map
+/// objects are constructed; ownership changes never reclassify this order,
+/// nor does the computer playing one ([`crate::sim::stand_in`]).
 fn network_discovery_view_bit(
     session: &ScenarioSession,
     houses: &Houses,
     viewer: InternedId,
 ) -> Option<u32> {
     if !session.execution_topology().is_lockstep()
-        || !houses.get(&viewer).is_some_and(|house| house.is_human())
+        || !houses
+            .get(&viewer)
+            .is_some_and(|house| house.is_player_seat())
     {
         return None;
     }
     let ordinal = houses
         .in_order()
-        .filter(|house| house.is_human())
+        .filter(|house| house.is_player_seat())
         .position(|house| house.name() == viewer)?;
     Some(
         1_u32
@@ -159,6 +162,13 @@ impl Simulation {
 /// just the objects' owner and discovery bytes, from the history every
 /// peer keeps. Refused offline and for a House that is no human player's,
 /// and when the view may not change (`watcher_view_may_change`).
+///
+/// A House the computer plays for its player gets no PlayerControl: with it
+/// this world alone would carry out orders of that player's which every
+/// other game drops ([`HouseState::event_dispatch_eligible`]).
+///
+/// [`HouseState::event_dispatch_eligible`]:
+/// crate::sim::house_state::HouseState::event_dispatch_eligible
 pub fn follow_house(
     entities: &mut EntityStore,
     session: &mut ScenarioSession,
@@ -181,7 +191,7 @@ pub fn follow_house(
     }
     for (house, controlled) in [(current, false), (Some(owner), true)] {
         if let Some(house) = house.and_then(|house| houses.get_mut(&house)) {
-            house.assign_player_control(controlled);
+            house.assign_player_control(controlled && house.is_human());
         }
     }
     session.install_current_house(Some(owner));

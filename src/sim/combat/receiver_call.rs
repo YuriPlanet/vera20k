@@ -578,12 +578,9 @@ pub(super) fn resolve_receive_damage_with_input(
                 target.bunker.link().installed_in().is_some() && !warhead.penetrates_bunker
             }
         });
-    let active_invulnerability = entities.invulnerability(event.target_id).filter(|_| {
-        crate::sim::superweapon::invulnerability::is_invulnerable(
-            entities.invulnerability(event.target_id).as_ref(),
-            current_tick as u32,
-        )
-    });
+    let active_invulnerability = entities
+        .invulnerability(event.target_id)
+        .filter(|state| state.is_active(current_tick as i32));
     let type_immunity = warhead
         .zip(target_type)
         .map_or_else(damage::TypeImmunity::default, |(warhead, target)| {

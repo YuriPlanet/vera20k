@@ -376,7 +376,9 @@ pub(in crate::sim::world) fn update_initial_house_sight(
     context: UninitContext<'_>,
 ) {
     let represented_view = if session.execution_topology().is_lockstep() {
-        houses.get(&owner).is_some_and(|house| house.is_human())
+        houses
+            .get(&owner)
+            .is_some_and(|house| house.is_player_seat())
     } else {
         session.current_house() == Some(owner)
     };
@@ -501,7 +503,11 @@ pub(super) fn walk_map_sight(
         // player's when it counts the owner a human player.
         let owner = entity.owner();
         let human_viewer = if network {
-            Some(owner).filter(|owner| houses.get(owner).is_some_and(|house| house.is_human()))
+            Some(owner).filter(|owner| {
+                houses
+                    .get(owner)
+                    .is_some_and(|house| house.is_player_seat())
+            })
         } else {
             current.filter(|_| house_is_human_player(session, &*houses, owner))
         }

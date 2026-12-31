@@ -324,7 +324,10 @@ pub fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec<Observ
     }
     let only_ai = !sim.houses().order().iter().any(|&id| {
         !session.is_observer_house(id)
-            && sim.houses().get(&id).is_some_and(|house| house.is_human())
+            && sim
+                .houses()
+                .get(&id)
+                .is_some_and(|house| house.is_player_seat())
     });
     let roster = replay || only_ai;
     if !roster
@@ -346,7 +349,7 @@ pub fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec<Observ
             .iter()
             .filter_map(|&id| {
                 let house = sim.houses().get(&id)?;
-                ((roster || house.is_human())
+                ((roster || house.is_player_seat())
                     && !house.multiplay_passive()
                     && !session.is_observer_house(id))
                     .then(|| ObserverHouse {

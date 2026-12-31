@@ -2725,7 +2725,8 @@ pub(crate) fn counts_as_purifier(
 /// `House+0x1EC` human byte. The stock campaign disables the virtual bonus
 /// and skirmish enables it. A Brutal VERA commander on player rules skips
 /// retail `AIVirtualPurifiers=` and instead adds `[VeraAIBrain]
-/// VirtualPurifiers=` (1 by default) to the real purifiers its house owns.
+/// VirtualPurifiers=` (1 by default) to the real purifiers its house owns,
+/// unless it plays a player's House in their place (`stand_in`).
 /// A bot seat's house (RFC 0001 6j) counts its real purifiers alone, as a
 /// player's does.
 pub(crate) fn effective_purifier_count(
@@ -2746,6 +2747,9 @@ pub(crate) fn effective_purifier_count(
         return real;
     }
     if house.commander_uses_player_rules(policy) {
+        if house.stand_in().is_some() {
+            return real;
+        }
         let virtual_count = house
             .ai_rules(rules)
             .vera_brain_tuning()
