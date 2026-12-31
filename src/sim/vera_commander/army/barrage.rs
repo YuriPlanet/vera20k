@@ -534,6 +534,8 @@ pub(super) fn coordinate(
         naval.retain(|u|!orders.held(u.id));
         return;
     }
+    let waiting_since = state.barrage.as_ref().filter(|b| wing>0 && b.fired.is_none()
+        && b.sites.keys().any(|id| units.iter().any(|u| u.id==*id && bomber(u)))).map(|b|b.since);
     let mut plan = state
         .barrage
         .take()
@@ -541,7 +543,7 @@ pub(super) fn coordinate(
         .unwrap_or(Barrage {
             target: target.id,
             goal,
-            since: frame,
+            since: waiting_since.unwrap_or(frame),
             ..Default::default()
         });
     let age = frame.saturating_sub(plan.since);
@@ -635,7 +637,13 @@ pub(super) fn coordinate(
             })
     });
     let support = close || armed >= 2 || jet_support;
-    let required = if support { 1 } else { needed(cover) };
+    // Do not restart the wait every time a better building is sighted.
+    // A wing under fire must commit instead of dying at its staging site.
+    let pressed = positions.iter().any(|(u,_)| bomber(u) && view.contacts().any(|e|
+        profiles.get(e.type_id).is_some_and(|p| p.hits_air()
+            && distance_sq(e.cell,u.cell) <= p.air_range.clamp(1,64).pow(2))));
+    let commit = pressed || age >= 1200;
+    let required = if support || commit { 1 } else { needed(cover) };
     let enough = bombers >= required;
     let staged = positions
         .iter()
@@ -649,8 +657,8 @@ pub(super) fn coordinate(
     if plan.fired.is_none() && !waiting_for_partner
         && ((bombers > 0
             && enough
-            && wave_ready(staged, bombers, required, age)
-            && (guns == 0 || salvo_ready(armed,guns,age) || age >= 600))
+            && (pressed || wave_ready(staged, bombers, required, age))
+            && (pressed || guns == 0 || salvo_ready(armed,guns,age) || age >= 600))
             || (bombers == 0 && salvo_ready(armed,guns,age)))
     {
         // Leave late arrivals out of the released wave. They must not
@@ -699,7 +707,10 @@ pub(super) fn coordinate(
                 } else {
                     orders.move_to_exact(state, u, pos);
                 }
-            } else if matches!(u.mission, Some(MissionType::Attack | MissionType::Move)) {
+            } else if u.mission == Some(MissionType::Attack)
+                || (u.mission == Some(MissionType::Move) && (!fly || sim.entities().get(u.id)
+                    .and_then(|e| e.navigation.nav_com()).is_some()))
+            {
                 orders.push([Command::Stop { entity_id: u.id }]);
                 state.orders.remove(&u.id);
             }
@@ -899,7 +910,7 @@ fn bomb_leg(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
                 if !bombing::legal(profiles, u, e) { return None; }
                 nearest(u.cell, e.cell, p)
             } else { e.cell };
-            if (at != u.cell && p.rate_vs(gun) <= 0) || !overhead(at) || !safe(at) { return None; }
+            if !overhead(at) || !safe(at) { return None; }
             Some(((p.rate_vs(gun) > 0, std::cmp::Reverse(distance_sq(u.cell, at)), std::cmp::Reverse(e.id)), at))
         }).max();
         if let Some((_, at)) = passing && orders.issue(state, &[u], FIRE_CELL, cell_key(at), None,
@@ -960,7 +971,7 @@ fn a_passing_shot_keeps_the_building_and_never_chases_a_tank() {
     let mut view=huts_view(1000,vec![u.clone()],vec![]);
     let goal=Seen{id:20,type_id:key("GACNST"),kind:Kind::Building,owner:key("Americans"),
         hp:1000,cell:(60,60),cargo:vec![],invulnerable:false,on_bridge:false};
-    for (name,cell,shot) in [("MTNK",(40,41),false),("MTNK",u.cell,true),("FV",u.cell,true),("GAPOWR",(39,39),true)] {
+    for (name,cell,shot) in [("MTNK",(40,44),false),("MTNK",(40,41),true),("MTNK",u.cell,true),("FV",u.cell,true),("GAPOWR",(39,39),true)] {
         view.seen=vec![Seen{id:21,kind:if name=="GAPOWR" {Kind::Building} else {Kind::Vehicle},type_id:key(name),cell,..goal.clone()}];
         let mut orders=Orders::new(view.owner,0,view.frame);
         let mut state=ArmyState::default();
@@ -980,7 +991,9 @@ fn a_passing_shot_keeps_the_building_and_never_chases_a_tank() {
             view.frame += 120;
             let mut reloaded=Orders::new(view.owner,0,view.frame);
             run(&sim,r,&view,&ps,None,&mut state,&mut reloaded,&u,&goal);
-            assert!(reloaded.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{target_rx:40,target_ry:40,..})));
+            let aim = if name == "GAPOWR" { u.cell } else { cell };
+            assert!(reloaded.groups().iter().flatten().any(|c|matches!(c.payload,
+                Command::ForceAttackCell{target_rx,target_ry,..} if (target_rx,target_ry)==aim)));
             assert!(!next.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})));
         }
     }
