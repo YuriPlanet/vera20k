@@ -2289,6 +2289,8 @@ fn a_refinery_only_stands_its_ground_when_its_gun_can_win_safely() {
         ("PATCH", "Primary=SiteGun\nCanPassiveAquire=no\n", 5, 1000, 1, true),
         ("PATCH", armed, 5, 80, 1, true),
         ("PATCH", "Primary=SiteGun\nAmmo=1\n", 5, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nAmmo=0\n", 5, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nInitialAmmo=0\n", 5, 1000, 1, true),
     ] {
         let mut rules = miner_site_rules(range, defense);
         rules.set_buildup_control_for_test("PATCH", [0, 17, 3]);
