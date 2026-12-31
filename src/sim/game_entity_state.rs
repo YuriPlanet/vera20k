@@ -1081,6 +1081,12 @@ pub struct Seldom {
     /// [`Self::shield`] is absent meanwhile.
     #[serde(default)]
     pub saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+    /// Phobos `TechnoExt::CanCloakDuringRearm` (`Ext/Techno/Body.h:49`):
+    /// whether the weapon that started the current rearm timer has
+    /// `DecloakToFire=no`. Written by `GameEntity::rearm_after_fire` and read
+    /// by `CanAutoCloak`'s rearm gate while Phobos plays.
+    #[serde(default)]
+    can_cloak_during_rearm: bool,
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt
@@ -1307,6 +1313,12 @@ impl GameEntity {
 
     pub fn passenger_deletion_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
         &mut self.seldom.passenger_deletion_timer
+    }
+
+    /// Phobos `TechnoExt::CanCloakDuringRearm`, set by the weapon that last
+    /// started this object's rearm timer (`0x6FCFE0`, `rearm_after_fire`).
+    pub fn can_cloak_during_rearm(&self) -> bool {
+        self.seldom.can_cloak_during_rearm
     }
 
     /// Infantry+6D9: building survivor identity, not Type.Nominal.

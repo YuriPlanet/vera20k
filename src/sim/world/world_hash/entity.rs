@@ -278,6 +278,11 @@ pub(super) fn hash_entity(
         b"phobos-passenger-deletion-timer-v1".hash(hasher);
         entity.passenger_deletion_timer().hash(hasher);
     }
+    // Phobos `TechnoExt::CanCloakDuringRearm`: true lets a cloaked firer
+    // re-dive while the last weapon's rearm timer runs. False adds no bytes.
+    if entity.can_cloak_during_rearm() {
+        b"phobos-can-cloak-during-rearm-v1".hash(hasher);
+    }
     if entity.tracking_facts().naval_combatant() {
         // Retained across reload: later Remove_Tracking must use the same
         // Naval/Passengers admission as construction, even while in limbo.

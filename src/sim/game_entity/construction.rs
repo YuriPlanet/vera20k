@@ -171,6 +171,7 @@ impl GameEntity {
                 should_be_dead: Default::default(),
                 passenger_deletion_timer: Default::default(),
                 phobos_revert_on_exit_latch: Default::default(),
+                can_cloak_during_rearm: false,
             }),
         };
         (entity, hot)
