@@ -428,6 +428,49 @@ impl ObjectType {
                     .read_phobos_nullable_double("OpenTransport.DamageMultiplier", None)
                     .map(|value| value as f32)
             }),
+            reload_in_transport: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ReloadInTransport", None)
+            }),
+            open_topped_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTopped.RangeBonus", None)
+            }),
+            open_topped_warp_distance: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTopped.WarpDistance", None)
+            }),
+            open_topped_ignore_rangefinding: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.IgnoreRangefinding", None)
+            }),
+            open_topped_allow_firing_if_deactivated: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_bool("OpenTopped.AllowFiringIfDeactivated", None),
+            ),
+            open_topped_allow_firing_if_attacked_by_locomotor:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool(
+                        "OpenTopped.AllowFiringIfAttackedByLocomotor",
+                        None,
+                    )
+                }),
+            open_topped_share_transport_target: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.ShareTransportTarget", None)
+            }),
+            open_topped_decloak_to_fire: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.DecloakToFire", None)
+            }),
+            open_transport_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTransport.RangeBonus", None)
+            }),
+            ammo_shared: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Ammo.Shared", false)
+            }),
+            ammo_shared_group: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("Ammo.Shared.Group", None)
+            }),
+            passengers_sync_owner: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Passengers.SyncOwner", None)
+            }),
+            passengers_sync_owner_revert_on_exit: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Passengers.SyncOwner.RevertOnExit", None)
+            }),
             placement_preview: category == ObjectCategory::Building
                 && phobos_read(|| section.read_bool("PlacementPreview", true)),
             placement_preview_shape: if category == ObjectCategory::Building {
@@ -1638,24 +1681,44 @@ impl ObjectType {
             // Ctor710FA5=-1; bind_scalar_sound_references owns the fixed
             // Voc lookup, including registered none spellings.
             mind_cleared_sound: None,
-            #[cfg(feature = "phobos")]
-            mind_control_range_limit: section.read_phobos_leptons("MindControlRangeLimit", 0),
-            #[cfg(feature = "phobos")]
-            mind_control_ignore_size: section
-                .read_phobos_nullable_bool("MindControl.IgnoreSize", None),
-            #[cfg(feature = "phobos")]
-            mind_control_size: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("MindControlSize", 1)
+            mind_control_range_limit: phobos_read(|| {
+                section.read_phobos_leptons("MindControlRangeLimit", 0)
             }),
-            #[cfg(feature = "phobos")]
-            mind_control_link_visible_to_house: section.read_phobos_nullable_with(
-                "MindControlLink.VisibleToHouse",
-                None,
-                crate::rules::phobos_shields::AffectedHouse::parse,
-            ),
-            #[cfg(feature = "phobos")]
-            multi_mind_control_release_victim: section
-                .read_phobos_nullable_bool("MultiMindControl.ReleaseVictim", None),
+            mind_control_ignore_size: phobos_read(|| {
+                section.read_phobos_nullable_bool("MindControl.IgnoreSize", None)
+            }),
+            mind_control_size: phobos_read(|| section.read_phobos_int("MindControlSize", 1)),
+            mind_control_link_visible_to_house: phobos_read(|| {
+                section.read_phobos_nullable_with(
+                    "MindControlLink.VisibleToHouse",
+                    None,
+                    crate::rules::phobos_shields::AffectedHouse::parse,
+                )
+            }),
+            multi_mind_control_release_victim: phobos_read(|| {
+                section.read_phobos_nullable_bool("MultiMindControl.ReleaseVictim", None)
+            }),
+            overload_count: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Count", None)
+            }),
+            overload_damage: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Damage", None)
+            }),
+            overload_frames: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Frames", None)
+            }),
+            overload_death_sound: None,
+            overload_particle_sys: phobos_read(|| {
+                section.read_phobos_nullable_with("Overload.ParticleSys", None, |raw| {
+                    Some(raw.to_owned())
+                })
+            }),
+            overload_particle_sys_count: phobos_read(|| {
+                section.read_phobos_nullable_int("Overload.ParticleSysCount", None)
+            }),
+            convert_reset_mind_control: phobos_read(|| {
+                section.read_phobos_nullable_bool("Convert.ResetMindControl", None)
+            }),
             immune_to_psionic_weapons: section.read_bool(
                 "ImmuneToPsionicWeapons",
                 category == ObjectCategory::Building,

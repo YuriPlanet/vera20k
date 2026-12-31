@@ -912,7 +912,14 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
                 .entities
                 .get_mut_with_rearm_timer_and_weapon_burst(owner)
                 .unwrap();
-            actor.rearm_after_fire(rearm_timer, int(&row["input"]["frame"]), rearm, &[], 0);
+            actor.rearm_after_fire(
+                rearm_timer,
+                int(&row["input"]["frame"]),
+                rearm,
+                &[],
+                0,
+                false,
+            );
             weapon_burst.complete_shot(weapon.burst.max(1));
             (rof, rearm)
         });

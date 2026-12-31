@@ -248,7 +248,7 @@ impl BeaconManager {
 
     /// The `(-1, -1)` search of `DeleteBeacon` (`0x004311EF..0x0043121F`),
     /// `0x00431170`'s for any House: the first selected beacon.
-    fn selected(&self) -> Option<(usize, usize)> {
+    pub fn selected(&self) -> Option<(usize, usize)> {
         self.iter()
             .find_map(|(house, slot, beacon)| beacon.selected.then_some((house, slot)))
     }
@@ -505,9 +505,12 @@ pub fn place_beacon(
             effects
                 .hud_messages
                 .push(HudMessage::BeaconHelp("TXT_BEACON_HELP1"));
-            effects
-                .hud_messages
-                .push(HudMessage::BeaconHelp("TXT_BEACON_HELP2"));
+            let delete_help = if cfg!(target_os = "macos") {
+                "VERA:BeaconDeleteMac"
+            } else {
+                "TXT_BEACON_HELP2"
+            };
+            effects.hud_messages.push(HudMessage::BeaconHelp(delete_help));
             match_audio.push_local_eva(EVA_BEACON_PLACED);
             if let Some(sound_id) = rules.and_then(|rules| {
                 Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?))

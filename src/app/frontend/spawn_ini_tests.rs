@@ -175,7 +175,7 @@ fn a_lone_spectator_watches_two_ai_offline() {
     assert!(error.contains("at least two AI players"), "{error}");
 }
 
-/// `[MPColors] Color=` carries the client's colour index: YR's eight
+/// A plain VERA `Color=` carries a lobby priority: YR's eight
 /// priorities and VERA's extra lobby colours 9..30. Priority 8 is the
 /// observer's.
 #[test]
@@ -1120,5 +1120,100 @@ fn bot_seat_policy_roundtrips_through_launch_json() {
         serde_json::from_value::<SkirmishLaunchSession>(roundtrip).unwrap(),
         standard,
         "a second decode preserves the selected policy and launch"
+    );
+}
+
+#[test]
+fn client_spawn_keeps_contiguous_player_colors_across_mode_admission() {
+    use crate::map::source::test_support::TestDirectory;
+
+    let dir = TestDirectory::new("spawn-player-colors");
+    let resources = dir.path().join("Resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    std::fs::write(resources.join("ClientDefinitions.ini"), "[Settings]\n").unwrap();
+    let colors = (0..13)
+        .map(|i| format!("Shade{i}=10,20,30,{i}\n"))
+        .collect::<String>();
+    let options = resources.join("GameOptions.ini");
+    std::fs::write(&options, format!("[MPColors]\n{colors}")).unwrap();
+    dir.write("spawnmap.ini", b"[Basic]\nName=Delta\n");
+    let path = dir.path().join("spawn.ini");
+    let export = SKIRMISH
+        .replace(
+            "SpecialHouseIsAlly=No",
+            "UIGameMode=Battle\nUIMapName=Delta",
+        )
+        .replace("Color=2", "Color=8")
+        .replace("Multi2=1\nMulti3=5", "Multi2=9\nMulti3=12");
+    std::fs::write(&path, &export).unwrap();
+    let request = SpawnRequest::read(&path).unwrap();
+    for request in [
+        request,
+        SpawnRequest::read_preview(&path)
+            .unwrap()
+            .admit_loaded_modes(&[])
+            .unwrap(),
+    ] {
+        let SpawnGame::Skirmish(session) = request.game else {
+            panic!("expected skirmish")
+        };
+        assert_eq!(session.local_slot().color_index, 9);
+        assert_eq!(session.opponents[0].color_index, 10);
+        assert_eq!(session.opponents[1].color_index, 13);
+    }
+    // A real observer still owns priority eight.
+    let watching = export
+        .replace("[SpawnLocations]\nMulti1=3\n", "[SpawnLocations]\n")
+        .replace(
+            "[Multi1_Alliances]\nHouseAllyOne=1\n[Multi2_Alliances]\nHouseAllyOne=0\n",
+            "",
+        )
+        + "[IsSpectator]\nMulti1=yes\n";
+    std::fs::write(&path, watching).unwrap();
+    let SpawnGame::Skirmish(session) = SpawnRequest::read(&path).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert!(session.local_player().is_observer());
+    assert_eq!(session.local_slot().color_index, OBSERVER_PRIORITY);
+    assert_eq!(session.opponents[0].color_index, 10);
+    for invalid in ["9", "13", "-1"] {
+        std::fs::write(
+            &path,
+            export.replace("Color=8", &format!("Color={invalid}")),
+        )
+        .unwrap();
+        assert!(SpawnRequest::read(&path).is_err());
+    }
+    // The same directory can host a VERA launcher using native priorities.
+    std::fs::write(&path, SKIRMISH.replace("Color=2", "Color=9")).unwrap();
+    let SpawnGame::Skirmish(session) = SpawnRequest::read(&path).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert_eq!(session.local_slot().color_index, 9);
+    std::fs::write(&path, &export).unwrap();
+    std::fs::write(
+        &options,
+        format!("[MPColors]\n{}", colors.replace(",8\n", ",9\n")),
+    )
+    .unwrap();
+    assert!(SpawnRequest::read(&path).is_err());
+}
+
+#[test]
+fn offline_special_house_default_keeps_network_admission_unchanged() {
+    for value in ["", "SpecialHouseIsAlly=Yes"] {
+        let offline = SKIRMISH.replace("SpecialHouseIsAlly=No", value);
+        assert!(SpawnRequest::parse(&offline).is_ok());
+        let online = network_spawn(2, 0, "").replace("SpecialHouseIsAlly=No", value);
+        assert!(
+            SpawnRequest::parse(&online)
+                .unwrap_err()
+                .to_string()
+                .contains("SpecialHouseIsAlly")
+        );
+    }
+    assert!(
+        SpawnRequest::parse(&SKIRMISH.replace("SpecialHouseIsAlly=No", "SpecialHouseIsAlly=?"))
+            .is_err()
     );
 }

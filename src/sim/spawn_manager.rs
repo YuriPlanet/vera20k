@@ -1218,10 +1218,31 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                 let (rx, ry) = adjacent_cell(owner.position.rx(), owner.position.ry(), direction);
                 Some(crate::sim::components::NavTargetRef::cell(rx, ry))
             }
-            // The NavCom is the owner itself, so the child heads for the
-            // owner's vt+0x4C: a moving carrier's destination, a standing
-            // one's center.
-            SpawnDestination::Owner => Some(TargetKind::Entity(self.owner_id).into()),
+            SpawnDestination::Owner => {
+                let Some((owner, status)) =
+                    self.sim.substrate.entities.get_with_status(self.owner_id)
+                else {
+                    return;
+                };
+                // An aircraft rejects an airborne object as a destination.
+                // Ares recalls it to the carrier's current cell instead.
+                // Each recall follows the carrier as it moves.
+                if rules.ares()
+                    && crate::sim::movement::air_movement::is_high_flying(
+                        owner,
+                        status,
+                        self.sim.map.resolved_terrain.as_ref(),
+                        Some((rules, &self.sim.interner)),
+                    )
+                {
+                    Some(crate::sim::components::NavTargetRef::cell(
+                        owner.position.rx(),
+                        owner.position.ry(),
+                    ))
+                } else {
+                    Some(TargetKind::Entity(self.owner_id).into())
+                }
+            }
         };
         self.sim
             .assign_aircraft_destination(child, destination, rules, self.context.effects());

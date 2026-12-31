@@ -4042,6 +4042,7 @@ dependencies = [
  "sha1 0.10.6",
  "tempfile",
  "thiserror 2.0.18",
+ "tungstenite",
  "ureq",
  "vera20k-asset-tools",
  "vera20k-audio",

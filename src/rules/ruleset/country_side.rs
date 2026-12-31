@@ -736,30 +736,117 @@ impl RuleSet {
     }
 
     /// Phobos `MindControl.IgnoreSize`: the type's own nullable, then
-    /// `[General]`, constructor default true.
-    #[cfg(feature = "phobos")]
+    /// `[General]`, constructor default true; stock node counting when Phobos
+    /// is off.
     pub fn mind_control_ignore_size_for(&self, ty: &ObjectType) -> bool {
-        ty.mind_control_ignore_size
-            .unwrap_or(self.mind_control.mind_control_ignore_size)
+        if self.phobos() {
+            ty.mind_control_ignore_size
+                .unwrap_or(self.mind_control.mind_control_ignore_size)
+        } else {
+            true
+        }
     }
 
     /// Phobos `MultiMindControl.ReleaseVictim`: the type's own nullable, then
-    /// `[General]`, constructor default false.
-    #[cfg(feature = "phobos")]
+    /// `[General]`, constructor default false; off when Phobos is off.
     pub fn multi_mind_control_release_victim_for(&self, ty: &ObjectType) -> bool {
-        ty.multi_mind_control_release_victim
-            .unwrap_or(self.mind_control.multi_mind_control_release_victim)
+        self.phobos()
+            && ty
+                .multi_mind_control_release_victim
+                .unwrap_or(self.mind_control.multi_mind_control_release_victim)
+    }
+
+    /// Phobos `FootExt::UpdateTypeData`: the old type's
+    /// `Convert.ResetMindControl=` (nullable), then `[General]` (false).
+    pub fn convert_reset_mind_control_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty
+                .convert_reset_mind_control
+                .unwrap_or(self.mind_control.convert_reset_mind_control)
+    }
+
+    /// Phobos `Overload.Count=`: the type's nullable list, then
+    /// `[CombatDamage] OverloadCount=`.
+    pub fn overload_count_for<'a>(&'a self, ty: &'a ObjectType) -> &'a [i32] {
+        if self.phobos()
+            && let Some(count) = &ty.overload_count
+        {
+            return count;
+        }
+        &self.mind_control.overload_count
+    }
+
+    /// Phobos `Overload.Damage=`: the type's nullable list, then
+    /// `[CombatDamage] OverloadDamage=`.
+    pub fn overload_damage_for<'a>(&'a self, ty: &'a ObjectType) -> &'a [i32] {
+        if self.phobos()
+            && let Some(damage) = &ty.overload_damage
+        {
+            return damage;
+        }
+        &self.mind_control.overload_damage
+    }
+
+    /// Phobos `Overload.Frames=`: the type's nullable list, then
+    /// `[CombatDamage] OverloadFrames=`.
+    pub fn overload_frames_for<'a>(&'a self, ty: &'a ObjectType) -> &'a [i32] {
+        if self.phobos()
+            && let Some(frames) = &ty.overload_frames
+        {
+            return frames;
+        }
+        &self.mind_control.overload_frames
+    }
+
+    /// Phobos `Overload.DeathSound=`: the type's nullable sound index, then
+    /// `[AudioVisual] MasterMindOverloadDeathSound=`. An explicit `none`
+    /// silences the cue.
+    pub fn overload_death_sound_for<'a>(&'a self, ty: &'a ObjectType) -> Option<&'a str> {
+        if self.phobos()
+            && let Some(cue) = &ty.overload_death_sound
+        {
+            return cue.as_deref();
+        }
+        self.mind_control.overload_sound.as_deref()
+    }
+
+    /// Phobos `Overload.ParticleSys=`: the type's nullable particle-system
+    /// name, then `[CombatDamage] DefaultSparkSystem=`.
+    pub fn overload_particle_system_for<'a>(&'a self, ty: &'a ObjectType) -> Option<&'a str> {
+        if self.phobos()
+            && let Some(name) = &ty.overload_particle_sys
+            && self.ps_type_id_by_name(name).is_some()
+        {
+            return Some(name);
+        }
+        self.combat_damage.default_spark_system.as_deref()
+    }
+
+    /// Phobos `Overload.ParticleSysCount=`: the type's nullable count, then
+    /// `[CombatDamage] Overload.ParticleSysCount=` (constructor 5). Stock
+    /// builds always spawn five spark systems.
+    pub fn overload_particle_system_count_for(&self, ty: &ObjectType) -> i32 {
+        if !self.phobos() {
+            return 5;
+        }
+        if let Some(count) = ty.overload_particle_sys_count {
+            return count;
+        }
+        self.mind_control.overload_particle_system_count
     }
 
     /// Phobos `MindControlLink.VisibleToHouse`: the type's own nullable, then
     /// `[General]`, constructor default All.
-    #[cfg(feature = "phobos")]
     pub fn mind_control_link_visible_to_house_for(
         &self,
         ty: &ObjectType,
     ) -> crate::rules::phobos_shields::AffectedHouse {
-        ty.mind_control_link_visible_to_house
-            .unwrap_or(self.mind_control.mind_control_link_visible_to_house)
+        if self.phobos() {
+            ty.mind_control_link_visible_to_house
+                .unwrap_or(self.mind_control.mind_control_link_visible_to_house)
+        } else {
+            crate::rules::phobos_shields::AffectedHouse::ALL
+        }
     }
 
     /// Type-select ID-match admission for a structure type.
