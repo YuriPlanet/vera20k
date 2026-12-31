@@ -302,6 +302,19 @@ fn sequenced_games(
 /// The game of `source` in a match of `players`, on its relay: that relay's
 /// key and address, and the `roster` that links it to others.
 fn relay_game(
+    seat: [u8; 2],
+    relay: (&crate::net::udp::test_support::SecretKey, SocketAddr),
+    roster: Option<&[u8]>,
+    pacing: crate::net::udp::CertificatePacing,
+    world_hash: u64,
+) -> Boundary {
+    relay_game_started(0, seat, relay, roster, pacing, world_hash)
+}
+
+/// [`relay_game`], which the player has closed and started again this many
+/// times: each time with a newer ticket for the same place.
+fn relay_game_started(
+    again: u8,
     [source, players]: [u8; 2],
     (key, address): (&crate::net::udp::test_support::SecretKey, SocketAddr),
     roster: Option<&[u8]>,
@@ -339,8 +352,8 @@ fn relay_game(
         player: [source + 1; 16],
         source,
         generation: 1,
-        expires: 300,
-        nonce: [source + 3; 16],
+        expires: 300 + u64::from(again),
+        nonce: [source + 3 + 16 * again; 16],
     }
     .sign(key)
     .unwrap();
@@ -741,18 +754,25 @@ impl PlayingTrio {
     const PASS_MS: u32 = 64;
 
     fn new() -> Self {
-        use std::num::NonZeroU8;
-        let (_, rules, _) = stop_scene();
-        let worlds = [(); 3].map(|()| {
+        Self::of([(); 3].map(|()| {
             let (mut world, _, _) = stop_scene();
+            Self::join(&mut world);
             world
-                .session_mut_for_test()
-                .set_game_mode(ScenarioGameMode::Wol);
-            let mut queues = world.network_command_queues();
-            queues.install_timing(0, NonZeroU8::new(1).unwrap(), [0, 1, 2]);
-            queues.configure_sequenced_clock(30);
-            world
-        });
+        }))
+    }
+
+    fn join(world: &mut Simulation) {
+        use std::num::NonZeroU8;
+        world
+            .session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Wol);
+        let mut queues = world.network_command_queues();
+        queues.install_timing(0, NonZeroU8::new(1).unwrap(), [0, 1, 2]);
+        queues.configure_sequenced_clock(30);
+    }
+
+    fn of(worlds: [Simulation; 3]) -> Self {
+        let (_, rules, _) = stop_scene();
         let (games, relay) = admitted_games(3, worlds[0].state_hash());
         Self {
             worlds,
@@ -796,6 +816,7 @@ impl PlayingTrio {
                     {
                         break;
                     }
+                    say_player_is_here(world, &mut game.live.borrow_mut());
                 }
             }
         }
@@ -827,6 +848,171 @@ impl PlayingTrio {
         let live = self.games[2].live.borrow();
         live.sequenced.as_ref().unwrap().head_frame()
     }
+}
+
+/// A player's game says that they are here, as the app has it do.
+fn say_player_is_here(world: &mut Simulation, live: &mut LiveCommandSession) {
+    let frame = world.session().binary_frame();
+    let Some(house) = world.signing_house() else {
+        return;
+    };
+    if live.sign_due(frame, world.sign_frames()) {
+        let sign = world.encode_presence_record(house, true, frame).unwrap();
+        assert!(world.issue_local_command(CommandEnvelope::synchronized(sign, 0)));
+        live.note_signed(frame);
+    }
+}
+
+/// The world of the player at `seat` in a match of three that plays on without
+/// a player who drops out ([`crate::sim::stand_in`]).
+fn takeover_world(seat: usize) -> Simulation {
+    let (mut world, rules, _) = stop_scene();
+    // The commander and the team scripts are crates above this one.
+    world.run_commanders_idle_for_test();
+    world.run_teams_without_scripts_for_test();
+    let third = world.interner_mut_for_test().intern("Gamma");
+    world
+        .houses_mut_for_test()
+        .register(HouseState::new(third, 2, None, true, 0, 10));
+    world.spawn_object("AMCV", "Gamma", 30, 30, 0, &rules);
+    for (index, house) in world.houses_mut_for_test().values_mut().enumerate() {
+        house.set_player_control_for_test(index == seat);
+    }
+    let house = world.houses().order()[seat];
+    let session = world.session_mut_for_test();
+    session.install_current_house(Some(house));
+    session.game_options_mut_for_test().computer_takeover = true;
+    PlayingTrio::join(&mut world);
+    world
+}
+
+impl PlayingTrio {
+    fn with_computer_takeover() -> Self {
+        Self::of([0, 1, 2].map(takeover_world))
+    }
+
+    /// In whose games the computer plays the first player's base until they
+    /// are back.
+    fn computer_plays_first(&self) -> [bool; 3] {
+        self.worlds.each_ref().map(|world| {
+            let house = world.houses().order()[0];
+            world.houses()[&house].player_may_return()
+        })
+    }
+
+    /// Plays on, a pass at a time, until every game says the first player has
+    /// their base; how far that player's own game was behind as the others
+    /// came to say so.
+    fn run_until_first_is_back(&mut self, ms: u32) -> u32 {
+        let end = self.now + ms;
+        let mut behind = None;
+        while self.computer_plays_first() != [false; 3] || behind.is_none() {
+            assert!(self.now < end, "the player never got their base back");
+            self.run(Self::PASS_MS);
+            if !self.computer_plays_first()[1] && behind.is_none() {
+                behind = Some(self.frame(1).saturating_sub(self.frame(0)));
+            }
+        }
+        behind.unwrap()
+    }
+
+    /// Every game stands at the same frame, in the same state.
+    fn assert_alike(&mut self) {
+        while self.frame(0) != self.frame(1) || self.frame(1) != self.frame(2) {
+            self.run(Self::PASS_MS);
+        }
+        let states = self.worlds.each_ref().map(Simulation::state_hash);
+        assert_eq!(states, [states[0]; 3]);
+    }
+}
+
+/// A match with Computer Takeover hears a player's game no more. Half a minute
+/// later the computer plays their base in the games of the others. Once the
+/// connection is back that player's game first sees what it missed, and as it
+/// comes up to the match they get their base back, in every game alike.
+#[test]
+fn the_computer_plays_for_a_lost_player_until_their_game_has_caught_up() {
+    let mut game = PlayingTrio::with_computer_takeover();
+    let gone = game.games[0].live.borrow().primary_addr().unwrap();
+    game.run(10_000);
+    game.cut_off = Some(gone);
+    game.run(25_000);
+    assert_eq!(game.computer_plays_first(), [false; 3]);
+    game.run(10_000);
+    assert_eq!(game.computer_plays_first(), [false, true, true]);
+    let missed = game.frame(1) - game.frame(0);
+    assert!(missed > 900, "it stands where it lost the match");
+
+    game.cut_off = None;
+    let behind = game.run_until_first_is_back(60_000);
+    assert!(behind < 100, "{behind} of {missed} frames behind");
+    game.run(5_000);
+    assert_eq!(game.computer_plays_first(), [false; 3]);
+    game.assert_alike();
+}
+
+/// A player leaves for now and closes the game: the computer plays on at once,
+/// and the relay hears nothing that would give up the player's place. The game
+/// they start later reads the match from its start, says nothing until it has
+/// caught up, and then gets the base back.
+#[test]
+fn a_player_who_closed_the_game_gets_their_base_back_in_a_new_one() {
+    use crate::net::udp::test_support::SecretKey;
+    let mut game = PlayingTrio::with_computer_takeover();
+    game.run(10_000);
+    let world = &mut game.worlds[0];
+    let house = world.houses().order()[0];
+    let frame = world.session().binary_frame();
+    let leaves = world.encode_presence_record(house, false, frame).unwrap();
+    assert!(world.issue_local_command(CommandEnvelope::synchronized(leaves, 0)));
+    // The game may close once the relay has that, not before.
+    let live = |game: &PlayingTrio| game.games[0].live.borrow().exit_delivered();
+    game.games[0].live.borrow_mut().keep_running_for_exit();
+    game.cut_off = Some(game.games[0].live.borrow().primary_addr().unwrap());
+    game.run(1_000);
+    assert!(!live(&game));
+    game.cut_off = None;
+    game.run(2_000);
+    assert!(live(&game));
+    assert_eq!(game.computer_plays_first(), [true; 3]);
+
+    let relay = game.relay.socket.local_addr().unwrap();
+    let world = takeover_world(0);
+    let again = relay_game_started(
+        1,
+        [0, 3],
+        (&SecretKey::new([21; 32]), relay),
+        None,
+        Default::default(),
+        world.state_hash(),
+    );
+    again.live.borrow_mut().begin_match_restore();
+    game.worlds[0] = world;
+    game.cut_off = Some(again.live.borrow().primary_addr().unwrap());
+    let closed = std::mem::replace(&mut game.games[0], again);
+    let mut closed = closed.live.into_inner().into_transport_keeping_place();
+    closed.retire_relay();
+    assert!(!closed.relay_retirement_pending());
+    for tick in 0..64 {
+        closed.service((game.now >> 4) + tick);
+    }
+    drop(closed);
+    game.run(20_000);
+    let status = game
+        .relay
+        .server
+        .local_match_status([17; 16], u64::from(game.now));
+    assert_eq!(status.unwrap().active_sources, 0b111);
+
+    game.cut_off = None;
+    game.run(1_000);
+    assert_eq!(game.computer_plays_first()[1..], [true; 2]);
+    let behind = game.run_until_first_is_back(60_000);
+    assert!(behind < 100, "{behind} frames behind");
+    assert!(!game.games[0].live.borrow().restoring_match());
+    game.run(5_000);
+    assert_eq!(game.computer_plays_first(), [false; 3]);
+    game.assert_alike();
 }
 
 /// Whoever leads at a hold stops the relay's clock at once. When nobody does,

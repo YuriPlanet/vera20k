@@ -270,7 +270,7 @@ impl FrameWorldIndex {
                     Vec::new()
                 },
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     frame,
                 ),
             };
@@ -624,7 +624,7 @@ impl View {
                     .and_then(|d| d.house())
                     .is_some_and(|house| house != owner && !relations.allied(house)),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     binary_frame,
                 ),
             });

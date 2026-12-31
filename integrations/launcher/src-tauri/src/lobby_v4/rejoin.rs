@@ -6,7 +6,7 @@ use super::{normalize_lobby_url, ActiveSession, LobbyManager};
 use crate::config::{app_data_dir, load_config};
 use crate::vera_cli::RunningEngine;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
@@ -79,6 +79,12 @@ impl PlayerLaunch {
         Ok(())
     }
 
+    /// Whether the computer plays the base of a player who is away, who can
+    /// then come back.
+    fn keeps_place(&self) -> bool {
+        self.options["launch"]["options"]["computer_takeover"] == true
+    }
+
     pub(super) fn source(&self) -> Option<u64> {
         self.start["users"].as_array()?.iter().find(|user| {
             user["player_id"].as_str() == Some(&self.session.player_id)
@@ -123,6 +129,11 @@ pub(super) fn still_available(id: &str, session: &ActiveSession) -> bool {
         .is_some_and(|(record, _)| record.match_id == id)
 }
 
+/// Whether this session gets its player back into the match saved in `dir`.
+pub(super) fn offered(dir: &Path, session: &ActiveSession) -> bool {
+    load(dir, &session.lobby_url, Some(session)).is_some()
+}
+
 fn configured_lobby() -> String {
     normalize_lobby_url(Some(&load_config().lobby_url))
 }
@@ -154,16 +165,15 @@ impl LobbyManager {
             .filter(|(record, _)| record.match_id == match_id)
             .ok_or("This match is no longer available to reconnect.")?;
         let mut launch = record.launch;
-        self.refresh_player_grant(app, &mut launch, match_id)
-            .await?;
         let game = self
-            .spawn_player(
+            .return_player(
                 app,
                 running,
                 vera_bin,
                 ra2_dir,
                 &mut launch,
-                Some(&record.pings),
+                match_id,
+                &record.pings,
                 true,
             )
             .await?;
@@ -175,6 +185,52 @@ impl LobbyManager {
             map_path: launch.map,
         })
     }
+
+    /// The game closed on a match it had not finished: it crashed, was stopped
+    /// or lost its connection. If it told the lobby so itself, the lobby
+    /// refuses this. `fresh` is the first game of the match. A start that never
+    /// became a match is the page's to give back.
+    pub(crate) fn game_lost(&self, launch: PlayerLaunch, fresh: bool) {
+        if fresh && !offered(&directory(), &launch.session) {
+            return;
+        }
+        let lobby = self.clone();
+        tauri::async_runtime::spawn(async move { lobby.away(&launch).await });
+    }
+
+    /// The lobby counts a player as there until their game says otherwise,
+    /// from the moment it lets them into a match, and nobody's room comes back
+    /// before that. With Computer Takeover this says it for a game that can't.
+    /// The player can still come back.
+    pub(super) async fn away(&self, launch: &PlayerLaunch) {
+        if !launch.keeps_place() {
+            return;
+        }
+        let session = &launch.session;
+        let guard = self.session.lock().await;
+        let read = guard
+            .as_ref()
+            .filter(|active| active.token == session.token)
+            .map_or(session.cursor, |active| active.cursor);
+        drop(guard);
+        let _ = self
+            .http
+            .post(format!("{}/v1/commands", session.lobby_url))
+            .bearer_auth(&session.token)
+            .json(&json!({
+                "request_id": Uuid::new_v4().to_string(),
+                "after": read,
+                "operation": "finish",
+                "payload": {
+                    "match_id": launch.start["match_id"],
+                    "back_to_room": launch.back_to_room,
+                    "result": "disconnected",
+                    "can_return": true
+                }
+            }))
+            .send()
+            .await;
+    }
 }
 
 #[cfg(test)]
@@ -183,7 +239,6 @@ mod tests {
     use crate::lobby_v4::{
         build_player_relay_spawn_ini_with_resume, RelayResumeConfig, RelayRoomKeys,
     };
-    use serde_json::json;
     use std::collections::HashMap;
 
     const ID: &str = "44444444-5555-6666-7777-888888888888";
@@ -280,6 +335,87 @@ mod tests {
             match_rejoin::forget(&dir, ID);
             // The recovery lock file remains so every launcher uses the same lock.
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// What the launcher tells a lobby, for which Windows lacks the mock app.
+    #[cfg(not(windows))]
+    mod told_lobby {
+        use super::*;
+        use crate::lobby_v4::ws_tests::lobby_reading;
+        use std::sync::mpsc;
+        use tauri::async_runtime::block_on;
+        use tauri::test::mock_app;
+
+        /// The launcher `player` is signed in with, and what their lobby is asked.
+        fn signed_in(player: &mut PlayerLaunch) -> (LobbyManager, mpsc::Receiver<(String, Value)>) {
+            let (asked, requests) = mpsc::channel();
+            player.session.lobby_url = lobby_reading(
+                move |request| {
+                    asked.send(request).unwrap();
+                    Some((200, json!({ "events": [], "cursor": 40 })))
+                },
+                Value::Null,
+            );
+            let launcher = LobbyManager::default();
+            *block_on(launcher.session.lock()) = Some(player.session.clone());
+            (launcher, requests)
+        }
+
+        #[test]
+        fn closing_the_launcher_keeps_the_session_that_gets_a_player_back() {
+            for (left_for_now, playing, signs_out) in [
+                (false, false, true),
+                (true, false, false),
+                (false, true, false),
+            ] {
+                let dir = std::env::temp_dir().join(format!("rejoin-{}", Uuid::new_v4()));
+                let mut player = launch(false);
+                let (launcher, requests) = signed_in(&mut player);
+                player.save(&dir).unwrap();
+                drop(match_rejoin::LiveMatch::confirm(dir.clone(), ID, &[19, 42]).unwrap());
+                if !left_for_now {
+                    match_rejoin::forget(&dir, ID);
+                }
+                let app = mock_app();
+                block_on(launcher.close(app.handle(), &dir, playing));
+                let asked: Vec<_> = requests.try_iter().map(|(request, _)| request).collect();
+                assert_eq!(asked, if signs_out { vec!["logout"] } else { vec![] });
+                assert_eq!(block_on(launcher.session.lock()).is_none(), signs_out);
+                // Whoever signs in again signs out first, whatever they left behind.
+                block_on(launcher.sign_out(app.handle()));
+                assert_eq!(requests.try_iter().count(), usize::from(!signs_out));
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+
+        #[test]
+        fn the_lobby_hears_of_a_game_that_could_not_tell_it() {
+            for takeover in [true, false] {
+                let mut player = launch(false);
+                player.back_to_room = true;
+                player.options["launch"]["options"] = json!({ "computer_takeover": takeover });
+                let (launcher, requests) = signed_in(&mut player);
+                // The launcher has read on since the lobby let them back in.
+                block_on(launcher.session.lock()).as_mut().unwrap().cursor = 52;
+                block_on(launcher.away(&player));
+                let asked: Vec<_> = requests
+                    .try_iter()
+                    .map(|(_, body)| (body["after"].clone(), body["payload"].clone()))
+                    .collect();
+                // Without Computer Takeover this would give up their place.
+                let away = json!({
+                    "match_id": ID, "back_to_room": true, "result": "disconnected", "can_return": true
+                });
+                assert_eq!(
+                    asked,
+                    if takeover {
+                        vec![(json!(52), away)]
+                    } else {
+                        vec![]
+                    }
+                );
+            }
         }
     }
 }

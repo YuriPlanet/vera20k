@@ -78,7 +78,7 @@ fn stationary_refuses_strength(
     if hp < object.strength
         && (view.healing.due()
             || entities.estimated_health_at(slot).get() != hp
-            || entity.behind_anim().is_some()
+            || entities.rare_links_at(slot).behind_anim.is_some()
             || view.rules.ares()
             || entity
                 .seldom
@@ -169,7 +169,7 @@ fn stationary_move(
         || entity.cloak().is_some()
         || entity.capture_manager().is_some()
         || world.spawn_managers.get(entity.stable_id()).is_some()
-        || entity.invulnerability().is_some()
+        || entities.invulnerability_at(slot).is_some()
         || entities.berserk_is_active_at(slot)
         || entity.veterancy.rank_changed()
         || entity.parasite().is_infested()

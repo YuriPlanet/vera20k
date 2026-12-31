@@ -378,6 +378,8 @@ pub enum Response {
         official_rulesets: bool,
         /// The lobby offers `auto_ready_option`.
         auto_ready_option: bool,
+        /// The lobby offers `computer_takeover`.
+        computer_takeover: bool,
         /// The lobby offers `chat_box`.
         chat_box: bool,
         /// The lobby offers `start_prompt`.
@@ -1510,6 +1512,7 @@ macro_rules! serial_driver {
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
                                 official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
+                                computer_takeover: session.features.iter().any(|feature| feature == "computer_takeover"),
                                 start_prompt: session.features.iter().any(|feature| feature == "start_prompt"),
                                 match_exit: session.features.iter().any(|feature| feature == "match_exit"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),

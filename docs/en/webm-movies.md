@@ -23,7 +23,8 @@ does not decode (for example AV1 that is not 8-bit 4:2:0), the Bink file
 plays, and with no Bink file of that name the movie is skipped.
 This covers full-screen movies (intro, campaign briefings, sneak peeks) and
 radar movies. The main menu's looping `ra2ts_l.bik`/`ra2ts_s.bik` still play
-only from Bink.
+only from Bink, or from the HD copy an HD art pack brings while HD art is on
+(docs/en/hd-art.md, "HD interface").
 
 Yuri's Revenge and Red Alert 2 ship different movies under the same names
 (`S01_F00E.BIK` in `movmd03.mix` is not the film in `MOVIES02.MIX`), and the

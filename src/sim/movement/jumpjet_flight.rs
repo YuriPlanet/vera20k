@@ -160,7 +160,6 @@ pub struct JumpjetFlightParams {
 
 impl JumpjetFlightParams {
     /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn turn_rate(&self) -> i32 {
         self.turn_rate
     }

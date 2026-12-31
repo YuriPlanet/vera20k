@@ -145,10 +145,8 @@ fn an_ares_force_shield_reaches_buildings_by_their_cells() {
         );
         charge_super(&mut sim, russians, FORCE_SHIELD);
         click(&mut sim, &rules, russians, FORCE_SHIELD, (40, 40));
-        let shielded = [near, edge, out, ally, tank, warping].map(|id| {
-            let entity = sim.substrate.entities.get(id).unwrap();
-            entity.invulnerability().is_some()
-        });
+        let shielded = [near, edge, out, ally, tank, warping]
+            .map(|id| sim.substrate.entities.invulnerability(id).is_some());
         let expected = [true, ares, false, ares, false, !ares];
         assert_eq!(shielded, expected, "ares {ares}");
     }
@@ -354,8 +352,7 @@ fn retail_force_shield_shields_allied_buildings_and_fades() {
         let shield = |sim: &Simulation, id: u64| {
             sim.substrate
                 .entities
-                .get(id)
-                .and_then(|entity| entity.invulnerability())
+                .invulnerability(id)
                 .map(|state| (state.kind(), state.timer().duration()))
         };
         let shielded = Some((InvulnKind::ForceShield, 500));
@@ -437,8 +434,7 @@ fn a_bridge_cell_walks_from_the_ground_centre() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(plant)
-            .and_then(|entity| entity.invulnerability())
+            .invulnerability(plant)
             .map(|state| state.kind()),
         Some(InvulnKind::ForceShield)
     );
@@ -648,9 +644,7 @@ mod sound_reference_history {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(provider)
-                .unwrap()
-                .invulnerability()
+                .invulnerability(provider)
                 .unwrap()
                 .kind(),
             crate::sim::superweapon::invulnerability::InvulnKind::ForceShield

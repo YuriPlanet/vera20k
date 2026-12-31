@@ -850,6 +850,7 @@ impl MapCaptureProfile {
                         | Command::SellBuilding { .. }
                         | Command::LaunchSuperWeapon { .. }
                         | Command::TogglePrimaryFactory { .. }
+                        | Command::HandOver { .. }
                 ),
                 "command is outside the map observation's ordinary order coverage"
             );

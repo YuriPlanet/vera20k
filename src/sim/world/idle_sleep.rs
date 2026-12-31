@@ -145,6 +145,11 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's rare-links column value the turn must leave.
+    expected_rare_links: vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
+    /// The object's invulnerability column value the turn must leave.
+    expected_invulnerability:
+        Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -483,6 +488,8 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_gattling,
+            expected_rare_links: *self.substrate.entities.rare_links(id),
+            expected_invulnerability: self.substrate.entities.invulnerability(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -533,6 +540,8 @@ pub(super) fn finish_sleep_check(
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
     let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
+    let before_rare_links =
+        crate::util::sparse::Sparse::from_value(check.expected_rare_links);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
@@ -543,9 +552,13 @@ pub(super) fn finish_sleep_check(
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
         check.expected_kratos_aircraft_attitude.as_ref(),
+        &before_rare_links,
+        check.expected_invulnerability.as_ref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
+    let after_rare_links =
+        crate::util::sparse::Sparse::from_value(*store.rare_links_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -556,6 +569,8 @@ pub(super) fn finish_sleep_check(
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+        &after_rare_links,
+        store.invulnerability_slot_at(slot).as_ref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -775,13 +790,13 @@ fn building_sleep(
         // below.
         && entity.building_art.tint_sample_is_current(
             entities.flashing_at(slot).flashed(),
-            entity.invulnerability(),
+            entities.invulnerability_at(slot).as_ref(),
             &airstrike_tint,
             false,
         )
         && entities.stage_at(slot).rate() == 0
         && !entities.stage_at(slot).changed()
-        && entity.invulnerability().is_none()
+        && entities.invulnerability_at(slot).is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
         && !entity.needs_warp_ai(status)
@@ -969,7 +984,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && !entities.berserk_is_active_at(slot)
         && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
-        && entity.invulnerability().is_none()
+        && entities.invulnerability_at(slot).is_none()
         && !view.object_custom_sounds.contains_key(&id)
         && !extension_ai_acts(entity, health_val, object, rules)
         && (!rules.ares()
@@ -1047,7 +1062,7 @@ fn infantry_rests(
         && entity.drain.is_idle()
         && !entity.veterancy.rank_changed()
         && !entities.rocking_updates_at(slot)
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()
         && !bombed

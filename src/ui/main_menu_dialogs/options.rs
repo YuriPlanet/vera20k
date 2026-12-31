@@ -1300,6 +1300,8 @@ pub enum LauncherCheckboxId {
     LockCursor,
     /// The window, taskbar and Dock show VERA's artwork instead of the red star.
     VeraIcon,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    DiscordPresence,
     /// A sidebar drawn at a whole multiple draws its radar at that multiple.
     HdRadar,
     /// The online client's enlarged art draws lightly smoothed.
@@ -1670,6 +1672,8 @@ pub const ROWS: &[Row] = {
         row!(General, Checkbox(WideMainMenu), "WideMainMenu"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        row!(General, Checkbox(DiscordPresence), "DiscordPresence"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
         row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
         // The features that change how the game plays, under their master
@@ -1936,6 +1940,8 @@ impl Default for LauncherOptionsValues {
             C::BuildPerimeter,
             C::DistanceSound,
             C::TeammateCursors,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            C::DiscordPresence,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]

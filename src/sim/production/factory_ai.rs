@@ -301,7 +301,7 @@ fn exit_finished_object(
             return;
         }
     }
-    let (exit, clone_ticket) = exit_paid_product(
+    let (exit, clone_ticket, receiver) = exit_paid_product(
         sim,
         rules,
         holder,
@@ -323,6 +323,7 @@ fn exit_finished_object(
                     owner,
                     category,
                     ProductionCancellation::Category(category),
+                    receiver,
                     effects,
                 );
                 finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
@@ -347,7 +348,7 @@ fn exit_finished_object(
             );
             // Wasm module `Birth` (RFC 0001 appendix 4.3), the factory as
             // producer.
-            sim.raise_module_event(rules, effects, ModuleEvent::birth(product, Some(building)));
+            sim.raise_module_event(rules, effects, ModuleEvent::birth(product, receiver));
             // CompletedProduction lets the placed object go; the delete
             // finds none to abandon.
             sim.production

@@ -288,7 +288,9 @@ impl Simulation {
     /// Per_Cell_Process's factory clearance, CloakingTick's destination
     /// exclusion, `UnitClass::Is_Ready_To_Commence`'s contact read
     /// (`0x0074433C`) and [`Self::unit_in_contact_war_factory`] ask it.
-    pub(crate) fn is_weapons_factory(&self, id: u64, rules: &RuleSet) -> bool {
+    /// A read-only native mechanism query; external views still gate the
+    /// identity of the factory by their observation contract.
+    pub fn is_weapons_factory(&self, id: u64, rules: &RuleSet) -> bool {
         is_weapons_factory(&self.substrate.entities, &self.interner, id, rules)
     }
 }
@@ -302,7 +304,7 @@ impl Simulation {
 /// `TemporalClass::CanWarpTarget` (`0x0071AE50`), the Chrono Warp
 /// (`SuperClass::Launch 0x006CC7BC..0x006CC858`) and the locomotor imbue
 /// (`0x0046953E..0x004695E6`).
-pub(crate) fn unit_in_contact_war_factory(
+pub fn unit_in_contact_war_factory(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,

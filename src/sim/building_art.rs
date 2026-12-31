@@ -80,6 +80,7 @@ use crate::sim::world::house_is_human_player;
 use crate::sim::world::reveal_sight_to_current_house;
 pub(crate) use admission::disable_returned_tech_building;
 pub(crate) use admission::enable_building_after_owner_change;
+pub(crate) use admission::enable_cheat_placed_tech_building;
 pub(crate) use admission::finish_authored_building_enable;
 pub(crate) use admission::set_building_stuff_enabled;
 pub(crate) use admission::update_building_absorb_anim;

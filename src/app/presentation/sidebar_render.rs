@@ -1646,17 +1646,15 @@ pub(crate) fn prepare_smooth_sidebar(
         platform.capture.choices(),
         sidebar_surface::touch_hud_active(),
     );
+    let frame = sidebar_surface::sidebar_frame(
+        platform,
+        settings,
+        renderer,
+        frontend.screen,
+        match_state.match_presentation.sidebar_layout_spec(),
+    );
     let scale = (stock || hd_art)
-        .then(|| {
-            sidebar_surface::sidebar_frame(
-                platform,
-                settings,
-                renderer,
-                frontend.screen,
-                match_state.match_presentation.sidebar_layout_spec(),
-            )
-            .draw_scale()
-        })
+        .then(|| frame.draw_scale())
         .filter(|scale| *scale >= 1.0 && scale.fract() == 0.0)
         .map(|scale| scale as u32);
     let side = current_sidebar_side(
@@ -1674,6 +1672,9 @@ pub(crate) fn prepare_smooth_sidebar(
     }
     if let Some(set) = atlases.sidebar_chrome_mut() {
         set.set_smooth_scale(side, gpu, batch, scale, hd_art);
+        if let Some(shown) = set.resolve_side(side) {
+            shown.atlas.ask_hd_shell_scale(frame.scale());
+        }
     }
 }
 

@@ -85,6 +85,7 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         no_harvester_auto_attack: false,
         upgrade_crate_limit: 0,
         extra_upgrade_crates: false,
+        computer_takeover: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,

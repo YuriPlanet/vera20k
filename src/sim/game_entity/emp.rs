@@ -375,7 +375,7 @@ mod receiver {
                 || (victim.bunker.link().installed_in().is_some() && !warhead.penetrates_bunker)
                 || status.is_warped_out()
                 || crate::sim::superweapon::invulnerability::is_invulnerable(
-                    victim.invulnerability(),
+                    self.substrate.entities.invulnerability(target).as_ref(),
                     self.session.binary_frame(),
                 )
                 || status.in_limbo()

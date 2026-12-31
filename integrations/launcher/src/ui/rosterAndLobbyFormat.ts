@@ -798,6 +798,9 @@ export function countryLabelToIndex(label: string): number {
       (!state.user.activeMod && c.name && canonicalStockCountryKey(c.name) === canon)
   );
   if (found) return found.index;
+  if (state.user.activeMod && !state.online.room.isQuickMatch && state.engine.liveProbeJson?.countries) {
+    return -2;
+  }
   const idx = COUNTRIES.indexOf(canon as (typeof COUNTRIES)[number]);
   return idx > 0 ? idx - 1 : -2;
 }
@@ -1250,7 +1253,7 @@ export function localizeDemoReplayDate(raw: string): string {
 
 export function getSelectableCountries(): { index: number; name?: string; label: string }[] {
   const probed = state.engine.liveProbeJson?.countries?.filter((c) => c.selectable);
-  if (probed && probed.length > 0) {
+  if (probed && (probed.length > 0 || state.user.activeMod)) {
     return probed.map((c) => ({ index: c.index, name: c.name, label: c.label || c.name }));
   }
   return [

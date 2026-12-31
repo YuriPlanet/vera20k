@@ -1034,6 +1034,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
                 &self.substrate.miners,
+                &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,

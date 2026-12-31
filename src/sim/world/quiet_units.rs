@@ -170,8 +170,8 @@ pub(super) fn rests(
         // Both drain steps.
         && entity.drain.is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
-        && entity
-            .invulnerability()
+        && entities
+            .invulnerability_at(slot)
             .is_none_or(|curtain| !curtain.updates(frame as i32))
         // The promotion sample, rocking, recoil and the door clock.
         && !entity.veterancy.rank_changed()
@@ -179,7 +179,7 @@ pub(super) fn rests(
         && !entities.voxel_recoil_moves_at(slot)
         && entity.door_rests()
         // The Behind indicator off a hiding cell.
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         // ObjectClass::AI's fall block, the locomotor's admission and
         // FootClass::AI's fall edge.
         && !entity.is_falling_down()
