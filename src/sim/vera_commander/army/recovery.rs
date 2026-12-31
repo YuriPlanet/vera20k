@@ -991,28 +991,32 @@ pub(super) fn pull_back(
         let standby = bays.iter()
             .filter(|(b, sea, _)| *sea == naval && failed_pad != Some(b.id)
                 && reachable(b.cell) && fire(b.cell,p) == 0)
-            .map(|&(b, _, _)| b)
+            .map(|&(b, _, _)| (b, b.cell))
             .chain(mechanics.iter().filter_map(|&(m, kit)| {
-                if m.id == u.id || kit.repair[p.armor] <= 0 || distance_sq(u.cell, m.cell) > 24 * 24 {
-                    return None;
-                }
-                if naval {
-                    if p.underwater || kit.repair_range < 1 || !orders.held(m.id) { return None; }
+                if m.id == u.id || kit.repair[p.armor] <= 0 { return None; }
+                let at = if naval {
+                    if p.underwater || kit.repair_range < 1 || !wait_for_mechanic(m)
+                        || !shore::within_service(u.cell,m.cell) {return None;}
+                    // A busy crew may be inland or on another face of
+                    // the island. Queue beside the next safe beach.
                     shore::rendezvous(sim, rules, profiles, u, m, orders, |sea, land| {
                         fire(sea, p) == 0 && fire(land, kit) == 0
-                    })?;
-                } else if !reachable(m.cell) {
-                    return None;
-                }
-                Some(m)
+                            && shore::safe_crossing(u.cell, sea, |c| fire(c,p) == 0)
+                            && shore::safe_crossing(m.cell, land, |c| fire(c,kit) == 0)
+                    })?.0
+                } else {
+                    if distance_sq(u.cell,m.cell) > 24 * 24 || !reachable(m.cell) {return None;}
+                    m.cell
+                };
+                Some((m, at))
             }))
-            .min_by_key(|b| (!wait_for_mechanic(b), line_key(loads.get(&b.id).copied().unwrap_or(0),
-                waiting.map(|q| q.0), b.id, distance_sq(u.cell, b.cell))))
+            .min_by_key(|&(b, at)| (!wait_for_mechanic(b), line_key(loads.get(&b.id).copied().unwrap_or(0),
+                waiting.map(|q| q.0), b.id, distance_sq(u.cell, at))))
             // Prefer any safe provider. Only an existing patient may
             // wait outside a threatened bay. Enter still checks its fire.
             .or_else(|| {
                 let (id, _, _) = waiting?;
-                bays.iter().find(|(b, _, _)| b.id == id).map(|&(b, _, _)| b)
+                bays.iter().find(|(b, _, _)| b.id == id).map(|&(b, _, _)| (b, b.cell))
             });
         let bay = bays
             .iter()
@@ -1156,22 +1160,23 @@ pub(super) fn pull_back(
         if assigned_crew && !needs_repair(u.hp, p.hp) && meeting.is_none() {
             continue;
         }
-        let waiting_spot = standby.filter(|b| meeting.is_none() && (bay.is_none() || wait_for_mechanic(b)))
-            .and_then(|b| {
+        let waiting_spot = standby.filter(|(b, _)| meeting.is_none() && (bay.is_none() || wait_for_mechanic(b)))
+            .and_then(|(b, anchor)| {
                 let r = reach?;
-                let at = waiting_cell(b.cell, u.cell, waiting.filter(|q| q.0 == b.id).map(|q| q.2),
+                let at = waiting_cell(anchor, u.cell, waiting.filter(|q| q.0 == b.id).map(|q| q.2),
                 // Area guard can chase even targets that cannot hurt the
                 // patient. Prefer the sheltered side of a contested depot.
-                view.contacts().filter(|e| distance_sq(b.cell,e.cell) <= 20*20
+                view.contacts().filter(|e| distance_sq(anchor,e.cell) <= 20*20
                     && profiles.get(e.type_id).is_some_and(|enemy|
                         p.rate_vs(enemy)>0 || enemy.rate_vs(p)>0))
-                    .min_by_key(|e| (distance_sq(b.cell,e.cell), e.id)).map(|e| e.cell),
+                    .min_by_key(|e| (distance_sq(anchor,e.cell), e.id)).map(|e| e.cell),
                 |at| {
                 !meeting_cells.contains_key(&at) && reaches(sim,r,at,0)
                     && (at == u.cell || (!orders.blocks_ground_cell(at,false)
                         && sim.occupancy().get(at.0,at.1).is_none_or(|occ|
                             occ.iter_layer(MovementLayer::Ground).next().is_none())))
                     && fire(at,p) == 0
+                    && (!naval || b.kind != Kind::Vehicle || shore::safe_crossing(u.cell, at, |c| fire(c,p) == 0))
             })?;
                 Some((b,at))
             });

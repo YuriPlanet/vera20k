@@ -2023,6 +2023,26 @@ fn think_with_cache(
         && (money >= 2500 || (frame >= 15000 && money >= 1500));
     let wants_offensive_sw =
         wants_tactical_buildings && (money >= 4000 || (frame >= 18_000 && money >= 2000));
+    // A queued amphibious collector cannot unlock its own control
+    // building. Recheck the pickup and the whole purchase before giving
+    // this pair a construction turn ahead of optional upgrades.
+    let collector_site = || {
+        if !tuning.next_gen || tuning.turtle || frame < 5400 || !econ_ready
+            || !wants_radar || factories.war_factories == 0 || money < 3500
+            || situation.income_inactive || situation.wants_mcv || situation.save_for_mcv
+            || matches!(situation.approach, Approach::Defend | Approach::LastStand)
+            || !profiles.powered_vehicles().iter().any(|&(_, index)| state.plan.unit.contains(&index))
+        { return None; }
+        let (ready, index) = production::first_powered_tank(
+            sim, rules, &view, profiles, money, 2500, |ty| roster.can_build(sim, rules, ty),
+            false, true,
+        )?;
+        if ready || !state.plan.unit.contains(&index) { return None; }
+        let house = sim.houses().get(&owner)?;
+        let unit = rules.type_array_at(crate::rules::object_type::ObjectCategory::Vehicle, index)?;
+        house.planned_robot_center(sim.entities(), sim.interner(), rules, unit)
+            .filter(|&site| !site_failed(house, site))
+    };
     let tech = || {
         if wants_radar {
             wanted_building_with_context(
@@ -2395,6 +2415,7 @@ fn think_with_cache(
                 .or_else(extend_navy)
                 .or(mcv_prerequisite)
                 .or_else(oil_post)
+                .or_else(collector_site)
                 .or_else(|| {
                     if !tuning.next_gen || !tuning.smart_macro || !econ_ready
                         || factories.war_factories == 0 || situation.income_inactive

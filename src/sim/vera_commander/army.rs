@@ -5180,7 +5180,9 @@ pub(crate) fn repair_need(
             }
         } else if kit.repair[profile.armor] > 0 {
             let surface = tuning.next_gen && unit.kind == Kind::Naval && !profile.underwater
-                && kit.repair_range >= 1 && near_site(unit, shore::COAST);
+                && kit.repair_range >= 1
+                && (near_site(unit, shore::COAST)
+                    || state.repair_queue.contains_key(&unit.id) && near_site(unit, 2 * shore::COAST));
             if unit.kind == Kind::Vehicle {
                 value += i64::from(profile.cost);
             }

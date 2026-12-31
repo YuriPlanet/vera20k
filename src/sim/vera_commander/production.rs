@@ -1792,7 +1792,7 @@ pub(crate) fn plan_with_roster(
 
 /// Prefer an existing control center, then the least expensive pair.
 /// A missing center may be the only thing stopping a legal order.
-fn first_powered_tank(
+pub(super) fn first_powered_tank(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
