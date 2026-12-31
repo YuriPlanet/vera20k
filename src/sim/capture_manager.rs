@@ -2756,7 +2756,8 @@ fn capture_reason(
 
 /// The overload presentation selected from the controller's type before the
 /// hit: `Overload.DeathSound=`, `Overload.ParticleSys=` and
-/// `Overload.ParticleSysCount=` resolved against their global defaults.
+/// `Overload.ParticleSysCount=` resolved against their global defaults, or the
+/// stock globals when the controller type cannot be resolved.
 #[derive(Debug, Clone)]
 struct OverloadEffect {
     sound: Option<String>,
@@ -2777,6 +2778,10 @@ pub(crate) struct OverloadHit {
     position: crate::sim::components::Position,
     /// Presentation selected from the controller's type before the hit.
     effect: OverloadEffect,
+    /// Whether the hit ran Phobos' per-type overload path. With no resolvable
+    /// controller type, Phobos defers to stock `HandleOverload()`, keeping
+    /// stock tables, five spark draws, the surviving check and rock magnitudes.
+    phobos_semantics: bool,
 }
 
 /// `CaptureManagerClass::Update @ 0x00471A50`, the Mastermind overload, up to
@@ -2788,7 +2793,9 @@ pub(crate) struct OverloadHit {
 /// (`update_attached_managers`) commits the hit
 /// (`commit_direct_damage_receiver`), then
 /// [`capture_overload_aftermath`] plays the overload voice once
-/// per episode and spawns its configured spark systems (stock five).
+/// per episode and spawns its configured spark systems (stock five). Without a
+/// resolvable controller type, Phobos calls stock `HandleOverload()` instead of
+/// its per-type path.
 #[must_use = "commit_direct_damage_receiver the event, then capture_overload_aftermath"]
 pub(crate) fn capture_overload_hit(
     substrate: &mut ObjectSubstrate,
@@ -2813,12 +2820,15 @@ pub(crate) fn capture_overload_hit(
         .entities
         .get(controller_id)
         .map(|entity| entity.position)?;
-    // Phobos `CaptureManagerClass_Overload_AI`: the controller's type
-    // overrides the global Overload tables and presentation.
+    // Phobos `CaptureManagerClass_Overload_AI`: with a resolvable controller
+    // type, its per-type `Overload.*` keys override the global tables and
+    // presentation. Without one, Phobos calls stock `HandleOverload()`, whose
+    // tables, first-crossing row, five spark draws and rock rule stay stock.
     let controller_type = substrate
         .entities
         .get(controller_id)
         .and_then(|controller| interner.object_type(controller.type_ref(), rules));
+    let phobos_semantics = rules.phobos() && controller_type.is_some();
     let (counts, damages, frames, effect) = if let Some(object_type) = controller_type {
         (
             rules.overload_count_for(object_type),
@@ -2846,18 +2856,14 @@ pub(crate) fn capture_overload_hit(
                     .default_spark_system
                     .as_deref()
                     .and_then(|name| rules.ps_type_id_by_name(name)),
-                particle_count: if rules.phobos() {
-                    rules.mind_control.overload_particle_system_count
-                } else {
-                    5
-                },
+                particle_count: 5,
             },
         )
     };
     let (damage, sound_played, index) = substrate
         .entities
         .update_capture_manager(controller_id, |manager| {
-            manager.overload_tick(counts, damages, frames, effective_count, rules.phobos())
+            manager.overload_tick(counts, damages, frames, effective_count, phobos_semantics)
         })
         .flatten()?;
     // 0x00471B04: `ReceiveDamage(&damage, 0, C4Warhead, NULL, 0, 0, NULL)`.
@@ -2880,6 +2886,7 @@ pub(crate) fn capture_overload_hit(
         index,
         position,
         effect,
+        phobos_semantics,
     })
 }
 
@@ -2909,6 +2916,7 @@ pub(crate) fn capture_overload_aftermath(
         index,
         position,
         effect,
+        phobos_semantics,
         ..
     } = hit;
     let location = crate::sim::movement::ground_pose::position_world_coord(&position);
@@ -2926,7 +2934,7 @@ pub(crate) fn capture_overload_aftermath(
     // whether DefaultSparkSystem resolves or not, and spawns only when it
     // does. Phobos reads the per-type count/system and skips the loop and its
     // draws when the chosen system does not resolve.
-    let particle_draws = if rules.phobos() {
+    let particle_draws = if phobos_semantics {
         if effect.particle_system.is_some() {
             effect.particle_count.max(0)
         } else {
@@ -2970,9 +2978,10 @@ pub(crate) fn capture_overload_aftermath(
     // common Techno rocking slot already ran, so integration waits for its
     // next visit; preserve both angles and the forward rate here.
     // Phobos additionally requires Health > 0, not in limbo and not sinking,
-    // and swaps the two magnitudes for its raw row index.
+    // and swaps the two magnitudes for its raw row index; its no-type fallback
+    // keeps stock `HandleOverload()`'s alive check and magnitude mapping.
     let alive = substrate.entities.is_object_alive(controller_id);
-    let can_rock = if rules.phobos() {
+    let can_rock = if phobos_semantics {
         substrate
             .entities
             .get_with_core(controller_id)
@@ -2987,7 +2996,7 @@ pub(crate) fn capture_overload_aftermath(
     };
     if index > 0 && can_rock {
         let lean_left = rng.next_range_i32_inclusive(0, 100) < 50;
-        let magnitude = if rules.phobos() {
+        let magnitude = if phobos_semantics {
             if index == 1 { 0x3cf5_c28f } else { 0x3c75_c28f }
         } else if index == 1 {
             0x3c75_c28f

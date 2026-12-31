@@ -3029,6 +3029,128 @@ fn convert_reset_mind_control_rebuilds_limits_and_frees_excess() {
 }
 
 #[test]
+fn phobos_overload_without_controller_type_uses_stock_semantics() {
+    let phobos_rules = RULES.replace(
+        "[General]\nAICaptureNormal",
+        "[General]\nPhobos=yes\nAICaptureNormal",
+    );
+    let stock_tables = phobos_rules.clone();
+    let non_monotonic = phobos_rules
+        .replace("OverloadCount=3,6,10,50", "OverloadCount=10,5")
+        .replace("OverloadDamage=0,50,100,500", "OverloadDamage=20,50")
+        .replace("OverloadFrames=30,60,60,60", "OverloadFrames=30,60");
+    for (name, text, nodes, expected_damage, expected_index, expected_frames, expected_magnitude) in [
+        (
+            "index 1 keeps stock rock and five spark draws",
+            stock_tables,
+            4usize,
+            50,
+            1usize,
+            60,
+            0x3c75_c28fu32,
+        ),
+        (
+            "non-monotonic global counts keep the stock first-crossing row",
+            non_monotonic,
+            8,
+            20,
+            0,
+            30,
+            0,
+        ),
+    ] {
+        let rules = rules_from(&text);
+        assert!(rules.phobos());
+        let mut sim = sim(49);
+        let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+        let missing_type = sim.interner.intern("MISSINGOVERLOADTYPE");
+        sim.substrate
+            .entities
+            .get_mut(mind)
+            .unwrap()
+            .set_type_ref_for_test(missing_type);
+        let control_nodes: Vec<ControlNode> = (0..nodes)
+            .map(|index| {
+                ControlNode::new(
+                    900_000 + index as u64,
+                    InternedId::default(),
+                    Default::default(),
+                )
+            })
+            .collect();
+        let mut manager = CaptureManagerState::with_victims_for_test(3, true, &[]);
+        manager.set_nodes_for_test(control_nodes);
+        manager.set_overload_countdown_for_test(0);
+        manager.set_overload_sound_played_for_test(false);
+        sim.substrate
+            .entities
+            .get_mut(mind)
+            .unwrap()
+            .install_capture_manager(Box::new(manager));
+        sim.scenario_rng = SimRng::new(97);
+        let mut replay = sim.scenario_rng.clone();
+        let hit = capture_overload_hit(&mut sim.substrate, &mut sim.interner, mind, &rules)
+            .expect("missing type still resolves the global overload row");
+        assert_eq!(
+            hit.event.damage, expected_damage,
+            "{name}: stock row damage"
+        );
+        assert_eq!(
+            hit.index, expected_index,
+            "{name}: stock first-crossing row"
+        );
+        capture_overload_aftermath(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &sim.map,
+            &mut sim.alpha_shapes,
+            mind,
+            hit,
+            &rules,
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(mind)
+                .unwrap()
+                .capture_manager()
+                .unwrap()
+                .overload_countdown(),
+            expected_frames,
+            "{name}: stock frames apply"
+        );
+        let rate = sim
+            .substrate
+            .entities
+            .rocking(mind)
+            .map_or(0, |state| state.native_bits()[2]);
+        assert_eq!(
+            rate & 0x7fff_ffff,
+            expected_magnitude,
+            "{name}: stock rock rate"
+        );
+        for _ in 0..5 {
+            replay.next_range_i32_inclusive(-200, 200);
+            replay.next_range_i32_inclusive(-200, 200);
+        }
+        if expected_magnitude != 0 {
+            replay.next_range_i32_inclusive(0, 100);
+        }
+        assert_eq!(
+            sim.scenario_rng.state(),
+            replay.state(),
+            "{name}: stock draws five spark pairs (and a lean only with rock)"
+        );
+    }
+}
+
+#[test]
 fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
     for counts in ["1", "1,2"] {
         let text = RULES.replace(
