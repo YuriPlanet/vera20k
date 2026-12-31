@@ -1,0 +1,334 @@
+//! Mobile radiation screens. Use a reachable bank, never the hostile ship's cell.
+use super::*;
+
+type Tile = (u16, u16);
+
+fn crosses(from: Tile, to: Tile, at: Tile, r: i32) -> bool {
+    // Shortest distance to the planned haul, without sampling the path.
+    let (x, y) = (
+        i64::from(to.0) - i64::from(from.0),
+        i64::from(to.1) - i64::from(from.1),
+    );
+    let (a, b) = (
+        i64::from(at.0) - i64::from(from.0),
+        i64::from(at.1) - i64::from(from.1),
+    );
+    let along = a * x + b * y;
+    let len = x * x + y * y;
+    if along <= 0 {
+        return distance_sq(from, at) <= r * r;
+    }
+    if along >= len {
+        return distance_sq(to, at) <= r * r;
+    }
+    i128::from(a * y - b * x).pow(2) <= i128::from(r * r) * i128::from(len)
+}
+
+fn target(e: &Seen) -> bool {
+    !e.invulnerable && matches!(e.kind, Kind::Infantry | Kind::Vehicle | Kind::Naval)
+}
+
+pub(in super::super) fn needed(sim: &Simulation, view: &View, ps: &Profiles, p: &Profile) -> bool {
+    let mut troops = 0;
+    let mut ships = 0;
+    for e in view.contacts().filter(|e| target(e)) {
+        if e.kind == Kind::Naval {
+            if view.own.iter().any(|b| {
+                b.kind.building() && distance_sq(b.cell, e.cell) <= (p.field_radius + 14).pow(2)
+            }) {
+                ships += 1;
+            }
+        } else {
+            troops += 1;
+        }
+    }
+    let wanted = ((troops / 6).min(2) + (ships + 1) / 2).min(3);
+    view.own
+        .iter()
+        .map(|u| u.type_id)
+        .chain(super::super::supply::pending(sim, view))
+        .filter(|&id| ps.get(id).is_some_and(|p| p.field_radius > 0))
+        .count()
+        < wanted
+}
+
+pub(super) fn guard(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    ps: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    resting: &mut BTreeSet<u64>,
+) {
+    let mut avoid = None;
+    let mut covered = Vec::new();
+    for u in view
+        .army()
+        .filter(|u| u.kind == Kind::Infantry && !u.in_team && !u.docked)
+    {
+        let Some(p) = ps.get(u.type_id).filter(|p| p.field_radius > 0) else {
+            continue;
+        };
+        if resting.contains(&u.id)
+            || orders.held(u.id)
+            || state.boarding.contains_key(&u.id)
+            || state.trips.iter().any(|t| t.passengers.contains(&u.id))
+            || state.drops.iter().any(|t| t.passengers.contains(&u.id))
+        {
+            continue;
+        }
+        let last = state.orders.get(&u.id);
+        if u.deploy_transitioning
+            || last.is_some_and(|o| {
+                o.kind == evacuation::EVACUATE && view.frame.saturating_sub(o.frame) < 90
+            })
+        {
+            resting.insert(u.id);
+            orders.hold(u.id);
+            continue;
+        }
+        let Some(gun) = sim
+            .interner()
+            .object_type(u.type_id, rules)
+            .and_then(|ty| ty.weapon_at(1))
+            .and_then(|id| rules.weapon(id))
+        else {
+            continue;
+        };
+        let rad =
+            crate::rules::phobos_radiation::effective_radiation(rules, gun.rad_type.as_deref());
+        let Some(wh) = rules.warhead(rad.site_warhead) else {
+            continue;
+        };
+        let radius = p.field_radius;
+        let hurts = |id| {
+            ps.get(id).is_some_and(|t| {
+                !t.flies
+                    && !t.kind.building()
+                    && wh.verses_f64.get(t.armor).is_some_and(|&v| v > 0.0)
+            }) && sim
+                .interner()
+                .object_type(id, rules)
+                .is_some_and(|t| !t.immune_to_radiation && !t.immune)
+        };
+        let enemies: Vec<_> = view
+            .contacts()
+            .filter(|e| {
+                target(e) && distance_sq(e.cell, u.cell) <= (radius + 18).pow(2) && hurts(e.type_id)
+            })
+            .map(|e| (e.cell, e.kind == Kind::Naval))
+            .collect();
+        if enemies.is_empty() && !u.deployed {
+            continue;
+        }
+        let friendly: Vec<_> = view
+            .own
+            .iter()
+            .filter(|a| !a.docked && !a.airborne && a.id != u.id)
+            .map(|a| (a.cell, a.type_id))
+            .chain(view.allies.iter().map(|a| (a.cell, a.type_id)))
+            .filter(|&(c, id)| distance_sq(c, u.cell) <= (radius + 18).pow(2) && hurts(id))
+            .map(|(c, _)| c)
+            .collect();
+        // Leave a margin for traffic on the way in. Once deployed, a
+        // ship briefly diving or drifting over the edge need not move us.
+        let clearance = if u.deployed { radius } else { radius + 1 };
+        let traffic: Vec<_> = view
+            .own
+            .iter()
+            .filter(|a| !a.docked && a.kind == Kind::Harvester && hurts(a.type_id))
+            .filter_map(|a| {
+                let crate::sim::components::NavTargetRef::Cell { rx, ry } =
+                    sim.entities().get(a.id)?.navigation.nav_com()?
+                else {
+                    return None;
+                };
+                Some((a.cell, (rx, ry)))
+            })
+            .collect();
+        let safe = |at| {
+            if traffic
+                .iter()
+                .any(|&(from, to)| crosses(from, to, at, clearance))
+            {
+                return false;
+            }
+            friendly
+                .iter()
+                .all(|&c| distance_sq(at, c) > clearance * clearance)
+        };
+        let effective = if u.deployed {
+            radius
+        } else {
+            (radius - 1).max(1)
+        };
+        let recent =
+            last.is_some_and(|o| o.kind == DEPLOY && view.frame.saturating_sub(o.frame) < 120);
+        let hit = |at| {
+            enemies
+                .iter()
+                .any(|&(c, _)| distance_sq(at, c) <= effective * effective)
+        };
+        if !u.deployed && recent {
+            resting.insert(u.id);
+            orders.hold(u.id);
+            continue;
+        }
+        if u.deployed || (safe(u.cell) && hit(u.cell)) {
+            if u.deployed && (!safe(u.cell) || (!hit(u.cell) && !recent)) {
+                orders.deploy(state, u);
+            } else {
+                if !u.deployed {
+                    orders.deploy(state, u);
+                }
+                covered.push(u.cell);
+            }
+            resting.insert(u.id);
+            orders.hold(u.id);
+            continue;
+        }
+        // Advance only as far as needed to put the approach inside the field.
+        let Some(zone) = reach_of(sim, ps, u) else {
+            continue;
+        };
+        let blocks = avoid.get_or_insert_with(|| StructureAvoidance::new(sim, rules, view, ps));
+        let mut best = None;
+        for dy in -14i16..=14 {
+            for dx in -14i16..=14 {
+                let (Some(x), Some(y)) = (
+                    u.cell.0.checked_add_signed(dx),
+                    u.cell.1.checked_add_signed(dy),
+                ) else {
+                    continue;
+                };
+                let at = (x, y);
+                let cost = distance_sq(at, u.cell);
+                if cost > 14 * 14
+                    || !hit(at)
+                    || !safe(at)
+                    || covered
+                        .iter()
+                        .any(|&c| distance_sq(at, c) < effective * effective)
+                    || !reaches(sim, zone, at, 0)
+                    || blocks.cell_blocks_ground_move(at, true)
+                {
+                    continue;
+                }
+                let score = enemies
+                    .iter()
+                    .filter(|&&(c, _)| distance_sq(at, c) <= effective * effective)
+                    .map(|&(_, ship)| if ship { 3 } else { 1 })
+                    .sum::<i32>()
+                    .min(8);
+                let key = (cost - 12 * score, at);
+                if best.is_none_or(|old| key < old) {
+                    best = Some(key);
+                }
+            }
+        }
+        if let Some((_, at)) = best {
+            orders.move_to_exact(state, u, at);
+            covered.push(at);
+            resting.insert(u.id);
+            orders.hold(u.id);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod tests {
+    use super::super::tests::{engineer_at, huts_view};
+    use super::*;
+
+    #[test]
+    fn protect_a_mining_route_even_when_both_ends_are_clear() {
+        assert!(crosses((1, 1), (30, 1), (15, 3), 4));
+        assert!(!crosses((1, 1), (30, 1), (15, 6), 4));
+        assert!(!crosses((1, 1), (3, 1), (15, 1), 4));
+    }
+
+    #[test]
+    fn a_deployment_needs_a_live_field_weapon_even_after_a_rename() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = &retail.rules;
+        let mut unit = rules.object("DESO").unwrap().clone();
+        unit.id = "BANK_GUARD".into();
+        assert!(Profile::of(&unit, rules).field_radius > 1);
+        unit.weapon_list[1] = unit.weapon_list[0].clone();
+        assert_eq!(Profile::of(&unit, rules).field_radius, 0);
+        unit.weapon_list[1] = None;
+        assert_eq!(Profile::of(&unit, rules).field_radius, 0);
+        assert_eq!(
+            Profile::of(rules.object("GGI").unwrap(), rules).field_radius,
+            0
+        );
+    }
+
+    #[test]
+    fn a_ship_in_range_allows_a_field_but_traffic_or_a_missile_escape_blocks_it() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = &retail.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let ps = Profiles::new(sim.interner(), rules);
+        let key = |name| sim.interner().get(name).unwrap();
+        let mut unit = engineer_at(9, (51, 51));
+        unit.type_id = key("DESO");
+        unit.kind = Kind::Infantry;
+        let mut view = huts_view(120, vec![unit], Vec::new());
+        view.seen.push(Seen {
+            id: 20,
+            owner: InternedId::default(),
+            type_id: key("BSUB"),
+            kind: Kind::Naval,
+            cell: (54, 51),
+            hp: 500,
+            on_bridge: false,
+            cargo: Vec::new(),
+            invulnerable: false,
+        });
+        let deploy = |view: &View, mut state: ArmyState| {
+            let mut orders = Orders::new(view.owner, 120, 120);
+            guard(
+                &sim,
+                rules,
+                view,
+                &ps,
+                &mut state,
+                &mut orders,
+                &mut BTreeSet::new(),
+            );
+            orders
+                .groups()
+                .iter()
+                .flatten()
+                .any(|e| matches!(e.payload, Command::ToggleInfantryDeploy { entity_id: 9 }))
+        };
+        assert!(deploy(&view, ArmyState::default()));
+        view.seen[0].type_id = key("SUB");
+        assert!(deploy(&view, ArmyState::default()));
+        let mut leaving = ArmyState::default();
+        leaving.orders.insert(
+            9,
+            LastOrder {
+                kind: evacuation::EVACUATE,
+                frame: 100,
+                target: 0,
+            },
+        );
+        assert!(!deploy(&view, leaving));
+        let mut ally = engineer_at(10, (52, 51));
+        ally.type_id = key("E1");
+        ally.kind = Kind::Infantry;
+        view.own.push(ally);
+        assert!(!deploy(&view, ArmyState::default()));
+        view.own[0].deployed = true;
+        assert!(deploy(&view, ArmyState::default()));
+    }
+}

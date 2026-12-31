@@ -9,7 +9,7 @@ use crate::sim::production::can_sell_building;
 mod fallout;
 use fallout::Field;
 
-const EVACUATE: u8 = 36;
+pub(super) const EVACUATE: u8 = 36;
 /// Room for the largest foundations, measured from their own cell.
 const MOST_FOUNDATION: i32 = 12;
 type Cell = (u16, u16);
@@ -210,7 +210,9 @@ pub(crate) fn prepare<'a>(
                     // Small hits can be lethal together.
                     incoming_damage = incoming_damage.saturating_add(damage);
                     let fighting = u.mission == Some(MissionType::Attack) || out_with_attack(state, u.id);
-                    return if going || !fighting {
+                    // A deployed infantryman's escape move also packs up the weapon.
+                    let missile = infantry && u.deployed && matches!(b.profile, ImpactProfile::Rocket { .. });
+                    return if going || !fighting || missile {
                         damage > 0
                     } else {
                         worth_dodging(incoming_damage, u.hp)
