@@ -237,11 +237,9 @@ impl LobbyManager {
 mod tests {
     use super::*;
     use crate::lobby_v4::{
-        build_player_relay_spawn_ini_with_resume, ws_tests, RelayResumeConfig, RelayRoomKeys,
+        build_player_relay_spawn_ini_with_resume, RelayResumeConfig, RelayRoomKeys,
     };
     use std::collections::HashMap;
-    use std::sync::mpsc;
-    use tauri::async_runtime::block_on;
 
     const ID: &str = "44444444-5555-6666-7777-888888888888";
     const BASE: &str = "https://example.invalid";
@@ -278,77 +276,6 @@ mod tests {
             map: Some("ice.map".into()),
             mod_folder: Some("test-mod".into()),
             back_to_room: false,
-        }
-    }
-
-    /// The launcher `player` is signed in with, and what their lobby is asked.
-    fn signed_in(player: &mut PlayerLaunch) -> (LobbyManager, mpsc::Receiver<(String, Value)>) {
-        let (asked, requests) = mpsc::channel();
-        player.session.lobby_url = ws_tests::lobby_reading(
-            move |request| {
-                asked.send(request).unwrap();
-                Some((200, json!({ "events": [], "cursor": 40 })))
-            },
-            Value::Null,
-        );
-        let launcher = LobbyManager::default();
-        *block_on(launcher.session.lock()) = Some(player.session.clone());
-        (launcher, requests)
-    }
-
-    #[test]
-    fn closing_the_launcher_keeps_the_session_that_gets_a_player_back() {
-        for (left_for_now, playing, signs_out) in [
-            (false, false, true),
-            (true, false, false),
-            (false, true, false),
-        ] {
-            let dir = std::env::temp_dir().join(format!("rejoin-{}", Uuid::new_v4()));
-            let mut player = launch(false);
-            let (launcher, requests) = signed_in(&mut player);
-            player.save(&dir).unwrap();
-            drop(match_rejoin::LiveMatch::confirm(dir.clone(), ID, &[19, 42]).unwrap());
-            if !left_for_now {
-                match_rejoin::forget(&dir, ID);
-            }
-            let app = tauri::test::mock_app();
-            block_on(launcher.close(app.handle(), &dir, playing));
-            let asked: Vec<_> = requests.try_iter().map(|(request, _)| request).collect();
-            assert_eq!(asked, if signs_out { vec!["logout"] } else { vec![] });
-            assert_eq!(block_on(launcher.session.lock()).is_none(), signs_out);
-            // Whoever signs in again signs out first, whatever they left behind.
-            block_on(launcher.sign_out(app.handle()));
-            assert_eq!(requests.try_iter().count(), usize::from(!signs_out));
-            std::fs::remove_dir_all(dir).unwrap();
-        }
-    }
-
-    #[test]
-    fn the_lobby_hears_of_a_game_that_could_not_tell_it() {
-        for takeover in [true, false] {
-            let mut player = launch(false);
-            player.back_to_room = true;
-            player.options["launch"]["options"] = json!({ "computer_takeover": takeover });
-            let (launcher, requests) = signed_in(&mut player);
-            // The launcher has read on since the lobby let them back in.
-            block_on(launcher.session.lock()).as_mut().unwrap().cursor = 52;
-            block_on(launcher.away(&player));
-            let asked: Vec<_> = requests
-                .try_iter()
-                .map(|(_, body)| (body["after"].clone(), body["payload"].clone()))
-                .collect();
-            // Without Computer Takeover this would give up their place.
-            let away = json!({
-                "match_id": ID, "back_to_room": true, "result": "disconnected", "can_return": true
-            });
-            assert_eq!(
-                asked,
-                if takeover {
-                    vec![(json!(52), away)]
-                } else {
-                    vec![]
-                }
-            );
         }
     }
 
@@ -408,6 +335,87 @@ mod tests {
             match_rejoin::forget(&dir, ID);
             // The recovery lock file remains so every launcher uses the same lock.
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// What the launcher tells a lobby, for which Windows lacks the mock app.
+    #[cfg(not(windows))]
+    mod told_lobby {
+        use super::*;
+        use crate::lobby_v4::ws_tests::lobby_reading;
+        use std::sync::mpsc;
+        use tauri::async_runtime::block_on;
+        use tauri::test::mock_app;
+
+        /// The launcher `player` is signed in with, and what their lobby is asked.
+        fn signed_in(player: &mut PlayerLaunch) -> (LobbyManager, mpsc::Receiver<(String, Value)>) {
+            let (asked, requests) = mpsc::channel();
+            player.session.lobby_url = lobby_reading(
+                move |request| {
+                    asked.send(request).unwrap();
+                    Some((200, json!({ "events": [], "cursor": 40 })))
+                },
+                Value::Null,
+            );
+            let launcher = LobbyManager::default();
+            *block_on(launcher.session.lock()) = Some(player.session.clone());
+            (launcher, requests)
+        }
+
+        #[test]
+        fn closing_the_launcher_keeps_the_session_that_gets_a_player_back() {
+            for (left_for_now, playing, signs_out) in [
+                (false, false, true),
+                (true, false, false),
+                (false, true, false),
+            ] {
+                let dir = std::env::temp_dir().join(format!("rejoin-{}", Uuid::new_v4()));
+                let mut player = launch(false);
+                let (launcher, requests) = signed_in(&mut player);
+                player.save(&dir).unwrap();
+                drop(match_rejoin::LiveMatch::confirm(dir.clone(), ID, &[19, 42]).unwrap());
+                if !left_for_now {
+                    match_rejoin::forget(&dir, ID);
+                }
+                let app = mock_app();
+                block_on(launcher.close(app.handle(), &dir, playing));
+                let asked: Vec<_> = requests.try_iter().map(|(request, _)| request).collect();
+                assert_eq!(asked, if signs_out { vec!["logout"] } else { vec![] });
+                assert_eq!(block_on(launcher.session.lock()).is_none(), signs_out);
+                // Whoever signs in again signs out first, whatever they left behind.
+                block_on(launcher.sign_out(app.handle()));
+                assert_eq!(requests.try_iter().count(), usize::from(!signs_out));
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+
+        #[test]
+        fn the_lobby_hears_of_a_game_that_could_not_tell_it() {
+            for takeover in [true, false] {
+                let mut player = launch(false);
+                player.back_to_room = true;
+                player.options["launch"]["options"] = json!({ "computer_takeover": takeover });
+                let (launcher, requests) = signed_in(&mut player);
+                // The launcher has read on since the lobby let them back in.
+                block_on(launcher.session.lock()).as_mut().unwrap().cursor = 52;
+                block_on(launcher.away(&player));
+                let asked: Vec<_> = requests
+                    .try_iter()
+                    .map(|(_, body)| (body["after"].clone(), body["payload"].clone()))
+                    .collect();
+                // Without Computer Takeover this would give up their place.
+                let away = json!({
+                    "match_id": ID, "back_to_room": true, "result": "disconnected", "can_return": true
+                });
+                assert_eq!(
+                    asked,
+                    if takeover {
+                        vec![(json!(52), away)]
+                    } else {
+                        vec![]
+                    }
+                );
+            }
         }
     }
 }
