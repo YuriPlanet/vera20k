@@ -1045,12 +1045,45 @@ each other while people watch.
   `vera:sim@1.0` plus the provisional imports of `vera:copilot@1.0`:
   `snapshot_capture`, `copilot_intents`, `async_submit`, `async_receipt` and
   `order_at` (`abi::COPILOT_IMPORTS`, `crates/wasm-ext/src/copilot_host.rs`).
+- The synchronous standard bot uses `order_at(frame, ordinal, order)` with
+  implicit own-seat identity. An ordinal counts accepted orders in the given
+  current binary frame. The result under `Status::Ok` is an i64 admission
+  code: 1 queued, 2 duplicate, 3 backpressure, 4 stale frame, 5 sequence gap,
+  6 conflict. Only 1 admits new work; 2 refers to identical previously
+  queued work. Neither is an execution or task-completion receipt. A host
+  refusal never consumes an ordinal. Do not mix numbered and legacy
+  order entry in a seat. Worker mailbox submission remains a separate
+  protocol. This is a provisional contract, not a frozen RFC addition.
+- Provisional `OrderDispatched` (1057) is the aggregate synchronous standard
+  Bot receiver event on the issuing seat's house. Subscribe using a global
+  repeating trigger (own-house or unbound); other seats and nonstandard
+  modules cannot receive it. The native command drain emits at ReceiptEnd,
+  independently of the runtime-only `recent_receipts` diagnostic journal.
+  Queued event records use the existing saved/hashed event delivery path.
+  `value` is the bit pattern of (submit binary frame:u32 << 32) | ordinal:u32;
+  `value2` packs requested, applied, refused as three u16 words from low to
+  high, upper 16 bits zero. `id` is 0 not dispatched, 1 receiver results, 2
+  cancelled. `frame` is the dispatch binary frame, not the eventual callback
+  frame. A single fully applied shared-route production command may carry
+  its exact own product creation serial in `other`: Queue only for a newly
+  started held object (not an append or resume), Place/Collect for the
+  selected completed held object. Zero means unavailable. This is not
+  proof of delivery; the guest still needs its complete own on-map census.
+  Counts summarize native subcommand outcomes, not a claim of task success.
+  Disabled/retired slots cannot receive callbacks; missing receipts remain
+  unknown. Cancelled-order diagnostic records are not a durable guest feed.
+  The event is a local provisional extension; no existing event renumbering
+  or new import, no change to the worker/player proxy contract.
 - A standard bot seat also reads these properties, which do not exist for any other
   module (`abi::standard_only_property`): a TechnoType's `BuildCost`; an object's
   `VisibleBombAttachment`, and in a `find` whose viewpoint is an own unit `CanEnter`,
   the own carriers it may enter with order 25; a house's `PerFactoryQueues` and
   `UsesPerFactoryQueues`; and `Factory.<Kind>.Exists`, `.Generation`, `.BalanceOwed`,
-  `.Suspended` and `.OnHold` of its own house. An own building answers every
+  `.Suspended`, `.OnHold` and `.ProductEntity` of its own house. The latter
+  is zero for an existing empty holder, an exact own limbo entity ID for
+  a materialized product, and NotFound if the holder/product identity is
+  absent or unavailable. It is not the factory generation or a type handle.
+  An own building answers every
   `Factory.<Kind>` property for the queue of that building, `.Waiting` for the demands
   of it alone, `NativeFactory.*` for its native factory and `IsPrimaryFactory`.
 - `rules.wasm`, `ui.wasm`, map modules and ordinary bots never see that interface: a
@@ -1288,3 +1321,1048 @@ playtest mods. A `--profile fast` client loaded a mod module through the app loa
 in a retail skirmish: the module ran, logged to the chat list and paid credits;
 the waves of `veteran-fury` failed on `IsCivilian` until the module stopped using
 it. The other three mods have run only in the headless test.
+
+
+### StandardPlayer own lifecycle observations (AP022 integration round 14)
+
+StandardPlayer may subscribe house-wide to `Killed`, `TransportEntered` and
+`TransportExited` without binding each object. These are observation-only
+subscriptions: the native emitter must still own the victim (Killed), both
+cargo endpoints (ordinary transport, positive size, `value2 == 0`), or our
+own garrison occupant (`value2 == 1`, any existing site). The delivered
+Killed record is reduced to the own victim and house/frame; killer, warhead,
+coordinates and other damage metadata are not exposed. Ordinary cargo records
+carry the own pair and size; garrison records carry the own occupant, the
+public site serial, the occupant count and `value2 == 1`. Other policies keep
+their existing object/type event scopes. This is not a general object-removal
+or cancellation feed.
+Wire layout and property numbering are unchanged. The source regression is
+authored but not executed in the overlay authoring environment.
+
+
+### StandardPlayer shared-factory abandonment witness (AP022 round 15)
+
+Provisional event `FactoryProductAbandoned` (1058) is a house-wide
+StandardPlayer-only observation, emitted at the existing native AbandonTail
+after an exact own shared-factory held limbo object is discarded. Its
+`subject` is the product creation serial, `house` the factory owner, and
+`frame` the publication frame. Other metadata is not populated; it is not
+a refund amount or success receipt. No client forwarding or Compatibility
+subscription. The native refund and factory lifecycle are unchanged.
+The existing RFC `ProductionCancelled` (1025) remains unsupported.
+Only the Rust SDK constant is added in this overlay; no property or record
+layout change. Queue-only removals and per-factory abandonment are not
+covered. Focused tests authored but not executed.
+
+### StandardPlayer lifecycle feed completion (AP022 W01)
+
+The StandardPlayer trigger scope is `Global` for its house-wide white-listed
+events: `Commanded`, `OrderRefused`, `OrderSucceeded`, `OrderDispatched`,
+`FactoryProductAbandoned`, `Killed`, `TransportEntered`, `TransportExited`,
+`SpiedBy`, `SuperWeaponLaunched`, `HouseTransferred`, `Deployed`, `Birth`,
+`PassengerAdded` and `PassengerRemoved`. `trigger_create` refuses any other
+kind and any foreign fixed house. `raise_module_event` offers global triggers
+as well as object-bound ones, and global triggers keep holder 0. A
+StandardPlayer trigger for these kinds is `Global`, so an unbound own-house
+subscription receives them; `trigger_bind` still accepts and records an own
+object or public TechnoType binding on such a trigger for compatibility with
+the seat binding rules (hidden objects remain `Refused`), without changing
+emission filtering. `Commanded` joined this global list so the bot adapter can
+subscribe house-wide and filter by its own `SimModule` issuer.
+
+Every admitted lifecycle record is re-built inside `offer_module_event` with
+only the own-house view: `house` is the seat, `Killed` drops killer/weapon/
+coordinates, `SpiedBy` keeps the infiltrated building serial and our own spy,
+`SuperWeaponLaunched` keeps only the launch type id, target cell and house,
+`HouseTransferred` keeps the own object and mind-control flag (old owner is
+rewritten to the seat; a gained vs lost object is read from current `Owner`),
+`Deployed` keeps the became serial only when it is ours, `Birth` keeps the
+producer only when it is ours, and cargo/garrison/passenger pairs carry only
+their own endpoints and size/occupant count. Foreign subjects, foreign
+cargo/passenger endpoints, foreign-to-foreign transfers and unseen objects
+never reach the seat. A single shared event is emitted once per drain.
+
+The SDK exposes pure decoders `standard_player::{house_transferred, birth,
+deployed, passenger_changed}` for these normalized records. The bot adapter
+subscribes to `Killed`, `HouseTransferred`, `Commanded`, `OrderRefused`,
+`FactoryProductAbandoned`, `Birth`, `Deployed`, `PassengerAdded` and
+`PassengerRemoved` as optional feeds (event keys 13..16 for the last four).
+`HouseTransferred` reads the current `Owner` to dispatch a gain to
+`object_gained` or a loss to `object_killed`; the other three decode through
+the SDK decoders and call `object_born`, `object_deployed` and
+`passenger_changed` (active `Session` or suspended lifecycle archive; the
+suspended path records facts only and never restores old authority). These
+are facts and hints only; exact dispatch receipts remain the primary result
+path. A refused optional feed registration is recorded per seat in a bounded
+bitmask and logged only on a state change or at the 600-frame cadence; a
+missing feed withholds observations and never fabricates an event, grant,
+completion or retry. With an old host the `LifecycleArchive` stays empty and
+the expansion/recovery confirmation gates (recruit Birth, deploy/place
+Deployed) conservatively do not confirm; only timeouts/retries occur. The
+StandardPlayer-only economic events follow in the same seat-scoped global
+path: `ProductionCancelled` (1025) is raised only after a real native
+`AbandonProduction` refund credits the owner (`AbandonTail`), carrying the
+exact held product serial, owner, TechnoType, refund and remaining balance;
+`Sold` (1066) and `SaleRefund` (1067) are raised at the native Add_Credits
+refund of a completed building sale (`sell_complete`) or Ares repair-depot
+unit sale (`foot_on_sold`), with the same sold serial, owner, TechnoType,
+exact refund and reason (0 building / 1 unit). `RepairToggled` (1068) is
+raised after every real 0<->1 own-building `RepairByte` switch: explicit
+`ToggleRepair` command, automatic repair start/repair-step stops, engineer
+repair stop, capture/owner-change stop, selling stop and debug-trainer stop.
+The event carries new/previous state and an exact origin in `other`:
+`0`=explicit command, `1`=automatic, `2`=engineer, `3`=capture,
+`4`=selling, `5`=debug trainer. Legacy SDK `repair_toggled` accepts only
+`Command` (0), so automatic/other origins are refused and can never be
+misattributed as an explicit command; `repair_toggled_with_source` exposes
+all origins to source-aware consumers. `GrinderRefund` (1069) is raised only
+where `credit_grinder_refund` actually credits Add_Credits for a victim
+entering an own `Grinding=` structure (zero refund/failure raises none):
+`house` = grinder owner, `subject` = victim serial, `id` = victim TechnoType,
+`value` = exact credited i32 refund (negative allowed if native Cost_Of is
+negative), `value2` = source (0 main victim, 1 cargo, 2 parasite), `other`=0;
+SDK `grinder_refund_credited` decodes it (distinct from quote property 331).
+Foreign houses, hidden objects and
+illegal payloads are refused; compatibility modules cannot create or receive
+these events. SDK constants and pure decoders
+`standard_player::{production_cancelled, sold, sale_refund, repair_toggled,
+repair_toggled_with_source}` mirror the same strict payload checks. With an old host these events are
+absent; consumers must remain unconfirmed and never infer success from a
+census gap, refusal or balance change. Focused source tests are authored, not
+executed.
+
+
+### StandardPlayer observation properties (AP022 W02)
+
+Below, a cell in sight is one that a player in the seat would see objects on. With
+Fog of War on, that is current sight, and a revealed-only cell is HIDDEN. With it off,
+explored ground is in sight too. `CellVisible` (403) always means current sight. Every
+machine of a network game gets the same answers: no read uses the longer sight that a
+machine draws for its own player.
+
+One hundred twenty append-only properties (IDs 318..437) follow `ServiceLinkClear`:
+`ActiveWeapon` (318, live selected weapon index; StandardPlayer own object
+only, seen foreign/disguised objects answer HIDDEN),
+`OccupiedReach` (319, occupied building garrison reach in cells; StandardPlayer
+own structure only, seen foreign/disguised structures answer HIDDEN),
+`Controller` (320), `ControlledByOwn` (321), `ControlImmune` (322),
+`FactoryHandoff` (323, native own war-factory contact/tether), `RepairBay`
+(324), `Repairing` (325), `Warping` (326), `InvulnerabilityLeft` (327),
+`ImpactCell` (328), `Homing` (329), `BuildingRepairing` (330, an own
+building's native `BuildingClass+0x6E8` repair switch `RepairByte::is_on`;
+an own non-building answers `Unsupported`) and `GrinderRefund` (331, an own
+object's exact native `TechnoClass::GetRefund` quote including `Soylent=`,
+owner/country/factory-plant modifiers and current policy; read-only quote,
+not grinder/sale admission or execution; foreign/unseen objects are refused),
+`RepairQuoteCost` (332, native `own_repair_quote` cost for an own alive,
+non-constructing/selling repairable structure with missing health and
+`RepairStep>0`; the current switch state is read separately via
+`BuildingRepairing`, ineligible own structures answer `NotFound`, own
+non-buildings `Unsupported`; foreign/unseen refused). `OwnSelected` (333) and
+`OwnControlGroup` (334) are reserved and read `Unsupported`, with `has_kind`
+false: the local player's selection and control groups differ between the
+machines of a network game, and every machine runs the bots, so no simulation
+module may read them. A guest that helps a player gets the units it may order,
+without those the player holds, from `copilot_intents`; a client module reads
+its own player's `Selected` and `ControlGroup`.
+`TeamScriptMember` (335, this seat's own actor recruited by a live same-house
+TeamClass script; local `owned_by_hand` membership only, never another
+player's team roster or revocation) is an own-only seat-local AUTH-01/04 fact; `Earned` (336, own house wallet plus
+cumulative SpentCredits with wrapping i32 add), `InPlayfield` (337, public
+height-aware playfield geometry on a cell), `HasGroundGrid` (338),
+`MapWidth`/`MapHeight` (339/340, fog buffer extent), `CanRepackYard` (341,
+own object native repack prediction), `RulesDigest`/`RulesComplete`
+(342/343, complete immutable RuleSet simulation_config_hash bit pattern as
+u64 and completeness flag; empty/partial rules return 0/Unsupported, never a
+Ready digest) and `PlayfieldWidth`/`PlayfieldHeight` (344/345, declared
+ground extent, Unsupported without playfield bounds) and `AirSortieDock` (346,
+own aircraft's compatible current/nearest own pad serial, 0 none; own-only
+W13 observation, no radio handshake), `HasParasite` (347, own victim parasite
+boolean only, eater identity never exposed) and `TankBunker` (348, own unit's
+confirmed own live tank-bunker serial, 0 none; own-only W11/W12 fact),
+`StrikeKind`/`StrikeRadius` (349/350, cell-only public stock non-Ares
+superweapon warning projection at the warned strike **centre** cell: bitmask
+1=Nuclear/2=Lightning/4=Dominator and max affected-cell radius to expand
+around that centre; nuclear warning anims admitted by psi detection, active
+lightning announced strike, stock Started/Rising announced Dominator; the
+queried cell must be in current sight, fogged cells HIDDEN, out-of-playfield 0),
+`OwnSellable` (351, own structure static native CanSell plus alive, non-passive
+owner and explicit non-constructing/non-Selling/Construction gate; no manual
+holds/group/owned_by_hand), and `ObservedWeaponRange`/`ObservedMindControlRange`
+(352/353, OWN-ONLY broad authored firing reach and optional mind-control reach
+in cells; every foreign object is refused before any weapon read — seen HIDDEN,
+unseen Gone — so no gunner/IFV occupant, garrison crew or armed building-upgrade
+loadout or mind-control presence leaks (critic F1). Own gunner units still use
+`current_weapon`; alive/health>0/active/non-limbo contact gate; no target
+admission/occupant ID/weapon index; -1 mind-control none),
+`StrikeNuclearDamage`/`StrikeLightningDamage`/`StrikeDominatorDamage`
+(354/355/356, OWN-ONLY stock centre-hit damage estimates on a live own
+building: unseen/foreign answers Gone/HIDDEN before any invulnerability,
+stock receiver or module-modifier read (N6/AUTH-05); -1 = no public warning of
+that kind centred on the building's cell, >=0 = stock receiver centre-hit HP
+delta (0 when invulnerable or no object damage), Unsupported = unknown/mod
+receiver or missing stock payload; derived only from the public StrikeKind
+projection and stock rules receiver — module modifiers / AttachEffect armor
+make the result Unsupported, and no hidden inventory or upgrade is read) and
+`StrikeSaleForecast` (357, provisional reserved legacy name and ID; migrated
+StandardPlayer own reads return Unsupported, foreign ACL stays unchanged.
+The previous strategic sale oracle is deprecated, not reinterpreted as damage.
+Guests read 349/350 public warning geometry, 351 OwnSellable and 354–356
+raw centre-hit damage and choose their own policy. The exact map-wide Cells
+query `StrikeKind != 0` enumerates seat-public stock warning centres with
+bounded pagination, including detected nuclear sensors over fog; Ares and
+missing map terrain return Unsupported. No hidden warnings contribute rows.
+The reserved-ID migration is a source proposal pending upstream API approval),
+`Spyable` (358, standard-only visible-target filter: 1 = live, currently
+visible, non-disguised enemy Spyable= building of a non-passive, non-allied
+house; 0 for own/allied/neutral/non-Spyable buildings; unseen Gone, disguised
+HIDDEN; `Find::objects().where_prop(Prop::Spyable, Eq, 1)` yields the legal
+visible spy-target list without exposing unseen enemy buildings),
+`LiberationTarget` (359, standard-only object property on a currently visible
+hostile mind-controlled victim: returns the controller serial only when that
+controller is also currently visible hostile, alive/healthy and its capture
+manager records this seat as the original owner; otherwise 0; unseen Gone,
+disguised HIDDEN; never reveals hidden controllers or foreign-origin victims),
+`RepairBayAvailable` (360, OWN-ONLY actor existential projection of native
+`own_repair_bay_available`: 1 when some own live/non-limbo/healthy
+`UnitRepair=` structure, not constructing/Selling, has radio slot 0 free or
+assigned to this own actor; 0 otherwise; returns no bay identity and performs
+no CanLoad Roger admission; foreign seen HIDDEN, unseen Gone) and
+`UndeployOrigin` (361, OWN-ONLY object property for an own building with
+`UndeploysInto=`: positive `cell_ref` of native `own_undeploy_origin` —
+`(rx+1, ry+1)` when foundation width or height exceeds 2, else `(rx, ry)`;
+0 when the own type is not undeployable; foreign seen HIDDEN, unseen Gone;
+read-only, does not pack or execute UndeployBuilding). `Find::spyable_targets()`
+is the stable SDK query helper for existing `Prop::Spyable` (358).
+`VisibleCrate` (362, Cell, standard-only) mirrors `visible_crate_at`: on a cell
+currently in the seat's sight 1 = live crate overlay (or non-empty crate
+slot when the host has no overlay grid), 0 = visible empty cell; fogged/unseen
+cells HIDDEN; old hosts Unsupported, and
+`RepairBayVisitAvailable` (363, OWN-ONLY own actor existential projection of
+native `can_visit_own_repair_bay`: 1 when this own grounded Unit (not Fly
+movement zone/jumpjet/balloon_hover, order-admitted) can visit some own
+available `UnitRepair=` bay whose `can_load_query` answers Roger; 0 otherwise;
+returns no bay identity; foreign seen HIDDEN, unseen Gone), `BunkerEntryAvailable`
+(364, OWN-ONLY own actor existential projection of native `can_enter_own_bunker`:
+1 when an own order-admitted actor can enter some own order-admitted free
+`Bunker=` site that is not building up/down and whose `can_load_query` answers
+Roger; 0 otherwise; no site identity/hidden state; foreign seen HIDDEN, unseen
+Gone) and `OwnGarrisonAvailable` (365, OWN-ONLY own Infantry existential
+projection of native `can_garrison` over own buildings: 1 when
+`building_can_be_occupied_by` admits this own Infantry into some own live
+non-limbo building; 0 otherwise; only own buildings scanned, so no hidden
+foreign occupancy/upgrade/inventory is read; foreign seen HIDDEN, unseen Gone),
+`VisibleBridgeNeedsRepair` (366, object property available on own or currently
+visible non-disguised live objects: 1 when the type has `BridgeRepairHut=` and
+the public `bridge_hut_can_repair` map query reports repair needed; 0 for a
+visible non-hut or a hut needing no repair; fogged/unseen HIDDEN/Gone; only
+current sight, never a remembered hut), and `EngineeringSite` (367, reserved historical strategy-filtered site;
+migrated reads return Unsupported; unseen Gone, disguised HIDDEN).
+SDK `Find::cells().visible_crates()` and
+`Find::objects().visible_bridge_repair_huts()` remain observable native
+query contracts. The historical `engineering_sites()` query is deprecated;
+use public target rules and the guest's engineering policy.
+`Factory.<Kind>.QueuedCost` (368..373, standard-only house/building
+factory properties appended after `EngineeringSite`: sum over this own
+factory's queued (not active) entries of the seat owner's current native
+`Cost_Of`, each clamped nonnegative and saturated at `i32::MAX`; active held
+product excluded (read `BalanceOwed`), own queue types only, old hosts
+Unsupported; old IDs 189..212 `Factory.<Kind>.Type/Progress/Ready/Queued`
+remain unchanged). Mind-control and Grinder observations (DR-12H-01):
+`ControlledByForeign` (374, own object only: 1 when this own object has a
+live controller owned by another house, else 0; no controller identity),
+`OwnLiberationController` (375, own object only: for this own object with a
+live foreign controller, the controller serial only when that controller is
+currently a visible non-disguised hostile object, else 0; never a hidden
+controller; visible hostile victims originally owned by this seat use
+`LiberationTarget` 359), `VisibleEnemyInvulnerable` (376, own/non-hostile
+answers 0; visible non-disguised hostile foreign object currently invulnerable
+answers 1, visible non-invulnerable 0, unseen Gone, disguised HIDDEN; no timer
+or mechanism), and `GrinderEnterAvailable` (377, own live order-admitted actor
+existential projection of native `can_enter_grinder`: 1 when some own live
+`Grinding=` building admits the actual module entry-click action Grind; 0
+otherwise; no grinder identity; the Enter receiver still decides).
+SDK adds `controlled_by_foreign`, `own_liberation_controller`,
+`visible_enemy_invulnerable`, `grinder_enter_available` and
+`Find::objects().visible_enemy_invulnerable()`; `own_hand_control` is for Guest
+composition of native `owned_by_hand`: the Host answers its own-only
+team-script part and leaves its selection and control-group parts
+`Unsupported` (Host has no manual_actors/player_kept/grouped_only
+policy state; Guest authority composes those with manual holds/owner/
+revocation/epoch).
+Pair/Spatial Query (DR-12H-04/07): existing `Query.viewpoint` may be one own
+active object handle (`Find::viewed_by_object(actor)`); append-only pair
+properties use the queried cell/object as subject and that own viewpoint
+object as the other handle:
+`CanReachBy` (378, Cell): 1 = the own viewpoint actor's MovementZone can reach
+this map cell through the static map ZoneGrid (terrain/path/bridge topology;
+no entity occupancy or dynamic path search, so hidden units/buildings cannot
+alter the answer); 0 = unreachable; Unsupported (Unknown) when no zone grid or
+zone map or no own viewpoint actor; SDK `Find::cells().viewed_by_object(actor)
+.reachable_cells()/unreachable_cells()`; off-map cells NotFound.
+`PairCanTakeBuilding` (379, Object target building): own actor viewpoint
+against target via module-seat engineer action (Capture/Damage/Repair(true)),
+visible bridge-repair hut needing repair, infiltrator action, or own-target
+garrison; visible non-disguised foreign targets never evaluate the own-garrison
+occupant predicate; foreign actor viewpoint HIDDEN; no viewpoint Unsupported;
+SDK `Find::objects().viewed_by_object(actor).pair_can_take_building()`.
+`CanGarrisonBy` (380, Object own building target): own infantry actor viewpoint
+with native `building_can_be_occupied_by`; foreign target HIDDEN; SDK
+`Find::objects().viewed_by_object(actor).can_garrison_by()`. All three are
+standard-only, hidden/unseen objects never match, and old hosts answer
+Unsupported (`can_reach_by_available()` / `pair_can_take_building_available()` /
+`can_garrison_by_available()`).
+Further Pair/Spatial queries: `ShoreReachBy` (381, Cell): subject = target
+front cell, viewpoint = own afloat water actor; 1 when at least one native
+long shore water-post offset (1,2,4,6,8,10,12,16,20,24; diagonal d=r for
+r<=12 else r*2/3) around the target is an open-water cell in the same static
+Water ZoneGrid zone as the actor, else 0; Unsupported (Unknown) when no zone
+grid/Water map, actor not in a valid water zone, or no own viewpoint; static
+map only (no entity occupancy, no visible-hostile safety claim; Guest combines
+visible safety), SDK `Find::cells().viewed_by_object(actor).shore_reachable()`;
+`GrinderAcceptBy` (382, Object own grinder building, viewpoint own actor): 1
+when this own live healthy `Grinding=` structure answers the real module entry
+click action Select == Grind for this own actor, else 0; own target/actor only,
+foreign target/actor HIDDEN, unseen Gone, no viewpoint Unsupported; SDK
+`Find::objects().viewed_by_object(actor).grinder_accept_by()`. Known water
+connectivity Guest equivalent: `Cell::water_zone()` reads public static
+`Zone.Water`, and `standard_player::water_connected(a, b)` returns true iff
+both static water zone IDs are equal (callers first filter known water via
+`Revealed`/`Passable.Float`/`BridgeDeck`); `Err(Unsupported)` is Unknown, never
+disconnected. Old-host checks `shore_reach_by_available()` /
+`grinder_accept_by_available()`.
+Additional safe public GAP_ABI observations (DR-12H-07/01):
+`CanControlNeutralBy` (383, Object pair: visible passive neutral vehicle
+target, viewpoint own controller actor): 1 when native `can_control_neutral`
+admits using the public current-weapon mind-control warhead and full
+multi-slot fire-error `can_engage` answer, 0 for a valid public rejection;
+foreign/absent viewpoint Unsupported/HIDDEN, target unseen Gone/disguised
+HIDDEN; no hidden occupant/upgrade/inventory read; SDK
+`Find::objects().viewed_by_object(controller).can_control_neutral_by()`.
+`IsCampaign` (384, Global): 1 when the match plays a campaign mission,
+cooperative ones included, 0 otherwise (public session fact; SDK `is_campaign()`). `WallAt`
+(385, Cell) and `WallOwnerAt` (386, Cell): currently visible cells only
+(fogged/unseen HIDDEN, never an overlay/wall-owner fog leak); WallAt = 1 when
+the overlay is a rules wall, 0 visible non-wall; WallOwnerAt = `house_ref(index)`
+of the wall owner or 0 when no wall/owner; no overlay grid Unsupported; SDK
+`Cell::wall_at()`/`Cell::wall_owner()`. `VisiblePassiveStructure` (387, Object):
+1 for a currently visible non-disguised foreign live Structure owned by a
+`MultiplayPassive=` house; own/non-structure/non-passive 0; unseen Gone,
+disguised HIDDEN; SDK `visible_passive_structure()` and
+`Find::objects().visible_passive_structures()`. Old-host availability helpers
+`can_control_neutral_by_available()`, `visible_passive_structure_available()`,
+`wall_at_available()`, `wall_owner_at_available()`.
+Additional safe GAP_ABI observations: `CanDisarmOwnBombBy` (388, Object
+own visible bomb-carrier target, viewpoint own actor): 1 when own-visible bomb
+seen/detachable own engineer infantry whose non-`NeverUse` weapons all carry
+`BombDisarm` and public `can_engage` pass; 0 otherwise; own-only target/actor,
+foreign HIDDEN, unseen Gone, no viewpoint Unsupported. Guest `owned_by_hand`/
+manual-hold/authority is NOT read and remains the consumer command gate;
+SDK `Find::objects().viewed_by_object(engineer).can_disarm_own_bomb_by()`.
+`OwnRearmStart` (389, Object own-only): start frame of this own live actor's
+rearm timer, -1 when absent; own-only, foreign HIDDEN, unseen Gone; SDK
+`own_rearm_start()`/`decode_own_rearm_start()`. `EasyCaptureCandidate` (390, reserved historical prospective filter;
+migrated reads Unsupported; unseen Gone, disguised HIDDEN). Use public rule
+facts and visible target HP; `EngineerTakesInOne` (410) remains native
+actor-target capture admission. No hidden foreign warping/queued mission
+read for a prospective candidate. `NavalContactVisible` (391,
+Object visible hostile foreign): live hostile contact in current sight and not
+fully cloaked, or own sensor covers its cell; own/non-hostile 0; unseen Gone,
+disguised HIDDEN; SDK `naval_contact_visible()` and
+`Find::objects().naval_contacts_visible()`. `NavalContactSensedAt` (392,
+Cell): visible cell 1 when the seat house has a sensor there, 0 when visible
+without sensor; fogged/unseen HIDDEN (never exposes sensor coverage through
+fog); SDK `Cell::naval_contact_sensed_at()`. `SpyUniformMatchesVisibleEnemyBy`
+(393, Object visible hostile observer, viewpoint own actor): 1 when
+`is_disguised_to` matches the own actor against that visible hostile observer;
+0 own/non-hostile/no match; unseen Gone/disguised HIDDEN; no hidden spy
+identity; SDK `Find::objects().viewed_by_object(actor).
+spy_uniform_matches_visible_enemy()`. `Find::objects().visible_damaged_bridges()`
+is the native visible_damaged_bridges alias of existing
+`VisibleBridgeNeedsRepair` (366) Eq 1 (visible bridge repair huts needing
+repair). Old-host checks `can_disarm_own_bomb_by_available()`,
+`own_rearm_start_available()`, `easy_capture_candidate_available()`,
+`naval_contact_visible_available()`, `naval_contact_sensed_at_available()`,
+`spy_uniform_matches_visible_enemy_available()`.
+Further safe GAP_ABI facts: `OwnBunkerContact` (394, Object pair: own
+bunker/site target, viewpoint own actor; both own, actor radio slot 0 == site,
+site alive/non-limbo/health>0 and site radio slot 0 == actor → 1; own-only,
+foreign target/actor HIDDEN, unseen Gone, no viewpoint Unsupported; no foreign
+radio/hidden occupant; SDK `Find::objects().viewed_by_object(actor).
+own_bunker_contact_by()`), `IntelligenceContact` (395, Object: visible
+non-disguised hostile foreign live object, cell visible, not invisible/
+invisible_in_game, not fully cloaked unless own sensor covers its cell, not
+disguised → 1; own/non-hostile/invisible/cloaked 0; unseen Gone/disguised
+HIDDEN; SDK `intelligence_contact()`/`Find::objects().intelligence_contacts()`),
+and own-superweapon facts on `Ref::SuperWeapon` for the seat's own superweapon
+(SDK `SuperWeapon` reference; foreign super refs HIDDEN; old hosts Unsupported):
+`OwnSuperEta` (396: -1 no ETA/inactive/suspended/manual/timer not positive,
+0 ready to fire, >0 native remaining charge frames),
+`ChronoSourceCell` (397: `cell_ref` of native SuperClass+0x62 Chronosphere
+source cell, default `(0,0)` encoded as cell reference), `OwnChronoEligible`
+(398, pair: superweapon subject + own actor viewpoint; native non-Ares
+own_chrono_eligible conditions — own live Unit, not organic/naval/jumpjet/
+balloon_hover, not warping/warped-out, not invulnerable, not in contact war
+factory, no cargo/inside transport, order-admitted → 1/0; own-only/foreign
+HIDDEN/Gone, no viewpoint Unsupported; Guest `owned_by_hand` remains a
+consumer gate; Ares form answers Unsupported/Unknown). SDK wrappers
+`own_super_eta()`, `chrono_source_cell()`, `decode_own_super_eta()`,
+`Find::super_weapons().viewed_by_object(actor).own_chrono_eligible()`, and
+availability helpers (`own_bunker_contact_by_available()`, `intelligence_
+contact_available()`, `own_super_eta_available()`, `chrono_source_cell_
+available()`, `own_chrono_eligible_available()`).
+Further safe primary/observable facts: `OwnPrimaryFactory` (399, Object own
+present structure: 1 when the production registry marks it primary for its holder,
+else 0; own-only, foreign HIDDEN/unseen Gone; SDK `own_primary_factory()` and
+`Find::objects().own_primary_factories()`), `OwnPrimarySelectable` (400,
+Object own live structure: Host-verifiable native
+`can_select_factory_primary` — structure, not already primary, type has a
+factory and is not `InvisibleInGame`; health/alive check included; does NOT
+read Guest `owned_by_hand`/peer manual hold; SDK `own_primary_selectable()` and
+`Find::objects().own_primary_selectables()`), `OwnPrimarySameGroupBy` (401,
+Object pair: own primary-factory peer subject, own candidate-building
+viewpoint; 1 when peer own/live/non-limbo/healthy/primary and native
+`same_primary_group` matches raw nonzero Factory RTTI and Naval; foreign/hidden
+peers or viewpoint HIDDEN/Gone, no viewpoint Unsupported; no Guest manual
+state; SDK `Find::objects().viewed_by_object(candidate).
+own_primary_same_group()`), and `SuperActorObservable` (402, Object: own live →
+1; visible foreign live/non-invisible/non-disguised object, not fully cloaked
+unless own sensor covers its cell → 1/0; unseen Gone, disguised HIDDEN; public
+visible fields only; SDK `super_actor_observable()` and
+`Find::objects().super_area_actors()`). SDK availability helpers:
+`own_primary_factory_available()`, `own_primary_selectable_available()`,
+`own_primary_same_group_available()`, `super_actor_observable_available()`.
+Safe current-cell facts for F4/W06/W10: `CellVisible` (403, Cell: 1 when
+the seat's own house currently sees the cell in line of sight, by the
+simulation's sight (`FogState::simulation_sight`, never `is_cell_visible`, which
+adds what one machine draws), 0 when explored-but-not-currently-visible or
+unseen; off-map NotFound; no allocated fog Unsupported; never `Revealed` memory,
+another seat's fog or hidden unit state; SDK `Cell::cell_visible()` /
+`standard_player::cell_visible()` / `cell_visible_available()`; cells Find
+clause Eq1 returns currently visible cells; cells Find with an owner selector
+stays Unsupported), and `GroundWalkable` (404, Cell: ground projection of a cell
+in sight, mirroring native corridor ground observation — requires the
+cell in sight (else HIDDEN), resolved terrain (absent
+Unsupported), playfield membership and current canonical
+`PathGrid::is_walkable` (native `Observation::is_ground_walkable`); 1/0 for a
+visible in-playfield cell; off-map NotFound; missing ground grid Unsupported;
+not a per-SpeedType `Passable.*` row; the visibility gate prevents leaking
+remembered/hidden terrain or hidden structures; PathGrid includes static
+terrain/overlay/structure blocking and keeps native water/bridge walkability,
+so F4 `known_ground` should combine with its water witness as needed; SDK
+`Cell::ground_walkable()` / `standard_player::ground_walkable()` /
+`ground_walkable_available()`). `GroundReachBetween` (cell-to-cell static
+ZoneGrid ground reach for F4 `ground_links`) remains HOOK: Query has one
+viewpoint slot limited to house/object (`query_view` rejects cell refs) and
+property reads do not receive clause values, so a cell→cell pair cannot be
+expressed without changing Query semantics; existing `CanReachBy` covers own
+actor→target cell, and `Zone.Normal` is only a zone ID property (same-zone
+inference is not an independent reach witness).
+F11/F17 safe facts: `BunkerEntryBy` (405, Object pair: own bunker site
+subject, own actor viewpoint; 1 only when native `can_enter_own_bunker` holds —
+both own/order-admitted, site type `Bunker=`, empty bunker occupant, site not
+building up/down, and `can_load_query(site, actor) == Roger`; 0 else;
+foreign site/actor HIDDEN, unseen target Gone, no viewpoint Unsupported; never
+reads a hidden occupant; selects one exact site unlike existential
+`BunkerEntryAvailable`(364); SDK `Find::objects().viewed_by_object(actor).
+bunker_entry_by()` and `bunker_entry_by_available()`), `CurrentProducer` (406,
+TechnoType subject: own seat house's selected online buildable factory handle
+mirroring native `current_producer` via `find_factory(false,true,true)`; 0 when
+none; invalid type NotFound; own-only, never foreign/hidden factories; SDK
+`current_producer(product)`/`current_producer_available()`),
+`PendingProductionCommands` (407, House own-only: 1 when queued input may
+change this house's active production per native
+`has_pending_production_commands`, else 0; foreign houses HIDDEN; SDK
+`pending_production_commands(house)`/availability), and
+`PendingPrimaryCommands` (408, House own-only: queued `TogglePrimaryFactory`
+per native `has_pending_primary_commands`; foreign houses HIDDEN; SDK
+`pending_primary_commands(house)`/availability). F17 delivery observation
+uses existing `Factory.<line>.ProductEntity` / `.Type` / `.Queued` /
+`RunningProduct` / `FactoryHandoff`(323) / own object/type/health facts plus
+406..408 and 399..401; exact native `eligible_factories` per-type list is not
+exposed as a Host query (candidate alternatives must stay conservative/
+Unknown) and `OutputRouting`/route queues/cooldowns/delivery settlement remain
+D3 runtime policy; Guest `owned_by_hand` stays a consumer authority gate.
+Remaining safe spy/engineer/parasite facts: `SpyClassEffectMask` (409, House
+own-only: permanent spy class gains bitmask, bit 1 veteran infantry, bit 2
+veteran units, bit 3 allied tech, bit 4 soviet tech, bit 5 third tech — native
+`spy_class_effect_observed` classes 1..=5; bits 0/6+ zero; foreign houses
+HIDDEN; reads retained House gains only, never spy death/en-route; SDK
+`spy_class_effect_mask(house)`, `spy_class_effect_observed(house,class)`
+(unknown class false), availability), `EngineerTakesInOne` (410, Object pair:
+target building subject, own engineer actor viewpoint; 1 only when native
+`engineer_takes_in_one`/`engineer_building_action` returns `Capture` — own
+actor, observed target, non-human module-seat control projection or human
+player projection; foreign target visible non-disguised evaluates only plain
+non-Ares non-passive public health/type capture; visible foreign capturable
+targets in passive-occupied or Ares non-allied branches answer Unsupported
+(Unknown) because native capture reads own-only Warping / unexposed Ares
+initial_owner, disguised HIDDEN, unseen Gone, no viewpoint Unsupported; no
+hidden occupant/upgrade read; note constructing full-health yields Damage not
+Capture and MCV-type 1x1 undeploy hulks/uncapturable targets yield 0; SDK
+`Find::objects().viewed_by_object(actor).engineer_takes_in_one()` and
+`engineer_takes_in_one_available()`), and `ParasiteReachAgainst` (411, Object
+pair: victim subject, attacker viewpoint; **boolean reach-compatibility** 1
+when native `parasite_reach_against(rules,attacker,victim) > 0`, else 0 —
+own victim and own attacker only (live; native `parasite_can_infect`,
+`can_engage`, parasite warhead armor `can_fire` and positive multiplier,
+projectile `ag`/`aa` by victim aircraft/jumpjet-deployed rule,
+ceil(range_leptons/256) > 0; foreign visible victim or attacker answers
+Unsupported/Unknown because HasParasite/TankBunker and native infection/
+fire_error target state are own-only/HIDDEN); unseen Gone/disguised or
+non-visible attacker HIDDEN, no viewpoint Unsupported; SDK
+`Find::objects().viewed_by_object(attacker).parasite_reach_against()` and
+`parasite_reach_against_available()`). Numeric parasite range cells (and
+`ParasiteReachAgainst` numeric value) remain HOOK: the current get API has no
+viewpoint argument and Find returns handles only, so a numeric pair property
+is not readable through the SDK without changing Query shape; the boolean
+compatibility result is exact native `> 0`.
+F3 legal pair facts: `CanEngageBy` (412, Object pair: target subject, own
+firer viewpoint; own target uses exact native `can_engage` multi-slot
+fire-error query check_range=false; ordinary visible foreign non-disguised
+target uses a **public-safe compatibility predicate** that never calls native
+fire_error and never reads hidden infection/tank-bunker state: own firer
+weapon slots + public target type/armor/air/ag-aa/visible/VisibleEnemyInvulnerable
+facts, returning public-safe 0/1 for normal visible enemy vehicles/buildings;
+Unknown (Unsupported) when a publicly compatible slot is parasitic,
+psychedelic or spawner, a short-range <384-lepton slot targets a Unit, or a
+foreign jumpjet (hidden Deployed) is targeted; disguised HIDDEN, unseen Gone,
+foreign/missing firer HIDDEN, no viewpoint Unsupported; SDK
+`Find::objects().viewed_by_object(firer).can_engage_by()` and
+`can_engage_by_available()`), and `C4PlantableBy` (413, Object pair: target
+building subject own or visible non-disguised, own C4 attacker viewpoint; 1
+when Host PlantC4 admission holds — own alive non-deployed attacker with
+`holds_c4(rank,type)`, target structure alive/healthy/non-dying `CanC4` and
+not `InvisibleInGame`, not invulnerable, valid nav target coordinate; 0 else;
+disguised target HIDDEN, unseen Gone, foreign/missing attacker HIDDEN, no
+viewpoint Unsupported; read-only, no command issued, no hidden
+occupant/upgrade/map state; SDK
+`Find::objects().viewed_by_object(attacker).c4_plantable_by()` and
+`c4_plantable_by_available()`). `VisibleBombAttachment`(253) now refuses a
+seen foreign disguised carrier (HIDDEN) before reading its sample; own,
+visible non-disguised, hidden/unseen, missing-id, Find filter, defusal and
+Compatibility ACLs remain. F3 static unit/weapon/warhead rule metadata
+(`Suicide`, `C4`, `Explodes`, `Ivan`, `IvanBomb`, `BombDisarm`, `NeverUse`,
+`AreaFire`, `CellSpread`, `Verses`) is already readable through raw rules
+(`Rules::get`/D3 rule helpers) and live own weapon via `ActiveWeapon`(318), so
+no duplicate typed trait properties were added; F3 remaining work is D3
+Runtime Order/target/safety/claim logic (see HOOKS §23).
+F10/F5 target and movement facts plus safe pair predicates: existing `Mission`
+(12), `Target` (13), `TargetInRange` (34), `CanFireAtTarget` (35),
+`Destination` (181) and `Deployed` (183) are **own-object only** under
+StandardPlayer: `standard_reads.rs` has no special branch and these names are
+not in `SEEN_OBJECT`, so a visible foreign non-disguised object answers
+HIDDEN, an unseen object Gone and a disguised object HIDDEN. An own `Target`/
+`Destination` raw value may contain an object or cell reference, but a
+foreign object never exposes its TarCom target ID, NavCom destination or
+internal state. `Deployed` keeps the existing Host `is_fully_deployed`
+meaning (not a transition-inclusive native `is_deployed` oracle). SDK adds
+`Techno::destination()`, `target_in_range()`, `can_fire_at_target()` and
+`deployed()` (raw `target`/`mission` already existed); `standard_player`
+adds `mission`/`target`/`destination`/`target_in_range`/`can_fire_at_target`/
+`is_deployed` wrappers (the event decoder `deployed` keeps its name) and
+their `*_available()` checks. New safe Object-pair properties: `CanHurtBy`
+(414, target subject own or currently visible non-disguised, own firer
+viewpoint; boolean safe can-hurt compatibility over invulnerability, target
+air rule (Aircraft/balloon_hover; own jumpjet uses own Deployed; **foreign
+jumpjet target Unsupported/Unknown** because Deployed is own-only/HIDDEN),
+gunner/current or all weapon slots, `!never_use`, projectile `ag`/`aa`,
+warhead armor interaction multiplier and modeled missile-spawn warheads;
+naval special targeting is conservatively 0; never returns target IDs;
+disguised target HIDDEN, unseen Gone, foreign/missing firer HIDDEN, no
+viewpoint Unsupported; SDK `.can_hurt_by()`/`can_hurt_by_available()`), and
+`CanFireAtBy` (415, own target uses exact selected-weapon
+fire-error-with-range; ordinary visible foreign non-disguised target uses the
+same public-safe compatibility predicate plus a conservative public lepton
+range check, public-safe 0/1 for normal vehicles/buildings; Unknown
+(Unsupported) for the same risky parasitic/psychedelic/spawner/short-range
+Unit (<384) or foreign jumpjet cases; disguised HIDDEN/unseen Gone; never
+reveals a foreign TarCom object or cell; SDK `.can_fire_at_by()`/`.can_fire_at_by_available()`). Full
+`deploy_site_admits`/`placement_admits`/`clear_for_deploy` admission stays
+HOOK: it depends on full world occupancy (including hidden enemies, terrain,
+overlays, tiberium, height and map authority) and cannot be safely
+replicated from `CellVisible`(403) + `GroundWalkable`(404) + `Revealed` +
+buildable rules + own occupancy; a safe subset could only return positive
+when fully verified and Unknown otherwise, never an admission verdict.
+AUTH hidden-side-channel fix: for a StandardPlayer seat, legacy `Placeable`(97)
+and append-only `KnownPlaceable`(416) share the safe cell-reader predicate. Any
+foundation cell out of the seat house's sight returns HIDDEN before any
+occupancy read; missing terrain/path-grid/overlay/playfield authority or no
+building placing type returns Unsupported (Unknown). On a footprint in sight,
+GroundWalkable/in-playfield, own or visible non-disguised allied build-area
+providers and whatever stands on the site produce 0/1. A cloaked or disguised
+unit blocks like any other, as it does for a player placing the building: an
+answer of its own would give it away. `Placeable`(97) is therefore no longer an
+OWN_CELL full-occupancy oracle for fogged cells of a StandardPlayer seat; maps,
+mods and Compatibility bots keep its whole-map answer, which does not depend on
+sight. `KnownPlaceable`(416) is the explicit
+append-only safe query (Cells `find` with a building TechnoType and
+`seen_by(me)`; SDK prop constant `Prop::KnownPlaceable`,
+`Find::cells().of_type(TypeRef(ty)).seen_by(me).known_placeable()` and
+`standard_player::known_placeable_available()`; old Hosts lack the property).
+This is a conservative visible-footprint preview subset, not full
+`deploy_site_admits`/`placement_admits`/`clear_for_deploy` admission (those
+remain HOOK; see the append-only safe previews 417..421 below).
+GAP_ABI safe subset properties 417..421 (append-only, standard-only; old Hosts
+without them answer Unsupported/Unknown; total properties now 438 = 0..437):
+`BuildingPerimeterRows` (417, Cell, own structure viewpoint), `ClearForDeploy`
+(418, Cell with query building type), `WallSiteAdmits` (419, Cell with query
+placing type), `OccupiableBuildings` (420, Object, own structures) and
+`PlacementAdmits` (421, Cell with query building type). All five use only legal
+own/current facts and never name a hidden or disguised object or read foreign state.
+`BuildingPerimeterRows`: own live, non-limbo, healthy structure viewpoint only
+(no/foreign/non-structure viewpoint Unsupported or HIDDEN); the candidate cell
+must be on-map, currently visible for the seat and in-playfield ground-walkable
+PathGrid; 1 only on the native perimeter ring around the structure foundation
+(dx/dy in -1..=w/h, skipping the footprint interior; dy-major/dx-minor order not
+observable through find). Fogged/revealed-only cell HIDDEN, missing terrain/path-
+grid/playfield authority or unknown type Unsupported, own dead/limbo structure
+0, interior/outside ring 0; no occupancy or safety/path cache is read.
+`ClearForDeploy`: derives the native deploy origin from the queried unit cell and
+foundation (`w>2 || h>2` shifts NW one cell with wrapping) and applies the same
+safe visible-footprint clear-to-build subset without a build-area requirement:
+all foundation cells in sight (else HIDDEN), terrain/
+path-grid/overlay/playfield authority required (missing Unsupported), blocked/
+non-walkable cells 0, off-map
+origin/NotFound mapped to safe 0. `WallSiteAdmits` and `PlacementAdmits` share
+the same visible-footprint clear-to-build subset; `WallSiteAdmits` does not
+require build area while `PlacementAdmits` additionally requires own/currently
+visible non-disguised allied build-area providers (same safe subset as 416
+KnownPlaceable). Both answer 0 for blocked/non-walkable/outside-area cells;
+out of sight HIDDEN; missing authority
+Unsupported. Type must be a Building category (`view.placing`); direct
+get without query type is Unsupported; non-Building types answer 0 and full
+wall-overlay placement stays HOOK. All four cell readers reject a foreign house
+viewpoint HIDDEN. `OccupiableBuildings`: own live non-limbo healthy structure
+with `CanBeOccupied=yes` and `MaxNumberOccupants - current occupants > 0` answers
+1; own non-structure/dead/limbo/non-occupiable/zero-room answers 0; foreign
+visible structures answer Unsupported (room/occupant state is own-only),
+disguised HIDDEN and unseen Gone. These are conservative safe subsets, not full
+native deploy/placement/wall admission: hidden/world occupancy, MCV self-deploy,
+reserved lanes, Ares/gates and full superweapon/attempt shapes remain HOOK.
+SDK: prop constants 417..421, availability `building_perimeter_rows_available`,
+`clear_for_deploy_available`, `wall_site_admits_available`,
+`occupiable_buildings_available`, `placement_admits_available`; Find helpers
+`Find::cells().viewed_by_object(own_building).building_perimeter_rows()`,
+`Find::cells().of_type(ty).seen_by(me).clear_for_deploy()` / `.wall_site_admits()`
+/ `.placement_admits()`, `Find::objects().occupiable_buildings()`; direct reader
+`standard_player::occupiable_buildings(object)`. Host tests source (NOT_RUN) in
+`standard_reads_tests.rs` cover visible ring/room, fogged/revealed-only HIDDEN,
+foreign viewpoint Unknown, hidden occupant 0, old Host Compatibility Unsupported,
+missing authority, native 3x3 deploy-origin shift and wrapped off-map 0. Round24
+adds safe cell projections for `deploy_admits_at`/`deploy_site_admits` as 433/434
+(own live DeploysInto maker + matching yard type; visible-footprint safe subset,
+full native hidden-world admission/blockers remain HOOK). Round28 adds public
+superweapon facts `SuperTargetAdmits` (435), `SuperAffected` (436),
+`SuperCaptureEligible` (437) with SuperWeapon TypeRef parameter queries.
+Remaining 6 GAP_ABI items stay GAP_ABI/HOOK (no stub property IDs):
+`deploy_clearable_blockers`, `known_direct_counter_fire`,
+`visible_threat_candidates`, `conversion_result`, `initial_map_intel`,
+`naval_site_exists`.
+Incoming shot public observations (append-only StandardPlayer properties 422..429;
+total properties now 438 = 0..437): `IncomingShotCount` (422),
+`IncomingShotMinFrames` (423), `IncomingShotDamage` (424), `IncomingShotWarhead`
+(425), `IncomingShotImpactCell` (426), `IncomingShotSource` (427),
+`IncomingShotProjectile` (428), `IncomingShotHoming` (429). Own target only:
+foreign visible objects answer Unsupported (never expose which public/hidden
+projectiles target them), disguised HIDDEN, unseen Gone. Rows are stored
+projectiles (native `scan_shots_in_flight` semantics) whose target object id is
+this own target and which are publicly
+visible to the seat: own-source projectiles anywhere; non-own (allied/foreign)
+projectiles require current projectile cell in seat sight and aimed impact cell
+in current sight (same rule as public `ImpactCell`). Hidden projectiles and
+foreign shots aimed into fog are skipped, never counted or revealed; 0 means no
+publicly visible incoming shot, not proof that no hidden shot exists. Primary
+shot for single-shot fields is earliest arriving (minimum native
+`shot_projection_frames` floor-sqrt/ceil-division, ties lowest projectile id).
+`IncomingShotCount` counts rows; `IncomingShotMinFrames` -1 none else frames;
+`IncomingShotDamage` is the projectile payload `area_damage` at fire time
+((base*multiplier)>>8; -1 none; reads payload, never a hidden source unit's live
+weapon/veterancy/upgrade state); `IncomingShotWarhead` is a NameKind::Warhead
+type reference (0 none; unresolved/mod warhead Unsupported); `IncomingShotImpactCell`
+is the aim cell ref (0 none; invalid own coordinate Gone); `IncomingShotSource` is
+the own source handle (0 none or source entity gone; foreign/allied source
+HIDDEN); `IncomingShotProjectile` is the visible projectile handle (0 none);
+`IncomingShotHoming` is -1 none / 0 / 1. No shot list/order or all-target
+`shots_in_flight` surface is added; hidden bullets are not counted and public
+foreign targets remain HOOK. SDK: constants 422..429; readers
+`incoming_shot_count`/`incoming_shot_min_frames`/`incoming_shot_damage`/
+`incoming_shot_warhead`/`incoming_shot_impact_cell`/`incoming_shot_source`/
+`incoming_shot_projectile`/`incoming_shot_homing`, availability
+`incoming_shot_*_available`, and `Find::objects().incoming_shots()`
+(`IncomingShotCount >= 1`). Old Hosts answer Unsupported/Unknown; Find page/area
+scan budget is not proof of absence outside it. Host tests source (NOT_RUN) in
+`standard_reads_tests.rs` cover own/foreign/empty values, earliest primary switch,
+hidden projectile skip, fog-aim skip, missing source 0, unknown warhead
+Unsupported, foreign visible/disguised/unseen ACL, Find `Count >= 1` and legacy.
+Public superweapon warnings: existing `StrikeKind`/`StrikeRadius` (349/350)
+already expose the native `ObservedStrike` public stock non-Ares projection at
+currently visible warned centre cells (kind bitmask 1 Nuclear/2 Lightning/4
+Dominator and maximum affected-cell radius; same `public_stock_strikes` /
+`observed_superweapon_strike_at` logic). No duplicate append-only property or
+event id is added. SDK adds convenience `Find::cells().seen_by(me).strike_warnings()`
+over `StrikeKind != 0` and `strike_warning_available()`; `strike_at`/`StrikeInfo`
+decode rows. Fogged cells never match/return HIDDEN; hidden/undeclared warnings
+are never read; Ares/unknown mod warning handlers produce no warning (native
+same).
+Round23 safe Host facts (append-only StandardPlayer properties 430..432; total
+properties now 433 = 0..432): `EligibleFactory` (430, Cell; for a Cells query the
+`type_ref` is the product TechnoType), `WallUpperDamage` (431, Cell) and
+`ForeignYard` (432, Object). Old Hosts lack all three and answer
+Unsupported/Unknown; all three are standard-only and direct/get/find use the
+existing seat gate.
+`EligibleFactory`: 1 only at the anchor cell (`position.rx/ry`) of an own
+factory building that native `eligible_factories` admits for the query product
+type (same online, can-build, ownable and free-aircraft-dock scan as
+`find_factory`, via `Simulation::eligible_factories` / `available_factories`,
+with `skip_busy_airfield=false`, `require_online=true`, `require_can_build=true`).
+Candidate cell must be on-map and currently visible; fogged/revealed-only cells
+HIDDEN; foreign/other building anchor or non-eligible own building answers 0;
+direct get has no product type and answers Unsupported; missing terrain NotFound;
+results are in cell order, not native house building order, and a full eligible
+object list/scope is not exposed. SDK `Find::cells().of_type(product).seen_by(me)
+.eligible_factories()` (`Prop::EligibleFactory == 1`) and
+`eligible_factory_available()`. StandardPlayer `find` normalizes a foreign/absent
+viewpoint to the seat house, so a spoofed viewpoint returns seat results and
+never switches ownership. Host test source (NOT_RUN) covers two visible own
+plants plus revealed-only third own plant and visible foreign plant, product
+PLANT building-product negative, later reveal, foreign viewpoint and legacy.
+`WallUpperDamage`: on a currently visible cell with overlay grid, public rules
+wall flag `WallAt` true answers `overlay_data >> 4` (0..15, the native wall upper
+damage nibble used by joint_ops); visible no-overlay or non-wall overlay cells
+answer 0 (a non-wall overlay high nibble such as ore is never returned as wall
+damage); fogged/revealed-only HIDDEN; off-map NotFound; missing overlay grid
+Unsupported; undamaged wall is 0 (check `WallAt`). Never reads hidden wall/owner
+state. SDK `wall_upper_damage(cell)` / `wall_upper_damage_available()`; Host test
+source (NOT_RUN) covers 0x20->2, 0xF0->15, no overlay, non-wall ORE 0x30->0,
+fogged 0x70 HIDDEN, off-map, missing grid and legacy.
+`ForeignYard`: native `foreign_yard(rules, obs, ty)` public predicate: for an own
+or currently visible non-disguised structure whose type is `[AI] BuildConst=`
+eligible and whose `Owner=` house mask is nonzero and disjoint from this seat
+house's public `country_owner_mask(country)` answers 1/0. Missing house country
+follows native false (0); non-structure/disabled build-const answers 0; foreign
+visible objects answer from their displayed public type; disguised HIDDEN; unseen
+Gone. It is purely a rules/type/seat-country predicate and reads no original
+owner, captured history or foreign private state. SDK `foreign_yard(object)` /
+`foreign_yard_available()` and `Find::objects().foreign_yards()`; Host test source
+(NOT_RUN) covers own native yard 0, own foreign-type yard 1, mixed-owner plain 0,
+visible enemy foreign yard 1, visible enemy native yard 0, hidden enemy Gone,
+Find Eq1/Eq0 and legacy.
+Round23 evaluations that remain HOOK (no fabricated ABI ID): `OriginalOwner` and
+`Captured` are not persisted generic building facts in Host/native Observation;
+only mind-control/trigger ControlNode/house_original_owner internal private link
+exists (cleared by ChangeOwner) and the only public original-owner-derived fact
+is already `LiberationTarget`(359). `ScheduledRelease` is a Runtime/HardReview
+policy planned release set (DeployMcv/release scheduling), not a simulation Host
+fact, so Host cannot derive it; consumers keep the conservative empty set until a
+Runtime-owned plan source exists. `WallBreachInputs` (`WallBreachInput{target,
+actor,wall,post}`) is an L0/Runtime planning output, not a Host fact; Host now
+supplies the public inputs (`WallAt`/`WallOwnerAt`/`WallUpperDamage`, visible
+neutral prize/capture facts, own engineer/contact facts) and consumers must
+construct plans with their own completeness checks. No events added.
+Round24 deploy safe cell facts (append-only StandardPlayer properties 433..434;
+total properties now 438 = 0..437): `DeployAdmitsAt` (433, Cell) and
+`DeploySiteAdmits` (434, Cell). For a Cells query `type_ref` is the yard
+building type and `viewpoint` must be an own live unit maker; the two terms are
+received as `View::placing` and `View::object`. StandardPlayer find normalizes a
+foreign/absent/non-active viewpoint to the seat house, leaving no maker object
+and answering Unsupported; no foreign maker is ever read.
+Common validation (`deploy_terms`): own live, active, non-limbo, non-dying,
+health>0 unit maker; yard type must be a Building TechnoType and exactly match
+the maker's `DeploysInto=` type (`mcv_deploy::deploys_into`); missing maker/yard
+or non-deployable/mismatched maker/yard answer Unsupported (invalid type
+NotFound). Native low-level `deploy_site_admits_at` accepts an arbitrary yard
+argument; this safe fact deliberately restricts to the actual `DeploysInto`
+type. `DeployAdmitsAt`: queried cell is the prospective unit cell, must be
+on-map and in sight (else HIDDEN; off-map NotFound); the
+native deploy origin (`w>2 || h>2` shifts NW one cell with wrapping; 2x2 keeps
+the unit cell) is used; `origin==(0,0)` (non-PlaceAnywhere) answers 0; terrain/
+path-grid/overlay-grid/playfield/fog authority missing answers Unsupported;
+every foundation cell must be in sight (off-map foundation answers 0)
+and in-playfield (else 0); after visibility/authority the PlaceAnywhere early
+native admission answers 1 without reading occupancy (hidden footprint still
+HIDDEN; off-map footprint conservative 0); the maker is lifted and whatever
+else stands in the foundation cells blocks, seen or not (a cloaked or disguised
+unit must not answer differently); native `is_clear_to_build` runs per
+foundation cell with
+registry None, house None, canonical cells, yard type and
+`LiftedUnit::of(maker)`, aggregating ToTile admitted / otherwise !refused
+exactly like `can_place_building_at`. No build-area requirement. Result 1/0 for
+own live matching maker; blocked/non-buildable cells 0; missing
+authority/non-deployable/mismatched maker/yard Unsupported.
+`DeploySiteAdmits`: cell-membership projection of native `deploy_site_admits`
+(which has no cell argument): after the same terms/candidate visibility checks,
+answers 1 only at the own maker's current cell when that site admits, and 0 for
+other currently visible cells (fogged candidate HIDDEN); native site admission
+is exactly the `DeployAdmitsAt` gate at the maker's current cell. It is not a
+claim about queried cells elsewhere and never reads foreign/hidden state.
+SDK: props 433/434; `deploy_admits_at_available()` /
+`deploy_site_admits_available()`; `Find::cells().of_type(yard_type)
+.viewed_by_object(own_maker).deploy_admits_at()` and `.deploy_site_admits()`
+(`DeployAdmitsAt == 1` / `DeploySiteAdmits == 1`). Cell reads have no direct
+get type/viewpoint parameters; use those Find queries. Host test source
+(NOT_RUN) `standard_deploy_admits_cell_facts_are_own_visible_maker_only` covers
+clean 3x3 YARD admission 1, DeploySiteAdmits membership 0 at another visible
+cell, fogged candidate HIDDEN, non-deployable own TANK / non-building yard /
+foreign viewpoint Unsupported, visible enemy blocker 0, path-grid missing
+Unsupported, cloaked hidden occupant 0 and Compatibility missing
+attributes. Residual HOOK: `deploy_clearable_blockers` list/multi-unit lift,
+full world occupancy behind fog, hidden/disguised occupant resolution, arbitrary
+yard-type native low-level query, and full MCV deploy/self-deploy command
+admission remain out of scope; Find page/area budget is not proof of absence.
+Round26 deploy safe-subset precision corrections (no ABI count change: 435 = 0..434,
+433/434 unchanged):
+(1) Walkability: native `Observation::deploy_admits_at`/`deploy_site_admits` ->
+`Simulation::deploy_site_admits_at` -> `can_place_building_at` ->
+`is_clear_to_build` never calls `PathGrid::is_walkable`; foundation admission
+uses terrain/land buildability, overlays, occupancy and playfield (plus ToTile
+aggregation). `path_grid` is required in 433/434 only as authority for
+`LiftedUnit::of(maker)` ground-occupation lift; blocking a buildable foundation
+cell in PathGrid (test blocks (11,11) in the 3x3 footprint) does not refuse
+admission. Host test updated to prove this.
+(2) Origin convention: native `deploy_site_admits_at` calls
+`deploy_origin_from_unit_cell` (foundation `w>2 || h>2` shifts NW one with
+wrapping; 2x2 keeps the unit cell), matching `world::deploy_origin` and actual
+`UnitClass::Deploy`. `mcv_deploy::try_to_deploy` uses unconditional `(-1,-1)` for
+its separate AI fallback site search; it is not the origin convention of
+`Observation::deploy_admits_at`/`deploy_site_admits`, so 433/434 intentionally
+match the Observation/actual-deploy formula (documented divergence). Tests cover
+2x2 at unit cell (16,16) with correct origin, 4x4 at (24,10) shifting NW to
+(23,9), 2x2 origin (0,0) -> 0, and 4x4 at (0,28) wrapping to off-map origin
+(-1,27) -> 0.
+(3) PlaceAnywhere ACL: native `can_place_building_at` returns true before
+terrain/occupancy checks; the safe gate now still requires candidate+all
+foundation cells on-map/currently visible and terrain/path-grid/overlay/playfield/
+fog authority present, then returns 1 without occupancy reads. Fogged footprint
+is HIDDEN (never 1); off-map footprint conservatively 0; visible occupant is
+ignored as native PlaceAnywhere does. Test covers hidden PlaceAnywhere footprint
+HIDDEN and fully visible footprint with a visible enemy blocker -> 1.
+(4) Occupant helper unified: `cells::Reader::placement_occupant_known` is now
+`pub(super)` and the deploy gate calls the same helper as placement previews;
+both cloaked (Unseen) and disguised (Disguised) occupants answer Unsupported.
+Tests cover cloaked and disguised occupants inside a visible footprint.
+Status: ABI remains 435 (0..434); all tests NOT_RUN; no events/triggers changes.
+Round28 superweapon public facts (append-only StandardPlayer properties 435..437;
+total properties now 438 = 0..437): `SuperTargetAdmits` (435, Cell),
+`SuperAffected` (436, Object), `SuperCaptureEligible` (437, Object).
+Query shape: add `View.super_weapon` populated by `query_view` when
+`type_ref` is a SuperWeapon TypeRef (`NAME_SUPER_WEAPON`). Cells and Objects
+queries now accept that TypeRef as a typed superweapon parameter, with strict
+clause allowlists to avoid polluting existing property semantics: a SuperWeapon
+Cells query accepts only `SuperTargetAdmits` property clauses; a SuperWeapon
+Objects query accepts only `SuperAffected`/`SuperCaptureEligible`/`Owner`
+property clauses. Existing TechnoType type_ref behavior is unchanged; other
+property clauses with a SuperWeapon type_ref are rejected Invalid; direct get
+has no superweapon parameter -> Unsupported.
+`SuperTargetAdmits`: resolves valid SuperWeapon TypeRef index/name/type and
+interned type; requires resolved terrain/on-map cell and current seat sight
+(fogged/revealed-only HIDDEN; off-map NotFound); native
+`is_cell_in_playfield` semantics (bounds None true, else height-aware) else 0;
+unknown/missing type or interned name Unsupported. Calls native
+`super_weapon_target_check(rules, seat_house, sw_type, cell, false).is_ok()` for
+stock/non-policy types (1/0; extension kind InvalidPayload -> 0 as native).
+Ares target-policy types (ares_form && super_weapon_target_policy Some) answer
+Unsupported conservatively because native prepare scans hidden designators/
+inhibitors/occupancy without a seat-view gate; documented residual.
+Safe validation applies before the native call only for visible cells/own seat
+house; hidden/foreign state is never exposed.
+`SuperAffected` (436): own or currently visible non-disguised observable objects;
+own/foreign gates use native super_actor_observable_read (live, non-limbo,
+health>0, visible, non-invisible/invisible_in_game, not fully cloaked without
+sensor); unseen Gone, disguised HIDDEN. Stock non-Ares returns true for every
+observable actor; Ares form requires metadata targeting.affects_house intersects
+`ares_house_relation(seat_house, entity.owner)` and `techno_affected` for the
+entity cell/land/kind; missing metadata -> 0 (native false); unknown SuperWeapon
+type -> Unsupported.
+`SuperCaptureEligible` (437): same observable object gate; cases: unknown type
+Unsupported; not observable or `can_be_perma_mind_controlled` false -> 0; stock
+non-Ares -> 1; Ares form requires native subset: dominator capture/permanent
+flags, controlled/permanent capture flags, not driver_killed, promotion
+abilities psionics_immune false, and super_affected true; missing metadata/type
+-> 0; hidden/disguised never reach helper. Uses public rules/visibility only;
+no hidden object reads.
+SDK: props 435..437; availability `super_target_admits_available()`,
+`super_affected_available()`, `super_capture_eligible_available()`; Find helpers
+`Find::cells().of_type(TypeRef::super_weapon(name)).seen_by(me).super_target_admits()`,
+`Find::objects().of_type(TypeRef::super_weapon(name)).seen_by(me).super_affected()`
+and `.super_capture_eligible()`. Host test source (NOT_RUN)
+`standard_super_target_affected_and_capture_facts_are_public_acl_safe` covers
+visible target cell 1, fogged HIDDEN, unknown/non-SW type Unsupported, cell/object
+pollution rejection, own/visible/hidden/disguised affected/capture rows, immune
+vs normal capture eligibility, direct get Unsupported, unknown sw object query
+Unsupported and Compatibility. Ares metadata paths are implemented source-only
+(NOT_RUN; no Ares metadata test fixture in this round).
+Remaining 6 GAP_ABI evaluation (no stub, remain GAP_ABI/HOOK):
+`deploy_clearable_blockers` requires a list of own blocker identities and
+multi-unit LiftedUnit admission, not a single scalar; scalar count would lose
+identity and hidden-world occupancy remains out of scope. `known_direct_counter_fire`
+returns a complex FireEstimate/selected-slot/naval result, not a safe scalar;
+existing 412/414/415 per-pair facts remain. `visible_threat_candidates` is a
+global visible weapon-reach radius/candidate list, not a single property;
+existing per-pair facts remain. `conversion_result` needs command-feedback
+attempt/journal/ConversionKind parameters absent from Query/property shape.
+`initial_map_intel` is deliberately NOT exposed (frozen ore/enemy building prior
+would leak unexplored map state; ACL public facts already MapWidth/MapHeight/
+Playfield*/HasGroundGrid/Passable.*/Zone.*/InPlayfield). `naval_site_exists` needs
+full Placement::probe_cell_for preflight sweep (safety/reserved lanes/crowd/
+strike/placement admission), not safely reducible to a scalar/cell property.
+F3 errand positive effect events (append-only StandardPlayer events 1070..1073;
+not properties): `SuicideDetonated`(1070), `BombExploded`(1071), `C4Planted`(1072)
+and `C4Exploded`(1073). Exact own-seat payload: `house` = actor/planter owner
+array index, `subject` = actor/planter raw serial, `other` = target/carrier/
+building raw serial (authenticated own or currently visible non-disguised at
+effect time; hidden/foreign target IDs never published), `id` = actor
+TechnoType low ID, `cell` = target cell reference, `value`/`value2` reserved 0,
+`frame` = actual binary effect tick. Raised only at real native effect/completion
+sites: suicide weapon self-damage commit (`world_fire.rs` suicide arm);
+Ivan/bomb carrier blast commit (`bomb.rs::bomb_detonate` /
+`bomb_detonate_in_run` after `take_bomb_blast`, actor = retained original
+planter); actual C4/Saboteur charge plant writes (`c4_plant.rs` normal C4 arm and
+`world_orders.rs` Saboteur caller); and C4 expiry forced C4Warhead damage commit
+(or bridge-hut C4 collapse) in `tick_pending_building_detonation` with retained
+C4 planter. Commands, predictions, disappearance, timeout, C4/bomb disarm/clear
+and foreign/illegal payloads never raise these; non-standard/Compatibility seats
+do not see these event kinds (`has_kind`/trigger_create Unsupported). SDK
+`Event::SUICIDE_DETONATED`/`BOMB_EXPLODED`/`C4_PLANTED`/`C4_EXPLODED` constants
+and `standard_player::errand_effect(event, own)` decoder -> `ErrandEffectFact`
+(`kind`, actor/target/type/cell/at frame). Residual HOOK: if the planter entity
+has already expired (BombBlast.planter None or C4 source forgotten), the event
+is conservatively not raised (no forged actor/owner); PostMortem with no retained
+source and Ares SpyEffect.Sabotage with no planter emit no C4Planted; BombDisarm/
+C4 disarm/clear are cancellations and intentionally never emit positive events.
+`initial_map_intel`: native frozen ore/building prior is deliberately NOT
+exposed (unexplored enemy buildings would leak); only static public map facts
+already covered by `MapWidth`/`MapHeight`/`Playfield*`/`HasGroundGrid`/
+`Passable.*`/`Zone.*`/`InPlayfield` are available.
+Properties 320..437 are `standard_only_property`: only a StandardPlayer seat sees them, a merely
+visible foreign object answers the seat refusal tuple `(0, Status::Refused)`
+(the Host `HIDDEN` constant), an unseen object `Gone`, and other modules
+answer `Unsupported`. `ActiveWeapon`/`OccupiedReach` join the
+seen-object allowlist. `ImpactCell`/`Homing` are readable only for a
+projectile the seat already sees (own, allied or over a cell in current
+sight); `Source`, `Target` and raw data stay own-only. `BuildingRepairing` is
+read inside the same own-only block as `Controller`..`InvulnerabilityLeft`
+and is intentionally not added to `READABLE`/`SEEN_OBJECT` (foreign switches
+never cross the seat boundary).
+
+StandardPlayer `find` over scope `Projectiles` (9) is now admitted and runs
+through the same seat gate: only own/allied/in-sight bullets are listed and
+their clauses read through the seat. The other simulation-only scopes stay
+`Refused`. Compatibility modules keep `Refused` for scope 9. `Warping`,
+`InvulnerabilityLeft`, `Controller`/`ControlledByOwn`/`ControlImmune`,
+`FactoryHandoff`, `RepairBay`/`Repairing` follow the native observation
+definitions (`own_warp_in_progress`, `own_invulnerability_left`,
+`controlled_by_own_controller`, `own_control_immune`, `own_factory_handoff`,
+`own_repair_contact`, `own_repair_service`).
+
+### Round29 old ABI GAP_ABI resolution (no ABI count change: 438 = 0..437)
+
+Round29 resolves the 13 legacy ABI properties found by the Round27 interface triage: `Side` (80), `IsCivilian` (89), `Kills` (90), `Losses` (91), `Inaccurate` (125), `Arcing` (126), `Shadow` (127), `MapId` (143), `Script` (144), `Cursor` (145), `Succeeded` (146), `MemberCount` (147), `RechargeTime` (150). All keep their existing IDs: no property is added, removed, renamed or stubbed; `PROPERTIES` and the SDK stay at **438 (0..437, last `SuperCaptureEligible`)**, and none of these old IDs is added to `standard_only_property` (they remain old ABI properties readable by Compatibility seats where the Host has a handler). Round28 append-only properties 435..437 and the remaining 6 NATIVE-OBS GAP_ABI items are unchanged (see below).
+
+| ID | Property | Host result | Standard seat ACL / suggested interface status |
+| --- | --- | --- | --- |
+| 80 | `Side` | `house_property` returns `HouseState::side_index()` (i32) from the new `"Side"` branch. | `PUBLIC_HOUSE` (all seats): own/foreign Ok; missing house Gone; Compatibility Ok. Old Hosts Unsupported. Suggest PARTIAL (real read, tests NOT_RUN). |
+| 89 | `IsCivilian` | `house_property` returns native `house_type_is_civilian(interner, houses, house_id, rules)` = house type country side equals the rules `Civilian` side (not `HouseState::side_index`; preserves native missing-Civilian-side None==None behavior). | `PUBLIC_HOUSE` (all seats): own/foreign Ok; missing house Gone; Compatibility Ok. Old Hosts Unsupported. Suggest PARTIAL. |
+| 90, 91 | `Kills`, `Losses` | `house_property` returns `HouseState::kills()` / `losses()` (units + buildings killed/lost, u32 widened to i64). | Own house Ok; foreign house HIDDEN for StandardPlayer/ClientView; Compatibility Ok; missing house Gone. Old Hosts Unsupported. Suggest PARTIAL. |
+| 125, 126, 127 | `Inaccurate`, `Arcing`, `Shadow` | `props.rs::type_property` gains a `NAME_PROJECTILE` branch using `rules.projectile_at(id)` and returns the parsed projectile bools (1/0; `Shadow` INI default true). Unknown projectile ID is Invalid; other property names Unsupported. | Public type/rules data for every seat (StandardPlayer/ClientView/Compatibility Ok). Old Hosts Unsupported. Suggest PARTIAL. |
+| 150 | `RechargeTime` | `supers.rs::super_weapon_property` returns the current effective frames `instance.recharge_time(sw)` (Super+0x24 custom value when set, else type `RechargeTime=`), matching `SuperClass::GetRechargeTime`. | Own superweapon Ok; foreign super HIDDEN; missing/un-granted Gone. RFC 7.9 marks it W / action 132; this round implements read only (no Host action-132 writer; StandardPlayer set Refused; Compatibility bot set Refused; Mod write stays Unsupported). Old Hosts Unsupported. Suggest PARTIAL. |
+| 143 | `MapId` | ACL_RESTRICTED, no public read. Tag handles do not exist yet (RFC References); map trigger IDs belong to simulation-private stock map trigger definitions, not module triggers, and `ModuleTrigger` has no map ID field. `trigger_property` now explicitly answers `Refused` for `MapId` on a module trigger handle instead of inventing an ID. | StandardPlayer and ClientView uniformly return HIDDEN ((0, Refused)) for MapId/Script/Cursor/Succeeded/MemberCount on every object reference (trigger and never-issued handles alike, so existence never leaks); StandardPlayer set is Refused; ClientView trigger handles HIDDEN; Teams/Triggers/Tags find scopes (4/5/6) are Refused with an empty page for StandardPlayer and ClientView. No new handle kind/scope/property ID. Suggested interface status ACL_RESTRICTED. |
+| 144, 145 | `Script`, `Cursor` | ACL_RESTRICTED, no public read/write. RFC 7.9 marks both as W on Team; RFC References states teams and tags have no handles yet, Host has no Team ref kind, no Team property handler and no Team script/cursor writer. | StandardPlayer set is Refused; StandardPlayer/ClientView read on any object reference is HIDDEN ((0, Refused)); Team find scope (4) is Refused/empty; no fake team state. Suggested interface status ACL_RESTRICTED. |
+| 146, 147 | `Succeeded`, `MemberCount` | ACL_RESTRICTED, no public read. Team state is simulation-private and teams have no handles yet; no Team property handler is added and no count/state is fabricated. On a module trigger handle these names still answer Unsupported (not a trigger field). | StandardPlayer/ClientView read on trigger and unknown object handles is HIDDEN ((0, Refused), uniform, no existence leak); StandardPlayer set Refused; Team find scope (4) Refused/empty. Suggested interface status ACL_RESTRICTED. |
+
+**SDK**: old `Prop` constants unchanged (`props.rs` still 438 aligned); `standard_player.rs` gains documented read helpers `house_side`, `house_is_civilian`, `house_kills`, `house_losses`, `projectile_inaccurate`, `projectile_arcing`, `projectile_shadow`, `own_super_recharge_time` (old Hosts answer Unsupported; no misleading has_kind availability probe for old IDs) plus a unit test fixing the 13 IDs (80, 89, 90, 91, 125, 126, 127, 143..147, 150). ACL_RESTRICTED SDK docs state Team/Tag have no handles and those IDs must not be used for public reads.
+**Tests (source only, all NOT_RUN)**: `standard_reads_tests.rs` adds `standard_old_house_and_projectile_facts_are_acl_safe` (own/public/foreign house Side/IsCivilian/Kills/Losses, missing house Gone, StandardPlayer vs Compatibility, projectile Shell/Arc flags, unknown projectile Invalid, wrong property Unsupported), `standard_old_super_recharge_time_is_own_only_and_read_only` (own 1000 -> custom 400, foreign HIDDEN, missing Gone, StandardPlayer set Refused, Compatibility own Ok/set Refused), and `standard_old_trigger_tag_team_properties_are_acl_restricted` (StandardPlayer seat gate returns HIDDEN (0, Refused) for MapId/Script/Cursor/Succeeded/MemberCount on trigger and never-issued object handles, set Refused, find scopes 4/5/6 Refused/empty; module trigger owner gets explicit MapId Refused while Enabled/Repeat still work and Team-only names remain Unsupported).
+**Static checks**: modified Rust files parse-only `rustfmt --edition 2024 --emit stdout` exit=0 (Host `props.rs`, `mod.rs`, `supers.rs`, `triggers.rs`, `standard_reads_tests.rs`; SDK `standard_player.rs`); `python worklogs/host-sdk/static_check.py` exit=0 (no error/FAIL/Traceback); `git -C work/vera20k diff --check` and `git -C work/wasm-sdk diff --check` clean (only existing CRLF notices); ABI/SDK 438 items aligned 0 mismatch. All execution states **NOT_RUN**; no cargo/rustc/build/test/WASM/real-machine/Sim-bench/Dev120.
+
+**Round28 record (unchanged)**: properties 435 `SuperTargetAdmits` (Cell), 436 `SuperAffected` (Object), 437 `SuperCaptureEligible` (Object) remain append-only StandardPlayer properties in `standard_only_property`; Ares target-policy `SuperTargetAdmits` stays conservatively Unsupported; Ares metadata/dominator paths are source-implemented but untested (NOT_RUN). **Remaining 6 GAP_ABI items unchanged, no stub IDs**: `deploy_clearable_blockers`, `known_direct_counter_fire`, `visible_threat_candidates`, `conversion_result`, `initial_map_intel`, `naval_site_exists` (all remain GAP_ABI/HOOK).
+
+### Round31 append-only semantic state properties + truthfulness/ACL fixes (ABI 466 = 0..465, last `Psycho`)
+
+Round31 adds 28 append-only StandardPlayer-only properties **438..465** (`RadiationLevel` 438, `RadiationExposed` 439, `VisibleGasCloud` 440, `GasDensity` 441, `BerserkActive` 442, `BerserkRemaining` 443, `TemporalTargeted` 444, `TemporalWarpRemaining` 445, `EmpActive` 446, `EmpRemaining` 447, `Operational` 448, `OperationalReason` 449, `EffectiveArmorMultiplier` 450, `EffectiveFirepowerMultiplier` 451, `EffectiveSpeedMultiplier` 452, `EffectiveROFMultiplier` 453, `EffectiveWeaponRangeMultiplier` 454, `AttachEffectActive` 455, `AttachEffectCount` 456, `AttachEffectRemaining` 457, `InvulnerabilityKind` 458, `ForceShieldActive` 459, `IronCurtainActive` 460, `Prone` 461, `Webbed` 462, `WebRemaining` 463, `FearLevel` 464, `Psycho` 465). All 28 are added to `abi::standard_only_property`; they are read-only, no action/write/path/type is added, and no Cheat tier/tier ID/attribute exists. Compatibility/Mod/Map modules answer `has_kind(TABLE_PROPERTY)=false` and `get=Unsupported`; unseen objects/cells answer `Gone` (missing/off-map) or `HIDDEN` where no ABI object exists (fogged cell); no hidden source/owner/anim/particle identity is returned.
+
+`standard_only_property` range/count (computed against `PROPERTIES`, including the dynamic `NativeFactory.*` and named `Factory.*` families): the pre-Round31 set is **184 IDs = 252..317 + 320..437** (`ActiveWeapon` 318 and `OccupiedReach` 319 remain outside); adding 438..465 gives **212 IDs = 252..317 + 320..465** (the earlier paragraph describing 320..437 is the historical Round28 state and remains accurate for that span). Both counts still include the reserved 333 and 334, which have left the list.
+
+**Semantics / ACL (all Host reads; tests ONLY source, NOT_RUN)**
+- 438 `RadiationLevel` (Cell): current-sight cells only, `radiation().damaging_level(cell, rules.radiation.level_max).max(0)`; fogged/revealed-only HIDDEN; off-map NotFound; no site/source leak.
+- 440/441 `VisibleGasCloud`/`GasDensity` (Cell): current-sight live GasCloudSys particles behaving as Gas, marked-for-deletion excluded, cell coords `>>8`; visibility gate first; count is truth, no particle id/source.
+- 439 `RadiationExposed` (Object): own or currently-visible non-disguised object; active, not in limbo, cell damaging level > 0 and category Infantry/Unit/Aircraft (structures only in Phobos builds); unseen/missing Gone, hidden/disguised HIDDEN.
+- 442/443 `BerserkActive`/`BerserkRemaining`: active bool is own/visible; remaining is own-only exact `BerserkState::timer()`; foreign Remaining HIDDEN; distinct from infantry `Psycho`.
+- 444/445 `TemporalTargeted`/`TemporalWarpRemaining`: targeted bool is own/visible `is_warped()`; remaining own-only exact chain-head link `warp_remaining()`, otherwise own link value; 0 only when not targeted, and Unsupported (Unknown) when targeted but the head/link remainder does not resolve; foreign Remaining HIDDEN.
+- 446/447 `EmpActive`/`EmpRemaining`: active bool own/visible; remaining own-only exact `emp_remaining()` (raw timer); foreign Remaining HIDDEN.
+- 448/449 `Operational`/`OperationalReason`: boolean own/visible; reason own-only with precedence 2 (PoweredBy unpowered), 1 (status offline), 4 (structure derelict latch), 3 (structure offline), 5 (Ares toggled-off offline), else 0; legacy `Online` unchanged.
+- 450..454 `Effective*Multiplier` (Object, own-only): Q16.16 fixed point (`(value*65536).round()`); Armor = effective attached/crate armor * module modifiers around Phobos armor stage; Firepower = effective firepower * module firepower effects; Speed = effective speed * speed effects; ROF = attached ROF * ROF effects * crate ROF factor; Range = crate range factor * module RangeMultiplier * active Phobos range multipliers (allow/disallow weapon lists non-empty -> Unsupported; **Round32**: non-zero module flat `Stat::RangeExtra` or active Phobos flat ExtraRange -> Unsupported, see Round32 section); non-finite -> Unsupported. These stages are not claimed to be a complete native effective-stat solver beyond the documented composition.
+- 455..457 `AttachEffectActive`/`AttachEffectCount`/`AttachEffectRemaining`: all own-only (foreign/unseen/disguised HIDDEN/Gone; numeric/no-animation or delayed-pending entries are not legally observable to foreign). **Round32**: Count/Active/Remaining use Ares AttachEffects in-force entries + Phobos `active_effects` only (pending/delayed/offline excluded; see Round32 section); Remaining = shortest positive remaining, -1 when count>0 but no positive remaining (unknown sentinel, never 0), 0 only when none.
+- 458..460 `InvulnerabilityKind`/`ForceShieldActive`/`IronCurtainActive`: own-only (foreign/unseen/disguised HIDDEN/Gone); active only while timer is live; Kind 0 none / 1 IronCurtain / 2 ForceShield; no raw timer. A visible foreign object uses the existing public `VisibleEnemyInvulnerable` bool; exact kind/timers are not exposed to foreign.
+- 461..465 `Prone`/`Webbed`/`WebRemaining`/`FearLevel`/`Psycho`: Prone/Webbed own/visible; WebRemaining/FearLevel/Psycho own-only; non-infantry answers 0; Webbed uses frame remaining > 0; unseen Gone; foreign private fields HIDDEN.
+
+**First-batch truthfulness fixes (no new IDs, no old-ID renumber)**
+- `Parasite` (185) stays the object whose parasite holds this one, 0 for none, for maps, mods and compatibility bots. A StandardPlayer seat gets that reference for its own object only while it can see the parasite, HIDDEN otherwise; foreign objects stay HIDDEN and unseen Gone; `HasParasite` answers yes or no.
+- `props.rs` string `Name` now supports `Ref::House(index)` reading the house public interned name (`house.name()`), missing house Gone; type `Name` unchanged; StandardPlayer `mod.rs` public-text gate admits `Ref::House(_) && name=="Name"` without exposing bot metadata/digest.
+- `mod.rs` adds the 8 Round29 old reads (`Side`, `IsCivilian`, `Kills`, `Losses`, `RechargeTime`, `Inaccurate`, `Arcing`, `Shadow`) to `READABLE` so `has_kind` is truthful for current Hosts (old Hosts answer false; SDK availability helpers are meaningful). The seven Appendix 7.2 properties `TargetPriorityMultiplier` 44, `DamageReceivedExtra` 47, `ReflectDamagePercent` 48, `RevengeWeapon` 49, `PenetratesForceShield` 60, `LaserTrailType` 64, `PowerOutage` 65 remain unwired: not in READABLE, `has_kind(TABLE_PROPERTY)=false`, get/modify Unsupported. `sim/ext_state/modifiers.rs` module docs now state the module/Phobos stages are partial and list these seven.
+- `world::building_power_entity` gains `building_derelict()`; `particles::ParticleSystemStore` gains `gas_cloud_density_at(rules,x,y)`; `Houses` public name helper remains unchanged.
+
+**Third-batch superweapon / ACL corrections**
+- Dominator `announced_pending_strike()` now requires `anim.is_some()` in addition to `ares_super.is_none()` and Started/Rising: a failed/missing warning animation cannot expose the target cell. Existing tests with announcements now pass `Some(1)`; a new test asserts status-only with `None` answers 0.
+- Lightning `LightningStorm::announced_strikes()` iterates the primary storm and every `more` concurrent instance; `observed_superweapon_strike_at` and `public_stock_strikes` use that iterator (multi-instance warnings included); a cfg(test) `push_more_for_test` helper supports the source test.
+- In `standard_reads.rs`, Ares/ares-form rules answer `(0, Status::Unsupported)` for `StrikeKind`/`StrikeRadius`, all `Strike*Damage` estimates before any warning/visibility read; reserved `StrikeSaleForecast` returns Unsupported on own reads (never a fabricated 0/-1).
+- Nuclear PSIWARN over fog: `cell_read`/damage fog gates call new `psi_nuke_warning_at(x,y)`, which accepts only unfinished `PSIWARN` anims where `psi_warning_detected_by(seat_house, anim, rules)` is true and the anim cell matches. Dominator/Lightning still require current cell sight inside their observers; no anim/source identity leaves the Host.
+- `ModuleOffer::SuperWeaponLaunched.cell` is now `Option<(u16,u16)>`; `raise_module_super_weapon_launched` receives `&DomainClaims` and keeps the target cell only when the listening trigger source is `Bot(seat)` with `claims.bot_house(seat)` equal to the launching house (both StandardPlayer and Compatibility); Map/Mod/mod-layer sources always false. Foreign launches therefore have `cell: None` inside the offer before conversion/filtering/callbacks. `fire.rs` clones claims before the raiser and passes it.
+
+**ABI / SDK**
+- `work/vera20k/crates/wasm-ext/abi/src/lib.rs`: PROPERTIES now **466 (0..465)**; 438..465 appended in order, last `Psycho`; all added to `standard_only_property`.
+- `work/wasm-sdk/rust/vera20k-sdk/src/props.rs`: 466 aligned constants 438..465.
+- `work/wasm-sdk/rust/vera20k-sdk/src/standard_player.rs`: 8 Round29 availability helpers (`house_side_available`, `house_is_civilian_available`, `house_kills_available`, `house_losses_available`, `projectile_inaccurate_available`, `projectile_arcing_available`, `projectile_shadow_available`, `own_super_recharge_time_available`) + 28 documented Round31 readers and 28 `*_available()` helpers (all `sys::has_kind(2, Prop::X.0) != 0`); unit test fixes IDs 438..465.
+- `work/wasm-sdk/rust/vera20k-sdk/src/lib.rs`: `Find::radiation()` (`RadiationLevel > 0`), `Find::gas_clouds()` (`VisibleGasCloud == 1`); `strike_warnings` docs note Ares Unsupported, Dominator real anim requirement and all Lightning instances.
+
+**Tests (source only, NOT_RUN; not compile-checked because cargo/rustc are forbidden)**
+- `standard_reads_tests.rs` adds `round31_first_batch_contract_truthfulness_and_acl`, `round31_state_properties_are_acl_safe`, `round31_strike_warning_delayed_channels_are_acl_safe`; existing Dominator notification fixtures in `standard_strike...` use `Some(1)` anim option. Source covers Parasite bool/no raw eater, House Name own/foreign/missing, has_kind for Round29/unwired/new props, Compatibility gates, cell radiation/gas baseline visibility/HIDDEN/NotFound, Berserk/EMP/Temporal/Operational/Effective/AttachEffect/Invulnerability baseline states, Dominator None vs Some, Lightning multi-instance, Ares Unsupported paths.
+- **Remaining / not done**: dedicated positive fixtures for real radiation sites and real gas particles; positive/negative infantry 5-property fixture (`Prone`/`Webbed`/`WebRemaining`/`FearLevel`/`Psycho`) beyond baseline zero checks; dedicated PSIWARN-in-fog detection and SuperWeaponLaunched foreign/own cell-offer tests; `TemporalWarped`/`TemporalErased` state names (intentionally not allocated this round), Cheat tier/instant channel (not approved/not added), M14-M18/M20 and other HOOK items (not in this batch); IDs 466..480 remain unallocated; no runtime validation of the new test fixtures (semantic compile may still need fixes when execution is permitted). All execution states **NOT_RUN**; no cargo/rustc/build/test/WASM/real-machine/Sim-bench/Dev120.
+
+**Static checks (Round31 final)**: all 15 modified Rust files parse-only `rustfmt --edition 2024 --emit stdout` exit=0 (`props.rs`, `mod.rs`, `standard_reads.rs`, `standard_reads_tests.rs`, `building_power_entity.rs`, `particles/mod.rs`, `psychic_dominator.rs`, `lightning_storm.rs`, `event_types.rs`, `modifiers.rs`, `fire.rs`, ABI `lib.rs`, SDK `props.rs`/`standard_player.rs`/`lib.rs`); `python worklogs/host-sdk/static_check.py` exit=0; `git -C work/vera20k diff --check` / `git -C work/wasm-sdk diff --check` exit=0 (only existing LF/CRLF warnings); ABI/SDK 466 vs 466 normalized mismatch 0, last `Psycho`, new 438..465 all aligned. Root `MECHANISM-COVERAGE.csv` was not edited by host-sdk.
+
+### Round32 semantic tightening (no ABI change: 466 = 0..465, last `Psycho`)
+
+Round32 is a Host/SDK-only tightening of Round31 properties 454/455..457/448; no ID, name, table row or Cheat tier/attribute is added or renamed.
+
+- **454 `EffectiveWeaponRangeMultiplier` flat `ExtraRange`**: native composition (`range_with_attach_effects`) multiplies by each active Phobos `WeaponRange.Multiplier`, then adds `cpp_i32(sum(WeaponRange.ExtraRange) * 256.0)` leptons after all multipliers; module `WeaponRangeExtra` is likewise a flat additive in leptons (`module_range_terms()`). Since 454 is a pure Q16.16 multiplier with no weapon base range, an active Phobos effect with nonzero `weapon_range_extra_range` or a non-zero module `Stat::RangeExtra` term can no longer return a value that silently omits the additive term: the Host now returns `(0, Status::Unsupported)` (Unknown). Active range effects with non-empty weapon allow/disallow lists remain `Unsupported`; non-finite results remain `Unsupported`; otherwise the same crate Range factor * module RangeMultiplier * generic active Phobos multiplier product is returned (own-only, foreign HIDDEN). This supersedes the Round31 line saying flat ExtraRange was merely excluded from the output.
+- **455..457 `AttachEffectActive`/`AttachEffectCount`/`AttachEffectRemaining` active filtering**: Phobos now counts and measures only `AttachEffectList::active_effects(effects)` (the same `IsActive` predicate used by stat folds: `is_online`, delay/current_delay==0, initialized, not queued for refresh, and terminal effects with nonzero remaining), gated by `rules.phobos()`. Pending initial-delay, re-creation delay, refresh-delay, uninitialized and offline Phobos instances are excluded from Active/Count/Remaining. Ares `entries()` are the in-force list (entries are pushed only at admission and removed on expiry in the same frame); `AttachedEffect` has no per-entry delay/announce field, and the separate Ares `self_effect: SelfEffectState::Pending` is not in `entries()` and therefore not counted until admitted. **HOOK/limitation**: if Ares exposes a per-entry pending/announce state distinct from `entries()` in the future, revisit; currently no such API exists. All three remain own-only (foreign/unseen/disguised HIDDEN/Gone); Remaining is shortest positive active remaining, -1 when active count > 0 with no positive remaining, 0 only when no active instance.
+- **448/449 `Operational`/`OperationalReason` consumer composition**: Host handler comment and SDK `operational` docs now state explicitly that `Operational` covers only status offline / PoweredBy / building online+derelict+Ares toggle, and does NOT include house LowPower, EMP or Temporal targeting. Consumers must combine `Operational` with `EmpActive` and `TemporalTargeted` (and their own house-power check) and must not treat `Operational=true` as can-fire or full capability. No semantic change to the ABI values themselves.
+- **Tests (source only, all NOT_RUN, not compiled)**: `standard_reads_tests.rs` adds `round32_attach_effect_active_filtering_and_range_extra_unsupported`: custom Phobos rules with `AEMULT` (Duration=30, WeaponRange.Multiplier=1.5) and `AEEXTRA` (Duration=40, WeaponRange.ExtraRange=2); attaches both, initializes only AEMULT (AEEXTRA pending), recalculates Phobos stats, asserts AttachEffectActive=1, Count=1 (pending excluded), Remaining=30, EffectiveWeaponRangeMultiplier=98304, and composition reads Operational=1 with EmpActive=0/TemporalTargeted=0; then initializes AEEXTRA, asserts Count=2, Remaining=30 and EffectiveWeaponRangeMultiplier=(0, Unsupported). This is also a positive active-Phobos-effect path for the tightened behavior. A second new test, `round32_radiation_positive_exposure_and_fog_cell_are_current_sight`, uses a real `apply_radiation_detonation_for_test` site (rad_level=100, spread=10) and asserts a positive own-cell `RadiationLevel`, positive `RadiationExposed` for own and visible enemy, unseen enemy `(0, Gone)`, and HIDDEN for the fogged `(10,10)` cell even though the site covers it. No PSIWARN positive fixture was added (remaining).
+- **SDK**: `standard_player.rs` doc comments updated for `operational`, `effective_weapon_range_multiplier`, `attach_effect_active/count/remaining` to match the above; no helper signatures, IDs or constants changed (`props.rs` remains 466; ABI/SDK normalized mismatch 0).
+- **Static checks (Round32 final)**: modified Rust files parse-only `rustfmt --edition 2024 --emit stdout` exit=0 (`standard_reads.rs`, `standard_reads_tests.rs`, SDK `standard_player.rs`); `python worklogs/host-sdk/static_check.py` exit=0; `git -C work/vera20k diff --check` / `git -C work/wasm-sdk diff --check` exit=0 (only existing LF/CRLF warnings). Root `MECHANISM-COVERAGE.csv` not edited by host-sdk. All execution states **NOT_RUN**; no cargo/rustc/build/test/WASM/real-machine/Sim-bench/Dev120.
+
+
+### Takeover 04 source proposal — engineering rule facts (ABI 469 = 0..468)
+
+The previous strategy-filtered 367/390 IDs and names remain registered but
+new StandardPlayer reads return Unsupported. No ID is reused. Proposed
+append-only facts, subject to upstream ABI/version approval:
+
+- 466 `EngineerTargetFlags` on a public TechnoType: bit 0 Building,
+  bit 1 native effective engineer-repairable (including Ares override),
+  bit 2 native considered-vehicle exclusion, bit 3 BridgeRepairHut,
+  bit 4 CanBeOccupied, bit 5 Capturable. Non-building 0; invalid type
+  NotFound. No object, owner, HP, candidate choice or hidden status is read.
+- 467 `ConditionRedBits` on Global: resolved native f64 bits, transported
+  unchanged in i64. No engineer repair recommendation is returned.
+- 468 `EngineerCaptureLevelBits` on Global: resolved native stock f32 bits
+  as unsigned 32-bit value in i64; Ares/ares-form Unsupported because the
+  actual native actor-target action decides capture in that ruleset.
+
+Rules support alternate guest thresholds and strategies. Ordering/selection
+stays in Guest; exact actor pair and native order receiver remain in Host.
+Rust SDK typed decoders and C#/AssemblyScript explicit numeric property
+tables are synchronized to the candidate. No build/runtime tests executed.
+
+### Takeover 05 source proposal — ordinary engineer repair entry and effect
+Append-only candidate property **469 EngineerRepairsBuildingBy** uses the
+ordinary stock native entry relationship (including passive occupiable cover),
+not its cursor action and not the ConditionRed selection policy. Exact own
+engineer viewpoint, own/current visible non-disguised building, live damaged
+receiver, resolved repairable type, no bridge/1x1 undeploy; Ares unsupported.
+Foreign passive 379 cursor ambiguity is Unsupported rather than a hidden
+warp oracle. **1074 EngineerRepaired** is an own-seat house-wide receipt
+emitted only after actual ordinary native health restoration, before engineer
+consumption, with actor raw/type, legally observable receiver raw/type/owner
+and cell; not a repair-switch event or order acknowledgement. Candidate ABI
+IDs and payload pending upstream approval. No formal Rust or runtime checks.

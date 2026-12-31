@@ -235,10 +235,12 @@ fn busy_factory_exit_restores_building_attachment_after_success() {
     let registry = sim.production.factories().clone();
     let credits = sim.houses[&owner].economy().credits();
     let next_id = sim.next_stable_object_id();
-    assert_eq!(
-        busy_factory_exit_attempt(&mut sim, &rules, owner, product),
-        Some(product)
+    let (exit, receiver) = super::production_queue::exit_produced_object_with_receiver(
+        &mut sim, &rules, 1, product, (0, 0), None,
+        &mut crate::sim::world::FrameEffects::default(),
     );
+    assert_eq!(exit, crate::sim::ai_base_building::BuildingExit::Placed);
+    assert_eq!(receiver, Some(3), "actual alternate, not originally selected factory 1");
     assert_busy_factory_exit_receiver(&sim, &rules, product, 3);
     assert_eq!(*sim.production.factories(), registry);
     assert!(sim.production.factories().building_factory(3).is_none());
@@ -274,10 +276,12 @@ fn busy_factory_exit_failed_chosen_receiver_returns_once_and_restores_attachment
             sim.scenario_rng.logical_state(),
             sim.mapgen_rng.logical_state(),
         );
-        assert_eq!(
-            busy_factory_exit_attempt(&mut sim, &rules, owner, product),
-            None
+        let (exit, receiver) = super::production_queue::exit_produced_object_with_receiver(
+            &mut sim, &rules, 1, product, (0, 0), None,
+            &mut crate::sim::world::FrameEffects::default(),
         );
+        assert_ne!(exit, crate::sim::ai_base_building::BuildingExit::Placed);
+        assert_eq!(receiver, None, "refusal cannot fabricate a receiver");
         let (held, held_status) = sim.substrate.entities.get_with_status(product).unwrap();
         assert!(held_status.in_limbo());
         assert_eq!(
@@ -1791,4 +1795,38 @@ fn chrono_exit_scatter_scope() {
             "{case}"
         );
     }
+}
+
+/// The actual alternate receiver of a busy land-factory exit is the Birth
+/// producer witness, never the originally selected building that delegated.
+#[test]
+fn ares_busy_factory_exit_birth_names_the_exact_alternate_receiver() {
+    use super::lifecycle_events_tests::{begin_capture, captured, listen_for};
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let Some((mut sim, rules, owner)) = busy_factory_exit_world() else {
+        return;
+    };
+    spawn_structure(&mut sim, &rules, 4, "Americans", "NAWEAP", 20, 20);
+    busy_factory_exit_mission(&mut sim, 4, crate::sim::mission::MissionType::Guard);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_projection_mut()
+        .replace_buildings_for_test(vec![1, 4, 3, 2]);
+    let product = busy_factory_exit_product(&mut sim, &rules, owner, false);
+    listen_for(&mut sim, &[vera20k_wasm_ext_abi::triggers::EVENT_BIRTH]);
+    begin_capture();
+    assert!(dispatch_production_changes_for_tests(&mut sim, &rules));
+    let events = captured();
+    let birth = events
+        .iter()
+        .find(|captured| captured.event.kind == vera20k_wasm_ext_abi::triggers::EVENT_BIRTH)
+        .expect("delivered product raises Birth");
+    assert_eq!(
+        (birth.event.subject, birth.event.other),
+        (product, 4),
+        "the delegated alternate receiver, not the original building 1"
+    );
+    assert!(birth.subject_alive && birth.other_alive);
+    assert!(!sim.entities().in_limbo(product));
 }

@@ -254,7 +254,11 @@ pub fn shared_house(
     sim_runtime: &SimHost,
     source: usize,
 ) -> Option<InternedId> {
-    if network_match::local_source(session)? == source {
+    // The launch roster still names a player after their connection leaves.
+    // Drop their marks immediately, even if a final packet arrives late.
+    if network_match::local_source(session)? == source
+        || !session.network_connected_source_indices().contains(&source)
+    {
         return None;
     }
     let sim = &sim_runtime.runtime()?.simulation;
@@ -462,5 +466,15 @@ mod tests {
         assert_eq!(to(false, &[], None), NOBODY);
         assert_eq!(to(false, &[(0, 1), (1, 0)], None), NOBODY, "an ally");
         assert_eq!(to(true, &[(0, 2), (2, 0)], None), [1], "an ally beside");
+    }
+
+    #[test]
+    fn a_departed_players_marks_disappear_before_their_packets_expire() {
+        let (mut session, host) = match_of_three(true, &[], None);
+        assert!(shared_house(&session, &host, 1).is_some());
+        assert!(session.disconnect_network_participant(1));
+        assert!(session.network_source_owner(1).is_some());
+        assert_eq!(shared_house(&session, &host, 1), None);
+        assert!(recipients(&session, &host).is_empty());
     }
 }

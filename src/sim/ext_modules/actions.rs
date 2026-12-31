@@ -667,6 +667,7 @@ impl Run<'_, '_, '_, '_> {
             name: None,
             orders: &mut orders,
             rules_ini: None,
+            read_batch: None,
         })
     }
 
@@ -1935,3 +1936,7 @@ mod stock_cell_tests;
 #[cfg(all(test, tests_sim_ext))]
 #[path = "detonate_weapon_tests.rs"]
 mod detonate_weapon_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "c4_plant_event_tests.rs"]
+mod c4_plant_event_tests;
