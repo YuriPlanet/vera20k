@@ -530,6 +530,7 @@ mod tests {
             camera: [0.0, 0.0],
             size: [1000.0, 1000.0],
             ignore_visibility: false,
+            teammate_tint: None,
         };
         let built = build_text(
             &style,

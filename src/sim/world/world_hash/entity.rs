@@ -104,6 +104,8 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
@@ -442,11 +444,11 @@ pub(super) fn hash_entity(
     if entity.ares_chronoshifting() {
         b"ares-building-chronoshift-v1".hash(hasher);
     }
-    if let Some(origin) = entity.ares_super_weapon() {
+    if let Some(origin) = rare_links.ares_super_weapon {
         b"hunter-seeker-source-v1".hash(hasher);
         origin.hash(hasher);
     }
-    if let Some(target) = entity.ares_super_target() {
+    if let Some(target) = rare_links.ares_super_target {
         b"ares-super-target-v1".hash(hasher);
         target.hash(hasher);
     }
@@ -501,6 +503,7 @@ pub(super) fn hash_entity(
     }
     entity.hash_attach_effects(hasher);
     entity.hash_phobos_attach_effects(hasher);
+    entity.hash_kratos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
     if !entity.category().is_infantry()
@@ -804,7 +807,7 @@ pub(super) fn hash_entity(
         0u8.hash(hasher);
     }
 
-    if let Some(inv) = entity.invulnerability() {
+    if let Some(inv) = invulnerability {
         1u8.hash(hasher);
         inv.hash_state(hasher);
     } else {
@@ -882,7 +885,7 @@ pub(super) fn hash_entity(
         entity.seldom.mcv_deploy_pending.is_pending().hash(hasher);
     }
     entity.hash_deploy_attachment(hasher);
-    entity.hash_behind_anim(hasher);
+    rare_links.hash_behind_anim(hasher);
 
     if let Some(infantry) = entity.infantry {
         1u8.hash(hasher);

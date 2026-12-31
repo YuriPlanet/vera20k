@@ -14,9 +14,15 @@ Dies ist eine VERA20k-Funktion. gamemd hat keine solche Liste, daher hat nur die
 
 ## Was bleibt wie im Original
 
-- Die ersten acht Farben, ihre Befehl, ihre Farbfelder und ihre Nummern (0 bis 7).
+- Im Original bleiben die acht Farben und ihre Reihenfolge auf den Plätzen 0 bis 7 erhalten.
 - Die Farbnummer eines Beobachters (8).
 - Eine zufällige Farbe. Während eine der acht Farben kostenlos ist, zieht Random genau wie gamemd aus den acht Farben, sodass ein Spiel mit acht oder weniger Spielern gleich aussieht, es sei denn, jemand wählt eine der neuen Farben von Hand aus. Bei mehr als acht Spielern nimmt Random dann die neuen Farben, die niemand besitzt, und verwendet eine Farbe nur dann wieder, wenn alle aufgelisteten Farben verwendet werden.
+
+## Spielerfarben einer Mod
+
+In `uimd.ini` verbindet der Abschnitt `[Colors]` ein Farbfeld der Lobby mit der Farbe der Einheiten. Bei `Slot1.ColorScheme=Teal` sucht VERA in den Regeln nach dem Namen `Teal`. `Slot1.DisplayColor=0,128,128` legt das Farbfeld in RGB fest. Fehlt ein gültiger RGB-Wert, verwendet VERA die Farbe des Schemas.
+
+Ab Platz 1 sind mindestens acht verschiedene Farbschemata in Folge nötig. `Count` begrenzt die Anzahl der gelesenen Plätze. VERA füllt die übrigen Plätze aus der Farbliste der Lobby auf und überspringt doppelte Einträge. Nummer 8 bleibt für Zuschauer reserviert, die neunte Spielerfarbe trägt daher die Nummer 9. Ist Ares ausgeschaltet, gilt die normale Liste.
 
 ## Die Liste
 
@@ -103,4 +109,3 @@ Ein Spielraum schreibt den Namen jedes Teams in die Farbe seiner Spieler: die Fa
 - Der Ladebildschirm wählt die Farbe jedes Spielers aus, wobei die Regeln vor der Karte geladen werden. Eine Map- oder Modus-INI, die ihre eigenen `[Colors]`-Einträge hinzufügt, kann dort eine neue Farbe als eine andere anzeigen lassen; im Match stimmt es.
 - Ein Host wandelt eine von einem geänderten Spiel gesendete Farbnummer, die in seiner Lobby nicht aufgeführt ist, noch nicht in „Zufällig“ um. Es wird wie vor dieser Liste in Grau oder einer anderen Hausfarbe gezeichnet.
 - Eine Karte, deren eigene Regeln sich ändern `[SkirmishColors]` ändert, was eine ausgewählte Farbe in diesem Spiel ist; in der Lobby wird die Liste der vor der Karte geladenen Regeln angezeigt.
-- Die `uimd.ini`-Farbslots von Ares werden immer noch nicht gelesen ([R2](ares-sidebar-ui-hooks.md)).

@@ -72,6 +72,9 @@ pub enum SkirmishLeave {
 
 pub enum CopilotPick {
     File(String),
+    /// The file and the permission to give orders, the player having agreed
+    /// to both.
+    Use(String),
     ToggleAutomation,
 }
 
@@ -141,6 +144,11 @@ fn apply_skirmish_copilot_selection(
     let session = *skirmish_shell.session();
     match pick {
         CopilotPick::File(file) => settings.choose_copilot(file),
+        CopilotPick::Use(file) => {
+            settings.choose_copilot(file);
+            settings.set_automation_allowed(true);
+            process_assets.set_automation_allowed(true);
+        }
         CopilotPick::ToggleAutomation => {
             let allowed = !settings.automation_allowed();
             settings.set_automation_allowed(allowed);
@@ -704,6 +712,7 @@ fn open_skirmish_game_options(
         dropship_loadout: options_profile.dropship_loadout(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
+        viewer_gifts: options_profile.viewer_gifts_option(),
         building_production_queue: options_profile.building_production_queue(),
         auto_repair: options_profile.auto_repair(),
         session: *skirmish_shell.session(),
@@ -783,6 +792,10 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
+    if let Some(enabled) = rules.viewer_gifts {
+        changed |= settings.viewer_gifts() != enabled;
+        settings.set_viewer_gifts(enabled);
+    }
     settings.set_unit_rebalance(rules.unit_rebalance);
     settings.set_dropship_loadout(rules.dropship_loadout);
     settings.set_production_queue_limit(rules.production_queue_limit);
@@ -2942,7 +2955,7 @@ mod tests {
             "Picking a module must not grant automated orders"
         );
         assert_eq!(skirmish_shell.selected_copilot(), "autoplay_copilot.wasm");
-        assert!(skirmish_shell.shows_copilot_menu());
+        assert!(!skirmish_shell.shows_copilot_menu());
         assert!(skirmish_shell.shows_game_options_button());
         assert!(skirmish_shell.profile_choices().is_empty());
         assert!(forked.is_none());
@@ -2958,6 +2971,7 @@ mod tests {
             CopilotPick::ToggleAutomation,
         );
         assert!(settings.automation_allowed() && skirmish_shell.automation_allowed());
+        assert!(skirmish_shell.shows_copilot_menu());
         // Removing the co-pilot leaves a separately granted permission alone.
         apply_skirmish_copilot_selection(
             Some(dir.path()),
@@ -2971,9 +2985,8 @@ mod tests {
         assert!(settings.copilot().is_empty());
         assert!(settings.automation_allowed());
 
-        // Removing the last file must leave a way to revoke the permission.
-        skirmish_shell.set_copilots(Vec::new(), String::new(), settings.automation_allowed());
-        assert!(skirmish_shell.shows_copilot_menu());
+        // The permission left behind is revoked in Options, not here.
+        assert!(!skirmish_shell.shows_copilot_menu());
         apply_skirmish_copilot_selection(
             Some(dir.path()),
             None,
@@ -2985,6 +2998,23 @@ mod tests {
         );
         assert!(!settings.automation_allowed());
         assert!(!skirmish_shell.shows_copilot_menu());
+
+        // Get Mods' Yes grants both, also where the permission is on already.
+        for _ in 0..2 {
+            apply_skirmish_copilot_selection(
+                Some(dir.path()),
+                None,
+                &installed,
+                &mut skirmish_shell,
+                &mut process_assets,
+                &mut settings,
+                CopilotPick::Use("autoplay_copilot.wasm".into()),
+            );
+            assert_eq!(settings.copilot(), "autoplay_copilot.wasm");
+            assert!(settings.automation_allowed());
+            assert!(process_assets.personal_rules().automation_allowed());
+            assert!(skirmish_shell.shows_copilot_menu());
+        }
 
         // Missing or invalid filenames must not flip automation on.
         let mut fresh = RetailOptionsProfile::default();

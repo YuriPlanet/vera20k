@@ -564,6 +564,13 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
             .to_string()
             .contains("BackToRoom cannot go with a watch ticket")
     );
+    let watch_keeps = watch_text.replacen("[Relay]\n", "[Relay]\nLeaveKeepsPlace=No\n", 1);
+    assert!(
+        relay(&watch_keeps)
+            .unwrap_err()
+            .to_string()
+            .contains("LeaveKeepsPlace cannot go with a watch ticket")
+    );
     for bad in [
         "Cursor=-1\n",
         "Cursor=x\n",
@@ -574,6 +581,29 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
         let text = text.replacen("[Relay]\n", &format!("[Relay]\n{bad}"), 1);
         assert!(relay(&text).is_err(), "{bad}");
     }
+}
+
+/// docs/en/spawn.md "Coming back": a launcher that lets a player who quits
+/// back into the match says so, and offers a watcher no such thing.
+#[test]
+fn a_launch_knows_whether_a_player_who_quits_can_come_back() {
+    let relay = |text: &str| {
+        let SpawnGame::Network(network) = SpawnRequest::parse(text)?.game else {
+            panic!("network spawn")
+        };
+        let SpawnTransport::Relay(relay) = network.transport else {
+            panic!("relay transport")
+        };
+        Ok::<_, anyhow::Error>(relay)
+    };
+    let text = network_spawn(2, 1, &relay_section(1, 0b11));
+    let with = |key: &str| text.replacen("[Relay]\n", &format!("[Relay]\n{key}\n"), 1);
+    assert!(!relay(&text).unwrap().leave_keeps_place);
+    for (line, keeps) in [("LeaveKeepsPlace=Yes", true), ("LeaveKeepsPlace=No", false)] {
+        let relay = relay(&with(line)).unwrap();
+        assert_eq!(relay.leave_keeps_place, keeps, "{line}");
+    }
+    assert!(relay(&with("LeaveKeepsPlace=maybe")).is_err());
 }
 
 /// docs/en/spawn.md "Online rooms": `[Relay] Room` names the room's options

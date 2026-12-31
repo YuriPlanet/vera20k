@@ -405,13 +405,17 @@ options:
 | `NumPlayers` | 2 to 120; a map for more than 30 plays offline |
 | `Seed` | 0 to 65535; required |
 | `MapType` | 0 archipelago, 1 continent, 2 team continent, 3 inland, 4 mountainous |
-| `Theater` | 0 temperate, 1 snow |
+| `Theater` | 0 temperate, 1 snow, 2 urban, 3 desert |
 | `VeraFair` | `yes` for Fair Starts |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | optional, as the dialog's sliders |
+| `VeraUrban`, `UrbanPresence` | `yes` and 0 to 100 for Urban Presence (the Buildings slider) |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | optional, 0 to 100, as the Neutral tab's sliders |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | optional, as the [Extras](random-map-extras.md) choices; omitted or 0 is off or Original |
 
-Out-of-range numbers are clamped as the dialog clamps them. Another theater, Urban Presence
-(`VeraUrban`) and the [Extras](random-map-extras.md) are refused for now, and so is a map that
-cannot place every player. Generation uses the same default mode and its rules as the probe.
+Out-of-range numbers are clamped as the dialog clamps them. A theater outside 0 to 3 and a map
+that cannot place every player are refused. Every option and Extra the Generate Map dialog offers
+is accepted with the dialog's meaning; Ares's Urban Areas box is not read, as the options come
+from the code without Ares. Generation uses the same default mode and its rules as the probe.
 If that mode disallows random maps, generation reports the mode id and refuses the request.
 
 It writes the map to `--output`, replacing that file only once the new one is complete: a
@@ -529,6 +533,31 @@ carries the [`network_quality`](lobby-protocol.md) report of a match that was pl
 every opponent had left (`opponents_left`); a service that refuses that field gets the same `finish`
 again without it.
 
+### Coming back
+
+A player whose game ends without leaving the match (a crash) can return within ten minutes: the
+launcher starts another game with `ResumePings`, `ResumeCursor` and a fresh grant
+([Networking](Networking.md#current-production-path)). With `[Relay] LeaveKeepsPlace=Yes` a
+launcher says that it offers the same to a player who quits. It then also needs the match's
+recovery file, in the folder `VERA20K_REJOIN_DIRECTORY` names.
+
+The game keeps the player's place only where the computer plays their base meanwhile. The room has
+[Computer Takeover](computer-takeover.md) on, the match has begun and is undecided, the player's
+base still stands, and somebody else plays on. The game then tells the other players' games that its
+player leaves for now, and closes its relay connection without a Leave. It leaves the recovery file
+in place and adds `"can_return": true` to `spawn_result.json` and to the lobby's `finish`. `result`
+says `quit` or `disconnected`, as for any player who leaves. In every other case, and without the
+key, quitting is final and neither has `can_return`.
+
+A game that crashes, is stopped or can't open sends no `finish`, and the lobby then counts its
+player as still there and keeps the others' room closed after the match. In a match with Computer
+Takeover the launcher sends it instead, with `disconnected` and `can_return`, and waits for the
+answer before it asks for the way back.
+
+`LeaveKeepsPlace` cannot go with a watch ticket. A build from before it ignores the key.
+
+### Probing a room
+
 Probe the room to learn what the game will report to it:
 
 ```sh
@@ -582,8 +611,9 @@ AdmissionTimeout=60                     ; optional
 ```
 
 The ticket alone makes the game a watcher (relay README "Watchers"): a player's ticket starts a
-player, byte for byte as before. `ResumePings`, `ResumeCursor`, `Federation` and `BackToRoom` are
-refused with a watch ticket: a watcher joins one relay and is nobody returning. The ticket and
+player, byte for byte as before. `ResumePings`, `ResumeCursor`, `Federation`, `BackToRoom` and
+`LeaveKeepsPlace` are refused with a watch ticket: a watcher joins one relay and is nobody
+returning. The ticket and
 certificate must be `MatchId`'s, and the certificate must name all `PlayerCount` humans.
 
 A match of one human against AI is watchable only when the relay orders it: its certificate must be

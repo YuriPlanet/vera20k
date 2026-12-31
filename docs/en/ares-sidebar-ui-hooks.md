@@ -89,18 +89,11 @@ takes its Ares form, in every build, when Ares plays in the game
   VERA looks the name up as written, so such an emblem draws through SHELL.PAL, the
   fallback 0x60378B keeps for a palette that does not load. Only a mod that names
   its emblem palette this way sees it; nothing else depends on it.
-- **R2, unlimited player colours.** Trigger: uimd.ini `[Colors]` `Count` above 8 (up to
-  16), `Slot%d.ColorScheme`, `.Tooltip`, `.DisplayColor` and the `Observer.*` keys.
-  Effect: the lobby offers `Count` colours chosen by scheme name, random colours are
-  drawn from `Count`, the observer takes colour `Count`, and `SessionClass` maps a
-  colour slot to a `[Colors]` scheme by name. Why open: no uimd.ini reader exists, and
-  the engine's own list differs from Ares' numbering. VERA's lobbies list up to thirty
-  colours from the rules' `[SkirmishColors]` ([lobby player colours](skirmish-colors.md)):
-  the first eight keep priorities 0..=7, the observer keeps 8, the others take 9..=30,
-  and a random colour stays in the first eight while one is free. Ares numbers its
-  slots 0..`Count`-1, gives the observer `Count` and draws a random colour from all of
-  them. With no uimd.ini `[Colors]` section Ares' defaults equal the engine's first
-  eight colours and every colour row below holds for them.
+- **R2, player colours.** VERA reads `SlotN.ColorScheme` and `SlotN.DisplayColor`
+  from [the mod's colour list](skirmish-colors.md). Custom tooltips and `Observer.*`
+  remain unsupported. VERA keeps the observer at 8 and draws random colours from the
+  first eight while one is free. Ares uses `Count` for the observer and draws from
+  all player slots.
 
 ## Dispositions
 

@@ -882,11 +882,13 @@ fn dispatch_launch(
     // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3), after
     // SuperClass::Launch (`0x006CC390`).
     if launched_by.is_some() {
+        let launch_claims = sim.ext_modules().claims().clone();
         raise_module_super_weapon_launched(
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
             &sim.houses,
             &sim.trigger_runtime,
+            &launch_claims,
             rules,
             owner,
             sw_type_id,

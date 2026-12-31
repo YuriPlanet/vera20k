@@ -207,13 +207,15 @@ pub(super) fn protected_techno_responds(
     rules: &RuleSet,
     target_id: u64,
 ) -> bool {
-    entities.get_if_object_alive(target_id).is_some_and(|target| {
-        interner
-            .object_type(target.type_ref(), rules)
-            .is_some_and(|object| object.to_protect)
-            && houses.contains_key(&target.owner())
-            && !owner_is_human(session, houses, target.owner())
-    })
+    entities
+        .get_if_object_alive(target_id)
+        .is_some_and(|target| {
+            interner
+                .object_type(target.type_ref(), rules)
+                .is_some_and(|object| object.to_protect)
+                && houses.contains_key(&target.owner())
+                && !owner_is_human(session, houses, target.owner())
+        })
 }
 
 /// The type's own `DamageSound=` at the target's Location.

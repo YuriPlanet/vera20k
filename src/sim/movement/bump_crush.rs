@@ -398,11 +398,14 @@ pub struct CrushTarget {
 }
 
 impl CrushTarget {
-    /// Read the crush inputs off a live entity at a known sim frame.
+    /// Read the crush inputs off a live entity at a known sim frame. The
+    /// curtain lives in the `EntityStore` column, so the caller reads it
+    /// by id or slot and passes it by value.
     pub(crate) fn from_entity(
         entity: &GameEntity,
         mover_facts: crate::sim::world::MoverFacts,
         current_frame: u32,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> Self {
         Self {
             category: entity.category(),
@@ -410,7 +413,7 @@ impl CrushTarget {
             deploy_crush_immune: deploy_crush_immune(entity),
             omni_crush_resistant: mover_facts.omni_crush_resistant(),
             iron_curtained: crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability(),
+                invulnerability.as_ref(),
                 current_frame,
             ),
             owner: entity.owner(),
@@ -577,7 +580,12 @@ pub fn crushes(
             within_crush_distance_sq(crusher_coord, (x, y))
             && can_crush(
                 capability,
-                CrushTarget::from_entity(victim, entities.mover_facts_at(slot), current_frame),
+                CrushTarget::from_entity(
+                    victim,
+                    entities.mover_facts_at(slot),
+                    current_frame,
+                    entities.invulnerability_at(slot),
+                ),
                 |owner| {
                     crate::sim::combat::combat_weapon::is_ally_by_object(
                         Some(alliances),

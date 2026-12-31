@@ -165,7 +165,11 @@ Das [complete filename table](ini-roots.md#a-mods-files) umfasst Ton-, EVA-, The
 
 #### Wähle einen Mod <a id="pick-a-mod"></a>
 
-Starten Sie das Spiel, öffnen Sie **Optionen** und drücken Sie **Mods**. Die Liste zeigt das Originalspiel als **Kein Mod**, dann jeden Ordner in `Mods`. Wählen Sie einen aus und klicken Sie auf **Diesen Mod verwenden**. Das Spiel startet mit dem Mod neu und im Hauptmenü wird dann der Name des Mods angezeigt. Um zum ursprünglichen Spiel zurückzukehren, wählen Sie auf die gleiche Weise **Kein Mod** aus. **Mods-Ordner öffnen** öffnet `Mods`.
+Starten Sie das Spiel, öffnen Sie **Optionen** und drücken Sie **Mods**. Die Liste zeigt das Originalspiel als **Kein Mod**, dann Ihre Mixe und jeden Ordner in `Mods`. Wählen Sie einen Eintrag aus und klicken Sie auf **Spielen**. Das Spiel startet mit dem Mod neu und im Hauptmenü wird dann der Name des Mods angezeigt. Um zum ursprünglichen Spiel zurückzukehren, wählen Sie auf die gleiche Weise **Kein Mod** aus. **Mods-Ordner öffnen** öffnet `Mods`. **Löschen** fragt nach und löscht dann den Ordner des Mods endgültig.
+
+Sie können auch mehrere Mods zusammen spielen: Drücken Sie **Mods mischen**, nehmen Sie die Mods in der Reihenfolge, in der sie geladen werden sollen, mit **In den Mix** auf, ändern Sie die Reihenfolge mit **Nach oben** und **Nach unten**, drücken Sie **Mix erstellen** und geben Sie dem Mix einen Namen. Um einen vorhandenen Mix zu ändern, wählen Sie ihn in der Liste aus und drücken Sie **Mix bearbeiten**; dieselbe Seite öffnet sich mit seinen Mods in ihrer Reihenfolge. Drücken Sie danach **Mix speichern**, um den Mix direkt zu aktualisieren. Er steht dann in der Liste und lässt sich dort wie ein Mod spielen und löschen; die Mods darin bleiben installiert. Wo zwei Mods dasselbe ändern, gilt der spätere. Mehr dazu auf Englisch: [Mix mods](../en/modding.md#mix-mods).
+
+Im Desktop-Spiel steht unter **Mods → Mods holen** bei allem, was Sie schon haben, **Deinstallieren** statt **Herunterladen**. Es fragt nach und löscht dann die Dateien.
 
 Ein Mod kann das Hauptmenü und seine anderen Filmseiten mit `ra2ts_l.bik` oder `ra2ts_s.bik` versehen. Legen Sie den Film direkt im Mod-Ordner oder in einem seiner geladenen MIX-Archive ab. Das Spiel probiert zuerst den Steckplatz für die aktuelle Fenstergröße aus und kann die andere Größe verwenden, wenn der Mod einen mitliefert. Der Film muss in den Bildbereich des Menüs passen, daher müssen Breite und Höhe innerhalb eines Faktors von zwei liegen. Bei der Suche nach Menügrafiken werden kurze, breite Launcher-Meldungen übersprungen.
 
@@ -177,7 +181,7 @@ Der Ordnername ist nur die vom Menü gespeicherte Auswahl. Seine Laderegeln stam
 
 Ein extrahierter externer Client-Ordner kann direkt in `Mods` verschoben werden. Legen Sie den Ordner mit `Resources/ClientDefinitions.ini` und den Spielarchiven dort ab und wählen Sie ihn dann wie oben beschrieben aus. VERA verwendet seinen Katalog `MPMapsPath`. Ein Client, dessen Dateien andere Namen verwenden, deklariert sie in `mod.ini`; VERA errät sie nicht. Ein Ordner, der die Ares-DLL und ihre Injektionsliste versendet, verwendet VERAs eigenen Ares-Reader. VERA verwendet auch das Client-Theme `splashScreen.png` und den Scharmützel-Lobby-Hintergrund, sofern vorhanden. Es liest das konfigurierte `BackgroundTexture` von `SkirmishLobby.ini` oder sucht nach `gamelobbybg.png` und zeichnet seine Setup-Steuerelemente über das Bildmaterial.
 
-Dieser Import öffnet Offline-Skirmish mit den unterstützten Karten und Modi. Es wendet deren Plain-Mode-INIs an und nutzt die Spieloptionen von VERA. Nur für den Client geltende erzwungene Einstellungen, zufällige Karten, für den Client spezifische Kampagnen und Multiplayer über den importierten Katalog liegen nicht in diesem Pfad. Ein expliziter Ladeabschnitt in `mod.ini` hat Vorrang vor den Dateien des Client-Ordners.
+Dieser Import öffnet Offline-Skirmish mit den unterstützten Karten und Modi. Es wendet deren Plain-Mode-INIs an und nutzt die Spieloptionen von VERA. Ein Modus kann mit `ForceNoTeams` Teams ausschließen und den Bau bei Verbündeten sowie Bündniswechsel im Spiel abschalten. Fehlt bei gemeinsamem Filter `standard` die INI für den Modus „Jeder gegen jeden“, verwendet VERA den teamlosen Client-Modus `Free for All` und dessen Karten, sofern vorhanden. Andere erzwungene Einstellungen, zufällige Karten, für den Client spezifische Kampagnen und Multiplayer über den importierten Katalog liegen nicht in diesem Pfad. Ein expliziter Ladeabschnitt in `mod.ini` hat Vorrang vor den Dateien des Client-Ordners.
 
 Das Menü speichert Ihre Auswahl in `VERA.INI` als `mod`-Zeile unter `[Paths]` und erstellt die Datei neben dem Programm, falls noch keine vorhanden ist. Sie können die Zeile selbst schreiben:
 
@@ -216,7 +220,7 @@ Online-Spiele vertrauen niemals der Liste: Das Spiel vergleicht immer noch die D
 
 #### Wenn ein Mod nicht startet
 
-- Wenn der Ordner nicht vorhanden ist oder der Mod eine neuere VERA20k benötigt, startet das Spiel ohne den Mod und sagt im Hauptmenü, warum. Um die Meldung zu stoppen, öffnen Sie Optionen, drücken Sie Mods, wählen Sie **Kein Mod** und drücken Sie **Diesen Mod verwenden**.
+- Wenn der Ordner nicht vorhanden ist oder der Mod eine neuere VERA20k benötigt, startet das Spiel ohne den Mod und sagt im Hauptmenü, warum. Um die Meldung zu stoppen, öffnen Sie Optionen, drücken Sie Mods, wählen Sie **Kein Mod** und drücken Sie **Spielen**.
 - Wenn die Ladedeklarationen des Manifests ungültig sind, korrigieren Sie den benannten Eintrag und starten Sie neu. Wenn der Mod Ares erfordert, während die Einstellung auf „Aus“ steht, wählen Sie „Auto“ oder „Ein“ in den Spieloptionen, starten Sie neu und wählen Sie den Mod erneut aus. Durch die Ablehnung bleibt die gespeicherte Ares-Präferenz bestehen.
 - Wenn das Spiel mit einem Mod nicht gestartet werden kann, erfolgt der nächste Start ohne, sodass Sie immer wieder zum Menü zurückkehren. Starten Sie das Spiel noch einmal, um den Mod erneut auszuprobieren.
 

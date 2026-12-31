@@ -515,6 +515,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
         prepared_building_anims,
         particle_stats,
         false,
+        super::MatchEffectSight::new(input.sim, false),
     )
 }
 
@@ -525,6 +526,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
     prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     mut particle_stats: Option<&mut super::particles::ParticleBuildStats>,
     smooth_lighting: bool,
+    effect_sight: Option<super::MatchEffectSight<'_>>,
 ) -> Option<Vec<super::particles::ParticleDrawObservation>> {
     // The building slot anims planned ahead, each taken at its own encounter.
     let (prepared, prepared_sprites) = prepared_building_anims.into_parts();
@@ -800,6 +802,14 @@ pub(crate) fn build_display_effect_instances_with_smooth(
             }
             _ => (tint, palette_light),
         };
+        if !crate::sim::anim_class::anim_kratos_visible_to(
+            anim,
+            local_owner,
+            sim.interner(),
+            sim.house_alliances(),
+        ) {
+            continue;
+        }
         let Some(flags) = anim_instance_flags(
             config,
             anim.draw_flags(),
@@ -911,6 +921,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         &context,
         ground_objects,
         particle_stats.as_deref_mut(),
+        effect_sight,
     );
     #[cfg(any(test, feature = "perf"))]
     if let (Some(stats), Some(started)) = (particle_stats, ares_started) {
@@ -1007,7 +1018,7 @@ pub(super) fn anim_instance_flags(
     let result = crate::sim::anim_class::anim_translucency_selection(
         crate::sim::anim_class::AnimTranslucencyInput {
             base_flags,
-            forced_translucent: draw_runtime.forced_translucent,
+            forced_translucent: draw_runtime.forced_translucent || draw_runtime.kratos_translucent,
             double_thick: config.is_some_and(|value| value.double_thick),
             translucency_detail_level: config.map_or(0, |value| value.translucency_detail_level),
             // Draw-time detail is presentation state and does not enter simulation.
@@ -1523,7 +1534,11 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         bodies.push(super::CellBody {
             cell: (entry.rx, entry.ry),
             draw: super::CellBodyDraw {
-                atlas: super::CellBodyAtlas::Overlay,
+                atlas: if spr.page == 1 {
+                    super::CellBodyAtlas::Overlay4x
+                } else {
+                    super::CellBodyAtlas::Overlay
+                },
                 render_z: body_z.render_z,
             },
             instance,
@@ -1922,11 +1937,16 @@ pub(crate) fn build_overlay_instances(
         let pieces = [(TerrainPiece::Body, body), (TerrainPiece::Shadow, shadow)]
             .into_iter()
             .filter_map(|(piece, sprite)| {
+                let sprite = sprite?;
                 Some(ObjectPieceInstance {
-                    target: ObjectTexture::TerrainShp(piece),
+                    target: if sprite.page == 1 {
+                        ObjectTexture::TerrainShp4x(piece)
+                    } else {
+                        ObjectTexture::TerrainShp(piece)
+                    },
                     render_z,
                     instance: native_terrain_instance(
-                        sprite?,
+                        sprite,
                         piece,
                         point,
                         lift_px,
@@ -2050,11 +2070,12 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = (!sim.session().is_observer_view())
-        .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
-        .flatten()
-        .as_deref()
-        .and_then(|owner| sim.interner().get(owner));
+    let observer = (!sim.session().is_observer_view()
+        && !(sim.session().uses_match_fog() && match_state.sandbox_full_visibility()))
+    .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
+    .flatten()
+    .as_deref()
+    .and_then(|owner| sim.interner().get(owner));
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()]
         .map(|value| value.floor() as i32);
     let rules = &match_state
@@ -2298,6 +2319,7 @@ mod tests {
             [ally].into_iter(),
             true,
             sim.entities(),
+            sim.interner(),
             None,
             &rules,
             None,
@@ -2990,7 +3012,7 @@ mod tests {
 
         let mut sim = Simulation::new();
         sim.session_mut_for_test().set_binary_frame_for_test(1050);
-        let mut unit = GameEntity::test_default_of_category(
+        let unit = GameEntity::test_default_of_category(
             1,
             "MTNK",
             "Americans",
@@ -2998,14 +3020,17 @@ mod tests {
             10,
             EntityCategory::Unit,
         );
-        unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
-            CdTimer::from_raw(1050, 1000),
-            InvulnKind::IronCurtain,
-            2,
-            CdTimer::from_raw(1050, 10),
-        )));
         let unit_id = unit.stable_id();
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test().set_invulnerability_for_test(
+            unit_id,
+            Some(InvulnerabilityState::with_tint(
+                CdTimer::from_raw(1050, 1000),
+                InvulnKind::IronCurtain,
+                2,
+                CdTimer::from_raw(1050, 10),
+            )),
+        );
         sim.entities_mut_for_test().set_berserk_for_test(
             unit_id,
             crate::sim::combat::BerserkState::for_test(true, 0),
@@ -3190,6 +3215,7 @@ mod tests {
             offset_y: 0.0,
             draw_point_offset: [0, 0],
             extended: false,
+            page: 0,
         };
         let mut entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry> = Default::default();
         entries.insert(

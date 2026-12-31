@@ -306,6 +306,14 @@ impl HouseStrategyEmergencyState {
         false
     }
 
+    /// VERA: no emergency, hunt or delayed sale any more. What attacked the
+    /// base last stays known ([`HouseState::seat_stand_in`]).
+    const fn stand_down(&mut self) {
+        self.mode = 0;
+        self.all_to_hunt_bias = false;
+        self.ai_fire_sale_delay_timer = None;
+    }
+
     /// Phobos HouseExt `AIFireSaleDelayTimer`, None until first armed.
     pub(crate) const fn ai_fire_sale_delay_timer(&self) -> Option<CdTimer> {
         self.ai_fire_sale_delay_timer
@@ -1093,6 +1101,11 @@ pub struct HouseState {
     /// The resolved boolean of the mode above; mode 2 stores its draw.
     #[serde(default)]
     force_only_target_house_enemy: bool,
+    /// VERA: the computer plays this House in its player's place
+    /// ([`crate::sim::stand_in`]). Appended after the older save fields, which
+    /// load without one.
+    #[serde(default)]
+    stand_in: Option<crate::sim::stand_in::StandIn>,
 }
 
 /// The super weapon targeting state a House keeps: where its nuclear missile flies
@@ -1516,6 +1529,22 @@ impl HouseState {
         &mut self.strategy_emergency
     }
 
+    /// Exercise native statistics callbacks without exposing mutable stats.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_kill_for_test(&mut self, category: crate::map::entities::EntityCategory) {
+        self.stats_mut().record_kill(category);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_loss_for_test(&mut self, category: crate::map::entities::EntityCategory) {
+        self.stats_mut().record_loss(category);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn steal_tech_for_test(&mut self, planning_side: i32) {
+        self.steal_tech(planning_side);
+    }
+
     pub(crate) fn stats_mut(&mut self) -> &mut MatchStatistics {
         &mut self.stats
     }
@@ -1723,6 +1752,100 @@ impl HouseState {
 
     pub const fn player_control(&self) -> bool {
         self.player_control
+    }
+
+    /// VERA: the computer standing in for this House's player, while one does
+    /// ([`crate::sim::stand_in`]).
+    pub const fn stand_in(&self) -> Option<&crate::sim::stand_in::StandIn> {
+        self.stand_in.as_ref()
+    }
+
+    /// VERA: whether the computer plays this House for a player who may still
+    /// come back to it, or take it back.
+    pub const fn player_may_return(&self) -> bool {
+        matches!(&self.stand_in, Some(stand_in) if !stand_in.player_left())
+    }
+
+    /// The player the computer stands in for won't come back.
+    pub(crate) const fn mark_stand_in_player_left(&mut self) {
+        if let Some(stand_in) = &mut self.stand_in {
+            stand_in.mark_player_left();
+        }
+    }
+
+    /// Whether this is a player's House: one a person plays, or one the
+    /// computer plays in their place ([`crate::sim::stand_in`]). Its explored
+    /// map, its side in the computers' alliances and its place among the
+    /// players stay a player's either way. Orders, production and every AI
+    /// rule ask [`Self::is_human`], which only the first answers.
+    pub const fn is_player_seat(&self) -> bool {
+        self.is_human || self.stand_in.is_some()
+    }
+
+    /// Whether the person this House belongs to is still in the match: they
+    /// play it, watch after it was beaten, or handed it to the computer.
+    pub const fn player_present(&self) -> bool {
+        match &self.stand_in {
+            Some(stand_in) => !stand_in.player_left(),
+            None => self.is_human && !self.left_game,
+        }
+    }
+
+    /// The computer plays this House from now on: no person controls it, and
+    /// what they built and chose stays. [`Self::seat_player`] undoes it.
+    pub(crate) fn seat_stand_in(&mut self, player_left: bool) {
+        self.stand_in = Some(crate::sim::stand_in::StandIn::new(
+            std::mem::replace(&mut self.ui_name, HouseUiName::Computer),
+            self.difficulty,
+            player_left,
+        ));
+        self.is_human = false;
+        self.player_control = false;
+        self.reset_computer_choices();
+        self.harvester_no_ore = false;
+    }
+
+    /// A computer that plays here until the House's player is back.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seat_stand_in_for_test(&mut self) {
+        self.seat_stand_in(false);
+    }
+
+    /// The same computer in a slot of its own.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn forget_stand_in_for_test(&mut self) {
+        self.stand_in = None;
+    }
+
+    /// Nothing planned, chosen or switched on: what a House starts with.
+    fn reset_computer_choices(&mut self) {
+        self.ai_activation = HouseAiActivationLatches::default();
+        self.ai_production = Default::default();
+        self.ai_unit_choices = Default::default();
+        self.base_plan.rebuild([]);
+        self.base_plan_center = (0, 0);
+        self.strategy_emergency.stand_down();
+    }
+
+    /// A person plays this House again, with nothing left of the computer
+    /// that stood in: no commander, building plan, choices or activation.
+    /// Returns the difficulty its player had, whose row the caller restores.
+    /// `played_here` is whether that person plays on this machine: the one
+    /// House in a network game whose keys and messages are this player's.
+    pub(crate) fn seat_player(&mut self, played_here: bool) -> Option<HouseDifficulty> {
+        let stand_in = self.stand_in.take()?;
+        let difficulty = stand_in.difficulty();
+        self.ui_name = stand_in.into_player_name();
+        self.is_human = true;
+        self.player_control = played_here;
+        self.left_game = false;
+        self.ai_profile = crate::rules::vera_ai::AiProfile::Original;
+        self.vera_commander = None;
+        self.recorded_commander = None;
+        self.legacy_crate_entry = false;
+        self.current_iq = 0;
+        self.reset_computer_choices();
+        Some(difficulty)
     }
 
     pub const fn difficulty(&self) -> HouseDifficulty {
@@ -1991,8 +2114,11 @@ impl HouseState {
                 .vera_brain_tuning()
                 .cloned()
                 .unwrap_or_default();
+            let lost = self.stats.buildings_lost();
             if let Some(commander) = self.vera_commander_mut() {
                 commander.delay_first_think(frame, array_index, tuning.think_frames);
+                // What the House lost under its player is no loss of its own.
+                commander.army.strategy.losses = lost;
             }
         }
     }
@@ -2339,10 +2465,19 @@ impl HouseState {
         }) {
             return Err("House native name exceeds its terminated20-byte storage");
         }
-        if let HouseUiName::Handle(name) = &self.ui_name
-            && name.encode_utf16().count() > HouseUiName::CAPACITY_UTF16
-        {
-            return Err("House UI name exceeds its terminated 20-character storage");
+        let stand_in_name = self
+            .stand_in
+            .as_ref()
+            .map(|stand_in| stand_in.player_name());
+        for name in std::iter::once(&self.ui_name).chain(stand_in_name) {
+            if let HouseUiName::Handle(name) = name
+                && name.encode_utf16().count() > HouseUiName::CAPACITY_UTF16
+            {
+                return Err("House UI name exceeds its terminated 20-character storage");
+            }
+        }
+        if self.stand_in.is_some() && self.is_human {
+            return Err("House has both a player and a computer standing in for one");
         }
         Ok(())
     }
@@ -2659,7 +2794,7 @@ impl HouseState {
     }
 
     /// The cell the house's nuclear missile flies to (`HouseClass+0x5784`).
-    pub(crate) fn nuke_target(&self) -> (u16, u16) {
+    pub fn nuke_target(&self) -> (u16, u16) {
         self.super_weapon_targets.nuke_target
     }
 
@@ -2669,7 +2804,7 @@ impl HouseState {
     }
 
     /// The cell the house's EMP cannons fire at (`HouseClass+0x5780`).
-    pub(crate) fn emp_target(&self) -> (u16, u16) {
+    pub fn emp_target(&self) -> (u16, u16) {
         self.super_weapon_targets.emp_target
     }
 
@@ -2680,7 +2815,7 @@ impl HouseState {
     }
 
     /// House+54EC, separate from the scripted offensive target cell.
-    pub(crate) fn preferred_super_weapon_target_kind(&self) -> i32 {
+    pub fn preferred_super_weapon_target_kind(&self) -> i32 {
         self.super_weapon_targets.preferred_kind
     }
 
@@ -2691,7 +2826,7 @@ impl HouseState {
     }
 
     /// House+54F0, shared by AI superweapon target consumers.
-    pub(crate) fn preferred_super_weapon_target(&self) -> (u16, u16) {
+    pub fn preferred_super_weapon_target(&self) -> (u16, u16) {
         self.super_weapon_targets.preferred_target
     }
 
@@ -2720,7 +2855,7 @@ impl HouseState {
 
     /// The last super weapon alert's defence cell and frame (`+0x54F4`,
     /// `+0x54FC`).
-    pub(crate) fn super_weapon_defense(&self) -> ((u16, u16), i32) {
+    pub fn super_weapon_defense(&self) -> ((u16, u16), i32) {
         (
             self.super_weapon_targets.defense_cell,
             self.super_weapon_targets.defense_frame,
@@ -3614,6 +3749,21 @@ impl HouseState {
         self.allow_win_timer
     }
 
+    /// Remaining frames on the House+298 AllowWin countdown for the
+    /// StandardPlayer own-house projection: -1 when no outcome is accepted
+    /// (both stored result flags false) or the timer is paused/stopped;
+    /// otherwise the signed frame-domain frames left, clamped at zero.
+    pub fn outcome_timer_left(&self, current_frame: i32) -> i32 {
+        if self.outcome().is_none() {
+            return -1;
+        }
+        let timer = self.allow_win_timer;
+        if timer.start_frame() == crate::sim::timer::PAUSED_START_FRAME {
+            return -1;
+        }
+        timer.remaining(current_frame).max(0)
+    }
+
     /// Numeric state block4FC9EE..4FCA59. The complete Flag_To_Win port
     /// (including input/audio effects) belongs to world::house_defeat.
     /// Pending Flag_To_Die+1F6 blocks victory at4FCA04.
@@ -3677,10 +3827,41 @@ impl HouseState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn supply_result_flags_for_test(&mut self, won: bool, lost: bool, timer: CdTimer) {
+    pub fn supply_result_flags_for_test(&mut self, won: bool, lost: bool, timer: CdTimer) {
         self.has_won = won;
         self.has_lost = lost;
         self.allow_win_timer = timer;
+    }
+
+    /// Fixture write of the retained super-weapon targeting/alert block.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_super_weapon_targets_for_test(
+        &mut self,
+        nuke: (u16, u16),
+        emp: (u16, u16),
+        preferred: (u16, u16),
+        preferred_kind: i32,
+        defense: (u16, u16),
+        defense_frame: i32,
+    ) {
+        self.super_weapon_targets = HouseSuperWeaponTargets {
+            nuke_target: nuke,
+            emp_target: emp,
+            preferred_target: preferred,
+            preferred_kind,
+            defense_cell: defense,
+            defense_frame,
+        };
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_left_game_for_test(&mut self) {
+        self.mark_left_game();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn flag_to_die_for_test(&mut self, frame: i32) -> bool {
+        self.flag_to_die(frame)
     }
 
     pub fn new(
@@ -3778,6 +3959,7 @@ impl HouseState {
             spatial_threat: Default::default(),
             spatial_threat_generation: 0,
             super_weapon_targets: HouseSuperWeaponTargets::default(),
+            stand_in: None,
         }
     }
 }

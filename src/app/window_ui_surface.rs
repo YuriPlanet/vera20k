@@ -2,7 +2,7 @@
 //! retained draw records for screenshot replay.
 
 use crate::app::renderer_state::RendererState;
-use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform};
+use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform, PageArt};
 use crate::render::shell_text::ScissorRect;
 
 /// The window passes' camera and this frame's draws there.
@@ -21,7 +21,7 @@ pub type SurrenderTexts = Vec<(ScissorRect, Option<(wgpu::Buffer, u32)>)>;
 
 /// A draw in the window, kept for the screenshot key's copy.
 struct WindowDraw {
-    texture: wgpu::BindGroup,
+    art: PageArt,
     buffer: wgpu::Buffer,
     count: u32,
     scissor: [u32; 4],
@@ -132,7 +132,7 @@ impl WindowUi {
         let view = target.create_view(&Default::default());
         let mut pass = self.begin_pass(renderer, encoder, &view);
         for draw in &self.drawn {
-            pass.draw_group(&draw.texture, &draw.buffer, draw.count, draw.scissor);
+            pass.draw_group(&draw.art, &draw.buffer, draw.count, draw.scissor);
         }
     }
 }
@@ -163,9 +163,10 @@ impl WindowPass<'_> {
         let Some(scissor) = self.cut(scissor).filter(|_| count > 0) else {
             return;
         };
-        self.draw_group(&texture.bind_group, buffer, count, scissor);
+        let art = self.batch.page_art(texture);
+        self.draw_group(&art, buffer, count, scissor);
         self.drawn.push(WindowDraw {
-            texture: texture.bind_group.clone(),
+            art,
             buffer: buffer.clone(),
             count,
             scissor,
@@ -182,7 +183,8 @@ impl WindowPass<'_> {
         scissor: ScissorRect,
     ) {
         if let Some(scissor) = self.cut(scissor) {
-            self.draw_group(&texture.bind_group, buffer, count, scissor);
+            let art = self.batch.page_art(texture);
+            self.draw_group(&art, buffer, count, scissor);
         }
     }
 
@@ -200,13 +202,13 @@ impl WindowPass<'_> {
 
     fn draw_group(
         &mut self,
-        texture: &wgpu::BindGroup,
+        art: &PageArt,
         buffer: &wgpu::Buffer,
         count: u32,
         [x, y, w, h]: [u32; 4],
     ) {
         self.pass.set_scissor_rect(x, y, w, h);
         self.batch
-            .draw_passthrough_group(&mut self.pass, texture, buffer, self.camera, 0..count);
+            .draw_page_art(&mut self.pass, art, buffer, self.camera, 0..count);
     }
 }

@@ -796,7 +796,7 @@ fn assaulter_admitted(
 /// [`can_dock_occupier_garrison`] by id, as `CanBeOccupiedBy`'s callers that
 /// pass `this` when it is infantry and NULL otherwise (which it refuses):
 /// `FootClass::EnterBattleBunker` and `InfantryClass::PerCellProcess`.
-pub(crate) fn building_can_be_occupied_by(
+pub fn building_can_be_occupied_by(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -904,6 +904,36 @@ impl BoardingArm {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoardingPreAdd {
+    None,
+    NoQueueEnter,
+}
+
+/// Like board_passenger, but after Limbo/OnBridge cleanup and before
+/// AddPassenger it performs Phobos DoEnterNow's destination and pending-entry
+/// cleanup (0x51A21B / 0x73A6D1).
+pub(crate) fn board_passenger_for_no_queue_enter(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    pax_id: u64,
+    carrier_id: u64,
+    arm: BoardingArm,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    board_passenger_with_pre_add(
+        sim,
+        rules,
+        pax_id,
+        carrier_id,
+        arm,
+        registry,
+        effects,
+        BoardingPreAdd::NoQueueEnter,
+    )
+}
+
 /// The admission an arm runs once its carrier said yes; its gates belong to
 /// the class arrival (`sim::movement::per_cell`):
 /// - every arm but the Infantry building one clears the ArchiveTarget
@@ -937,6 +967,29 @@ pub fn board_passenger(
     arm: BoardingArm,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
+) -> bool {
+    board_passenger_with_pre_add(
+        sim,
+        rules,
+        pax_id,
+        carrier_id,
+        arm,
+        registry,
+        effects,
+        BoardingPreAdd::None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn board_passenger_with_pre_add(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    pax_id: u64,
+    carrier_id: u64,
+    arm: BoardingArm,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+    pre_add: BoardingPreAdd,
 ) -> bool {
     let Some(pax_size) = sim.substrate.entities.get(pax_id).map(|pax| {
         sim.object_type(pax.type_ref(), rules)
@@ -1063,6 +1116,15 @@ pub fn board_passenger(
         && let Some(status) = sim.substrate.entities.status_mut(pax_id)
     {
         status.on_bridge_mut().store(false);
+    }
+    if pre_add == BoardingPreAdd::NoQueueEnter {
+        if !sim.planning_has_remaining_nodes(pax_id) {
+            sim.assign_null_destination(pax_id, rules);
+        }
+        if let Some(passenger) = sim.substrate.entities.get_mut(pax_id) {
+            passenger.clear_pending_entry();
+        }
+        sim.apply_call_follow_ups(rules, context.effects());
     }
     //4733A0 repeats the head's virtual Limbo before its unconditional
     //prepend.

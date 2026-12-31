@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod island_ore;
 pub(crate) mod evacuation;
+pub(super) mod fields;
 mod transports;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
@@ -66,6 +67,7 @@ pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
 mod bio_reactors;
+pub(super) mod mutation;
 pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
@@ -73,10 +75,12 @@ mod objective;
 mod intercept;
 mod escorts;
 mod lift;
+mod jobs;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 mod recovery;
+pub(super) mod salvage;
 mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
@@ -125,7 +129,7 @@ const MOVE: u8 = 1;
 const ATTACK_MOVE: u8 = 2;
 const ATTACK: u8 = 3;
 const CAPTURE: u8 = 4;
-const ENTER: u8 = 5;
+pub(super) const ENTER: u8 = 5;
 const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
 const DEPLOY_MCV: u8 = 8;
@@ -1462,6 +1466,9 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
+    }
+    if tuning.next_gen && tuning.deploy_infantry {
+        fields::guard(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);

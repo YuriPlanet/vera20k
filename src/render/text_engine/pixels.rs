@@ -126,7 +126,7 @@ fn close_contour(segments: &mut Vec<[f32; 4]>, pen: [f32; 2], start: [f32; 2]) {
 
 /// Where the line `y = at` (`row`) or `x = at` runs inside `segments`, by the
 /// nonzero winding rule: `[start, end]` along the line, in order.
-fn inside(segments: &[[f32; 4]], at: f32, row: bool) -> Vec<[f32; 2]> {
+pub(super) fn inside(segments: &[[f32; 4]], at: f32, row: bool) -> Vec<[f32; 2]> {
     let mut crossings: Vec<(f32, i32)> = segments
         .iter()
         .filter_map(|&[x0, y0, x1, y1]| {

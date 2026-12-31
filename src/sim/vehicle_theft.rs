@@ -699,7 +699,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         )
         || !low_flying()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            entities.invulnerability(target.stable_id()).as_ref(),
             session.binary_frame(),
         )
         || actor_type.vehicle_thief

@@ -16,7 +16,7 @@ fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: V
 }
 
 /// As `lobby`, for an `answer` that also reads each request's body.
-fn lobby_reading(
+pub(super) fn lobby_reading(
     mut answer: impl FnMut((String, Value)) -> Option<(u16, Value)> + Send + 'static,
     news: Value,
 ) -> String {
@@ -50,7 +50,7 @@ fn lobby_reading(
 
 /// Reads a request, which has to name the launcher, to its end and gives a command's operation or
 /// any other request's first line, in lower case, and its body.
-fn read_request(socket: &TcpStream) -> (String, Value) {
+pub(super) fn read_request(socket: &TcpStream) -> (String, Value) {
     let mut request = BufReader::new(socket);
     let (mut first, mut length, mut named) = (String::new(), 0, false);
     loop {

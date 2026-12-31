@@ -36,7 +36,10 @@ pub fn watching_only_ai(sim: &crate::sim::world::Simulation) -> bool {
         .is_some_and(|house| session.is_observer_house(house))
         && !sim.houses().order().iter().any(|&id| {
             !session.is_observer_house(id)
-                && sim.houses().get(&id).is_some_and(|house| house.is_human())
+                && sim
+                    .houses()
+                    .get(&id)
+                    .is_some_and(|house| house.is_player_seat())
         })
 }
 

@@ -411,6 +411,7 @@ impl CaptureVictimFacts {
         target_obj: &ObjectType,
         frame: u32,
         ares: bool,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> Self {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
@@ -422,7 +423,7 @@ impl CaptureVictimFacts {
             || target.seldom.mind_control.is_mind_controlled()
             || target.seldom.mind_control.house_controller().is_some()
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability(),
+                invulnerability.as_ref(),
                 frame,
             )
             // CanCapture471D1E..471D2C reads raw current +AC for every
@@ -874,12 +875,13 @@ fn ra2_can_capture_victim(
     target: &GameEntity,
     target_obj: &ObjectType,
     binary_frame: u32,
+    invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
 ) -> bool {
     target.owner() != controller_owner
         && !target.module_immune(MindControl, target_obj.immune_to_psionics)
         && !target.seldom.mind_control.is_mind_controlled()
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            invulnerability.as_ref(),
             binary_frame,
         )
 }
@@ -904,7 +906,13 @@ pub(crate) fn can_capture(
     };
     if rules.ra2() {
         return controller.capture_manager().is_some()
-            && ra2_can_capture_victim(controller.owner(), target, target_obj, binary_frame);
+            && ra2_can_capture_victim(
+                controller.owner(),
+                target,
+                target_obj,
+                binary_frame,
+                entities.invulnerability(target_id),
+            );
     }
     let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
         return false;
@@ -917,6 +925,7 @@ pub(crate) fn can_capture(
             target_obj,
             binary_frame,
             rules.ares_form(),
+            entities.invulnerability(target_id),
         ),
     )
 }
@@ -1303,7 +1312,7 @@ impl Simulation {
 /// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
 /// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
 /// already controlled.
-pub(crate) fn can_be_perma_mind_controlled(
+pub fn can_be_perma_mind_controlled(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1326,7 +1335,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     };
     !object.module_immune(MindControl, object_type.immune_to_psionics)
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            object.invulnerability(),
+            entities.invulnerability(id).as_ref(),
             binary_frame,
         )
         && !object_type.balloon_hover
@@ -2050,6 +2059,7 @@ impl Simulation {
             target,
             target_obj,
             self.session.binary_frame(),
+            self.substrate.entities.invulnerability(target_id),
         ) {
             return false;
         }

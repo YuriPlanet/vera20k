@@ -269,6 +269,7 @@ fn sign_in(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            computer_takeover,
             chat_box,
             start_prompt,
             match_exit,
@@ -308,6 +309,7 @@ fn sign_in(
                 campaign_rooms,
                 official_rulesets,
                 auto_ready_option,
+                computer_takeover,
                 chat_box,
                 start_prompt,
             })))]

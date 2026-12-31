@@ -327,6 +327,9 @@ mod selection_trigger_tests;
 mod deploy_key_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
+mod stand_order_tests;
+
+#[cfg(all(test, tests_app_input_d_z))]
 mod stop_command_tests {
     use crate::audio::events::GameSoundEvent;
     use crate::sim::command::Command;

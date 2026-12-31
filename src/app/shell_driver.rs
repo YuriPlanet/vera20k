@@ -1564,28 +1564,8 @@ impl App {
             ),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateCheck => crate::app::updater::cancel_check(&mut state.frontend.updater),
-            Purpose::ModRestart(folder) => {
+            Purpose::ModRestart(folders) => {
                 if super::shell_mods::answer_mod_restart(
-                    &state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.frontend.mods,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.settings,
-                    &mut state.exit,
-                    folder,
-                    yes,
-                ) {
-                    ShellExitThen::ConfirmQuit.run(state);
-                }
-            }
-            Purpose::MultiModRestart(folders) => {
-                if super::shell_mods::answer_multi_mod_restart(
                     &state.platform,
                     &state.config,
                     &state.renderer,
@@ -1604,16 +1584,32 @@ impl App {
                     ShellExitThen::ConfirmQuit.run(state);
                 }
             }
-            #[cfg(target_os = "android")]
+            #[cfg(any(
+                windows,
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android"
+            ))]
+            Purpose::UseCopilot(file) => {
+                if yes {
+                    super::shell_skirmish::select_copilot_from_skirmish(
+                        &state.platform.window,
+                        &state.config,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.process_assets,
+                        &mut state.settings,
+                        super::shell_skirmish::CopilotPick::Use(file),
+                    );
+                }
+            }
             Purpose::ModNotice => state.platform.window.request_redraw(),
-            #[cfg(target_os = "android")]
-            Purpose::ModDelete(folder) => {
+            Purpose::ModDelete(removal) => {
                 let on_mods_page = crate::app::input::precedence::route_page(
                     &state.frontend,
                     &state.saved_games,
                     &state.movies,
                 ) == ScreenPage::Mods;
-                super::shell_mods::answer_mod_delete(
+                super::shell_mods::answer_removal(
                     &state.platform,
                     &state.config,
                     &state.renderer,
@@ -1625,7 +1621,7 @@ impl App {
                     &state.strings,
                     &state.settings,
                     on_mods_page,
-                    &folder,
+                    &removal,
                     yes,
                 );
             }
@@ -1699,31 +1695,27 @@ impl App {
                 target_os = "linux",
                 target_os = "android"
             ))]
-            Purpose::ModAddChoice(folder) => {
-                if !state.settings.effective_multi_mod_mode() {
-                    match answer {
-                        0 => super::shell_mod_import::open_add_mod(
-                            &state.platform.window,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend.main_menu,
-                            &mut state.dialogs,
-                            &state.process_assets,
-                            &state.settings,
-                        ),
-                        2 => super::shell_mod_import::open_append_import(
-                            &state.platform.window,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend.main_menu,
-                            &mut state.dialogs,
-                            &state.process_assets,
-                            &state.settings,
-                            folder,
-                        ),
-                        _ => {}
-                    }
-                }
+            Purpose::ModAddChoice(folder) => match answer {
+                0 => super::shell_mod_import::open_add_mod(
+                    &state.platform.window,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.settings,
+                ),
+                2 => super::shell_mod_import::open_append_import(
+                    &state.platform.window,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.settings,
+                    folder,
+                ),
+                _ => {}
             },
             #[cfg(target_os = "android")]
             Purpose::ModExportChoice(folder) => match answer {
@@ -2682,9 +2674,10 @@ impl App {
             | ScreenPage::SinglePlayer
             | ScreenPage::MoviesAndCredits
             | ScreenPage::MovieList
-            | ScreenPage::Mods
             | ScreenPage::GetMods
             | ScreenPage::Campaign => true,
+            // There it closes the name dialog.
+            ScreenPage::Mods | ScreenPage::MixMods => frontend.mods.name_dialog().is_none(),
             ScreenPage::LoadSavedGame => {
                 super::shell_load_saved_game::load_saved_game_leaves_escape(saved_games.browser())
             }
@@ -2964,7 +2957,7 @@ impl App {
         polled.next
     }
 
-    // --- Mods and Get Mods page mouse driver ---
+    // --- Mods, Mix Mods and Get Mods page mouse driver ---
 
     pub(super) fn handle_mods_mouse(state: &mut AppState, down: Option<bool>) {
         let page = crate::app::input::precedence::route_page(
@@ -2977,6 +2970,30 @@ impl App {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
+        if page == ScreenPage::MixMods {
+            if super::shell_mix_mods::handle_mix_mods_mouse(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.match_state.input,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio.sfx_player,
+                &state.settings,
+                down,
+            ) {
+                let then = ShellExitThen::CloseMixMods;
+                Self::leave_shell_dialog_then(state, ShellSlideKind::MixMods, then);
+            }
+            return;
+        }
         if page == ScreenPage::GetMods {
             if super::shell_get_mods::handle_get_mods_mouse(
                 &state.platform,
@@ -3020,6 +3037,7 @@ impl App {
             down,
         ) {
             Some(ModsAction::BackToOptions) => ShellExitThen::CloseMods,
+            Some(ModsAction::MixMods) => ShellExitThen::OpenMixMods,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Some(ModsAction::GetMods) => ShellExitThen::OpenGetMods,
             None => return,

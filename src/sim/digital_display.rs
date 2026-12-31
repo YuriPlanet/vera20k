@@ -298,8 +298,8 @@ pub fn values_for_display(
         DigitalInfoType::IronCurtain => {
             // `IsIronCurtained` (`0x0041BF40`) only tests the timer, so a Force
             // Shield counts too.
-            let state = entity.invulnerability()?;
-            if !crate::sim::superweapon::invulnerability::is_invulnerable(Some(state), frame as u32)
+            let state = sim.entities().invulnerability(entity.stable_id())?;
+            if !crate::sim::superweapon::invulnerability::is_invulnerable(Some(&state), frame as u32)
             {
                 return None;
             }

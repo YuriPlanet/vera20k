@@ -92,6 +92,7 @@ pub mod app {
         pub mod sound_dispatch;
         pub mod startup;
         pub mod tactical_queries;
+        pub mod teammate_cursors;
     }
 
     pub mod shell_network_setup {

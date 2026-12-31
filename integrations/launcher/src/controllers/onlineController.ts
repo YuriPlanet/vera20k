@@ -9,6 +9,7 @@ import {
   fetchOnlineMapCatalog,
   fetchRememberedAccount,
   fetchRejoinOffer,
+  forgetRejoin,
   rejoinSavedMatch,
   isTauriRuntime,
   joinLobbyRoom,
@@ -247,6 +248,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   // Validate the seats that will actually be published. Spectators need rows,
   // shared human armies need one start, and each computer keeps its own army.
   function checkedHostMap(probe: RoomMapProbeResult | null): RoomMapProbeResult {
+    if (onlineRoomModFolder() && getSelectableCountries().length === 0) {
+      throw new Error(playText('noModCountries'));
+    }
     if (
       !probe || probe !== state.online.room.localMapProbe ||
       !Number.isInteger(probe.byteLength) || probe.byteLength < 1 || probe.byteLength > 8 * 1024 * 1024 ||
@@ -285,6 +289,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return probe;
   }
 
+  function roomCountry(label: string) {
+    const index = isCountryBannedInRoom(label) ? -1 : countryLabelToIndex(label);
+    return { country: Math.max(0, index), country_random: index < 0 };
+  }
+
   function buildHostOptionsPayload(buildOpts?: { omitAutoReady?: boolean }): Record<string, unknown> {
     const r = state.activeRoom;
     const rm = state.online.room;
@@ -303,8 +312,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         slot: {
           color_index: s.colorIdx,
           color_random: Boolean(s.colorRandom),
-          country: isCountryBannedInRoom(s.country) ? 0 : Math.max(0, countryLabelToIndex(s.country)),
-          country_random: s.country === 'Random' || isCountryBannedInRoom(s.country),
+          ...roomCountry(s.country),
           start_position: s.start > 0 ? { Position: s.start - 1 } : 'Auto',
           team: !modeIsFfa && r.teamsCount >= 2 && s.team >= 0 ? { Team: s.team } : 'None',
         },
@@ -327,8 +335,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const opponents = aiSeats.map((ai, i) => ({
       color_index: ai.colorIdx,
       color_random: Boolean(ai.colorRandom),
-      country: isCountryBannedInRoom(ai.country) ? 0 : Math.max(0, countryLabelToIndex(ai.country)),
-      country_random: ai.country === 'Random' || isCountryBannedInRoom(ai.country),
+      ...roomCountry(ai.country),
       difficulty: aiDifficultyToWireName(ai.aiDifficulty),
       raw_slot_index: humanSeats.length + i,
       start_position: ai.start > 0 ? { Position: ai.start - 1 } : 'Auto',
@@ -452,6 +459,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (r.options.noHarvesterAutoAttack) {
         opts.no_harvester_auto_attack = true;
       }
+      if (r.options.computerTakeover) {
+        opts.computer_takeover = true;
+      }
       const crateLimit = normalizeUpgradeCrateLimit(r.options.upgradeCrateLimit);
       if (crateLimit >= 2) {
         opts.upgrade_crate_limit = crateLimit;
@@ -555,6 +565,28 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return isQuickMatch ? null : state.user.activeMod;
   }
 
+  function refreshRoomMod(): void {
+    const room = state.online.room;
+    room.localMapProbe = null;
+    room.localMapProbeModeId = null;
+    room.roomProbe = null;
+    room.pendingReadyPayload = null;
+    if (!isLiveOnline() || !room.inRoom || room.isQuickMatch) return;
+    // Changing just the rules may leave the lobby revision unchanged. Retire
+    // in-flight replies by replacing the report maps, preserving other players.
+    const me = state.online.nickname || state.user.name;
+    room.mapStatusMap = { ...room.mapStatusMap };
+    room.readyMap = { ...room.readyMap };
+    delete room.mapStatusMap[me];
+    delete room.readyMap[me];
+    room.localSync = null;
+    room.readyTogglePending = false;
+    const seat = state.activeRoom.seats.find(s => s.isMe);
+    if (seat) seat.ready = false;
+    if (room.isHost) void publishHostOptions(false);
+    else if (room.hostOptions) void syncGuestMapAndReady(room.revision, room.hostOptions, true);
+  }
+
   function roomForProbe(options: Record<string, unknown> | null): ProbeRoom | null {
     const ruleset = state.online.room.officialRuleset;
     const launch = options?.launch;
@@ -564,11 +596,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
   function hostMapTarget() {
     const rm = state.online.room;
+    const modFolder = onlineRoomModFolder();
     const { channelId, hostName } = rm;
     const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
     const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
     const current = () =>
       state.online.connected && state.online.room === rm && rm.inRoom && rm.isHost &&
+      modFolder === onlineRoomModFolder() &&
       rm.channelId === channelId && rm.hostName === hostName &&
       isOfficialTarget === (!rm.localMapPath && Boolean(rm.officialMapFileName)) &&
       mapPath === (isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath());
@@ -680,7 +714,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'warning'
       );
     }
-    if (!current()) return null;
+    if (!current() || onlineRoomModFolder() !== modFolder) return null;
     rm.roomProbe = { key, result, error };
     return result;
   }
@@ -841,8 +875,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         : {
             color_index: observer ? OBSERVER_COLOR_INDEX : me?.colorIdx ?? 2,
             color_random: observer ? false : Boolean(me?.colorRandom),
-            country: me ? Math.max(0, countryLabelToIndex(me.country)) : 0,
-            country_random: me ? me.country === 'Random' : false,
+            ...roomCountry(me?.country ?? 'Random'),
             start_position: me && me.start > 0 ? { Position: me.start - 1 } : 'Auto',
             team: !observer && r.teamsCount > 0 && me && me.team >= 0 ? { Team: me.team } : 'None',
           };
@@ -891,7 +924,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // A retry can also supersede a slow map fetch within the same revision.
     const reports = rm.mapStatusMap;
     const attempt = ++latestSync;
-    const current = () => attempt === latestSync && reports === rm.mapStatusMap && rm.inRoom && state.online.connected;
+    const modFolder = onlineRoomModFolder();
+    const current = () => attempt === latestSync && reports === rm.mapStatusMap &&
+      rm.inRoom && state.online.connected && onlineRoomModFolder() === modFolder;
     const localName = state.online.nickname || state.user.name;
     const progress = (phase: typeof rm.localSync) => {
       rm.localSync = phase;
@@ -1234,6 +1269,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.bridgesDestroyable = Boolean(opts.bridges_destroyable ?? true);
     r.options.allyChangeAllowed = Boolean(opts.ally_change_allowed ?? true);
     r.options.noHarvesterAutoAttack = Boolean(opts.no_harvester_auto_attack ?? false);
+    r.options.computerTakeover = Boolean(opts.computer_takeover ?? false);
     const bansObj = (opts.bans || {}) as Record<string, unknown>;
     r.options.bans = {
       yuri: Boolean(bansObj.yuri ?? false),
@@ -1407,7 +1443,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     };
     const seenConcrete = new Set<number>();
     for (const s of r.seats) {
-      if ((s.country === 'Random' || isCountryBannedInRoom(s.country)) && countryPool.length > 0) {
+      if (roomCountry(s.country).country_random && countryPool.length > 0) {
         const idx = Math.floor(Math.random() * countryPool.length);
         s.country = countryIndexToLabel(countryPool[idx].index, false);
         changed = true;
@@ -1876,13 +1912,22 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  // How often an offer was dropped. One the launcher is still reading then is void as well.
+  let drops = 0;
+
   async function refreshRejoinOffer(): Promise<boolean> {
     if (!isLiveOnline() || state.engine.running || state.online.resumableMatch) return false;
     const base = state.online.lobbyUrl;
     const player = state.online.playerId;
+    const before = drops;
     const offer = await fetchRejoinOffer().catch(() => null);
     if (base !== state.online.lobbyUrl || player !== state.online.playerId ||
         state.engine.running || state.online.resumableMatch) return false;
+    // The room can reopen before the game has closed, or before its offer is read.
+    if (offer && (drops !== before || offer.matchId === state.online.endedMatchId)) {
+      void forgetRejoin(offer.matchId).catch(() => {});
+      return false;
+    }
     clearTimeout(offerExpiry);
     state.online.rejoinOffer = offer && offer.expiresEpochMs > Date.now() ? offer : null;
     if (offer && state.online.rejoinOffer) {
@@ -1895,6 +1940,17 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }, offer.expiresEpochMs - Date.now());
     }
     return Boolean(state.online.rejoinOffer);
+  }
+
+  /** The match on offer is over, or the player has gone on to other players: the lobby lets
+   * nobody back into it then. */
+  function dropRejoinOffer(): void {
+    drops += 1;
+    const offer = state.online.rejoinOffer;
+    if (!offer) return;
+    clearTimeout(offerExpiry);
+    state.online.rejoinOffer = null;
+    void forgetRejoin(offer.matchId).catch(() => {});
   }
 
   async function triggerResumeOnlineMatch(): Promise<void> {
@@ -2010,6 +2066,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.superweapons = false;
     r.options.mcvRepacks = true;
     r.options.noHarvesterAutoAttack = false;
+    r.options.computerTakeover = false;
     r.options.upgradeCrateLimit = 0;
     r.options.extraUpgradeCrates = false;
     r.options.terrainDeformation = false;
@@ -2306,6 +2363,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           // The last search is still being cancelled, and the new one has yet to ask.
           if (state.qm.searching && !state.online.qm.asked) continue;
           state.online.qm.inQueue = true;
+          dropRejoinOffer();
           ensureQuickMatchSearchTimerStarted();
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
@@ -2334,6 +2392,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const hostMem = parsedMembers.find((m) => Boolean(m.flags & 1)) || parsedMembers[0];
           // Whoever joins twice is there already, and does not get the settings again.
           const again = ev.kind === 'joined' && rm.inRoom && rm.channelId === String(ch?.id || chName);
+          if (!again) dropRejoinOffer();
+          if (ev.kind === 'room_reopened') state.online.endedMatchId = rm.activeMatchId;
           if (again && rm.hostName === hostMem?.name) continue;
           pendingHostUpload = null;
           rm.mapUploadFailed = null;
@@ -3980,6 +4040,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   return {
     requestLadderForNames,
     buildHostOptionsPayload,
+    refreshRoomMod,
     ensureHostMapProbed,
     publishHostOptions,
     sendGuestChoice,

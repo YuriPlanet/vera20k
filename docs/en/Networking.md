@@ -792,7 +792,9 @@ A match the relay orders then ends with the game-server connection message, also
 one person's who watches AI play; any other one-human match plays on without the
 relay. Like a native lost connection, a removal for silence
 destroys the player's House and shows "connection lost"; a player who quits still
-leaves through EXIT. While Reconnecting, the relay cannot sequence that EXIT, so
+leaves through EXIT. In a match with [Computer Takeover](computer-takeover.md#in-online-rooms)
+the computer plays a silent player's base long before that and keeps it if a teammate
+still plays. While Reconnecting, the relay cannot sequence that EXIT, so
 a confirmed Abort Mission returns to the shell once the relay has been silent for
 three seconds; the client's relay Leave, or else that silence, removes the player. A
 relay that answers counts as unreachable too once the running match's stream has
@@ -836,7 +838,9 @@ ten minutes from that timing. Recovery requires
 the same lobby and a fresh grant for the original match and seat. The
 launcher discards the file on expiry when it next checks, on dismissal or
 when the lobby refuses the session or match. A normal quit or a final
-result clears it even if the launcher is closed. A spectator watching a
+result clears it even if the launcher is closed. A player who quits a match with
+Computer Takeover keeps it, for the way back
+([external launches](spawn.md#coming-back)). A spectator watching a
 match from the lobby has no player seat to recover.
 
 ### Diagnostic replays
@@ -1395,6 +1399,15 @@ the Building Production Queue, says so and sends its options again
 (`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
 rollback of the lobby refuses it again, which the host's game handles the same way.
 
+[Computer Takeover](computer-takeover.md) is a match option too, on the second page
+of a room's Game Options. It is sent as `body.room.options.computer_takeover` on LAN and
+as `launch.options.computer_takeover` online, where only a lobby that lists
+`computer_takeover` gets it (docs/en/lobby-protocol.md "Computer Takeover"). A player's
+departure for good needs no message of its own: every player's game runs it on the same
+frame and hands the base over in it. A match that a relay orders also carries each
+player's signs that they are there (`Command::Presence`), so that every game hands over
+the base of a player who drops out, and gives it back, on the same frame.
+
 A room's host can give players their own starting credits with the `/hc` chat
 command, for a handicap or a bid for a side or a start: `/hc 9050/10950` gives the
 players one amount each in seat order, `/hc -950` or `/hc +950` moves that much from
@@ -1702,6 +1715,18 @@ stage and carry-over. It auto-starts only if its playing roster still
 matches the voted roster. A LAN successor uses the connected playing sources
 and must meet the target stage’s player limits. Departure during a LAN vote or
 an expired handoff aborts it. Watcher departure leaves the quorum alone.
+
+A start can also be called off before its mission begins: one game cannot load
+it, a player closes the game meanwhile, or one never reaches the match and the
+others do not begin without them. The host's room then comes back on that stage
+(`session::CampaignResume`), online and on the LAN, with its difficulty and
+carry-over. It waits for the host to start it: by itself it would try again and
+again with a PC that cannot load the stage. On the LAN a game whose load failed
+tells nobody, so the others wait until their own loading screens give up.
+
+Once a game's match has begun, its way back to the room names no campaign, so a
+mission that was left or lost stays over. A game whose load fails after the
+others began without it cannot know that they did, and keeps the stage.
 
 #### Missing players
 

@@ -19,13 +19,15 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             None,
             &Sparse::EMPTY,
             None,
+            &Sparse::EMPTY,
+            None,
             None,
         ))
         .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }
@@ -90,7 +92,7 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
                 "{label}: parasite unlinked"
             );
             assert!(
-                entity.invulnerability().is_none(),
+                entities.invulnerability(entity.stable_id()).is_none(),
                 "{label}: invulnerability none"
             );
             assert_eq!(

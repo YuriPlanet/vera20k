@@ -29,6 +29,8 @@ pub use crate::map::cell_index::{CELL_ROW_STRIDE, MAX_CELL_INDEX, cell_linear_in
 pub(crate) use crate::map::cell_index::{canonical_cell_coord, packed_cell_coord};
 pub use crate::map::playfield::PlayfieldBounds;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::sim::sim_geo::cell_is_in_playfield_geometry_only;
 pub use crate::sim::sim_geo::{
     CellRef, NativeStartBounds, canonical_cell_ref, cell_is_in_playfield_height_aware,
     cell_is_in_playfield_height_aware_in_query, cell_is_in_playfield_leptons,
@@ -36,8 +38,6 @@ pub use crate::sim::sim_geo::{
     get_cellclass_fallback_leptons, get_cellclass_in_query, native_cell_ref,
     retained_cell_is_in_playfield,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use crate::sim::sim_geo::cell_is_in_playfield_geometry_only;
 
 pub use crate::sim::cell_rect_state::{CellSpreadOffsets, MAX_CELL_SPREAD, cell_spread_offsets};
 
@@ -937,8 +937,6 @@ fn rect_is_in_playfield_height_aware(
         .all(|cell| cell_is_in_playfield_height_aware(cell, Some(bounds), terrain))
 }
 
-
-
 /// The native ground lists while GameActive(A8E9A0) is set. An absent
 /// projection means the caller is in the inactive loading/teardown phase;
 /// ScenarioSession.started is a different native byte.
@@ -982,8 +980,6 @@ pub fn cell_allows_burrowing(
     }
     true
 }
-
-
 
 /// One bit per House id, the low seven bits of a non-negative argument, where
 /// native takes the low five of its 32-bit word. `-1` reserves nothing; the

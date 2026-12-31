@@ -83,7 +83,11 @@ pub struct MatchPresentationState {
     beacons: crate::app::match_runtime::beacons::BeaconManager,
     /// VERA’s local radar fields, controls and estimated contacts.
     radar_coverage: super::radar_coverage::RadarCoverage,
+    fog_memory: super::fog_memory::BuildingMemory,
     unit_panel: super::unit_panel::UnitPanel,
+    /// Where the players sharing the local House point, as they last sent
+    /// it, kept outside the simulation too.
+    teammate_cursors: crate::app::match_runtime::teammate_cursors::TeammateCursors,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
     dialog_ui: crate::ui::shell::controller::DialogController,
@@ -140,7 +144,9 @@ impl MatchPresentationState {
             tactical_tip_cache: Default::default(),
             beacons: Default::default(),
             radar_coverage: Default::default(),
+            fog_memory: Default::default(),
             unit_panel: Default::default(),
+            teammate_cursors: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
             surface_palette: Default::default(),
@@ -268,6 +274,14 @@ impl MatchPresentationState {
         &mut self.radar_coverage
     }
 
+    pub(super) fn fog_memory(&self) -> &super::fog_memory::BuildingMemory {
+        &self.fog_memory
+    }
+
+    pub(super) fn fog_memory_mut(&mut self) -> &mut super::fog_memory::BuildingMemory {
+        &mut self.fog_memory
+    }
+
     pub fn unit_panel(&self) -> &super::unit_panel::UnitPanel {
         &self.unit_panel
     }
@@ -309,6 +323,22 @@ impl MatchPresentationState {
         );
         self.unit_panel
             .draw(frame, input, font, &self.radar_coverage);
+    }
+
+    pub fn teammate_cursors(
+        &self,
+    ) -> &crate::app::match_runtime::teammate_cursors::TeammateCursors {
+        &self.teammate_cursors
+    }
+
+    pub fn teammate_cursors_mut(
+        &mut self,
+    ) -> &mut crate::app::match_runtime::teammate_cursors::TeammateCursors {
+        &mut self.teammate_cursors
+    }
+
+    pub fn reset_teammate_cursors(&mut self) {
+        self.teammate_cursors = Default::default();
     }
 
     pub fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
@@ -500,6 +530,7 @@ impl MatchPresentationState {
         self.effects.reset_for_load();
         // Fresh starts and saved games can both reuse house and object IDs.
         self.radar_coverage.reset();
+        self.fog_memory = Default::default();
         self.unit_panel = Default::default();
         self.flying_credits.clear_on_load();
         self.kratos_damage_text.clear_on_load();

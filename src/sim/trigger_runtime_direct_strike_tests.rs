@@ -159,8 +159,10 @@ fn counted_trigger_dispatches_both_strikes_then_continues() {
     sim.advance_triggers(&rules, None, &mut FrameEffects::default());
     assert!(trigger_local_is_set_for_test(&sim.trigger_runtime, 0));
     assert_eq!(sim.projectiles.iter().count(), 1);
-    let entity = sim.entities().get(victim).unwrap();
-    assert_eq!(entity.invulnerability().unwrap().timer().duration(), 750);
+    assert_eq!(
+        sim.entities().invulnerability(victim).unwrap().timer().duration(),
+        750
+    );
     assert!(!sim.sound_events.iter().any(|event| matches!(
         event,
         crate::sim::world::SimSoundEvent::SuperWeaponLaunched { .. }

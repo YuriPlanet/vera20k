@@ -96,7 +96,7 @@ pub(crate) const TIP_BORDER_PX: f32 = 1.0;
 /// positioning pass `0x00478C46..0x00478C49` adds 4 width and 3 height.
 pub(crate) const TIP_BOX_PAD: [f32; 2] = [4.0, 3.0];
 /// Draw pass `0x00478F2D..0x00478F30` pads the frame separately from positioning.
-const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
+pub(crate) const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
 /// `0x00479024..0x00479029`: text starts at x+4/y+2, not x+2/y+4.
 pub(crate) const TIP_TEXT_INSET: [f32; 2] = [4.0, 2.0];
 

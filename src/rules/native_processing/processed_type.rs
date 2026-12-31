@@ -654,6 +654,11 @@ pub struct ProcessedType {
     /// TechnoType and read after the stock body.
     #[serde(default)]
     pub(super) phobos_drop_pod: crate::rules::object_type::PhobosDropPod,
+    /// Phobos `TechnoTypeExt::InitialStrength` retained per reached Rules pass,
+    /// including its per-pass clamp against that pass's `Strength`.
+    #[serde(default)]
+    pub(super) phobos_initial_strength:
+        crate::rules::phobos_initial_strength::PhobosInitialStrengthState,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -1276,6 +1281,7 @@ impl ProcessedType {
             tiberium_image: Default::default(),
             tiberium_ext: Default::default(),
             phobos_drop_pod: Default::default(),
+            phobos_initial_strength: Default::default(),
             country_side_index: -1,
             country_parent: String::new(),
             country_veterancy: CountryVeterancyState::default(),
