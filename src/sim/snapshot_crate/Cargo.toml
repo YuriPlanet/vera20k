@@ -91,11 +91,11 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
+zstd = { version = "0.13.3", default-features = false }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 same-file = "1.0.6"
 tempfile = "=3.27.0"
-zstd = { version = "0.13.3", default-features = false }
 
 [dev-dependencies]
 vera20k-util = { path = "../../util", features = ["test-support"] }

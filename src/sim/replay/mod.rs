@@ -11,7 +11,6 @@ use serde::Deserialize;
 
 mod player;
 pub use player::*;
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod archive;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use archive::LiveMinutes;
@@ -23,7 +22,6 @@ impl ReplayLog {
 
     /// Decode and bind the exact immutable bytes used by a rendered capture.
     pub fn load_bound(path: &Path) -> Result<(Self, String)> {
-        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         if archive::matches(path) {
             return archive::open(path);
         }
@@ -43,7 +41,6 @@ impl ReplayLog {
     pub fn inspect(
         path: &Path,
     ) -> Result<(String, crate::sim::scenario_session::ScenarioGameMode)> {
-        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         if archive::matches(path) {
             return archive::inspect(path);
         }
@@ -68,8 +65,13 @@ impl ReplayLog {
 }
 
 fn replay_reader(path: &Path) -> Result<Box<dyn std::io::Read>> {
-    let file = std::fs::File::open(path)
-        .with_context(|| format!("Failed to open diagnostic log: {}", path.display()))?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let file = std::fs::File::open(path);
+    // The browser holds the whole file the page handed over.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let file = crate::util::file_system::read_shared(path).map(std::io::Cursor::new);
+    let file =
+        file.with_context(|| format!("Failed to open diagnostic log: {}", path.display()))?;
     if path.extension().is_some_and(|ext| ext == "gz") {
         Ok(Box::new(flate2::read::GzDecoder::new(file)))
     } else {

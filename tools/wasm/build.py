@@ -113,6 +113,14 @@ def package_dropship_scenes(destination):
         shutil.copyfile(source, destination / source.name)
 
 
+def wasm_archiver():
+    """The `llvm-ar` of the Rust toolchain's llvm-tools component on macOS, else None."""
+    if sys.platform != 'darwin':
+        return None
+    sysroot = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], text=True).strip())
+    return next(map(str, sysroot.glob('lib/rustlib/*-apple-darwin/bin/llvm-ar')), None)
+
+
 def snapshot_layout(target):
     """The saved-game layout id the browser build compiles in instead of tracing the saved types
     at run time (src/sim/snapshot.rs), from this source built for the host."""
@@ -148,6 +156,10 @@ def main():
     env = {**os.environ, 'VERA20K_SNAPSHOT_LAYOUT': snapshot_layout(target)}
     if args.threads:
         env |= {'RUSTUP_TOOLCHAIN': THREADS_TOOLCHAIN, 'RUSTFLAGS': THREADS_RUSTFLAGS}
+    # The replay reader's zstd is C. macOS's own `ar` writes no symbol index for Wasm objects.
+    archiver = wasm_archiver()
+    if archiver:
+        env.setdefault('AR_wasm32_unknown_unknown', archiver)
     subprocess.run([
         sys.executable, '-m', 'tools.cargo_run', '--', 'rustc', '-p', 'vera20k', '--lib', *threads,
         '--target', 'wasm32-unknown-unknown', '--no-default-features', '--features', f'{features},wasm-threads' if args.threads else features,

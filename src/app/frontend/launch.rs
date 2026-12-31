@@ -523,6 +523,23 @@ pub struct ReplayLaunchRequest {
     pub(crate) video: Option<ReplayVideoRequest>,
 }
 
+impl ReplayLaunchRequest {
+    /// Read a recording to watch in a window or a page.
+    pub(crate) fn open(path: &Path, retail_dir: PathBuf) -> Result<Self> {
+        let (replay, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(path)?;
+        let map_beside = replay_map_file(path, &replay)?;
+        Ok(Self {
+            map_beside,
+            replay: std::sync::Arc::new(replay),
+            retail_dir,
+            capture_output: None,
+            replay_sha256,
+            #[cfg(feature = "video")]
+            video: None,
+        })
+    }
+}
+
 /// The map file to load instead of the installed one: the map a packed
 /// recording carries, else [`map_beside_replay`].
 pub(crate) fn replay_map_file(
@@ -549,14 +566,13 @@ pub(crate) fn map_beside_replay(
     if map_name.contains(['/', '\\']) {
         return Ok(None);
     }
-    Ok(replay
-        .canonicalize()?
+    Ok(crate::util::file_system::canonicalize(replay)?
         .ancestors()
         .skip(1)
         .take(2)
         .map(|directory| directory.join(map_name))
         .find(|map| {
-            std::fs::read(map)
+            crate::util::file_system::read(map)
                 .is_ok_and(|bytes| crate::util::sha256::sha256_hex(&bytes) == map_sha256)
         })
         .and_then(|map| map.to_str().map(str::to_owned)))
@@ -609,17 +625,9 @@ fn parse_replay_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
         }
     };
     ensure!(args.next().is_none(), "unexpected replay argument");
-    let (replay, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(&path)?;
-    let map_beside = replay_map_file(&path, &replay)?;
-    Ok(AppLaunchMode::Replay(ReplayLaunchRequest {
-        map_beside,
-        replay: std::sync::Arc::new(replay),
-        retail_dir,
-        capture_output,
-        replay_sha256,
-        #[cfg(feature = "video")]
-        video: None,
-    }))
+    let mut request = ReplayLaunchRequest::open(&path, retail_dir)?;
+    request.capture_output = capture_output;
+    Ok(AppLaunchMode::Replay(request))
 }
 
 /// Parse the hidden replay-to-video harness. Capture values bypass the retail

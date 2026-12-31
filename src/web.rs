@@ -668,6 +668,35 @@ pub fn start_spawn(
     run(canvas, on_status, app, true)
 }
 
+/// Watch the recording `import_spawn_file` imported as `name`: a `.vrep` file,
+/// or a JSON log whose map lies beside it. The desktop's `--replay` in a page.
+/// It ends and starts again as a `start_spawn` launch does. A file that is not
+/// a readable recording is refused before anything starts. One made with other
+/// rules or another version loads its map, then says why it cannot play.
+#[wasm_bindgen]
+pub fn start_replay(
+    canvas: web_sys::HtmlCanvasElement,
+    on_status: js_sys::Function,
+    name: &str,
+) -> Result<(), JsValue> {
+    if !LIFECYCLE.with(|slot| slot.borrow().may_start(true)) {
+        return Err(JsValue::from_str(&crate::i18n::tr(
+            "VERA:GameAlreadyStarted",
+        )));
+    }
+    relative_path(name)?;
+    let path = std::path::PathBuf::from(format!("{SPAWN_DIRECTORY}/{name}"));
+    let request =
+        crate::app::frontend::launch::ReplayLaunchRequest::open(&path, RETAIL_DIRECTORY.into())
+            .map_err(|error| JsValue::from_str(&format!("{error:#}")))?;
+    run(
+        canvas,
+        on_status,
+        crate::app::App::new_replay(request),
+        true,
+    )
+}
+
 /// Whether `start_spawn` may run now: before the first launch and after a
 /// clean exit, not while a game runs, after `start_game` or after a panic.
 #[wasm_bindgen]

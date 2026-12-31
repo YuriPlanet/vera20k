@@ -1,22 +1,28 @@
 //! A portable recording holds its map, input journal and minute boundaries.
 //! The first boundary is a shared compression dictionary. Other boundaries
 //! never depend on one another, so seeking requires no chain of restores.
+//! The browser reads recordings but does not write them.
 
-use super::player::{
-    ReplayArchive, ReplayLog, ReplayMinutes, ReplayPlayback, ReplayStartup, ReplayTick,
-};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use super::player::ReplayPlayback;
+use super::player::{ReplayArchive, ReplayLog, ReplayMinutes, ReplayStartup, ReplayTick};
 use crate::sim::command_queue::{CHECKSUM_HISTORY_LEN, FrameChecksumState};
 use crate::sim::runtime::SimRuntime;
 use crate::sim::scenario_session::ScenarioGameMode;
-use crate::sim::world::{FrameEffects, Simulation};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use crate::sim::world::FrameEffects;
+use crate::sim::world::Simulation;
 use crate::util::{
     file_system,
     sha256::{sha256_bytes, sha256_hex},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::io::Write;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,11 +34,68 @@ const MAX_FILE: usize = 512 << 20;
 const MAX_JOURNAL: usize = 256 << 20;
 const MAX_POINT: usize = Simulation::MAX_CHECKPOINT_BYTES + (8 << 20);
 const MAX_MINUTES: usize = 1440;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 const COMPRESSION: i32 = 10;
 /// Covers the largest minute together with its dictionary, the first minute.
 /// zstd takes less for smaller blocks. A smaller window would leave most of
 /// the dictionary out of reach and store a large map's worlds almost whole.
 const WINDOW_LOG: u32 = 27;
+
+/// An open recording. The browser holds the whole file the page handed over.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+type Source = File;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+type Source = std::io::Cursor<Arc<[u8]>>;
+
+fn open_source(path: &Path) -> Result<Source> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    return Ok(file_system::regular_file(path)?);
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    Ok(std::io::Cursor::new(file_system::read_shared(path)?))
+}
+
+/// The private folder the map of an open recording lies in, removed with it.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Debug)]
+struct Scratch(tempfile::TempDir);
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[derive(Debug)]
+struct Scratch(PathBuf);
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+impl Scratch {
+    fn new() -> Result<Self> {
+        let folder = tempfile::Builder::new().prefix("vera-replay-").tempdir()?;
+        Ok(Self(folder))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+impl Scratch {
+    fn new() -> Result<Self> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let folder = PathBuf::from(format!("/vera-replay-{n}"));
+        file_system::create_dir_all(&folder)?;
+        Ok(Self(folder))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        file_system::forget_tree(&self.0);
+    }
+}
 
 impl ReplayLog {
     /// The startup of a recording that can be packed.
@@ -47,6 +110,7 @@ impl ReplayLog {
 
     /// Check that this recording, once it ends, and its `map` go into one
     /// `.vrep` file.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn check_packs(&self, map: &[u8]) -> Result<()> {
         let startup = self.valid_startup()?;
         ensure!(
@@ -85,11 +149,13 @@ struct Part {
 
 /// Feed the journal straight to the compressor. Limit its uncompressed
 /// size while serializing, before a large match can allocate a second log.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 struct JournalWriter<W> {
     encoder: W,
     raw: usize,
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl<W: Write> Write for JournalWriter<W> {
     fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
         if chunk.len() > MAX_JOURNAL - self.raw {
@@ -106,6 +172,7 @@ impl<W: Write> Write for JournalWriter<W> {
 }
 
 impl Part {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     fn append(out: &mut Vec<u8>, raw: &[u8], dictionary: &[u8], cap: usize) -> Result<Self> {
         ensure!(
             !raw.is_empty() && raw.len() <= cap,
@@ -130,6 +197,7 @@ impl Part {
         Ok(result)
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     fn compressed(data: &[u8], raw: usize) -> Self {
         Self {
             size: data.len(),
@@ -156,7 +224,7 @@ impl Part {
         Ok(())
     }
 
-    fn read(&self, file: &mut File, dictionary: &[u8]) -> Result<Vec<u8>> {
+    fn read(&self, file: &mut Source, dictionary: &[u8]) -> Result<Vec<u8>> {
         file.seek(SeekFrom::Start(self.offset))?;
         let mut input = vec![0; self.size];
         file.read_exact(&mut input)?;
@@ -214,8 +282,9 @@ fn scratch_name(name: &str) -> &str {
 
 impl Directory {
     /// The directory and its digest, which covers every block's digest.
-    fn read(file: &mut File) -> Result<(Self, [u8; 32])> {
-        let end = file.metadata()?.len();
+    fn read(file: &mut Source) -> Result<(Self, [u8; 32])> {
+        let end = file.seek(SeekFrom::End(0))?;
+        file.rewind()?;
         ensure!(end <= MAX_FILE as u64, "recording too large");
         let mut prefix = [0u8; PREFIX];
         file.read_exact(&mut prefix)?;
@@ -253,7 +322,7 @@ impl Directory {
 /// Read the small directory only. Listing hundreds of recordings must not
 /// inflate hundreds of command streams or materialize temporary maps.
 pub(super) fn inspect(path: &Path) -> Result<(String, ScenarioGameMode)> {
-    let (d, _) = Directory::read(&mut file_system::regular_file(path)?)?;
+    let (d, _) = Directory::read(&mut open_source(path)?)?;
     Ok((d.map_name, d.mode))
 }
 
@@ -263,19 +332,19 @@ struct Container {
     index: [u8; 32],
     // Normal map loading still validates the physical map identity. Keep
     // only this private scratch file alive for the lifetime of the player.
-    _scratch: tempfile::TempDir,
+    _scratch: Scratch,
     map_file: String,
 }
 
 /// One viewer's own handle. The first minute is the others' dictionary.
 struct Minutes {
-    file: File,
+    file: Source,
     directory: Directory,
     first: Vec<u8>,
 }
 
 pub(super) fn open(path: &Path) -> Result<(ReplayLog, String)> {
-    let mut file = file_system::regular_file(path)?;
+    let mut file = open_source(path)?;
     let (directory, index) = Directory::read(&mut file)?;
     let bytes = directory.journal.read(&mut file, &[])?;
     let mut replay = ReplayLog::decode_json(&bytes)?;
@@ -296,7 +365,7 @@ pub(super) fn open(path: &Path) -> Result<(ReplayLog, String)> {
         sha256_hex(&map) == startup.map_sha256(),
         "wrong map in recording"
     );
-    let scratch = tempfile::Builder::new().prefix("vera-replay-").tempdir()?;
+    let scratch = Scratch::new()?;
     let map_path = scratch.path().join(scratch_name(&directory.map_name));
     file_system::write_new(&map_path, &map)?;
     let map_file = map_path
@@ -318,7 +387,7 @@ impl ReplayArchive for Container {
     }
 
     fn open_minutes(&self) -> Result<Box<dyn ReplayMinutes>> {
-        let mut file = file_system::regular_file(&self.path)?;
+        let mut file = open_source(&self.path)?;
         let (directory, index) = Directory::read(&mut file)?;
         ensure!(
             index == self.index,
@@ -416,6 +485,7 @@ fn split_boundary(bytes: &[u8]) -> Result<(&[u8], &[u8], FrameChecksumState)> {
     Ok((&body[..world], &body[world..], checksum))
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn pack_boundary(world: &[u8], extras: &[u8], checksum: &FrameChecksumState) -> Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(world.len() + extras.len() + 4 * CHECKSUM_HISTORY_LEN + 13);
     bytes.extend_from_slice(&u32::try_from(world.len())?.to_le_bytes());
@@ -435,6 +505,7 @@ fn pack_boundary(world: &[u8], extras: &[u8], checksum: &FrameChecksumState) -> 
 
 /// The minutes of one recording, compressed as they come. The first one is
 /// the others' dictionary.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[derive(Default)]
 struct MinuteStore {
     first: Vec<u8>,
@@ -445,6 +516,7 @@ struct MinuteStore {
     bytes: usize,
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl MinuteStore {
     fn add(&mut self, record: usize, state_hash: u64, bytes: Vec<u8>) -> Result<()> {
         let mut data = Vec::new();
@@ -487,12 +559,14 @@ impl MinuteStore {
 
 /// Takes the restorable minutes of a match while it is played. Only the copy
 /// of the world is made between two frames; a thread compresses it.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub struct LiveMinutes {
     sender: Option<std::sync::mpsc::SyncSender<(usize, u64, Vec<u8>)>>,
     worker: Option<std::thread::JoinHandle<MinuteStore>>,
     last: usize,
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl LiveMinutes {
     pub fn start() -> Result<Self> {
         let (sender, jobs) = std::sync::mpsc::sync_channel::<(usize, u64, Vec<u8>)>(1);
@@ -557,6 +631,7 @@ impl LiveMinutes {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl ReplayLog {
     /// Write a finished recording with its map and the minutes taken while it
     /// was played. The file appears complete or not at all, and never
@@ -646,6 +721,7 @@ impl ReplayLog {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl ReplayPlayback {
     /// Play a freshly prepared recording to its end and write it with its map
     /// and one restorable world a minute. The file appears only after every
