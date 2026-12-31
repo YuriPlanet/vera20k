@@ -55,14 +55,72 @@ pub(super) fn shortfall(
     view.contacts().filter_map(|target| {
         let gun = profiles.get(target.type_id)?;
         if !blocks_column(view, profiles, target, gun) { return None }
+        let mut first = 0;
         let damage = view.own.iter().filter_map(|u| {
             let p = profiles.get(u.type_id)?;
             let ty = sim.interner().object_type(u.type_id, rules)?;
-            (strike_jet(ty, p) && p.rate_vs(gun) > 0).then_some(i64::from(p.direct_load[gun.armor]))
+            if !strike_jet(ty, p) || p.rate_vs(gun) <= 0 { return None; }
+            let hit = i64::from(p.direct_load[gun.armor]);
+            first = first.max(hit);
+            Some(hit)
         }).sum::<i64>();
-        let missing = i64::from(target.hp) - damage;
+        let missing = strike_health(sim, rules, target, first) - damage;
         (missing > 0).then_some((missing, gun.armor))
     }).max().map(|(_, armor)| armor)
+}
+
+/// Plan for the time between the first and last hit of a staggered wave.
+/// Only reserve repairs the defender can pay for. A single lethal hit
+/// leaves no interval for a repair.
+pub(super) fn strike_health(
+    sim: &Simulation,
+    rules: &RuleSet,
+    target: &view::Seen,
+    first: i64,
+) -> i64 {
+    let hp = i64::from(target.hp.max(1));
+    if !target.kind.building()
+        || first >= hp
+        || !crate::sim::production::player_repair_type_admits(
+            sim.entities(),
+            sim.interner(),
+            rules,
+            target.id,
+        )
+    {
+        return hp;
+    }
+    let Some(ty) = sim.interner().object_type(target.type_id, rules) else {
+        return hp;
+    };
+    let interval =
+        crate::sim::combat::veterancy::self_heal_interval_frames(rules.general.repair_rate_minutes);
+    let budget = crate::sim::credit_income::available_money(sim.houses(), target.owner);
+    let cost = crate::sim::production::repair_step_cost(rules, ty);
+    hp + repair_allowance(rules.general.repair_step, interval, budget, cost)
+}
+
+fn repair_allowance(step: i32, interval: i32, budget: i32, cost: i32) -> i64 {
+    // Allow two commander decisions for the tail of a wave to arrive.
+    if step <= 0 || interval <= 0 {
+        return 0;
+    }
+    let ticks = (60_i64 + i64::from(interval) - 1) / i64::from(interval);
+    let paid = if cost > 0 {
+        i64::from(budget.max(0) / cost)
+    } else {
+        ticks
+    };
+    i64::from(step) * ticks.min(paid)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn reserve_only_affordable_repairs_between_impacts() {
+    assert_eq!(repair_allowance(8, 15, 1000, 10), 32);
+    assert_eq!(repair_allowance(8, 15, 19, 10), 8);
+    assert_eq!(repair_allowance(8, 15, 0, 10), 0);
+    assert_eq!(repair_allowance(8, 0, 1000, 10), 0);
 }
 
 fn full_airfields(airfields: i32, docks: i32, aircraft: usize) -> bool {

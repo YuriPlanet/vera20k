@@ -106,7 +106,10 @@ pub(super) fn plan<'a>(
         }
         let sortie: i64 = ready
             .iter()
-            .filter_map(|unit| Some(profiles.get(unit.type_id)?.sortie_vs(profile)))
+            .filter_map(|unit| {
+                let p = profiles.get(unit.type_id)?;
+                Some(if tuning.next_gen { strikes::payload(p, profile) } else { p.sortie_vs(profile) })
+            })
             .sum();
         if sortie <= 0 {
             continue;
@@ -123,7 +126,11 @@ pub(super) fn plan<'a>(
         {
             worth = worth * 3 / 2;
         }
-        let hp = i64::from(object.hp.max(1));
+        let hp = if tuning.next_gen {
+            let first = ready.first().and_then(|u| profiles.get(u.type_id))
+                .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+            super::super::national::strike_health(sim, rules, object, first)
+        } else { i64::from(object.hp.max(1)) };
         let whole = broken(worth, sortie, hp);
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
         let rank = strikes::priority(
@@ -199,7 +206,11 @@ pub(super) fn plan<'a>(
             object.cell,
             tuning.air_lessons,
         );
-        let hp = i64::from(object.hp.max(1));
+        let hp = if tuning.next_gen {
+            let first = ready.first().and_then(|u| profiles.get(u.type_id))
+                .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+            super::super::national::strike_health(sim, rules, object, first)
+        } else { i64::from(object.hp.max(1)) };
         // Use the same mobile AA and garrison survey on the runway and
         // over the target. Remembered static cover can only raise the risk.
         let over = if tuning.next_gen {

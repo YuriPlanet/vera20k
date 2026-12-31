@@ -29,15 +29,23 @@ pub(super) fn priority(
     (tier, score)
 }
 
+pub(super) fn payload(jet: &Profile, victim: &Profile) -> i64 {
+    if victim.kind.building() {
+        if jet.rate_vs(victim) > 0 { i64::from(jet.direct_load[victim.armor]) } else { 0 }
+    } else { jet.sortie_vs(victim) }
+}
+
 // Direct flights can have independent targets. A detour still needs the
 // shared waypoint state. Never divide a flight relying on numbers to cross AA.
-fn flight_size(ready: &[&Own], target: &Seen, profiles: &Profiles, split: bool) -> usize {
+fn flight_size(sim: &Simulation, rules: &RuleSet, ready: &[&Own], target: &Seen, profiles: &Profiles, split: bool) -> usize {
     if split && let Some(profile) = profiles.get(target.type_id) {
-        let mut remaining = i64::from(target.hp.max(1));
+        let first = ready.first().and_then(|u| profiles.get(u.type_id))
+            .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+        let mut remaining = super::super::national::strike_health(sim, rules, target, first);
         for (i, jet) in ready.iter().enumerate() {
             remaining -= profiles
                 .get(jet.type_id)
-                .map_or(0, |p| p.sortie_vs(profile));
+                .map_or(0, |p| payload(p, profile));
             if remaining <= 0 {
                 return i + 1;
             }
@@ -225,12 +233,19 @@ pub(super) fn strike_air(
             // takes, and all of its worth, and half again, when it destroys it.
             let sortie: i64 = ready
                 .iter()
-                .filter_map(|unit| Some(profiles.get(unit.type_id)?.sortie_vs(profile)))
+                .filter_map(|unit| {
+                    let p = profiles.get(unit.type_id)?;
+                    Some(if tuning.next_gen { payload(p, profile) } else { p.sortie_vs(profile) })
+                })
                 .sum();
             if sortie <= 0 {
                 continue;
             }
-            let hp = i64::from(object.hp.max(1));
+            let hp = if tuning.next_gen {
+                let first = ready.first().and_then(|u| profiles.get(u.type_id))
+                    .map_or(0, |p| i64::from(p.direct_load[profile.armor]));
+                super::super::national::strike_health(sim, rules, object, first)
+            } else { i64::from(object.hp.max(1)) };
             let taken = worth * (sortie * 100 / hp).min(100) / 100;
             let taken = if sortie >= hp { taken * 3 / 2 } else { taken };
             // What the anti-air around it would take of the strike.
@@ -271,7 +286,7 @@ pub(super) fn strike_air(
         {
             break;
         }
-        let count = flight_size(ready, target, profiles, tuning.next_gen && safe);
+        let count = flight_size(sim, rules, ready, target, profiles, tuning.next_gen && safe);
         let (flight, rest) = ready.split_at(count);
         {
             let id = target.id;
@@ -497,7 +512,7 @@ fn strike_by_ways(
             break;
         }
         let count = flight_size(
-            ready,
+            sim, rules, ready,
             plan.target,
             profiles,
             tuning.next_gen && direct && plan.loss == 0,
