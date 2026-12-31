@@ -325,13 +325,36 @@ pub(crate) fn score(scene: &Scene, at: (i32, i32), size: (i32, i32), room: bool)
     points - (RAID_POINTS * raided).min(RAID_MOST)
 }
 
-// A few extra cells inland should not put a superweapon on the front line.
-fn exposure_penalty(scene: &Scene, at: (i32, i32)) -> i64 {
-    // Compare the nearest danger at each site. A distant front in the
-    // opposite direction must not make the actual rear look exposed.
-    let clearance = |cell| scene.threats.iter().chain(&scene.raids)
-        .map(|&t| distance(cell, t)).min().unwrap_or(0);
-    i64::from((clearance(scene.center) - clearance(at)).max(0)) * 95
+// Passing units matter inside the base, but their distance must not
+// reward putting a silo at a distant outpost once both sites are safe.
+fn strategic_clearance(scene: &Scene, cell: (i32, i32)) -> i64 {
+    let front = scene.threats.iter().map(|&t| distance(cell, t)).min();
+    let raid = scene.raids.iter().map(|&t| distance(cell, t)).min();
+    let distance_gain = |here: i32, home: i32| {
+        let gain = i64::from(here - home);
+        45 * gain + 95 * gain.min(0)
+    };
+    let base = scene.threats.iter().map(|&t| distance(scene.center, t)).min();
+    let rear = front.zip(base).map_or(0, |(here, home)| distance_gain(here, home));
+    let exposed = raid.map_or(0, |d| i64::from((RAID_NEAR - d).max(0)) * 140);
+    let isolated = if scene.industry.is_some() {
+        i64::from((distance(cell, scene.center) - RAID_NEAR).max(0)) * 40
+    } else { 0 };
+    rear - exposed - isolated
+}
+
+#[test]
+fn passing_units_do_not_pull_a_silo_away_from_the_rear() {
+    let scene = Scene {
+        center: (150, 118),
+        industry: Some((150, 118)),
+        threats: vec![(36, 89)],
+        raids: vec![(137, 125), (141, 122)],
+        ..Scene::default()
+    };
+    let rear = strategic_clearance(&scene, (166, 120));
+    assert!(rear > strategic_clearance(&scene, (147, 68)));
+    assert!(rear > strategic_clearance(&scene, (138, 126)));
 }
 
 /// `owner`'s commander tuning, when a commander plays it.
@@ -1342,10 +1365,7 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         let room = walls && room_round(test, at, size);
         let mut points = score(&scene, at, size, room);
         if tuning.next_gen {
-            points -= exposure_penalty(&scene, middle);
-            // Reward real separation even beyond the old search radius.
-            points += 45 * i64::from(scene.threats.iter().chain(&scene.raids)
-                .map(|&t| distance(middle, t)).min().unwrap_or(0));
+            points += strategic_clearance(&scene, middle);
         }
         sites.push((points, order, at));
     }

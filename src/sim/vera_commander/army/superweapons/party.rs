@@ -130,6 +130,24 @@ pub(in crate::sim::vera_commander) fn mark(
     state.curtain_party = Some(party);
 }
 
+// Budget a full charge group and one occupied production slot. Use the
+// rules' nominal build time since bonus factories can be lost on approach.
+fn preparation(build: i32, speed: i32, cells: i32) -> i32 {
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed).max(1);
+    let travel = cells.saturating_mul(256) / step;
+    build.saturating_mul(MAX as i32 + 1)
+        .saturating_add(travel)
+        .saturating_add(180)
+        .max(2700)
+}
+
+#[test]
+fn distant_columns_and_slow_builds_need_more_lead_time() {
+    assert!(preparation(300, 10, 60) > preparation(300, 10, 10));
+    assert!(preparation(400, 10, 20) > preparation(300, 10, 20));
+    assert_eq!(preparation(1, 12, 1), 2700);
+}
+
 pub(in crate::sim::vera_commander) fn train(
     sim: &Simulation,
     rules: &RuleSet,
@@ -143,10 +161,8 @@ pub(in crate::sim::vera_commander) fn train(
 ) {
     let urgent = situation.wants_mcv
         || situation.save_for_mcv
-        || situation.income_inactive
-        || situation.incoming_siege;
-    if (urgent && state.curtain_party.is_none())
-        || !sim.session().game_options().super_weapons
+        || situation.income_inactive;
+    if !sim.session().game_options().super_weapons
         || module_claims(
             sim.houses(),
             sim.ext_modules(),
@@ -156,7 +172,7 @@ pub(in crate::sim::vera_commander) fn train(
     {
         return;
     }
-    let Some(left) = eta(sim, rules, view.owner).filter(|&v| v <= 2700) else {
+    let Some(left) = eta(sim, rules, view.owner) else {
         return;
     };
     // A ready charge already has a normal cast path. Start buying only
@@ -186,6 +202,18 @@ pub(in crate::sim::vera_commander) fn train(
         return;
     };
     let Some(p) = profiles.get(ty) else { return };
+    let spare = money.saturating_sub(situation.building_reserve);
+    // Under siege keep cash for ordinary reinforcements. A funded charge
+    // can itself break a column of vehicles approaching the base.
+    let defer = urgent || (situation.incoming_siege && spare < cost.saturating_mul(MAX as i32));
+    if defer && state.curtain_party.is_none() {
+        return;
+    }
+    let Some(product) = sim.interner().object_type(ty, rules) else { return };
+    let build = crate::sim::production::type_build_time(product, rules, sim.production().live_rules());
+    if state.curtain_party.is_none() && left > preparation(build, p.speed, 256) {
+        return;
+    }
     let targets: Vec<_> = view
         .contacts()
         .filter(|e| {
@@ -238,7 +266,9 @@ pub(in crate::sim::vera_commander) fn train(
         return;
     };
     if state.curtain_party.is_none()
-        && money.saturating_sub(situation.building_reserve) < cost.saturating_mul(MIN as i32)
+        && (spare < cost.saturating_mul(MIN as i32)
+            || left > preparation(build, p.speed,
+                view.contact(goal).map_or(0, |e| isqrt(distance_sq(e.cell, view.base_center)))))
     {
         return;
     }
@@ -256,8 +286,8 @@ pub(in crate::sim::vera_commander) fn train(
     // A matching object can already be in the queue behind the
     // current one. Keep its claim alive until the factory assigns an ID.
     party.requested_until = view.frame.saturating_add(180);
-    if urgent
-        || money.saturating_sub(situation.building_reserve) < cost
+    if defer
+        || spare < cost
         || supply::orders(sim, view.owner).any(|(t, _)| t == ty)
     {
         return;

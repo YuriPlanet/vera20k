@@ -333,8 +333,8 @@ fn keep(at: (i32, i32), size: (i32, i32)) -> Keep {
 #[test]
 fn a_forward_edge_is_costlier_than_the_sheltered_core() {
     let scene = Scene { threats: vec![(60, 30)], ..plain_scene() };
-    assert!(exposure_penalty(&scene, (46, 30)) > 10 * SHORE_POINTS);
-    assert_eq!(exposure_penalty(&scene, (25, 30)), 0);
+    assert!(strategic_clearance(&scene, (46, 30)) < -10 * SHORE_POINTS);
+    assert!(strategic_clearance(&scene, (25, 30)) > 0);
 }
 
 #[test]
