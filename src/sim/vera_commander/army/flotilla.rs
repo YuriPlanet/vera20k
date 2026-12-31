@@ -5,6 +5,43 @@ const MAX_WAIT: u32 = 2700;
 
 use crate::sim::commander_state::NavalWave;
 
+// Compare closing speed along the line of sight. A faster ship
+// crossing our bow can still be intercepted. A stern chase cannot.
+fn opening_gap(from: (u16,u16), at: (u16,u16), to: (u16,u16), speed: i32, other: i32) -> bool {
+    let dx = i64::from(at.0) - i64::from(from.0);
+    let dy = i64::from(at.1) - i64::from(from.1);
+    let vx = i64::from(to.0) - i64::from(at.0);
+    let vy = i64::from(to.1) - i64::from(at.1);
+    let dot = dx*vx + dy*vy;
+    if dot <= 0 || other < speed || speed <= 0 { return false; }
+    let away = i128::from(dot) * i128::from(other);
+    away * away >= i128::from(speed).pow(2) * i128::from(dx*dx + dy*dy) * i128::from(vx*vx + vy*vy)
+}
+
+pub(super) fn outrun(view: &View, profiles: &Profiles,
+    ship: &Own, gun: &Profile, target: &Seen,
+    destination: Option<crate::sim::components::NavTargetRef>, in_range: impl FnOnce() -> bool) -> bool {
+    use crate::sim::components::NavTargetRef;
+    let Some(p) = profiles.get(target.type_id) else { return false };
+    if target.kind != Kind::Naval || p.speed < gun.speed || !counterbattery::specialist(gun)
+        || counterbattery::urgency(target, view, profiles) >= 2 { return false; }
+    let Some(NavTargetRef::Cell { rx, ry }) = destination else { return false };
+    opening_gap(ship.cell, target.cell, (rx, ry), gun.speed, p.speed)
+        && !in_range()
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_faster_contact_can_be_intercepted_crossing_but_not_from_astern() {
+    let away = |to, speed| opening_gap((10,10), (20,10), to, 4, speed);
+    assert!(away((24,12), 6));
+    assert!(away((21,10), 4));
+    assert!(!away((26,10), 3));
+    assert!(!away((20,10), 6));
+    assert!(!away((20,17), 6));
+    assert!(!away((17,10), 6));
+}
+
 /// A ship can fire from open water without entering the shore guns
 /// guarding its target. Never use a bombardment weapon's range for a
 /// torpedo shot or the engine's unlimited aircraft launch range.
@@ -17,6 +54,9 @@ pub(super) fn naval_firing_position(
     gun: &Profile,
     target: &Seen,
 ) -> Option<(u16, u16)> {
+    if outrun(view, profiles, ship, gun, target,
+            sim.entities().get(target.id).and_then(|unit| unit.navigation.nav_com()),
+            || contacts::in_range(sim, rules, ship, target)) { return None; }
     if !strikes::shore_blocked(view, profiles, gun, ship.cell, target.cell) {
         return Some(target.cell);
     }
@@ -69,7 +109,10 @@ fn sail(
         profiles
             .get(s.type_id)
             .zip(profiles.get(e.type_id))
-            .is_some_and(|(gun, p)| counterbattery::hunter(gun, p))
+            .is_some_and(|(gun, p)| counterbattery::hunter(gun, p)
+                && !outrun(view, profiles, s, gun, e,
+            sim.entities().get(e.id).and_then(|unit| unit.navigation.nav_com()),
+            || contacts::in_range(sim, rules, s, e)))
     };
     let viable = |e: &Seen| {
         e.kind == Kind::Naval

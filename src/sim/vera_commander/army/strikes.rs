@@ -1303,6 +1303,29 @@ pub(super) fn local_gun_target(
 
 // Anti-submarine aircraft have their own launch and rearm cycle. Their
 // parent's ordinary gun gives neither the launch range nor readiness.
+// While the aircraft is away the deck gun can keep firing. Never
+// approach a structure or interrupt a launch to take this shot.
+fn fire_from_station(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, ship: &Own, hull: &Profile) {
+    if !raider(hull) || local_gun_target(sim, rules, view, profiles, ship)
+        || exposed(view, profiles, hull, ship.cell) { return; }
+    let current = sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id());
+    let victim = view.contacts().filter_map(|e| {
+        if !e.kind.building() || e.invulnerable || e.hp <= 0 || !orders.needs_fire(e)
+            || distance_sq(ship.cell,e.cell) > hull.ground_range.clamp(1,64).pow(2) {return None;}
+        let p = profiles.get(e.type_id)?;
+        if p.is_wall || p.is_insignificant || p.capturable_tech || hull.rate_vs(p) <= 0 {return None;}
+        let w = selected_weapon(sim,rules,ship,e)?;
+        if w.spawner || w.never_use || w.damage <= 0 || !contacts::in_range(sim,rules,ship,e) {return None;}
+        let strategic = sim.interner().object_type(e.type_id, rules)
+            .is_some_and(|ty| profiles.offensive_sw_plan_indices().contains(&ty.base_plan_type_index));
+        Some(((strategic, current == Some(e.id), building_worth(profiles,e.type_id), std::cmp::Reverse(e.id)), e))
+    }).max_by_key(|x|x.0);
+    if let Some((_, e)) = victim {
+        orders.attack(state, &[ship], e);
+    }
+}
+
 fn patrol_aircraft(
     sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
     state: &mut ArmyState, orders: &mut Orders<'_>, ship: &Own, hull: &Profile,
@@ -1348,6 +1371,11 @@ fn patrol_aircraft(
         {
             orders.move_to_exact(state, ship, at);
         } else {
+            fire_from_station(sim, rules, view, profiles, state, orders, ship, hull);
+            if state.orders.get(&ship.id).is_some_and(|o| o.kind == ATTACK
+                && view.contact(o.target).is_some_and(|e| e.kind.building() && contacts::in_range(sim,rules,ship,e))) {
+                return true;
+            }
             let chasing = ship.mission == Some(MissionType::Attack)
                 && sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id())
                     .and_then(|id| view.contact(id)).is_none_or(|e|
@@ -1403,6 +1431,8 @@ fn patrol_aircraft(
                 && distance_sq(enemy.cell,decode_cell_key(last.target))>=distance_sq(enemy.cell,ship.cell)) {
             orders.push([Command::Stop{entity_id:ship.id}]);
             state.orders.remove(&ship.id);
+        } else {
+            fire_from_station(sim, rules, view, profiles, state, orders, ship, hull);
         }
         return true;
     }
@@ -1469,6 +1499,22 @@ pub(super) fn reposition(
         counterbattery::same_sea(sim, ship.cell, at)
     }) {
         orders.move_to_exact(state, ship, dest);
+        return true;
+    }
+    // End the engine pursuit too. Merely skipping a new Attack
+    // leaves the old one following a faster escort indefinitely.
+    if ship.mission == Some(MissionType::Attack)
+        && let Some(e) = sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id())
+            .and_then(|id| view.contact(id))
+        && flotilla::outrun(view, profiles, ship, hull, e,
+            sim.entities().get(e.id).and_then(|unit| unit.navigation.nav_com()),
+            || contacts::in_range(sim, rules, ship, e))
+        && !view.contacts().any(|other| other.kind == Kind::Naval && !other.invulnerable
+            && profiles.get(other.type_id).is_some_and(|p| counterbattery::hunter(hull,p))
+            && contacts::in_range(sim,rules,ship,other))
+    {
+        orders.push([Command::Stop { entity_id: ship.id }]);
+        state.orders.remove(&ship.id);
         return true;
     }
     if finish_turn(sim, rules, view, state, ship, &guns) {
@@ -2519,6 +2565,88 @@ fn a_search_ends_on_arrival_or_if_the_report_goes_stale() {
     assert!(!searching(&mark, (25, 10), 570));
 }
 
+const LAUNCH_SHOT: u8 = 53;
+const FLASH_FRAMES: u32 = 45;
+
+// Use the muzzle position only. Neither the current coordinates of a
+// hidden firer nor a target lock are needed for a force-fire order.
+fn fresh_launch(now: u32, start: i32, travel: i64, speed: u16) -> bool {
+    start >= 0 && now.saturating_sub(start as u32) <= FLASH_FRAMES
+        && travel <= (i64::from(speed.max(1)) * i64::from(FLASH_FRAMES)).min(8*256).pow(2)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_flash_expires_even_when_a_slow_round_remains_in_the_water() {
+    assert!(fresh_launch(1000, 988, 512*512, 64));
+    assert!(!fresh_launch(1000, 900, 512*512, 64));
+    assert!(!fresh_launch(1000, 997, 4096*4096, 64));
+    assert!(!fresh_launch(1000, -1, 0, 64));
+}
+
+fn return_salvo(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, flashes: &BTreeMap<(u16,u16), InternedId>) {
+    use crate::sim::combat::{self, TargetKind, line_of_fire, combat_weapon};
+    use crate::sim::spawn_manager::SpawnSlotState;
+    let Some(terrain) = sim.resolved_terrain() else {return};
+    let now = sim.session().binary_frame();
+    for u in &view.own {
+        if u.docked || u.in_team || orders.held(u.id) {continue;}
+        if let Some(o) = state.orders.get(&u.id).filter(|o| o.kind == LAUNCH_SHOT) {
+            let at = decode_cell_key(o.target);
+            if sim.entities().attack_target_of(u.id) == Some(TargetKind::Cell(at.0,at.1)) {
+                // Allow the first volley to leave. Do not keep firing
+                // at the old cell after a short launch window.
+                if view.frame.saturating_sub(o.frame) < 90 {
+                    orders.hold(u.id);
+                } else {
+                    orders.push([Command::Stop {entity_id:u.id}]);
+                    state.orders.remove(&u.id);
+                }
+                continue;
+            }
+        }
+        if flashes.is_empty() || u.hp <= 0 || u.deploy_transitioning
+            || !matches!(u.mission, Some(MissionType::AreaGuard | MissionType::Guard | MissionType::Attack))
+            || state.orders.get(&u.id).is_some_and(|o| o.kind==ENTER) || recovering_wing(sim,u.id)
+            || sim.entities().rearm_timer(u.id).is_some_and(|r| r.remaining(now as i32)>0)
+            || sim.entities().attack_target_of(u.id).is_some_and(|t| t.object_id().is_some())
+        {continue;}
+        let Some(gun)=profiles.get(u.type_id).filter(|p| p.hits_ships && !p.only_submerged
+            && !p.airport_bound && p.ground_range>0 && !p.repairs()) else {continue};
+        let Some(ty)=sim.interner().object_type(u.type_id,rules) else {continue};
+        let Some(ent)=sim.entities().get(u.id) else {continue};
+        let Some(w)=combat_weapon::weapon_for_index(ty,ent.veterancy.rank(),0)
+            .and_then(|slot|slot.weapon(rules)) else {continue};
+        if w.never_use || w.suicide || w.range_leptons <= 0 || w.drain_weapon
+            || (w.spawner && !sim.spawn_manager(u.id).is_some_and(|m| !m.slots().is_empty()
+                && m.slots().iter().all(|slot|slot.state()==SpawnSlotState::ReadyDocked)))
+            || (!w.spawner && (w.damage<=0 || rules.weapon_projectile(w).is_none_or(|p| !p.ag || p.level)))
+        {continue;}
+        let shot = flashes.iter().filter_map(|(&at,&id)| {
+            let d=distance_sq(u.cell,at);
+            if d>gun.ground_range.clamp(1,64).pow(2) {return None;}
+            let mut hull=profiles.get(id)?.clone();
+            hull.underwater=false;
+            if gun.rate_vs(&hull)<=0 {return None;}
+            let margin=gun.splash.clamp(1,12).pow(2);
+            if view.own.iter().any(|f| !f.airborne && distance_sq(f.cell,at)<=margin)
+                || view.allies.iter().any(|f|distance_sq(f.cell,at)<=margin) {return None;}
+            combat::can_fire_at_target(sim.entities(),sim.terrain_objects(),sim.overlay_grid(),now,rules,
+                sim.interner(),u.id,&TargetKind::Cell(at.0,at.1),terrain,Some(sim.house_alliances()),
+                &line_of_fire::LineOfFireInputs{overlay_grid:sim.overlay_grid(),overlay_registry:None,
+                    alliances:Some(sim.house_alliances()),buildings:Some(line_of_fire::CellBuildings::of(sim.occupancy(),sim.entities()))})
+                .then_some((d,at))
+        }).min();
+        if let Some((_,at))=shot
+            && orders.issue(state,&[u],FIRE_CELL,cell_key(at),None,|attacker_id|
+                Command::ForceAttackCell{attacker_id,target_rx:at.0,target_ry:at.1}) {
+            state.orders.get_mut(&u.id).unwrap().kind=LAUNCH_SHOT;
+            orders.hold(u.id);
+        }
+    }
+}
+
 pub(super) fn torpedoes(
     sim: &Simulation,
     rules: &RuleSet,
@@ -2530,6 +2658,7 @@ pub(super) fn torpedoes(
     use crate::sim::projectile::ProjectileTarget;
     let mut bearings = BTreeMap::<u64, Vec<FireArc>>::new();
     let mut searches = BTreeSet::new();
+    let mut flashes = BTreeMap::new();
     for (&id, round) in sim.projectiles().iter() {
         let ProjectileTarget::Entity(victim) = round.target() else {
             continue;
@@ -2561,6 +2690,16 @@ pub(super) fn torpedoes(
         };
         if reach_at(sim, MovementZone::Water, at).is_none() {
             continue;
+        }
+        let current = round.position();
+        let travel = (i64::from(pos.x)-i64::from(current.x)).saturating_pow(2)
+            .saturating_add((i64::from(pos.y)-i64::from(current.y)).saturating_pow(2));
+        if fresh_launch(sim.session().binary_frame(),round.arm_timer().start_frame(),travel,round.speed_leptons_per_frame())
+            && let Some(source) = sim.entities().get(round.source_id())
+            && source.cloak().is_some_and(|c| c.state() != 0)
+            && profiles.get(source.type_ref()).is_some_and(|p| p.underwater)
+        {
+            flashes.insert(at, source.type_ref());
         }
         // A transport, a busy ship or even a dock can alert the screen.
         // Leave an identified hostile to normal contact selection.
@@ -2661,6 +2800,7 @@ pub(super) fn torpedoes(
             orders.hold(id);
         }
     }
+    return_salvo(sim,rules,view,profiles,state,orders,&flashes);
 }
 
 #[cfg(all(test, tests_sim_commander))]

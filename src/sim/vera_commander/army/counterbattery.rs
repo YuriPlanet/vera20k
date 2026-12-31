@@ -654,6 +654,8 @@ pub(super) fn defend_sites(
                 || distance_sq(u.cell, site.cell) > 36 * 36 || state.wave.contains(&u.id) || out_with_attack(state, u.id)
                 || insertion::reserved(state, u.id) || state.tech_ride.is_some_and(|r| r.carrier == u.id)
                 || state.boarding.contains_key(&u.id) || state.crew_wait.contains_key(&u.id)
+                // Both ends of a boarding trip must stay available.
+                || state.boarding.values().any(|&(carrier, _)| carrier == u.id)
                 || state.trips.iter().any(|r| r.transport == u.id || r.passengers.contains(&u.id))
             { return None; }
             let p = fighting_profile(profiles, u)?;

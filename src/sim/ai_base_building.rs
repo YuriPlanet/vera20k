@@ -3073,7 +3073,7 @@ fn open_site(
             .filter(|n| n.type_or_control == ty.base_plan_type_index)
             .map(|n| n.retry_count).max().unwrap_or(0)
     } else { 0 };
-    let search = |anchor: (u16, u16), max_reach: i32| {
+    let search = |anchor: (u16, u16), max_reach: i32, compact: bool| {
         let mut alternatives = Vec::new();
         if anchor == (0, 0) {
             return None;
@@ -3088,7 +3088,7 @@ fn open_site(
                     }
                     let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
                     if let Some(site) =
-                        test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
+                        test.admits_with_spacing(x, y, center_level, Some(&providers), walls.as_ref(), compact)
                     {
                         if retry <= 0 { return Some(site); }
                         alternatives.push(site);
@@ -3101,7 +3101,7 @@ fn open_site(
         }
         (!alternatives.is_empty()).then(|| alternatives[retry as usize % alternatives.len()])
     };
-    if let Some(site) = search(center, OPEN_SITE_REACH) {
+    if let Some(site) = search(center, OPEN_SITE_REACH, false) {
         return Some(site);
     }
     if !ty.naval && !remote {
@@ -3110,7 +3110,7 @@ fn open_site(
     // A distant expansion or an allied construction area may be the first
     // part of this house's build area to reach a usable shore.
     let has_mobile = rules.has_mobile_base_normal();
-    substrate.entities.iter_sorted().find_map(|(id, provider)| {
+    let around_providers = |compact: bool| substrate.entities.iter_sorted().find_map(|(id, provider)| {
         let status = substrate.entities.status(id)?;
         let category = provider.category();
         if status.in_limbo()
@@ -3120,7 +3120,7 @@ fn open_site(
             return None;
         }
         let provider_type = crate::sim::world::entity_object_type(interner, provider, rules)?;
-        if !ty.naval && (provider.owner() != owner || !provider_type.needs_engineer) {
+        if !ty.naval && (provider.owner() != owner || (!compact && !provider_type.needs_engineer)) {
             return None;
         }
         if !crate::sim::production::entity_provides_build_area_for_owner(
@@ -3147,7 +3147,14 @@ fn open_site(
         let reach = crate::sim::production::build_area_reach_cells(ty)
             .saturating_add(i32::from(w.max(h)))
             .clamp(0, OPEN_SITE_REACH);
-        search(anchor, reach)
+        search(anchor, reach, compact)
+    });
+    around_providers(false).or_else(|| {
+        // A strict empty ring can strand a completed utility forever
+        // on a built-up island. Keep real build limits and leave doors
+        // free, but try a tight fit before discarding the building.
+        if !remote || ty.naval { return None; }
+        search(center, OPEN_SITE_REACH, true).or_else(|| around_providers(true))
     })
 }
 
@@ -3318,6 +3325,18 @@ impl OpenSiteTest<'_> {
         providers: Option<&crate::sim::production::BuildAreaProviders>,
         walls: Option<&W>,
     ) -> Option<(i16, i16)> {
+        self.admits_with_spacing(x, y, center_level, providers, walls, false)
+    }
+
+    fn admits_with_spacing<W: Fn(u16, u16) -> bool>(
+        &self,
+        x: i32,
+        y: i32,
+        center_level: i32,
+        providers: Option<&crate::sim::production::BuildAreaProviders>,
+        walls: Option<&W>,
+        compact: bool,
+    ) -> Option<(i16, i16)> {
         let ty = self.ty;
         let substrate = self.substrate;
         let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
@@ -3354,13 +3373,14 @@ impl OpenSiteTest<'_> {
                     let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
                         return true;
                     };
-                    inner
-                        || substrate
-                            .occupancy
-                            .first_building_on_layer(cx, cy, MovementLayer::Ground)
-                            .is_none()
-                            && !self.terrain_objects.cell_index().contains_key(&(cx, cy))
-                            && !walls.is_some_and(|blocked| blocked(cx, cy))
+                    if inner { return true; }
+                    if walls.is_some_and(|blocked| blocked(cx, cy)) { return false; }
+                    if let Some(id) = substrate.occupancy.first_building_on_layer(cx, cy, MovementLayer::Ground) {
+                        return compact && substrate.entities.get(id)
+                            .and_then(|e| crate::sim::world::entity_object_type(self.interner, e, self.rules))
+                            .is_some_and(|p| !crate::sim::ai_tech_sites::has_door_or_dock(p));
+                    }
+                    compact || !self.terrain_objects.cell_index().contains_key(&(cx, cy))
                 })
             })
         };

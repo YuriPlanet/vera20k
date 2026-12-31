@@ -13,6 +13,12 @@ pub(super) fn in_range(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Se
         && d >= i64::from(weapon.minimum_range_leptons.max(0)).pow(2)
 }
 
+// A hull capable of diving is not necessarily submerged now.
+// Keep the type profile intact for production and threat estimates.
+fn surface_window(gun: &Profile, target: &Profile, submerged: bool) -> bool {
+    target.underwater && !submerged && !gun.hits_submerged && gun.hits_ships && !gun.only_submerged
+}
+
 pub(super) fn engage(
     sim: &Simulation,
     rules: &RuleSet,
@@ -103,6 +109,14 @@ pub(super) fn engage(
                     return None;
                 }
                 let target = profiles.get(e.type_id)?;
+                let mut exposed;
+                let target = if naval && target.underwater && surface_window(gun, target,
+                    sim.entities().get(e.id)?.cloak().is_some_and(|c| c.state() != 0)) {
+                    if !ready || !in_range(sim, rules, ship, e) { return None; }
+                    exposed = target.clone();
+                    exposed.underwater = false;
+                    &exposed
+                } else { target };
                 if target.flies
                     || (naval
                         && (!counterbattery::hunter(gun, target)
@@ -195,6 +209,15 @@ fn a_dual_role_hull_uses_torpedoes_in_passing_and_missiles_ashore() {
         .unwrap();
     let profiles = Profiles::new(sim.interner(), rules);
     let key = |name: &str| sim.interner().get(name).unwrap();
+    let mut launcher = profiles.get(key("DRED")).unwrap().clone();
+    let mut contact = profiles.get(key("BSUB")).unwrap().clone();
+    assert!(!surface_window(&launcher, &contact, true));
+    assert!(surface_window(&launcher, &contact, false));
+    launcher.hits_ships = false;
+    assert!(!surface_window(&launcher, &contact, false));
+    launcher.hits_ships = true;
+    contact.underwater = false;
+    assert!(!surface_window(&launcher, &contact, false));
     let ship = Own {
         type_id: key("BSUB"),
         kind: Kind::Naval,

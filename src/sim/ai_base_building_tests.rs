@@ -723,6 +723,35 @@ fn a_remote_outpost_extends_ordinary_placement_when_home_has_no_space() {
 }
 
 #[test]
+fn compact_sites_still_check_the_yard_exit_and_the_actual_foundation() {
+    let (mut sim, rules, owner, _, _) = exit_fixture();
+    sim.spawn_object("PLAIN", "AIHouse", 15, 12, 0, &rules).unwrap();
+    let test = OpenSiteTest {
+        bounds: sim.playfield_bounds(),
+        placement_depth: sim.object_placement_scope_depth(),
+        substrate: &sim.substrate,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        debug_tools: &sim.debug_tools,
+        alliances: &sim.house_alliances,
+        houses: &sim.houses,
+        map: &sim.map,
+        terrain: sim.map.resolved_terrain.as_ref().unwrap(),
+        rules: &rules,
+        owner,
+        ty: rules.object("PLAIN").unwrap(),
+    };
+    let site = |x, y, compact| test.admits_with_spacing::<fn(u16,u16) -> bool>(
+        x, y, test.level(x,y), None, None, compact);
+    assert!(site(15,14,false).is_none());
+    assert_eq!(site(15,14,true), Some((15,14)));
+    assert!(site(12,14,true).is_none());
+    assert!(site(15,13,true).is_none());
+    assert!(site(25,22,true).is_none());
+}
+
+#[test]
 fn brutal_vera_relocates_a_reserved_building_site_outside_the_players_build_area() {
     let (mut sim, rules, owner, yard, product) = exit_fixture();
     let house = sim.houses.get_mut(&owner).unwrap();

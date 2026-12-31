@@ -1198,14 +1198,6 @@ pub(super) fn can_space(sim: &Simulation, rules: &RuleSet, u: &Own) -> bool {
     }
 }
 
-pub(super) fn can_wait_off_ore(sim: &Simulation, u: &Own) -> bool {
-    let Some(m) = sim.miner(u.id) else { return false };
-    m.cargo().is_empty() && (u.mission != Some(MissionType::Harvest)
-        || sim.entities().get(u.id)
-            .and_then(|e| e.miner_state(Some(m), sim.entities().mission(u.id)?))
-            == Some(MinerState::WaitNoOre))
-}
-
 pub(super) fn live_ore(sim: &Simulation, rules: &RuleSet, cell: (u16, u16)) -> bool {
     let Some(grid) = sim.overlay_grid() else { return false };
     cell.0 < grid.width() && cell.1 < grid.height()

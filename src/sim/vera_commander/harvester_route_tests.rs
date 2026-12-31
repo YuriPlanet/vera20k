@@ -2377,11 +2377,17 @@ fn imminent_enemy_sphere_splits_working_miners_with_one_real_ore_click() {
     use crate::sim::superweapon::SuperWeaponInstance;
     let rules = mining_arena_rules(5,
         "[SuperWeaponTypes]\n0=ShiftGrid\n[ShiftGrid]\nType=ChronoSphere\nRechargeTime=1\nPreClick=yes");
-    for returning in [false, true] {
-        let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    for (returning, converging) in [(false, false), (true, false), (false, true)] {
+        let (mut sim, owner) = arena(&rules, if converging { &[ORE, (25,31)] } else { &[ORE] }, &[], &[]);
         let left = harvester(&mut sim, &rules, (19, 31), MissionType::Harvest,
             if returning { MinerState::ReturnToRefinery } else { MinerState::Harvest }, 2);
         let right = harvester(&mut sim, &rules, (21, 31), MissionType::Harvest, MinerState::Harvest, 2);
+        if converging {
+            for id in [left, right] {
+                sim.entity_mut_for_test(id).unwrap().navigation.set_nav_com_for_test(Some(
+                    crate::sim::components::NavTargetRef::cell(20, 31)));
+            }
+        }
         let options = BrainTuning { next_gen: true, turtle: false, ..tuning(true) };
         set_frame(&mut sim, 3000);
         assert!(sent(&sim, &rules, owner, &options, &mut explored_state(), &mut Routes::default()).is_empty());

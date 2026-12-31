@@ -137,7 +137,7 @@ pub(crate) fn is_tech_building(ty: &ObjectType) -> bool {
 
 /// Whether `other` has a unit door, harvester dock, or service pad that walls
 /// and adjacent tech buildings must leave clear.
-fn has_door_or_dock(other: &ObjectType) -> bool {
+pub(crate) fn has_door_or_dock(other: &ObjectType) -> bool {
     other.construction_yard
         || other.factory_type().is_some()
         || other.refinery

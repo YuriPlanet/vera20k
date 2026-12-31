@@ -754,7 +754,8 @@ pub(super) fn spread(
         let nav = sim.entities().get(u.id).and_then(|e| e.navigation.nav_com());
         let destination = match nav {
             Some(NavTargetRef::Cell { rx, ry }) if u.kind == Kind::Harvester
-                && u.mission == Some(MissionType::Harvest) && live_ore(sim, rules, (rx, ry)) => (rx, ry),
+                && (u.mission == Some(MissionType::Harvest)
+                    || state.orders.get(&u.id).is_some_and(|o| o.kind == SPACE_ORE && o.target == cell_key((rx, ry)))) => (rx, ry),
             _ => u.cell,
         };
         change_mass(&mut arrivals, destination, value, 1);
@@ -774,30 +775,33 @@ pub(super) fn spread(
             && u.passengers == 0
             && u.cargo.is_empty()
             && (if u.kind == Kind::Harvester {
-                // Give each miner a full warning window to work.
+                // A harvest order can converge on the same tile as several
+                // other miners. Keep an accepted diversion while it is safe.
                 can_space(sim, rules, u) && !state.orders.get(&u.id).is_some_and(|o|
-                    o.kind == SPACE_ORE && view.frame.saturating_sub(o.frame) < superweapons::SPHERE_WARNING)
+                    o.kind == SPACE_ORE && o.target == cell_key(destination)
+                        && view.frame.saturating_sub(o.frame) < 60)
             } else {
                 matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Sleep))
             })
             && sim.entities().attack_target_of(u.id).is_none()
-            && nav.is_none()
+            && (nav.is_none() || (u.kind == Kind::Harvester && matches!(nav, Some(NavTargetRef::Cell { .. }))))
         {
-            candidates.push((u, p, value));
+            candidates.push((u, p, value, destination));
         }
     }
     // Move idle combat vehicles first so a mixed group can keep mining.
-    candidates.sort_by_key(|&(u, _, v)| (u.kind == Kind::Harvester, std::cmp::Reverse(v), u.id));
+    // Divert incoming traffic before disturbing a truck already loading.
+    candidates.sort_by_key(|&(u, _, v, to)| (u.kind == Kind::Harvester, to == u.cell, std::cmp::Reverse(v), u.id));
     let mut reserved = BTreeSet::new();
-    for (u, p, value) in candidates {
-        if !tempting(&mass, u.cell, 0, 0) || !tempting(&arrivals, u.cell, 0, 0) {
+    for (u, p, value, destination) in candidates {
+        if !tempting(&arrivals, destination, 0, 0) {
             continue;
         }
         let Some(zone) = reach_of(sim, profiles, u) else {
             continue;
         };
         change_mass(&mut mass, u.cell, -value, -1);
-        change_mass(&mut arrivals, u.cell, -value, -1);
+        change_mass(&mut arrivals, destination, -value, -1);
         let miner = u.kind == Kind::Harvester;
         let clear = |c| {
             !reserved.contains(&c)
@@ -813,14 +817,12 @@ pub(super) fn spread(
                     })
                 })
         };
-        let ore = miner.then(|| escape(u.cell, 8, |c| live_ore(sim, rules, c) && clear(c))).flatten();
-        // Only an idle, empty miner can wait on bare ground. A working
-        // miner keeps its harvest mission even on a crowded field.
+        let ore = miner.then(|| escape(u.cell, 14, |c| live_ore(sim, rules, c) && clear(c))).flatten();
+        // The last ore can fit entirely inside one strike. Step off
+        // the patch briefly rather than losing every truck. Normal routing
+        // resumes idle miners when the warning clears.
         let next = ore.or_else(|| {
-            if miner && !super::super::harvester_route::can_wait_off_ore(sim, u) {
-                return None;
-            }
-            escape(u.cell, 4, clear)
+            escape(u.cell, if miner { 8 } else { 4 }, clear)
         }).filter(|&at| {
             !miner || orders.issue(state, &[u], SPACE_ORE, cell_key(at), None, |id| {
                 if ore.is_some() {
@@ -838,7 +840,7 @@ pub(super) fn spread(
             reserved.insert(at);
         }
         change_mass(&mut mass, next.unwrap_or(u.cell), value, 1);
-        change_mass(&mut arrivals, next.unwrap_or(u.cell), value, 1);
+        change_mass(&mut arrivals, next.unwrap_or(destination), value, 1);
     }
 }
 
