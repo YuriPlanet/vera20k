@@ -2,10 +2,10 @@
 //!
 //! `install` creates named shared memory and two events, starts the game's own
 //! executable with `--crash-helper <pid> <crash-dir>`, and installs capture
-//! hooks. On MSVC the UCRT's top-level `_seh_filter_exe` runs only after inner
-//! SEH frames decline a fault, so main-thread crashes are captured at the
-//! unhandled stage. Worker threads have no such filter call, so the tail
-//! vectored handler captures their fatal native faults. The handler writes a
+//! hooks. On MSVC the top-level exception filter runs only after inner SEH
+//! frames decline a fault, so main-thread crashes are captured at the
+//! unhandled stage. The tail vectored handler captures the fatal native faults
+//! of worker threads. The handler writes a
 //! minimal signal line, publishes the exception code/address in shared memory,
 //! signals the helper, waits for completion (bounded), and only falls back to
 //! in-process `MiniDumpWriteDump` when the helper is missing, fails, or times
@@ -91,7 +91,7 @@ static HANG_HELPER_DISABLED: AtomicBool = AtomicBool::new(false);
 static MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
 static FALLBACK_MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
 /// Thread that installed the handlers. On MSVC its unhandled faults reach the
-/// UCRT `_seh_filter_exe` override instead of the vectored handler.
+/// top-level exception filter instead of the vectored handler.
 static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 const STACK_GUARANTEE_BYTES: usize = 128 * 1024;
 const EXCEPTION_EXECUTE_HANDLER: i32 = 1;
@@ -195,14 +195,14 @@ struct CrashShared {
     hang_size: u64,
 }
 
-type VectoredExceptionHandler = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
+type ExceptionHandler = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
 
 unsafe extern "system" {
-    fn AddVectoredExceptionHandler(first: u32, handler: VectoredExceptionHandler) -> *mut c_void;
+    fn AddVectoredExceptionHandler(first: u32, handler: ExceptionHandler) -> *mut c_void;
+    #[cfg(target_env = "msvc")]
+    fn SetUnhandledExceptionFilter(filter: ExceptionHandler) -> ExceptionHandler;
     fn IsDebuggerPresent() -> i32;
     fn GetCurrentThreadId() -> u32;
-    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
-    fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     fn SetThreadStackGuarantee(guarantee: *mut u32) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
     fn GetCurrentProcessId() -> u32;
@@ -768,12 +768,11 @@ unsafe extern "system" fn vectored_exception_handler(info: *mut ExceptionPointer
     if unsafe { IsDebuggerPresent() } != 0 || !is_fatal_exception(code) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    // On MSVC the main thread's unhandled faults reach `_seh_filter_exe`, which
-    // runs only after inner SEH frames (and front VEH handlers such as
+    // On MSVC the main thread's unhandled faults reach the top-level filter,
+    // which runs only after inner SEH frames (and front VEH handlers such as
     // wasmtime's) declined the exception. Keeping the first-chance vectored
     // handler off the main thread avoids capturing exceptions that a frame
-    // handler recovers from; the vectored handler remains the only hook for
-    // worker threads, which UCRT does not route through `_seh_filter_exe`.
+    // handler recovers from.
     #[cfg(target_env = "msvc")]
     if current_tid() as u32 == MAIN_THREAD_ID.load(Ordering::Acquire) {
         return EXCEPTION_CONTINUE_SEARCH;
@@ -782,47 +781,29 @@ unsafe extern "system" fn vectored_exception_handler(info: *mut ExceptionPointer
     EXCEPTION_CONTINUE_SEARCH
 }
 
-#[cfg(all(target_os = "windows", target_env = "msvc"))]
-type SehFilterExe = unsafe extern "C" fn(u32, *mut ExceptionPointers) -> i32;
+/// The filter that `SetUnhandledExceptionFilter` returned, for the exceptions
+/// this one leaves to the runtime.
+#[cfg(target_env = "msvc")]
+static PREVIOUS_FILTER: OnceLock<ExceptionHandler> = OnceLock::new();
 
-/// Resolve the UCRT implementation we replace, so non-fatal codes keep the
-/// runtime's own policy.
-#[cfg(all(target_os = "windows", target_env = "msvc"))]
-fn original_seh_filter_exe() -> Option<SehFilterExe> {
-    static ORIGINAL: OnceLock<usize> = OnceLock::new();
-    let address = *ORIGINAL.get_or_init(|| {
-        let module = unsafe { GetModuleHandleW(wide("ucrtbase.dll").as_ptr()) };
-        if module.is_null() {
-            return 0;
-        }
-        unsafe { GetProcAddress(module, c"_seh_filter_exe".as_ptr().cast::<u8>()) as usize }
-    });
-    if address == 0 {
-        None
-    } else {
-        Some(unsafe { std::mem::transmute::<usize, SehFilterExe>(address) })
+/// The process's top-level exception filter. Windows calls it once every
+/// handler and `__except` frame has declined the exception, and never under a
+/// debugger, so exceptions that a frame recovers from stay out of the crash
+/// pipeline. `EXCEPTION_EXECUTE_HANDLER` ends the process with the exception's
+/// own code after the report is written.
+///
+/// Defining the C runtime's `_seh_filter_exe` instead works only with the
+/// runtime's DLL: the released game links it statically, and the symbol would
+/// be there twice.
+#[cfg(target_env = "msvc")]
+unsafe extern "system" fn unhandled_exception_filter(info: *mut ExceptionPointers) -> i32 {
+    let (code, _) = exception_details(info);
+    if is_fatal_exception(code) {
+        unsafe { capture_exception(info) };
+        return EXCEPTION_EXECUTE_HANDLER;
     }
-}
-
-/// UCRT's top-level exception filter for the executable's main thread. The
-/// runtime calls it from its outermost `__except` frame, after every inner SEH
-/// frame has declined the exception. Capturing fatal faults here keeps
-/// handled exceptions out of the crash pipeline; returning
-/// `EXCEPTION_EXECUTE_HANDLER` lets UCRT terminate the process with the
-/// original status code after the report is written.
-#[cfg(all(target_os = "windows", target_env = "msvc"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _seh_filter_exe(code: u32, info: *mut ExceptionPointers) -> i32 {
-    if !info.is_null() {
-        let (actual, _) = exception_details(info);
-        let effective = if actual != 0 { actual } else { code };
-        if unsafe { IsDebuggerPresent() } == 0 && is_fatal_exception(effective) {
-            unsafe { capture_exception(info) };
-            return EXCEPTION_EXECUTE_HANDLER;
-        }
-    }
-    match original_seh_filter_exe() {
-        Some(original) => unsafe { original(code, info) },
+    match PREVIOUS_FILTER.get().copied().flatten() {
+        Some(previous) => unsafe { previous(info) },
         None => EXCEPTION_CONTINUE_SEARCH,
     }
 }
@@ -1202,11 +1183,10 @@ fn install_handlers() {
         // stack-overflow fault can still reach the handler and write a report.
         let mut guarantee = STACK_GUARANTEE_BYTES as u32;
         let _ = SetThreadStackGuarantee(&mut guarantee);
-        // Keep the override's object in the link even though the CRT resolves
-        // the `_seh_filter_exe` import before this archive is searched.
         #[cfg(all(target_os = "windows", target_env = "msvc"))]
         {
-            let _ = std::hint::black_box(_seh_filter_exe as *const () as usize);
+            let previous = SetUnhandledExceptionFilter(Some(unhandled_exception_filter));
+            let _ = PREVIOUS_FILTER.set(previous);
             let _ = std::hint::black_box(&RECORD_MAIN_THREAD);
             let _ = MAIN_THREAD_ID.compare_exchange(
                 0,
@@ -1220,7 +1200,7 @@ fn install_handlers() {
         // First = 0 puts this handler at the end of the vectored list, after
         // wasmtime's front handler and other libraries' handlers for exceptions
         // they recover from. On MSVC the main thread is captured by the
-        // unhandled-stage `_seh_filter_exe` override instead (see above).
+        // top-level exception filter instead (see above).
         let _ = AddVectoredExceptionHandler(0, Some(vectored_exception_handler));
         install_abort_signal_handler();
     }
@@ -1686,24 +1666,11 @@ mod tests {
                 }
                 abort();
             },
-            #[cfg(target_env = "msvc")]
-            Ok("seh-filter") => {
-                let mut record = ExceptionRecord {
-                    exception_code: 0xC000_0005,
-                    exception_flags: 0,
-                    exception_record: std::ptr::null_mut(),
-                    exception_address: 0x1234 as *mut c_void,
-                    number_parameters: 0,
-                    exception_information: [0; 15],
-                };
-                let mut pointers = ExceptionPointers {
-                    exception_record: &mut record,
-                    context_record: std::ptr::null_mut(),
-                };
-                let handled = unsafe {
-                    _seh_filter_exe(0xC000_0005, &mut pointers as *mut ExceptionPointers)
-                };
-                let _ = std::fs::write(dir.join("seh-filter-return.txt"), handled.to_string());
+            // The thread counts as the main one, whose faults the vectored
+            // handler leaves to the top-level filter.
+            Ok("main-thread") => {
+                MAIN_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
+                unsafe { std::ptr::write_volatile(0x10 as *mut u8, 1) };
             }
             _ => unsafe {
                 std::ptr::write_volatile(0x10 as *mut u8, 1);
@@ -1712,7 +1679,8 @@ mod tests {
         std::process::exit(0);
     }
 
-    fn native_crash_child(mode: Option<&str>) -> (bool, String, String, u64, String) {
+    /// The child's exit status, signal and report files, and its dump's size.
+    fn native_crash_child(mode: Option<&str>) -> (std::process::ExitStatus, String, String, u64) {
         let dir = std::env::temp_dir().join(format!(
             "vera20k-native-crash-{}-{}",
             std::process::id(),
@@ -1754,21 +1722,16 @@ mod tests {
         };
         let signal = std::fs::read_to_string(dir.join("signal.txt")).unwrap_or_default();
         let report = std::fs::read_to_string(dir.join("report.txt")).unwrap_or_default();
-        let filter_return =
-            std::fs::read_to_string(dir.join("seh-filter-return.txt")).unwrap_or_default();
         let dump = dir.join("minidump.dmp");
         let dump_size = std::fs::metadata(&dump).map_or(0, |meta| meta.len());
         std::fs::remove_dir_all(&dir).unwrap();
-        (status.success(), signal, report, dump_size, filter_return)
+        (status, signal, report, dump_size)
     }
 
-    #[cfg(target_env = "msvc")]
     #[test]
-    fn seh_filter_exe_captures_fatal_faults_at_the_unhandled_stage() {
-        let (success, signal, report, dump_size, filter_return) =
-            native_crash_child(Some("seh-filter"));
-        assert!(success, "synthetic filter call should return cleanly");
-        assert_eq!(filter_return, "1", "fatal code must be handled");
+    fn a_main_thread_fault_is_captured_once_nothing_else_handles_it() {
+        let (status, signal, report, dump_size) = native_crash_child(Some("main-thread"));
+        assert_eq!(status.code(), Some(0xC000_0005_u32 as i32));
         assert!(
             signal.starts_with("event=native-crash code=0xc0000005 "),
             "signal.txt: {signal:?}"
@@ -1786,8 +1749,8 @@ mod tests {
 
     #[test]
     fn native_crash_capture_captures_worker_threads_through_the_vectored_handler() {
-        let (success, signal, report, dump_size, _) = native_crash_child(Some("worker-thread"));
-        assert!(!success, "child unexpectedly exited cleanly");
+        let (status, signal, report, dump_size) = native_crash_child(Some("worker-thread"));
+        assert!(!status.success(), "child unexpectedly exited cleanly");
         assert!(
             signal.starts_with("event=native-crash code=0xc0000005 "),
             "signal.txt: {signal:?}"
@@ -1805,8 +1768,11 @@ mod tests {
 
     #[test]
     fn c_abort_reaches_signal_handler() {
-        let (success, signal, report, dump_size, _) = native_crash_child(Some("c-abort"));
-        assert!(!success, "c abort child unexpectedly exited cleanly");
+        let (status, signal, report, dump_size) = native_crash_child(Some("c-abort"));
+        assert!(
+            !status.success(),
+            "c abort child unexpectedly exited cleanly"
+        );
         assert!(
             signal.starts_with("event=native-crash code=0xc0000409 "),
             "signal.txt: {signal:?}"
@@ -1898,8 +1864,8 @@ mod tests {
 
     #[test]
     fn native_crash_capture_handles_stack_overflow() {
-        let (success, signal, report, dump_size, _) = native_crash_child(Some("stack-overflow"));
-        assert!(!success, "child unexpectedly exited cleanly");
+        let (status, signal, report, dump_size) = native_crash_child(Some("stack-overflow"));
+        assert!(!status.success(), "child unexpectedly exited cleanly");
         assert!(
             signal.starts_with("event=native-crash code=0xc00000fd "),
             "signal.txt: {signal:?}"
