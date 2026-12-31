@@ -262,8 +262,10 @@ row, and leads to two more pages. Highlighting a row shows the mod's metadata
   - **Play:** asks, then restarts with the selected row alone. It is dark for
     what this run and the next start already play, and for a mix that lacks one
     of its mods. The box under the list then names the mods it lacks.
-  - **Mix Mods:** opens the page below. It is dark until two mods are
-    installed.
+  - **Mix Mods / Edit Mix:** opens the page below. With a mix selected it reads
+    **Edit Mix** and opens with that mix's mods in their saved order; saving
+    then rewrites that mix in place. Mix Mods is dark until two mods are
+    installed; Edit Mix is lit for any selected mix.
   - **Delete:** asks, then deletes the selected mod's folder and takes the mod
     out of the saved order and out of every mix, which the question names. A mix
     with one mod left, or that then equals another, is dropped. For a mix it only
@@ -278,15 +280,20 @@ row, and leads to two more pages. Highlighting a row shows the mod's metadata
   - **Add Mod** adds a new mod, or parts to the selected one, on disk.
 - **The Mix Mods page** lists the mods without the original game: first those in
   the mix, in load order, marked `[1] <Title>`, `[2] <Title>`, ..., then the
-  others by title. It starts with an empty mix, and one the player has not
-  created yet is kept until the Mods page closes.
+  others by title. It starts with an empty mix, or the selected mix's when
+  opened with **Edit Mix**; one the player has not created yet is kept until the
+  Mods page closes.
   - **Add to Mix / Remove from Mix:** adds the selected mod to the end of the
-    mix or takes it out, without deleting anything on disk. Out and in again
-    moves a mod to the end, so the page has no buttons to move one.
-  - **Create Mix:** asks for a name over the page, saves the mix and goes back
-    to the Mods page with it selected. It is dark with fewer than two mods in
-    the mix. Mods that already are a mix in that order give that mix the new
-    name.
+    mix or takes it out, without deleting anything on disk.
+  - **Move Up / Move Down:** moves the selected mod one place earlier or later
+    in the load order. Move Up is dark for the first mod in the mix and Move
+    Down for the last; both are dark for a mod outside the mix.
+  - **Create Mix / Save Mix:** asks for a name over the page, saves the mix and
+    goes back to the Mods page with it selected. While editing a mix from
+    **Edit Mix**, the button reads **Save Mix** and updates that mix in place,
+    keeping its place in the list; a mix that is what the next start plays
+    follows the new order too. It is dark with fewer than two mods in the mix.
+    Mods that already are a mix in that order give that mix the new name.
   - **Conflicting full-conversion warning banner:** the page allows several
     full-conversion mods (e.g. an external `ClientInstall` mod plus a
     standalone `rulesmd.ini`/`aimd.ini` overhaul). With two or more in the mix

@@ -19,6 +19,7 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             None,
             &Sparse::EMPTY,
             None,
+            &Sparse::EMPTY,
             None,
             None,
         ))

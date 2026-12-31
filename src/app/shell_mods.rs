@@ -257,6 +257,9 @@ pub fn handle_mods_mouse(
     let layout = mods_sync(&renderer.gpu, mods, dialogs, shell_layout);
     let selected = mods_selected(dialogs);
     let picked_row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
+    let picked_mix = picked_row
+        .map(|row| row.mix.clone())
+        .filter(|mix| !mix.is_empty());
     #[cfg(target_os = "android")]
     let (picked, naming) = (
         picked_folder(mods, dialogs).is_some(),
@@ -267,7 +270,10 @@ pub fn handle_mods_mouse(
             mods_shell::USE,
             picked_row.is_some_and(|row| mods.can_switch_to(row)),
         ),
-        (mods_shell::MIX, mods.can_mix()),
+        (
+            mods_shell::MIX,
+            picked_row.is_some_and(|row| !row.mix.is_empty()) || mods.can_mix(),
+        ),
         (
             mods_shell::DELETE,
             picked_row.is_some_and(|row| !row.is_original()),
@@ -321,7 +327,12 @@ pub fn handle_mods_mouse(
                 );
             }
         }
-        Some(mods_shell::MIX) => return Some(ModsAction::MixMods),
+        Some(mods_shell::MIX) => {
+            if let Some(mix) = picked_mix.as_deref() {
+                seed_mix_draft(mods, mix);
+            }
+            return Some(ModsAction::MixMods);
+        }
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         Some(mods_shell::GET) => return Some(ModsAction::GetMods),
         #[cfg(any(
@@ -967,7 +978,10 @@ pub fn open_name_dialog(
     use vera20k_gui::{Prop, Value};
     let text = match &dialog {
         // Its name as it is, picked whole so that typing replaces it.
-        NameDialog::Mix(folders) => mods.mix_title(folders),
+        NameDialog::Mix(folders) => {
+            let folders = mods.edit_origin().unwrap_or(folders.as_slice());
+            mods.mix_title(folders)
+        }
         #[cfg(target_os = "android")]
         NameDialog::New => String::new(),
         #[cfg(target_os = "android")]
@@ -1354,10 +1368,11 @@ fn make_mix(
     name: &str,
     folders: Vec<String>,
 ) -> bool {
-    // A name left as it was offered goes on following the mods.
-    let name = if name == mods.name_for(&folders) { "" } else { name };
+    // A name left as it was offered goes on following the mods; an edited
+    // mix keeps its stored name when left as offered.
+    let name = mods.stored_mix_name(name, &folders);
     let made = match config.game_config() {
-        Some(config) => mods.keep_mix(&config.paths, name, folders),
+        Some(config) => mods.keep_mix(&config.paths, &name, folders),
         None => Err(std::io::Error::other("no config was read")),
     };
     let Err(error) = made else {
@@ -1871,6 +1886,14 @@ fn find_child(
         .find(|node| gui.id_of(*node) == Some(id.into()))
 }
 
+/// Start Mix Mods from the selected mix's mods when a mix is selected; the
+/// same page edits them. Otherwise the draft is left as it was.
+fn seed_mix_draft(mods: &mut Mods, mix: &[String]) {
+    if !mix.is_empty() {
+        mods.edit_mix(mix);
+    }
+}
+
 #[cfg(target_os = "android")]
 fn set_mod_name(dir: &std::path::Path, name: &str) {
     let file = dir.join("mod.ini");
@@ -1900,5 +1923,24 @@ fn set_mod_name(dir: &std::path::Path, name: &str) {
             "Mods: could not set the name in {}: {error}",
             file.display()
         );
+    }
+}
+
+#[cfg(all(test, tests_app_frontend_pages))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selected_mix_seeds_the_mix_mods_page_in_its_order() {
+        let mut mods = Mods::default();
+        let expected = ["Gamma".to_owned(), "Alpha".to_owned()];
+        seed_mix_draft(&mut mods, &expected);
+        assert!(mods.editing_mix());
+        assert_eq!(mods.draft(), Some(&expected[..]));
+        assert_eq!(mods.edit_origin(), Some(&expected[..]));
+        // No mix selected leaves a draft the player left on the page alone.
+        seed_mix_draft(&mut mods, &[]);
+        assert_eq!(mods.draft(), Some(&expected[..]));
+        assert!(mods.editing_mix());
     }
 }

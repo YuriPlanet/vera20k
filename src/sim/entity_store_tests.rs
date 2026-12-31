@@ -404,6 +404,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
+                    // This store never installed rare links.
+                    &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed a shield.
                     None,
                     // This store never parked a shield.
@@ -698,9 +700,9 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
         let (entity, flashing) = store.get_mut_with_flashing(1).unwrap();
         entity.set_emp_remaining_for_test(42);
         entity.begin_bomb_fall();
-        entity.retain_behind_anim(777);
         flashing.start(5);
     }
+    store.retain_behind_anim(1, 777);
     {
         let (_, scan) = store.get_mut_with_passive_scan(3).unwrap();
         scan.arm_timer(30, 15);
@@ -714,7 +716,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert_eq!(store.flashing(1).unwrap().frames(), 5);
     assert_eq!(store.get(1).unwrap().emp_remaining(), 42);
     assert!(store.get(1).unwrap().was_dropped_as_bomb());
-    assert_eq!(store.get(1).unwrap().behind_anim(), Some(777));
+    assert_eq!(store.rare_links(1).behind_anim, Some(777));
     assert_eq!(store.get(1).unwrap().position.rx(), 19);
     assert_eq!(store.produce_cash(1).unwrap().timer().start_frame(), 25);
     assert_eq!(store.passive_scan(3).unwrap().timer().start_frame(), 30);
@@ -735,7 +737,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert_eq!(loaded.hot_of(3), Some(expected_3));
     assert_eq!(loaded.get(1).unwrap().emp_remaining(), 42);
     assert!(loaded.get(1).unwrap().was_dropped_as_bomb());
-    assert_eq!(loaded.get(1).unwrap().behind_anim(), Some(777));
+    assert_eq!(loaded.rare_links(1).behind_anim, Some(777));
     assert_eq!(loaded.get(3).unwrap().emp_remaining(), 0);
     assert_eq!(loaded.get(3).unwrap().air_spatial_enter_order(), 3);
 }
@@ -3453,6 +3455,132 @@ fn shield_round_trips_some_and_none_without_attachments() {
     for id in [1, 2, 3] {
         assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
     }
+}
+
+fn rare_links_super_for_test() -> crate::sim::hunter_seeker_state::AttachedSuper {
+    crate::sim::hunter_seeker_state::AttachedSuper {
+        owner: crate::sim::intern::test_intern("Americans"),
+        sw_type: crate::sim::intern::test_intern("AMRADR"),
+    }
+}
+
+#[test]
+fn rare_links_insert_reads_default_and_replace_resets_and_remove_deferred_compaction() {
+    let mut store = store_of([1, 2, 3, 4]);
+    assert!(!store.rare_links_is_stored(1));
+    assert_eq!(store.rare_links(1).behind_anim, None);
+    assert_eq!(store.rare_links(42).behind_anim, None);
+    assert!(!store.rare_links_is_stored(42));
+
+    store.set_ares_super_weapon(2, rare_links_super_for_test());
+    store.retain_behind_anim(4, 777);
+    assert!(store.rare_links_is_stored(2));
+    assert_eq!(store.rare_links(2).ares_super_weapon, Some(rare_links_super_for_test()));
+    assert_eq!(store.rare_links(4).behind_anim, Some(777));
+    let slot = store.slot_of(4).unwrap();
+    assert_eq!(store.rare_links_at(slot).behind_anim, Some(777));
+    assert_eq!(store.live_slot(3).unwrap().rare_links().behind_anim, Some(777));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(!store.rare_links_is_stored(2));
+    assert_eq!(store.rare_links(4).behind_anim, Some(777));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.rare_links(4).behind_anim, None);
+    assert!(!store.rare_links_is_stored(4), "hole reset before compaction");
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    store.insert(make_entity(4));
+    assert!(!store.rare_links_is_stored(4));
+}
+
+#[test]
+fn rare_links_writes_wake_and_take_and_expire_peek_after_wake() {
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    // Reads never wake.
+    let _ = store.rare_links(1);
+    let _ = store.rare_links_is_stored(1);
+    assert_eq!(store.hand_outs(), hand_outs);
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+
+    // Unconditional writers wake, even on an unwritten row.
+    store.retain_behind_anim(1, 777);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert!(store.sleeps_until(1).is_none());
+
+    // `take_behind_anim` on an unwritten row wakes then no-ops.
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert_eq!(store.take_behind_anim(2), None);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert!(store.sleeps_until(2).is_none());
+
+    // Taking the last field frees storage.
+    assert_eq!(store.take_behind_anim(1), Some(777));
+    assert!(!store.rare_links_is_stored(1));
+
+    // `expire_behind_anim` with a non-matching anim writes nothing.
+    store.retain_behind_anim(1, 888);
+    assert!(store.rare_links_is_stored(1));
+    store.expire_behind_anim(1, 777);
+    assert_eq!(store.rare_links(1).behind_anim, Some(888));
+    assert!(store.rare_links_is_stored(1));
+    store.expire_behind_anim(1, 888);
+    assert_eq!(store.rare_links(1).behind_anim, None);
+    assert!(!store.rare_links_is_stored(1), "clearing the last field frees the row");
+
+    // Absent ids are no-ops.
+    let hand_outs = store.hand_outs();
+    store.set_ares_super_weapon(42, rare_links_super_for_test());
+    store.attach_ares_super_target(42, rare_links_super_for_test(), Some((1, 2)));
+    store.retain_behind_anim(42, 1);
+    assert_eq!(store.take_behind_anim(42), None);
+    store.expire_behind_anim(42, 1);
+    assert_eq!(store.hand_outs(), hand_outs);
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn rare_links_each_field_and_all_three_round_trip_without_attachments() {
+    let cases: [(&str, fn(&mut EntityStore)); 3] = [
+        ("ares weapon", |store| {
+            store.set_ares_super_weapon(1, rare_links_super_for_test());
+        }),
+        ("ares target", |store| {
+            store.attach_ares_super_target(1, rare_links_super_for_test(), Some((3, 4)));
+        }),
+        ("behind anim", |store| store.retain_behind_anim(1, 777)),
+    ];
+    for (name, write) in cases {
+        let mut store = store_of([1, 2]);
+        write(&mut store);
+        let bytes = save(&store);
+        let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(restored.rare_links(1), store.rare_links(1), "{name}");
+        assert!(
+            !restored.get(1).unwrap().has_attachments(),
+            "{name}: a rare-links-only load installs no Attachments"
+        );
+        assert_eq!(save(&restored), bytes, "{name}");
+    }
+
+    // All three together, plus a second row with a target only.
+    let mut store = store_of([1, 2]);
+    store.attach_ares_super_target(1, rare_links_super_for_test(), Some((3, 4)));
+    store.retain_behind_anim(1, 777);
+    store.attach_ares_super_target(2, rare_links_super_for_test(), None);
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.rare_links(1), store.rare_links(1));
+    assert_eq!(restored.rare_links(2), store.rare_links(2));
+    assert_eq!(restored.rare_links(2).ares_super_target, None);
+    assert!(restored.rare_links_is_stored(2));
     assert_eq!(save(&restored), bytes);
 }
 
@@ -3487,4 +3615,39 @@ fn shield_writes_wake_ungated_and_reads_do_not() {
     store.set_saved_shield(42, shield_for_test(40, 100));
     assert!(store.get_mut_with_shields(42).is_none());
     assert_eq!(store.hand_outs(), hand_outs + 1, "absent ids do nothing");
+}
+
+#[test]
+fn rare_links_validate_ares_compatibility_rejects_rare_only_loads() {
+    let mut store = store_of([1, 2]);
+    assert!(store.validate_ares_compatibility(false).is_ok());
+    assert!(store.validate_ares_compatibility(true).is_ok());
+
+    // A delivery base override, kept on the actor (Structure only).
+    let mut store = EntityStore::new();
+    store.insert(GameEntity::test_default_of_category(
+        1,
+        "YARD",
+        "Americans",
+        20,
+        20,
+        crate::map::entities::EntityCategory::Structure,
+    ));
+    store
+        .get_mut_for_test(1)
+        .unwrap()
+        .set_unit_delivery_base_normal(false);
+    assert_eq!(
+        store.validate_ares_compatibility(false),
+        Err("delivery base overrides require a game Ares plays in")
+    );
+    assert!(store.validate_ares_compatibility(true).is_ok());
+
+    let mut store = store_of([1]);
+    store.attach_ares_super_target(1, rare_links_super_for_test(), Some((3, 4)));
+    assert_eq!(
+        store.validate_ares_compatibility(false),
+        Err("attached superweapons require a game Ares plays in")
+    );
+    assert!(store.validate_ares_compatibility(true).is_ok());
 }

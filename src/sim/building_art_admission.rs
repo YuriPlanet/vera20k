@@ -195,6 +195,31 @@ pub(crate) fn enable_building_after_owner_change(
     }
 }
 
+/// Offline cheat placement creates a finished `NeedsEngineer=` structure
+/// directly, without an engineer capture. Grant HasEngineer and enable its
+/// stuff the way `ChangeOwner` does, so tech structures such as oil derricks
+/// become operational and pay ProduceCash instead of sitting disabled.
+pub(crate) fn enable_cheat_placed_tech_building(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    if !entity.category().is_structure()
+        || !interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.needs_engineer)
+    {
+        return;
+    }
+    entity.building.building_has_engineer.grant();
+    call_follow_ups.push(CallFollowUp::BuildingStuff { id, enabled: true });
+}
+
 /// `BuildingClass::UpdateAnimation @ 0x004509D0`, its depot block
 /// `0x00450A86..0x00450B34`: a non-naval UnitRepair building whose
 /// Get_Mission (vt+0x184: current, else queued) is not Repair but which

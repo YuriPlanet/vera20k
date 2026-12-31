@@ -104,6 +104,7 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
     saved_shield: Option<&vera20k_sim_world::sim::shield_state::ShieldState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
@@ -247,14 +248,6 @@ pub(super) fn hash_entity(
     if entity.seldom.phobos_placement != Default::default() {
         b"phobos-techno-placement-v1".hash(hasher);
         entity.seldom.phobos_placement.hash(hasher);
-    }
-    if let Some(shield) = shield {
-        b"phobos-shield-v1".hash(hasher);
-        shield.hash(hasher);
-    }
-    if let Some(shield) = saved_shield {
-        b"phobos-shield-saved-v1".hash(hasher);
-        shield.hash(hasher);
     }
     // The Techno's shared animation interval decides a later detonation, so
     // it is live state in every build even when no Phobos feature is compiled.
@@ -443,11 +436,11 @@ pub(super) fn hash_entity(
     if entity.ares_chronoshifting() {
         b"ares-building-chronoshift-v1".hash(hasher);
     }
-    if let Some(origin) = entity.ares_super_weapon() {
+    if let Some(origin) = rare_links.ares_super_weapon {
         b"hunter-seeker-source-v1".hash(hasher);
         origin.hash(hasher);
     }
-    if let Some(target) = entity.ares_super_target() {
+    if let Some(target) = rare_links.ares_super_target {
         b"ares-super-target-v1".hash(hasher);
         target.hash(hasher);
     }
@@ -884,7 +877,15 @@ pub(super) fn hash_entity(
         entity.seldom.mcv_deploy_pending.is_pending().hash(hasher);
     }
     entity.hash_deploy_attachment(hasher);
-    entity.hash_behind_anim(hasher);
+    rare_links.hash_behind_anim(hasher);
+    if let Some(shield) = shield {
+        b"phobos-shield-v1".hash(hasher);
+        shield.hash(hasher);
+    }
+    if let Some(shield) = saved_shield {
+        b"phobos-shield-saved-v1".hash(hasher);
+        shield.hash(hasher);
+    }
 
     if let Some(infantry) = entity.infantry {
         1u8.hash(hasher);

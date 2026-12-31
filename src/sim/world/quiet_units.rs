@@ -179,7 +179,7 @@ pub(super) fn rests(
         && !entities.voxel_recoil_moves_at(slot)
         && entity.door_rests()
         // The Behind indicator off a hiding cell.
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         // ObjectClass::AI's fall block, the locomotor's admission and
         // FootClass::AI's fall edge.
         && !entity.is_falling_down()

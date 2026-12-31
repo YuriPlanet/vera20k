@@ -119,6 +119,13 @@ impl<'a> LiveSlot<'a> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
 
+    /// The object's rare Ares / Behind-indicator links, the all-`None`
+    /// default when unwritten.
+    #[inline]
+    pub fn rare_links(&self) -> &crate::sim::game_entity_state::RareEntityLinks {
+        self.store.rare_links_at(self.slot)
+    }
+
     /// The object's active shield, once a producer has created it.
     #[inline]
     pub fn shield(&self) -> Option<&crate::sim::shield_state::ShieldState> {

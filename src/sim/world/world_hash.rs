@@ -1622,6 +1622,7 @@ fn entity_digest(
         low_bridge_tube_state,
         gattling,
         kratos_aircraft_attitude,
+        slot.rare_links(),
         shield,
         saved_shield,
         slave_managers,

@@ -798,6 +798,8 @@ mod tests {
                 None,
                 &gattling,
                 None,
+                // A gate carries no rare links.
+                &crate::util::sparse::Sparse::EMPTY,
                 // A gate's type enables no shield.
                 None,
                 // Nor a parked shield.

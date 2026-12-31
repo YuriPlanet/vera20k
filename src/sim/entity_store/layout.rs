@@ -29,6 +29,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
+        self.rare_links.reserve(additional);
         self.shield.reserve(additional);
         self.saved_shield.reserve(additional);
     }
@@ -48,6 +49,7 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
         shield: Option<Box<crate::sim::shield_state::ShieldState>>,
         saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
     ) -> (usize, bool) {
@@ -72,6 +74,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
+        edit.write(&mut self.rare_links, rare_links);
         edit.write(&mut self.shield, shield);
         edit.write(&mut self.saved_shield, saved_shield);
         edit.write(&mut self.entities, Some(entity));
@@ -118,6 +121,9 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            // No construction installs rare links; a fresh actor reads
+            // the all-`None` sparse default.
+            Sparse::EMPTY,
             shield,
             saved_shield,
         );
@@ -162,6 +168,9 @@ impl EntityStore {
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
+        // Reset rare links before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.rare_links[slot], Sparse::EMPTY);
         // Reset the shield columns before any compaction can shift the
         // hole, so a deferred hole never resurrects a stored shield.
         let _ = std::mem::replace(&mut cols.shield[slot], None);
@@ -198,6 +207,7 @@ impl EntityStore {
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
+            cols.rare_links[dest] = std::mem::take(&mut cols.rare_links[src]);
             cols.shield[dest] = std::mem::take(&mut cols.shield[src]);
             cols.saved_shield[dest] = std::mem::take(&mut cols.saved_shield[src]);
         });
@@ -215,6 +225,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
+        cols.rare_links.truncate(kept);
         cols.shield.truncate(kept);
         cols.saved_shield.truncate(kept);
     }
@@ -243,6 +254,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+                    self.rare_links_sparse_at(slot),
                     self.shield_slot_at(slot).as_deref(),
                     self.saved_shield_slot_at(slot).as_deref(),
                 ),
@@ -268,6 +280,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                rare_links,
                 shield,
                 saved_shield,
             ) = wire.into_parts();
@@ -282,6 +295,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                rare_links,
                 shield,
                 saved_shield,
             );
