@@ -336,6 +336,7 @@ pub(crate) fn should_retaliate(
     // human (`House+0x1EC`).
     if entities.drain_at(victim_slot).target().is_some()
         && !house.is_some_and(|house| house.is_human())
+    {
         return false;
     }
     // `0x0070882F` a full CaptureManager (being controlled is no gate);

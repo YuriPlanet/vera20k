@@ -45,7 +45,7 @@ impl EntityStore {
     /// `GameEntityWireRef::from_parts` takes the column value, not a
     /// dereferenced `Drain`.
     #[inline]
-    pub(super) fn drain_sparse_at(&self, slot: EntitySlot) -> &Sparse<Drain> {
+    pub fn drain_sparse_at(&self, slot: EntitySlot) -> &Sparse<Drain> {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         &self.cols.drain[slot.index()]
     }

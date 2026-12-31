@@ -3615,7 +3615,7 @@ fn drain_round_trips_through_serialize_without_attachments() {
     assert_eq!(restored.drain(2).draining_me(), Some(1));
     assert!(restored.drain_is_stored(1));
     assert!(!restored.drain_is_stored(3));
-    assert!(restored.get(1).unwrap().attachments.is_none());
+    assert!(!restored.get(1).unwrap().has_attachments());
 }
 
 #[test]
@@ -3694,10 +3694,10 @@ fn a_survivor_keeps_its_curtain_and_links_across_a_middle_hole() {
     assert!(!store.rare_links_is_stored(4));
 
     // The animation callback must only clear the matching indicator.
-    let (actor, links) = store.get_mut_with_rare_links(3).unwrap();
-    actor.attached_anim_expired(778, links);
+    let (actor, links, drain) = store.get_mut_with_rare_links_and_drain(3).unwrap();
+    actor.attached_anim_expired(778, links, drain);
     assert_eq!(links.behind_anim, Some(777));
-    actor.attached_anim_expired(777, links);
+    actor.attached_anim_expired(777, links, drain);
     assert_eq!(links.behind_anim, None);
     assert_eq!(links.ares_super_weapon, Some(weapon));
     assert_eq!(links.ares_super_target, Some((7, 8)));
