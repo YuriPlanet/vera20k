@@ -1201,9 +1201,19 @@ pub struct ObjectType {
     pub phobos_skip_crush_slowdown: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
-    /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
-    /// not ported.
+    /// with, and the NoQueueUpToEnter admission rewrite's by-size test.
     pub phobos_passengers_by_size: bool,
+    /// Phobos `NoQueueUpToEnter=` (`Nullable<bool>`): this type's
+    /// no-queue boarding override; `None` inherits the class-specific
+    /// `[General]` fallback (`.Buildings` for a BuildingType).
+    pub phobos_no_queue_up_to_enter: Option<bool>,
+    /// Phobos `NoQueueUpToUnload=` (`Nullable<bool>`): this type's no-queue
+    /// unloading override; `None` inherits `[General]` (`.Buildings` for a
+    /// BuildingType).
+    pub phobos_no_queue_up_to_unload: Option<bool>,
+    /// Phobos `NoQueueUpToEnter.BoardDistance=` (`Nullable<int>`): this
+    /// transport type's boarding radius; `None` inherits `[General]`.
+    pub phobos_no_queue_up_to_enter_board_distance: Option<i32>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

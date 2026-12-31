@@ -60,6 +60,16 @@ fn fs_main(
     return presented_bytes(encoded_units(vec2i(position.xy)));
 }
 
+// VERA's HD art (`hd_switch::interface`): the surface as it was drawn, in all
+// its colours.
+@fragment
+fn fs_whole(
+    @builtin(position) position: vec4f,
+) -> @location(0) vec4f {
+    let encoded = textureLoad(source, vec2i(position.xy), 0);
+    return encoded;
+}
+
 // Presentation with `effects` (the credits roll).
 @fragment
 fn fs_effects(

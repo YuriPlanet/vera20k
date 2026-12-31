@@ -2,7 +2,8 @@
 //! into the game, even if the window cannot be created or presented.
 use std::sync::Arc;
 
-use crate::app::AppState;
+use super::PlatformState;
+use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::cheat_panel::{CheatPanelState, streamer::WindowProfile, view};
 use crate::app::renderer_state::RendererState;
 use crate::i18n::tr;
@@ -10,12 +11,12 @@ use crate::render::bit_font::BitFont;
 use crate::render::color_vision::{ColorVisionPass, Mat3};
 use crate::render::gpu::{GpuContext, ModalSurface};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
 
-pub(crate) struct Dashboard {
+pub(super) struct Dashboard {
     window: Arc<Window>,
     surface: ModalSurface,
     depth: wgpu::TextureView,
@@ -39,8 +40,12 @@ fn dimensions(window: &Window) -> (u32, u32) {
 }
 
 impl Dashboard {
-    fn open(state: &AppState, event_loop: &ActiveEventLoop) -> anyhow::Result<Self> {
-        let profile = state.match_state.cheat_panel().dashboard_profile();
+    fn open(
+        event_loop: &ActiveEventLoop,
+        _game_window: &super::PlatformWindow,
+        renderer: &RendererState,
+        profile: WindowProfile,
+    ) -> anyhow::Result<Self> {
         let (width, height) = profile.size();
         let (min_width, min_height) = profile.minimum();
         let attrs = WindowAttributes::default()
@@ -54,7 +59,7 @@ impl Dashboard {
         // For a windowed game, prefer the empty space beside the map.
         // Don't move the game or put controls on an unexpected monitor.
         #[cfg(any(windows, target_os = "macos"))]
-        if let Some(game) = state.platform.window.as_winit()
+        if let Some(game) = _game_window.as_winit()
             && let Some(monitor) = game.current_monitor()
             && let Ok(pos) = game.outer_position()
         {
@@ -78,7 +83,7 @@ impl Dashboard {
             }
         }
         let size = dimensions(&window);
-        let gpu = &state.renderer.gpu;
+        let gpu = &renderer.gpu;
         let (surface, correction) =
             match gpu.create_modal_surface(window.clone(), size.0, size.1, true)? {
                 Some(surface) => (surface, Some(ColorVisionPass::new())),
@@ -95,8 +100,7 @@ impl Dashboard {
         let depth = gpu.create_depth_texture_of((size.0.max(1), size.1.max(1)));
         // The controls have their own vector font and atlas. Opening or
         // resizing them never switches the battlefield's typeface or layout cache.
-        let mut font =
-            BitFont::without_fnt(gpu.device(), gpu.queue(), &state.renderer.batch_renderer);
+        let mut font = BitFont::without_fnt(gpu.device(), gpu.queue(), &renderer.batch_renderer);
         font.set_noto(true);
         window.set_visible(true);
         Ok(Self {
@@ -224,178 +228,166 @@ impl Dashboard {
     }
 }
 
-fn focus(state: &mut AppState, active: bool) {
-    state.platform.focus.set_dashboard_active(active);
-    if !active {
-        state.match_state.cheat_panel_mut().dashboard_blur();
+impl PlatformState {
+    fn dashboard_focus(
+        &mut self,
+        panel: &mut CheatPanelState,
+        audio: &mut AppAudioRuntime,
+        active: bool,
+    ) {
+        self.focus.set_dashboard_active(active);
+        if !active {
+            panel.dashboard_blur();
+        }
+        // Input and pointer confinement still follow only the battlefield.
+        crate::audio::speaker_gate::set_window_active(self.focus.application_active());
+        audio.apply_score_output_gate();
+        audio.apply_sfx_output_gate();
+        self.window.request_redraw();
     }
-    // Input and pointer confinement still follow only the battlefield.
-    crate::audio::speaker_gate::set_window_active(state.platform.focus.application_active());
-    state.audio.apply_score_output_gate();
-    state.audio.apply_sfx_output_gate();
-    state.platform.window.request_redraw();
-}
 
-fn close(state: &mut AppState) {
-    if state.streamer_window.take().is_some() {
-        state.match_state.cheat_panel_mut().dashboard_closed();
-        focus(state, false);
+    fn close_dashboard(&mut self, panel: &mut CheatPanelState, audio: &mut AppAudioRuntime) {
+        if self.streamer_window.take().is_some() {
+            panel.dashboard_closed();
+            self.dashboard_focus(panel, audio, false);
+        }
     }
-}
 
-pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) {
-    if !state.match_state.cheat_panel().gifts_enabled()
-        || !matches!(
-            state.frontend.chrome.screen(),
-            crate::ui::game_screen::GameScreen::InGame
-        )
-        || state.exit.saying_goodbye()
-    {
-        close(state);
-        return;
+    pub fn dashboard_is_open(&self) -> bool {
+        self.streamer_window.is_some()
     }
-    if state.match_state.cheat_panel_mut().take_dashboard_request() {
-        if state.streamer_window.is_none() {
-            match Dashboard::open(state, event_loop) {
-                Ok(window) => state.streamer_window = Some(window),
-                Err(err) => log::warn!("Could not open Viewer Gifts: {err:#}"),
+
+    pub fn drive_dashboard(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        panel: &mut CheatPanelState,
+        renderer: &RendererState,
+        audio: &mut AppAudioRuntime,
+        matrix: Option<Mat3>,
+        in_game: bool,
+    ) {
+        if !panel.gifts_enabled() || !in_game {
+            self.close_dashboard(panel, audio);
+            return;
+        }
+        if panel.take_dashboard_request() {
+            if self.streamer_window.is_none() {
+                match Dashboard::open(
+                    event_loop,
+                    &self.window,
+                    renderer,
+                    panel.dashboard_profile(),
+                ) {
+                    Ok(window) => self.streamer_window = Some(Box::new(window)),
+                    Err(err) => log::warn!("Could not open Viewer Gifts: {err:#}"),
+                }
+            }
+            if let Some(dashboard) = &self.streamer_window {
+                panel.dashboard_opened();
+                panel.dashboard_resized(dimensions(&dashboard.window));
+                dashboard.window.set_minimized(false);
+                dashboard.window.focus_window();
+                dashboard.window.request_redraw();
             }
         }
-        if let Some(dashboard) = &state.streamer_window {
-            let panel = state.match_state.cheat_panel_mut();
-            panel.dashboard_opened();
-            panel.dashboard_resized(dimensions(&dashboard.window));
-            dashboard.window.set_minimized(false);
-            dashboard.window.focus_window();
-            dashboard.window.request_redraw();
+        if let Some(dashboard) = &mut self.streamer_window {
+            dashboard.sync_profile(panel);
+            if let Err(err) = dashboard.draw(panel, renderer, matrix) {
+                log::warn!("Could not draw Viewer Gifts: {err:#}");
+                self.close_dashboard(panel, audio);
+            }
         }
     }
-    if let Some(dashboard) = &mut state.streamer_window {
-        dashboard.sync_profile(state.match_state.cheat_panel_mut());
-    }
-    if let Some(dashboard) = &mut state.streamer_window
-        && let Err(err) = dashboard.draw(
-            state.match_state.cheat_panel(),
-            &state.renderer,
-            state.settings.color_vision_matrix(),
-        )
-    {
-        log::warn!("Could not draw Viewer Gifts: {err:#}");
-        close(state);
-    }
-}
 
-pub(crate) fn shortcut(
-    panel: &mut CheatPanelState,
-    modifiers: ModifiersState,
-    event: &KeyEvent,
-) -> bool {
-    if !panel.gifts_enabled()
-        || !modifiers.control_key()
-        || !modifiers.alt_key()
-        || modifiers.shift_key()
-        || modifiers.super_key()
-        || !event.state.is_pressed()
-    {
-        return false;
-    }
-    match event.physical_key {
-        PhysicalKey::Code(KeyCode::KeyV) => {
-            if !event.repeat {
-                panel.request_dashboard();
+    /// Called only for non-game IDs. Never forward a late key, resize or close
+    /// from a disposed window to the game.
+    pub fn handle_dashboard_event(
+        &mut self,
+        id: WindowId,
+        event: WindowEvent,
+        panel: &mut CheatPanelState,
+        audio: &mut AppAudioRuntime,
+    ) {
+        let Some(dashboard) = self
+            .streamer_window
+            .as_mut()
+            .filter(|d| d.window.id() == id)
+        else {
+            return;
+        };
+        if !panel.gifts_enabled() {
+            self.close_dashboard(panel, audio);
+            return;
+        }
+        let size = dimensions(&dashboard.window);
+        match event {
+            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                self.close_dashboard(panel, audio)
             }
-        }
-        PhysicalKey::Code(KeyCode::KeyP) => {
-            if !event.repeat {
-                panel.toggle_gifts_paused();
+            WindowEvent::Focused(active) => {
+                dashboard.modifiers = ModifiersState::empty();
+                self.dashboard_focus(panel, audio, active);
             }
-        }
-        _ => return false,
-    }
-    true
-}
-
-/// Called only for non-game IDs. Never forward a late key, resize or close
-/// from a disposed window to the game.
-pub(crate) fn handle_event(state: &mut AppState, id: WindowId, event: WindowEvent) {
-    let Some(dashboard) = state
-        .streamer_window
-        .as_mut()
-        .filter(|d| d.window.id() == id)
-    else {
-        return;
-    };
-    let panel = state.match_state.cheat_panel_mut();
-    if !panel.gifts_enabled() {
-        close(state);
-        return;
-    }
-    let size = dimensions(&dashboard.window);
-    match event {
-        WindowEvent::CloseRequested | WindowEvent::Destroyed => close(state),
-        WindowEvent::Focused(active) => {
-            dashboard.modifiers = ModifiersState::empty();
-            focus(state, active);
-        }
-        WindowEvent::RedrawRequested => dashboard.revision = None,
-        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-            dashboard.revision = None;
-            panel.dashboard_resized(size);
-            panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
-            dashboard.sync_ime(panel);
-        }
-        WindowEvent::Occluded(occluded) => {
-            dashboard.occluded = occluded;
-            dashboard.revision = None;
-        }
-        WindowEvent::CursorMoved { position, .. } => {
-            dashboard.cursor = (position.x as f32, position.y as f32);
-            panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
-        }
-        WindowEvent::CursorLeft { .. } => {
-            dashboard.cursor = (-1., -1.);
-            panel.dashboard_pointer(size, -1., -1.);
-        }
-        WindowEvent::MouseInput {
-            button: MouseButton::Left,
-            state: button,
-            ..
-        } => {
-            panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
-            panel.dashboard_click(button.is_pressed());
-            dashboard.sync_ime(panel);
-            state.platform.window.request_redraw();
-        }
-        WindowEvent::MouseWheel { delta, .. } => {
-            let lines = match delta {
-                MouseScrollDelta::LineDelta(_, y) => y,
-                MouseScrollDelta::PixelDelta(p) => p.y as f32,
-            };
-            panel.dashboard_scroll(lines);
-            panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
-        }
-        WindowEvent::ModifiersChanged(modifiers) => dashboard.modifiers = modifiers.state(),
-        WindowEvent::KeyboardInput {
-            event,
-            is_synthetic: false,
-            ..
-        } if event.state.is_pressed() => {
-            let mods = dashboard.modifiers;
-            if shortcut(panel, mods, &event) {
-                return;
-            }
-            let text = if mods.control_key() || mods.super_key() {
-                None
-            } else {
-                event.text.as_deref()
-            };
-            if panel.dashboard_key(&event.logical_key, text) {
-                close(state);
-            } else {
+            WindowEvent::RedrawRequested => dashboard.revision = None,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                dashboard.revision = None;
+                panel.dashboard_resized(size);
+                panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
                 dashboard.sync_ime(panel);
             }
+            WindowEvent::Occluded(occluded) => {
+                dashboard.occluded = occluded;
+                dashboard.revision = None;
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                dashboard.cursor = (position.x as f32, position.y as f32);
+                panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
+            }
+            WindowEvent::CursorLeft { .. } => {
+                dashboard.cursor = (-1., -1.);
+                panel.dashboard_pointer(size, -1., -1.);
+            }
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state: button,
+                ..
+            } => {
+                panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
+                panel.dashboard_click(button.is_pressed());
+                dashboard.sync_ime(panel);
+                self.window.request_redraw();
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+                panel.dashboard_scroll(lines);
+                panel.dashboard_pointer(size, dashboard.cursor.0, dashboard.cursor.1);
+            }
+            WindowEvent::ModifiersChanged(modifiers) => dashboard.modifiers = modifiers.state(),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.state.is_pressed() => {
+                let mods = dashboard.modifiers;
+                if panel.dashboard_shortcut(mods, &event) {
+                    return;
+                }
+                let text = if mods.control_key() || mods.super_key() {
+                    None
+                } else {
+                    event.text.as_deref()
+                };
+                if panel.dashboard_key(&event.logical_key, text) {
+                    self.close_dashboard(panel, audio);
+                } else {
+                    dashboard.sync_ime(panel);
+                }
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => panel.dashboard_text(&text),
+            _ => {}
         }
-        WindowEvent::Ime(Ime::Commit(text)) => panel.dashboard_text(&text),
-        _ => {}
     }
 }

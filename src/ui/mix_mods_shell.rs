@@ -1,8 +1,8 @@
 //! VERA's Mix Mods page, opened by Mix Mods on the Mods page
 //! ([`crate::ui::mods_shell`]) and shaped like it: the installed mods, those in
-//! the mix first in load order, Add to Mix (or Remove from Mix), Create Mix and
-//! Back (docs/en/modding.md). A mod that is added goes last, so the order needs
-//! no buttons of its own.
+//! the mix first in load order, Add to Mix (or Remove from Mix), Move Up, Move
+//! Down, Create Mix and Back (docs/en/modding.md). A mod that is added goes
+//! last; Move Up and Move Down change its place in the mix.
 //!
 //! The rows and the mix belong to `app::mods`; this is the page's shape.
 
@@ -15,6 +15,10 @@ use vera20k_gui::NodeSpec;
 pub const DIALOG: DialogResourceId = DialogResourceId(0x7E06);
 /// Put the selected mod in the mix, last, or take it out.
 pub const ADD: u16 = 0x7E4B;
+/// Move the selected mod earlier in the mix's load order.
+pub const MOVE_UP: u16 = 0x7E4E;
+/// Move the selected mod later in the mix's load order.
+pub const MOVE_DOWN: u16 = 0x7E4F;
 /// Name what is in the mix and make it a row of the Mods page.
 pub const CREATE: u16 = 0x7E4C;
 pub const BACK: u16 = 0x7E4D;
@@ -27,7 +31,9 @@ pub const PAGE: MenuPageSpec = MenuPageSpec {
     title_key: "VERA:MixMods",
     stacked: &[
         MenuPageButtonSpec::new(ADD, 122, "VERA:MixAdd", "VERA:MixAddHelp"),
-        MenuPageButtonSpec::new(CREATE, 149, "VERA:MixCreate", "VERA:MixCreateHelp"),
+        MenuPageButtonSpec::new(MOVE_UP, 149, "VERA:MixMoveUp", "VERA:MixMoveUpHelp"),
+        MenuPageButtonSpec::new(MOVE_DOWN, 176, "VERA:MixMoveDown", "VERA:MixMoveDownHelp"),
+        MenuPageButtonSpec::new(CREATE, 203, "VERA:MixCreate", "VERA:MixCreateHelp"),
     ],
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
 };
@@ -56,9 +62,15 @@ mod tests {
             compute_layout(800, 600),
             compute_wide_layout(1920, 1080).unwrap(),
         ] {
-            let [add, create, back] = [ADD, CREATE, BACK].map(|id| layout.rect_of(id).unwrap());
+            let [add, up, down, create, back] =
+                [ADD, MOVE_UP, MOVE_DOWN, CREATE, BACK].map(|id| layout.rect_of(id).unwrap());
             assert_eq!(layout.page.button_rect(ADD), Some(add));
-            assert!(add.y + add.h <= create.y && create.y + create.h <= back.y);
+            assert!(
+                add.y + add.h <= up.y
+                    && up.y + up.h <= down.y
+                    && down.y + down.h <= create.y
+                    && create.y + create.h <= back.y
+            );
             let warning = layout.rect_of(mods_shell::WARNING_TEXT).unwrap();
             assert!(warning.x + warning.w <= add.x && warning.y + warning.h <= layout.prompt.y);
         }

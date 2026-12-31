@@ -1726,7 +1726,10 @@ impl Simulation {
                 .houses
                 .keys()
                 .copied()
-                .filter(|&house| owner_is_human(&self.session, &self.houses, house))
+                .filter(|&house| {
+                    owner_is_human(&self.session, &self.houses, house)
+                        || self.houses[&house].is_player_seat()
+                })
                 .chain([current])
                 // A module seat's map answers its module's decisions during
                 // the pass (`Visible`, `Revealed`).
@@ -3255,6 +3258,16 @@ impl Simulation {
         };
         let quiet = |sim: &Simulation| entered_quiet && sim.quiet(stable_id);
         'post: {
+            // Phobos 0x4DA8A0: NoQueueUpToEnter fast boarding / NearbyLocation
+            // after the foot's locomotor process and before its tail.
+            if sim.no_queue_after_locomotor_enter(stable_id, rules, &mut object_ctx.effects) {
+                // The passenger was limboed into the transport this tick.
+                // Phobos's hook returns to the native Foot tail; VERA stops
+                // here so edge-sound, scatter, piggyback and weapon tails do
+                // not run against a newly limboed entity (documented residual
+                // in phobos-no-queue-enter-unload.md).
+                break 'post;
+            }
             sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
 
             // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.
@@ -3278,6 +3291,7 @@ impl Simulation {
                 stable_id,
                 rules,
             );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // Foot4DAECA clears the transient draw lift after piggyback callbacks,
             // before the warp-in/pending-entry predicate and ParasiteAI.
             sim.substrate.entities.clear_ion_blast_lift(stable_id);

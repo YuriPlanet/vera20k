@@ -589,6 +589,9 @@ impl App {
         };
         // HD art can be on only when the mod brings an HD art pack.
         crate::render::hd_art::refresh_pack_available();
+        crate::render::hd_switch::set_interface(
+            crate::app::presentation::sidebar_surface::hd_art_on(&options_profile).0,
+        );
         let (window_width, window_height, window_visible) =
             startup_window_projection(profile_screen, capture_dimensions);
         let window_visible = window_visible && !hidden_spawn_window;
@@ -1596,9 +1599,6 @@ impl App {
                     startup: crate::app::startup::Startup::new(startup_files, startup_splash),
                     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
                     startup_popup: Default::default(),
-                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-                    streamer_window: None,
-                    audience_rematch: None,
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),

@@ -100,6 +100,9 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: '基地車重新部署',
       optNoHarv: '礦車不被自動攻擊',
       optExtraUpgradeCrates: '額外升級寶箱',
+      optComputerTakeover: '電腦接管',
+      computerTakeoverHelp:
+        '有玩家退出或斷線時，在其回來之前由電腦操作其基地。本局不計排名。',
       upgradeCrateLimit: '升級寶箱上限',
       upgradeCrateLimitOff: '關閉',
       optTerrainDeform: '地形變形',
@@ -1057,7 +1060,6 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     'Resources': '資源豐富度',
     'Restart': '重新播放',
     'Restore': '還原參數',
-    'Resume Match': '恢復對局',
     'Retail Assets (ra2_dir)': '原版遊戲資源 (ra2_dir)',
     'Retail Default': '原版預設',
     'Retail YR': '原版《尤里的復仇》',

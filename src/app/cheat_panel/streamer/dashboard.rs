@@ -231,6 +231,37 @@ impl CheatPanelState {
             .then(|| Layout::new(size, stream).field(field))
     }
 
+    pub fn dashboard_shortcut(
+        &mut self,
+        modifiers: winit::keyboard::ModifiersState,
+        event: &winit::event::KeyEvent,
+    ) -> bool {
+        use winit::keyboard::{KeyCode, PhysicalKey};
+        if !self.gifts_enabled()
+            || !modifiers.control_key()
+            || !modifiers.alt_key()
+            || modifiers.shift_key()
+            || modifiers.super_key()
+            || !event.state.is_pressed()
+        {
+            return false;
+        }
+        match event.physical_key {
+            PhysicalKey::Code(KeyCode::KeyV) => {
+                if !event.repeat {
+                    self.request_dashboard();
+                }
+            }
+            PhysicalKey::Code(KeyCode::KeyP) => {
+                if !event.repeat {
+                    self.toggle_gifts_paused();
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Escape dismisses a menu or leaves a field before closing the dashboard.
     pub fn dashboard_key(&mut self, key: &Key, text: Option<&str>) -> bool {
         let stream = &mut self.data.streamer;

@@ -95,6 +95,7 @@ simulation, session and network command owners.
 - [Smooth Jumpjet facing](jumpjet-smooth-facing.md): the `[JumpjetControls] SmoothFacing=` rules key that stops a Nighthawk's body snapping at take-off and unload.
 - [Level high-bridge decks](level-bridge-decks.md): a high bridge keeps one deck height, so a map can run it over a valley or a slope.
 - [Minimap beacons](minimap-beacons.md): tick it in Options, press B and click the minimap to place a beacon far away.
+- [Teammate cursors](teammate-cursors.md): see where the players sharing your starting point are pointing in an online or LAN match.
 - [Menu reference](menu-reference.md): every page and menu a player can open, in or out of a match, with where each setting is saved.
 - [Map format](map-format.md): bigger maps and maps for up to 30 players, for people who write map editors and tools.
 - [Primary rotation](primary-rotation.md): select several factories and press I to have them take turns being the primary.
@@ -111,6 +112,7 @@ simulation, session and network command owners.
 - [Superweapon Limit](superweapon-limit.md): the skirmish Game Options slider that allows up to 20 of each superweapon, each charging its own shot, and the `SuperWeaponPerBuilding=` key.
 - [Fix Original Gameplay Bugs](original-bug-fixes.md): the skirmish Game Options box that fixes the original game's gameplay bugs and rules slips VERA otherwise plays as the original does, such as 150-times Prism Towers and elite Flak weapons weaker than their rookie forms.
 - [No Harvester Auto-Attack](no-harvester-auto-attack.md): the Game Options box that stops units choosing harvesters as targets by themselves, while harvesters still take damage.
+- [Computer Takeover](computer-takeover.md): the computer plays on the base of a player who left their team, online that of anyone who is away until they are back, and in a skirmish yours while you look on.
 - [Upgrade Crate Limit](upgrade-crate-limit.md): the skirmish Game Options slider that lets one unit take the same Armor, Firepower or Speed crate up to 1024 times.
 - [Extra Upgrade Crates](extra-upgrade-crates.md): the skirmish Game Options checkbox that adds Range, Rate of Fire, HP and Healing crates.
 - [Upgrade Symbols](upgrade-symbols.md): the symbols under a unit for the upgrade crates it holds, and the pop-up of a gain.

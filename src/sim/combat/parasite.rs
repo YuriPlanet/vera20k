@@ -163,7 +163,7 @@ fn weapon_zero<'r>(
 /// `CanInfect @ 0x0062A8E0` for AttachTo, through the same
 /// [`ParasiteVictimFacts`](super::combat_weapon::ParasiteVictimFacts)
 /// GetFireError reads.
-pub(crate) fn parasite_can_infect(
+pub fn parasite_can_infect(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -783,7 +783,7 @@ fn plan_expiry(
     let air_eject = npatch_air_eject(&substrate.entities, interner, map, victim, rules);
     // Owner vtable +0x160 (0x0041BF40): Iron Curtain protects it here.
     let owner_protected = crate::sim::superweapon::invulnerability::is_invulnerable(
-        owner_entity.invulnerability(),
+        substrate.entities.invulnerability(owner).as_ref(),
         frame,
     );
     if state.is_suppressed(frame) && !owner_protected {

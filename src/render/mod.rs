@@ -57,6 +57,9 @@ pub mod hd_art;
 #[cfg(all(test, tests_render_a_r))]
 mod hd_edges_gpu_tests;
 pub mod hd_ground;
+pub mod hd_interface;
+#[cfg(all(test, tests_render_a_r))]
+mod hd_interface_gpu_tests;
 pub mod hd_loader;
 pub mod hd_outline;
 pub mod hd_shelves;

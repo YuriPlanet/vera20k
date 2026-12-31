@@ -30,7 +30,12 @@ impl App {
         if let Some(state) = self.state.as_mut()
             && _id != state.platform.window.id()
         {
-            crate::app::streamer_window::handle_event(state, _id, event);
+            state.platform.handle_dashboard_event(
+                _id,
+                event,
+                state.match_state.cheat_panel_mut(),
+                &mut state.audio,
+            );
             return;
         }
         // Android may deliver a queued redraw after suspension. Keep focus and
@@ -1390,9 +1395,9 @@ impl App {
         }
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if let WindowEvent::KeyboardInput { event, is_synthetic: false, .. } = event
-            && state.match_state.cheat_panel().gifts_enabled()
-            && crate::app::streamer_window::shortcut(
-                state.match_state.cheat_panel_mut(), state.platform.modifiers.live(), event,
+            && state.match_state.cheat_panel_mut().dashboard_shortcut(
+                state.platform.modifiers.live(),
+                event,
             )
         {
             return true;

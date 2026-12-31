@@ -416,6 +416,8 @@ pub(crate) enum ObjectExtrasRun {
         rank_insignia: Option<String>,
         background: Option<u32>,
         shield_background: Option<u32>,
+        /// VERA: a teammate's solid health bar (`TechnoExtras::teammate_bar`).
+        teammate_bar: Option<u32>,
         fills: std::ops::Range<u32>,
         scale: std::ops::Range<u32>,
         self_heal: Option<u32>,
@@ -440,6 +442,7 @@ pub(crate) enum ObjectExtrasRun {
 pub(crate) struct FrameHealthBar {
     pub background: Option<u32>,
     pub shield_background: Option<u32>,
+    pub teammate_bar: Option<u32>,
     pub fills: std::ops::Range<u32>,
 }
 
@@ -465,6 +468,7 @@ pub(crate) enum ExtrasDrawOp {
 /// One pairwise-disjoint wave of deferred zoomed frame health bars.
 pub(crate) struct FrameHealthBatch {
     pub backgrounds: std::ops::Range<u32>,
+    pub teammate_bars: std::ops::Range<u32>,
     pub fills: std::ops::Range<u32>,
 }
 
@@ -744,6 +748,11 @@ pub(super) fn lower_object_instances_with_status(
                     lowered.extras_instances.push(instance);
                     index
                 });
+                let teammate_bar = strip.teammate_bar.map(|instance| {
+                    let index = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.push(instance);
+                    index
+                });
                 let start = lowered.extras_instances.len() as u32;
                 lowered.extras_instances.extend(strip.fills);
                 let end = lowered.extras_instances.len() as u32;
@@ -825,6 +834,7 @@ pub(super) fn lower_object_instances_with_status(
                     rank_insignia: strip.rank_insignia,
                     background,
                     shield_background,
+                    teammate_bar,
                     fills: start..end,
                     scale: end..scale_end,
                     self_heal,
@@ -870,6 +880,7 @@ pub(super) fn lower_object_instances_with_status(
                         rank_insignia: rank_insignia.clone(),
                         background: None,
                         shield_background: None,
+                        teammate_bar: None,
                         fills: fills.start..fills.start,
                         scale: fills.start..fills.start,
                         self_heal: None,
@@ -933,6 +944,7 @@ pub(super) fn lower_object_instances_with_status(
                 rank_insignia,
                 background,
                 shield_background,
+                teammate_bar,
                 fills,
                 scale,
                 self_heal,
@@ -958,6 +970,7 @@ pub(super) fn lower_object_instances_with_status(
                     || rank.is_some()
                     || background.is_some()
                     || shield_background.is_some()
+                    || teammate_bar.is_some()
                     || !fills.is_empty()
                     || !scale.is_empty()
                     || self_heal.is_some()
@@ -987,6 +1000,7 @@ pub(super) fn lower_object_instances_with_status(
                         rank_insignia,
                         background,
                         shield_background,
+                        teammate_bar,
                         fills,
                         scale,
                         self_heal,
@@ -1186,6 +1200,7 @@ fn push_object_piece(
             | ObjectTexture::UnitPosePage(_)
             | ObjectTexture::ShpPage(_)
             | ObjectTexture::TerrainShp(crate::render::terrain_draw::TerrainPiece::Body)
+            | ObjectTexture::TerrainShp4x(crate::render::terrain_draw::TerrainPiece::Body)
     ) && piece.instance.draw_state.native_selector_bits() & 6 != 0
         && piece.instance.draw_state.fx_flags & crate::render::draw_state::FX_SHADOW == 0;
     // Anim42389E can select the no-Z shadow leaf496250. Its nonzero index

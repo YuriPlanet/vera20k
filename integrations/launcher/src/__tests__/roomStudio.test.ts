@@ -144,6 +144,86 @@ describe('Rejoining after a restart', () => {
     expect(button()).toBeNull();
   });
 
+  let sequence = 71;
+  const room = (kind: string, name: string, channelKind = 41) =>
+    app.applyLobbyEvents({ cursor: ++sequence, events: [{
+      sequence, kind,
+      payload: { channel: { id: name, name, kind: channelKind, max_users: 4 }, members: [{ name: 'Red', flags: 1 }] },
+    }] });
+  const play = () => {
+    resetLauncherState(app);
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.fetchRejoinOffer.mockResolvedValue({ matchId, mapName: 'Ice Lake', expiresEpochMs: Date.now() + 300000 });
+    mocks.forgetRejoin.mockClear();
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Red';
+    room('joined', 'Ice');
+    app.state.online.room.activeMatchId = matchId;
+    app.state.online.resumableMatch = {
+      matchId, gameStarted: {}, hostOptions: {}, pings: [20, 30], pingsConfirmed: true,
+      mapPath: null, mapName: 'Ice Lake', backToRoom: true, tournament: 0,
+    };
+  };
+  const leaveForNow = () =>
+    app.handleEngineExit({
+      mode: 'online', result: 'quit', exitCode: 0, pid: 8888, label: 'Ice Lake', canReturn: true,
+      durationSeconds: 90, frames: 700, reason: null, failure: null, rulesParts: null,
+      watch: false, logTail: null, runDir: '/tmp/run',
+    });
+
+  it('offers the way back to a player who left for now until the match is over or they play elsewhere', async () => {
+    for (const [next, stays] of [
+      [() => room('joined', 'Lob_41_2'), true],
+      [() => room('joined', 'Ice'), true],
+      [() => room('room_reopened', 'Ice'), false],
+      [() => room('joined', 'Other'), false],
+      [() => room('created', 'Mine'), false],
+      [() => {
+        app.state.qm.searching = app.state.online.qm.asked = true;
+        app.state.online.qm.cancelled = false;
+        room('joined', 'Lob_40_0', 0);
+      }, false],
+    ] as const) {
+      play();
+      leaveForNow();
+      expect(document.getElementById('toast-root')?.textContent).toContain('The computer plays your base');
+      expect(app.state.online.resumableMatch).toBeNull();
+      expect(await app.refreshRejoinOffer()).toBe(true);
+      app.renderAll();
+      expect(document.getElementById('room-resume-match-btn')?.textContent).toContain('Reconnect to Match');
+      next();
+      await flushAsync();
+      app.renderAll();
+      expect(Boolean(app.state.online.rejoinOffer)).toBe(stays);
+      expect(Boolean(document.getElementById('room-resume-match-btn'))).toBe(stays);
+      expect(mocks.forgetRejoin).toHaveBeenCalledTimes(stays ? 0 : 1);
+    }
+  });
+
+  it('offers no way back to a match that ended before the launcher knew of the offer', async () => {
+    for (const order of ['before the game closed', 'while the launcher read the offer']) {
+      play();
+      let found: Promise<boolean>;
+      if (order === 'before the game closed') {
+        room('room_reopened', 'Ice');
+        leaveForNow();
+        found = app.refreshRejoinOffer();
+      } else {
+        leaveForNow();
+        found = app.refreshRejoinOffer();
+        room('room_reopened', 'Ice');
+      }
+      expect(await found, order).toBe(false);
+      expect(app.state.online.rejoinOffer, order).toBeNull();
+      expect(mocks.forgetRejoin, order).toHaveBeenCalledWith(matchId);
+    }
+    // The next match in the room has a way back of its own.
+    app.state.online.room.activeMatchId = 'next';
+    mocks.fetchRejoinOffer.mockResolvedValueOnce({ matchId: 'next', mapName: 'Ice Lake', expiresEpochMs: Date.now() + 300000 });
+    leaveForNow();
+    expect(await app.refreshRejoinOffer()).toBe(true);
+  });
+
   it('does not offer a stale game', async () => {
     mocks.fetchRejoinOffer.mockResolvedValue({ matchId, mapName: 'Ice Lake', expiresEpochMs: Date.now() - 1 });
     await app.boot();
@@ -336,6 +416,32 @@ describe('Host room settings', () => {
       app.state.online.resumableMatch = null;
       app.state.engine.running = null;
       app.closeModal();
+    });
+
+    it.each([null, 'syncing'] as const)('reports the new rules even when room options do not change (previous sync %s)', async (sync) => {
+      const rm = app.state.online.room;
+      event('options', settings(7));
+      await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+      tanyaIsReady(7);
+      rm.localSync = sync;
+      mocks.sendLobbyCommand.mockClear();
+      const digest = 'd'.repeat(64);
+      mocks.probeRoomMap.mockResolvedValueOnce({ ...probe, rulesDigest: digest });
+      app.state.localMods = { modsDir: '/mods', available: true, mods: [{
+        folder: 'Winter', title: 'Winter', version: '1', description: '', path: '/mods/Winter', requiresAres: false,
+      }] };
+      app.openActiveRoom();
+      const picker = document.querySelector<HTMLSelectElement>('#play-mod')!;
+      picker.value = 'Winter';
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'map_status', expect.objectContaining({ revision: 7, rules_digest: digest })
+      ));
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith(
+        'ready', expect.objectContaining({ revision: 7, rules_digest: digest, ready: true })
+      );
+      expect(rm.localSync).toBeNull();
+      expect(rm.readyMap).toMatchObject({ Halvor: true, Tanya: true });
     });
 
     it('waits for every launcher to report ready, and asks for a report it missed', async () => {
@@ -1021,6 +1127,51 @@ describe('Host room settings', () => {
       await app.startOnlineRoomMatch();
       expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
     });
+  });
+
+  it('shows only the mod factions and never publishes an unavailable stock country as a concrete index', () => {
+    app.state.user.activeMod = 'Winter';
+    app.state.engine.liveProbeJson = { ...sampleProbe(), countries: [
+      { index: 0, name: 'Neutral', label: 'Neutral', side: null, selectable: false },
+      { index: 1, name: 'Ice', label: 'Ice & Snow', side: 1, selectable: true },
+    ] };
+    const room = app.state.activeRoom;
+    room.seats[0].country = 'Russia';
+    room.seats[1].country = 'Ice & Snow';
+    app.openActiveRoom();
+    const picker = document.querySelector<HTMLSelectElement>('[data-seat-country]')!;
+    expect(Array.from(picker.options, option => option.value)).toEqual(['Random', 'Ice & Snow']);
+    const opts = app.buildHostOptionsPayload();
+    expect(opts.launch).toMatchObject({ humans: expect.arrayContaining([
+      expect.objectContaining({ slot: expect.objectContaining({ country_random: true }) }),
+      expect.objectContaining({ slot: expect.objectContaining({ country: 1, country_random: false }) }),
+    ]) });
+  });
+
+  it('checks the selected custom room mod and ignores a late stock map result', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    rm.localMapProbe = null;
+    let finish!: (value: unknown) => void;
+    mocks.probeRoomMap.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const oldMap = app.ensureHostMapProbed();
+    const modded = { ...probe, rulesDigest: 'd'.repeat(64) };
+    mocks.probeRoomMap.mockResolvedValueOnce(modded);
+    app.state.localMods = { modsDir: '/mods', available: true, mods: [{
+      folder: 'Ice', title: 'Ice World', version: '1', description: '', path: '/mods/Ice', requiresAres: false,
+    }] };
+    app.openActiveRoom();
+    const picker = document.querySelector<HTMLSelectElement>('#play-mod')!;
+    picker.value = 'Ice';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushAsync();
+    expect(mocks.probeRoomMap).toHaveBeenLastCalledWith('/bin/vera20k', '/game', 'Ice', '/maps/duel.map', 1);
+    finish(probe);
+    expect(await oldMap).toBeNull();
+    expect(rm.localMapProbe).toBe(modded);
+    rm.isQuickMatch = true;
+    app.renderAll();
+    expect(document.getElementById('play-mod')).toBeNull();
   });
 
   it('ignores an older map probe that finishes after the newer selection was uploaded', async () => {
@@ -3424,6 +3575,58 @@ describe('Online Room Studio & protocol parity', () => {
       app.state.activeRoom.options.upgradeCrateLimit = prevLimit;
       app.state.activeRoom.options.extraUpgradeCrates = prevExtra;
       app.state.online.room.isQuickMatch = prevQm;
+    }
+  });
+
+  it('offers Computer Takeover where the lobby takes it, for one room at a time', async () => {
+    const { features, room } = app.state.online;
+    const { options } = app.state.activeRoom;
+    const hostRules = app.state.hostRules;
+    const wasQuickMatch = room.isQuickMatch;
+    const toggle = () => document.querySelector<HTMLElement>('[data-opt-toggle="computerTakeover"]');
+    const sent = () =>
+      (app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }).launch.options;
+    try {
+      room.isQuickMatch = false;
+      app.state.online.features = [];
+      app.openActiveRoom();
+      app.renderAll();
+      document.getElementById('room-more-options-btn')!.click();
+      expect(toggle()).toBeNull();
+
+      app.state.online.features = ['computer_takeover'];
+      app.renderAll();
+      expect(options.computerTakeover).toBe(false);
+      expect('computer_takeover' in sent()).toBe(false);
+      toggle()!.click();
+      expect(options.computerTakeover).toBe(true);
+      expect(sent().computer_takeover).toBe(true);
+      // It makes the room unranked, so the next room starts without it.
+      expect(app.state.hostRules.computerTakeover).toBe(false);
+
+      room.isQuickMatch = true;
+      expect('computer_takeover' in sent()).toBe(false);
+      room.isQuickMatch = false;
+
+      // Whoever takes over as host keeps what the room had.
+      for (const on of [false, true]) {
+        app.hydrateActiveRoomFromHostOptions(9, {
+          launch: {
+            mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+            humans: [],
+            opponents: [],
+            options: { game_speed: 0, ...(on ? { computer_takeover: true } : {}) },
+          },
+          map_metadata: { display_name: 'Heck' },
+        });
+        expect(app.state.activeRoom.options.computerTakeover).toBe(on);
+      }
+    } finally {
+      app.state.online.features = features;
+      app.state.hostRules = hostRules;
+      app.state.activeRoom.options.computerTakeover = false;
+      room.isQuickMatch = wasQuickMatch;
+      document.getElementById('room-more-options-back')?.click();
     }
   });
 

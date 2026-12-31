@@ -216,6 +216,7 @@ fn pop_nav_queue(
         occupancy,
         &mut *entities,
         miners,
+        &mut *call_follow_ups,
         interner,
         houses,
         terrain,

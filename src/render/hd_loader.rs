@@ -15,7 +15,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// Reader threads of one pass: file opens wait on the disk and the scanner
 /// more than on the processor, so a few overlap them.
-#[cfg(not(target_arch = "wasm32"))]
 const WORKERS: usize = 3;
 
 /// A finished read: the picture's RGBA (or what the request's [`Prepare`]
@@ -30,22 +29,50 @@ pub struct Loaded {
 /// render thread only uploads the result.
 pub type Prepare = Box<dyn FnOnce(Option<Vec<u8>>) -> Option<Vec<u8>> + Send>;
 
+/// Work a request does on the reader thread with the picture's matched scale
+/// factor and RGBA once read (`None` when no allowed scale matched).
+pub type PrepareScaled = Box<dyn FnOnce(Option<(u32, Vec<u8>)>) -> Option<Vec<u8>> + Send>;
+
+enum JobWork {
+    Fixed {
+        size: [u32; 2],
+        prepare: Option<Prepare>,
+    },
+    Scaled {
+        native: [u32; 2],
+        scales: Vec<u32>,
+        prepare: PrepareScaled,
+    },
+}
+
 struct Job {
     key: u64,
     path: PathBuf,
-    size: [u32; 2],
-    prepare: Option<Prepare>,
+    work: JobWork,
 }
 
 impl Job {
     fn run(self) -> Loaded {
-        let rgba = read_picture(&self.path, self.size);
+        let rgba = match self.work {
+            JobWork::Fixed { size, prepare } => {
+                let rgba = read_picture(&self.path, size);
+                match prepare {
+                    Some(prepare) => prepare(rgba),
+                    None => rgba,
+                }
+            }
+            JobWork::Scaled {
+                native,
+                scales,
+                prepare,
+            } => {
+                let loaded = read_picture_scaled(&self.path, native, &scales);
+                prepare(loaded)
+            }
+        };
         Loaded {
             key: self.key,
-            rgba: match self.prepare {
-                Some(prepare) => prepare(rgba),
-                None => rgba,
-            },
+            rgba,
         }
     }
 }
@@ -65,7 +92,28 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
     .map(|(_, path)| path)
 }
 
-const MAX_HD_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
+/// The largest file a pack's picture may be.
+pub(super) const MAX_HD_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Read only the image dimensions (`[width, height]`) from a pack picture's
+/// header (`resolve` handles PNG or WebP). Reads only the leading 64 bytes for
+/// plain PNG/WebP files and falls back to `content_crypt::read_bounded` for
+/// encrypted files. Returns `None` if missing or invalid.
+pub fn read_picture_header_size(path: &Path) -> Option<[u32; 2]> {
+    let resolved = resolve(path)?;
+    if let Ok(mut file) = std::fs::File::open(&resolved) {
+        use std::io::Read as _;
+        let mut buf = [0u8; 64];
+        if let Ok(n) = file.read(&mut buf)
+            && let Ok(header) = crate::assets::picture_file::PictureHeader::read(&buf[..n])
+        {
+            return Some([header.width, header.height]);
+        }
+    }
+    let bytes = crate::util::content_crypt::read_bounded(&resolved, MAX_HD_PICTURE_BYTES).ok()?;
+    let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
+    Some([header.width, header.height])
+}
 
 /// The picture named `path` (a PNG, or its WebP twin's first frame, as
 /// [`resolve`] finds it) as RGBA when it is `size` pixels, else `None`.
@@ -77,6 +125,23 @@ pub fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
         return None;
     }
     decode_picture(&bytes, size)
+}
+
+/// Read `path` as RGBA when its dimensions match `native * scale` for any
+/// `scale` in `scales`, returning `(matched_scale, rgba)`. Opens the file once.
+pub fn read_picture_scaled(
+    path: &Path,
+    native: [u32; 2],
+    scales: &[u32],
+) -> Option<(u32, Vec<u8>)> {
+    let bytes =
+        crate::util::content_crypt::read_bounded(&resolve(path)?, MAX_HD_PICTURE_BYTES).ok()?;
+    let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
+    let actual = [header.width, header.height];
+    let &scale = scales
+        .iter()
+        .find(|&&s| s > 0 && native.map(|side| side.saturating_mul(s)) == actual)?;
+    Some((scale, decode_picture(&bytes, actual)?))
 }
 
 /// The caller checks the header dimensions before allocating the frame.
@@ -104,9 +169,14 @@ pub struct HdLoader {
 
 impl HdLoader {
     pub fn new(name: &str) -> Self {
+        Self::with_readers(name, WORKERS)
+    }
+
+    /// [`Self::new`] with `readers` threads, for a pass with much to do at once.
+    pub fn with_readers(name: &str, readers: usize) -> Self {
         let (finished_tx, finished) = channel();
         Self {
-            jobs: spawn_workers(name, &finished_tx),
+            jobs: spawn_workers(name, readers, &finished_tx),
             finished_tx,
             finished,
             in_flight: 0,
@@ -123,8 +193,10 @@ impl HdLoader {
         self.send(Job {
             key,
             path,
-            size,
-            prepare: None,
+            work: JobWork::Fixed {
+                size,
+                prepare: None,
+            },
         });
     }
 
@@ -133,8 +205,31 @@ impl HdLoader {
         self.send(Job {
             key,
             path,
-            size,
-            prepare: Some(prepare),
+            work: JobWork::Fixed {
+                size,
+                prepare: Some(prepare),
+            },
+        });
+    }
+
+    /// Read `path` matching any `scale` in `scales` against `native`, handing
+    /// the matched `(scale, rgba)` to `prepare` on the reader thread.
+    pub fn request_prepared_scaled(
+        &mut self,
+        key: u64,
+        path: PathBuf,
+        native: [u32; 2],
+        scales: Vec<u32>,
+        prepare: PrepareScaled,
+    ) {
+        self.send(Job {
+            key,
+            path,
+            work: JobWork::Scaled {
+                native,
+                scales,
+                prepare,
+            },
         });
     }
 
@@ -159,12 +254,12 @@ impl HdLoader {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn_workers(name: &str, finished: &Sender<Loaded>) -> Option<Sender<Job>> {
+fn spawn_workers(name: &str, readers: usize, finished: &Sender<Loaded>) -> Option<Sender<Job>> {
     use std::sync::{Arc, Mutex};
     let (jobs, queue) = channel::<Job>();
     let queue = Arc::new(Mutex::new(queue));
     let mut spawned = 0;
-    for index in 0..WORKERS {
+    for index in 0..readers {
         let queue = Arc::clone(&queue);
         let finished = finished.clone();
         let worker = std::thread::Builder::new()
@@ -189,7 +284,7 @@ fn spawn_workers(name: &str, finished: &Sender<Loaded>) -> Option<Sender<Job>> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn spawn_workers(_name: &str, _finished: &Sender<Loaded>) -> Option<Sender<Job>> {
+fn spawn_workers(_name: &str, _readers: usize, _finished: &Sender<Loaded>) -> Option<Sender<Job>> {
     None
 }
 
@@ -283,5 +378,29 @@ mod tests {
         back.sort_by_key(|(key, _)| *key);
         assert_eq!(back, vec![(1, Some(vec![1; 16])), (2, None)]);
         assert_eq!(loader.in_flight(), 0);
+    }
+
+    #[test]
+    fn scaled_reader_distinguishes_4x_from_2x_and_rejects_other_sizes() {
+        let dir = std::env::temp_dir().join("vera20k-hd-loader-test-scaled");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p4 = dir.join("four.png");
+        let p2 = dir.join("two.png");
+        let p3 = dir.join("three.png");
+        image::RgbaImage::from_pixel(16, 8, image::Rgba([9, 8, 7, 255]))
+            .save(&p4)
+            .unwrap();
+        image::RgbaImage::from_pixel(8, 4, image::Rgba([1, 2, 3, 255]))
+            .save(&p2)
+            .unwrap();
+        image::RgbaImage::from_pixel(12, 6, image::Rgba([4, 5, 6, 255]))
+            .save(&p3)
+            .unwrap();
+        assert_eq!(super::read_picture_header_size(&p4), Some([16, 8]));
+        let (s4, b4) = super::read_picture_scaled(&p4, [4, 2], &[4, 2]).unwrap();
+        assert_eq!((s4, b4.len()), (4, 16 * 8 * 4));
+        let (s2, b2) = super::read_picture_scaled(&p2, [4, 2], &[4, 2]).unwrap();
+        assert_eq!((s2, b2.len()), (2, 8 * 4 * 4));
+        assert!(super::read_picture_scaled(&p3, [4, 2], &[4, 2]).is_none());
     }
 }

@@ -28,7 +28,7 @@ Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `
 
 ## TikFinity im Scharmützel
 
-1. Starten Sie [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi)
+1. Starten Sie **TikFinity Desktop**
    auf dem Spielcomputer und prüfen Sie dort die Verbindung zu TikTok LIVE.
 2. Aktivieren Sie **Zuschauergeschenke** unter **Gefecht → Spieloptionen**.
    Starten Sie ein Offline-Gefecht. Die Cheatcodes dürfen ausgeschaltet

@@ -12,7 +12,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneMap};
 use crate::sim::skirmish_cheats::{CheatEffect, skirmish_spawn_type};
 use crate::sim::superweapon::invulnerability::{
-    InvulnKind, ares_curtain_duration, is_invulnerable, techno_iron_curtain,
+    InvulnKind, ares_curtain_duration, is_invulnerable,
 };
 use crate::sim::world::FrameEffects;
 
@@ -154,12 +154,18 @@ impl Simulation {
                 let frame = self.session.binary_frame();
                 // A defensive gift never kills infantry or organic vehicles,
                 // removes an ally's shield, or resets an existing timer.
-                for (id, entity, core) in self.entities().iter_with_core() {
-                    if entity.owner() != recipient
-                        || !core.status().is_live_on_map(core.is_alive())
-                        || entity.position.rx().abs_diff(anchor.0) > SHIELD_RADIUS
+                for slot in self.entities().live_slots() {
+                    if slot.owner() != recipient
+                        || !slot.status().is_live_on_map(slot.hot().is_alive())
+                    {
+                        continue;
+                    }
+                    let Some(entity) = slot.entity() else {
+                        continue;
+                    };
+                    if entity.position.rx().abs_diff(anchor.0) > SHIELD_RADIUS
                         || entity.position.ry().abs_diff(anchor.1) > SHIELD_RADIUS
-                        || is_invulnerable(entity.invulnerability(), frame)
+                        || is_invulnerable(slot.invulnerability().as_ref(), frame)
                     {
                         continue;
                     }
@@ -177,7 +183,7 @@ impl Simulation {
                     {
                         continue;
                     }
-                    plan.shield.push(id);
+                    plan.shield.push(slot.id());
                 }
                 if plan.shield.is_empty() {
                     return Err("VERA:StreamNoShield");
@@ -263,10 +269,10 @@ impl Simulation {
             ViewerReward::IronCurtain => {
                 let frame = self.session.binary_frame();
                 for id in shield {
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                    if let Some(entity) = self.substrate.entities.get(id) {
                         let ty = self.interner.object_type(entity.type_ref(), rules);
-                        techno_iron_curtain(
-                            entity,
+                        self.substrate.entities.techno_iron_curtain(
+                            id,
                             ty,
                             frame,
                             SHIELD_FRAMES,

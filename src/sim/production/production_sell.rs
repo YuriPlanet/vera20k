@@ -170,6 +170,16 @@ pub(crate) fn type_refund(
     }
 }
 
+/// Expected grinder payment before the object exists.
+pub fn prospective_refund(
+    rules: &RuleSet,
+    object: &crate::rules::object_type::ObjectType,
+    house: &crate::sim::house_state::HouseState,
+    policy: RulePolicy,
+) -> i32 {
+    type_refund(rules, object, house, &house.cost_factors_for(object), policy, false)
+}
+
 /// `TechnoClass::GetRefund @ 0x0070ADA0` (vt+0x2BC) for object `id`: its
 /// type's [`type_refund`] to its owner (`+0x21C`), `full` clear. None when
 /// the object, its type or its house is gone.
@@ -190,14 +200,35 @@ pub fn techno_refund(
     if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) && entity.is_match_free_clone() {
         return Some(0);
     }
-    Some(type_refund(
-        rules,
-        object,
-        house,
-        &house.cost_factors_for(object),
-        session.rule_policy(),
-        false,
-    ))
+    Some(prospective_refund(rules, object, house, session.rule_policy()))
+}
+
+/// Emit the exact StandardPlayer sale facts at the native refund credit:
+/// `Sold` (lifecycle) and `SaleRefund` (money) carry the same own object
+/// serial, owner house index, TechnoType type-ref ID, exact refund and reason
+/// (0 building sale, 1 repair-depot unit sale). The caller passes only the
+/// house/type/refund it captured at the actual Add_Credits site.
+fn raise_sale_events(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+    subject: u64,
+    house: u32,
+    product_type: i32,
+    refund: i32,
+    reason: i64,
+) {
+    use crate::sim::ext_modules::ModuleEvent;
+    use vera20k_wasm_ext_abi::triggers::{EVENT_SALE_REFUND, EVENT_SOLD};
+    for kind in [EVENT_SOLD, EVENT_SALE_REFUND] {
+        sim.raise_module_event(rules, frame_effects, ModuleEvent {
+            house: Some(house),
+            value: i64::from(refund),
+            value2: reason,
+            id: product_type,
+            ..ModuleEvent::new(kind, subject)
+        });
+    }
 }
 
 /// `FootClass::On_Sold @ 0x004D9F70`'s computer-owned branch, called by
@@ -281,7 +312,32 @@ pub(crate) fn foot_on_sold(
     ) else {
         return false;
     };
+    let sale_witness = sim
+        .substrate
+        .entities
+        .get(id)
+        .and_then(|entity| crate::sim::world::entity_object_type(&sim.interner, entity, rules))
+        .and_then(|object| rules.type_handle(&object.id))
+        .and_then(|handle| i32::try_from(handle.0).ok())
+        .and_then(|product_type| {
+            sim.houses
+                .index_of(owner)
+                .and_then(|index| u32::try_from(index).ok())
+                .map(|house| (house, product_type))
+        });
     crate::sim::credit_income::add_credits(&mut sim.houses, owner, refund);
+    if let Some((house, product_type)) = sale_witness {
+        raise_sale_events(
+            sim,
+            rules,
+            context.effects(),
+            id,
+            house,
+            product_type,
+            refund,
+            1,
+        );
+    }
     sim.stun(id, context.reborrow());
     sim.techno_limbo_with_context(id, context.reborrow());
     sim.uninit_with_context(id, context);
@@ -1347,6 +1403,32 @@ pub(crate) fn sell_complete(
     {
         // Add_Credits (`0x0044A222`).
         crate::sim::credit_income::add_credits(&mut sim.houses, owner, refund);
+        let product_type = sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| crate::sim::world::entity_object_type(&sim.interner, entity, rules))
+            .and_then(|object| rules.type_handle(&object.id))
+            .and_then(|handle| i32::try_from(handle.0).ok());
+        let house = sim
+            .houses
+            .index_of(owner)
+            .and_then(|index| u32::try_from(index).ok());
+        if let (Some(house), Some(product_type)) = (house, product_type) {
+            // The StandardPlayer `Sold`/`SaleRefund` facts are published at
+            // the exact Add_Credits site, while the sold receiver is still
+            // the live building; later limbo/uninit cannot re-time them.
+            raise_sale_events(
+                sim,
+                rules,
+                context.effects(),
+                id,
+                house,
+                product_type,
+                refund,
+                0,
+            );
+        }
     }
     //44A22C explicitly enters BuildingLimbo before44A28C UnInit. Its
     // Detach/HouseAbandon and post-Limbo queue callback must observe this

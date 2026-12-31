@@ -160,7 +160,7 @@ pub(crate) fn on_the_way(
 /// Whether `unit` stands idle at home: standing (not on its way, not
 /// fighting), its last order none or one that keeps it within `home_radius`
 /// of the base center, and no enemy that fights near it.
-fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radius: i32) -> bool {
+pub(super) fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radius: i32) -> bool {
     let home = |cell: (u16, u16)| distance_sq(cell, view.base_center) <= home_radius * home_radius;
     home(unit.cell)
         && !unit.deployed
@@ -179,7 +179,14 @@ fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radius: i32) ->
             matches!(order.kind, MOVE | ATTACK_MOVE | GUARD_AREA)
                 && home(decode_cell_key(order.target))
         })
-        && Some(unit.id) != state.scout
+        && unassigned(state, unit)
+        && !view.contacts().any(|enemy| {
+            enemy.kind.fights() && distance_sq(enemy.cell, unit.cell) <= BUSY_CELLS * BUSY_CELLS
+        })
+}
+
+pub(super) fn unassigned(state: &ArmyState, unit: &Own) -> bool {
+    Some(unit.id) != state.scout
         && !state.guard.contains(&unit.id)
         && !state.boarding.contains_key(&unit.id)
         && !state.raiders.contains_key(&unit.id)
@@ -192,9 +199,6 @@ fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radius: i32) ->
             .trips
             .iter()
             .any(|trip| trip.passengers.contains(&unit.id))
-        && !view.contacts().any(|enemy| {
-            enemy.kind.fights() && distance_sq(enemy.cell, unit.cell) <= BUSY_CELLS * BUSY_CELLS
-        })
 }
 
 // Adding the reserve can exceed the stored power range before output is deducted.

@@ -200,8 +200,6 @@ pub(crate) use vera20k_app_leaf::app::startup_timing;
 mod state;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod startup_popup;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-mod streamer_window;
 pub(crate) use vera20k_app_leaf::app::strings;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use vera20k_app_leaf::app::system_dialog;
@@ -256,6 +254,8 @@ pub(crate) use state::{
 /// Top-level application. Implements winit's ApplicationHandler.
 pub struct App {
     state: Option<AppState>,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    discord_presence: handler::discord_presence::Presence,
     /// Armed once `AppState` is installed on the client thread so unattached
     /// canonical writes to the process fallback cell cannot silently diverge
     /// multiplayer state.
@@ -346,6 +346,8 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,
@@ -376,6 +378,8 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,
@@ -408,6 +412,8 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,
@@ -441,6 +447,8 @@ impl App {
     pub fn new_map_picture(request: crate::app::map_picture::MapPictureRequest) -> Self {
         Self {
             state: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: Default::default(),
             canonical_dummy_guard: None,
             pending_initialization: None,
             startup_preparation: None,

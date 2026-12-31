@@ -213,9 +213,8 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
 fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
     // The DRIFT this slice corrects. `TechnoClass+0x420 @ 0x006F4EB0` gates its
     // cloak arm on `CellClass::IsVisibleToHouse` — the `CloakedByHouses` bit
-    // whose only writers are `BuildingClass::UpdateGapGenerator_Tick @
-    // 0x004551B9 / 0x004553B3`, reached only for a `CloakGenerator=yes`
-    // building. VERA substituted `fog.is_cell_visible(owner, ...)`, which is
+    // written only by a `CloakGenerator=yes` building. VERA substituted
+    // `fog.is_cell_visible(owner, ...)`, which is
     // true for a unit standing on its own revealed cell, so every sensor
     // deposit that touched the cell force-cloaked it and played CloakSound.
     let (mut sim, rules, cloaker) = spawned_sub();
@@ -642,4 +641,34 @@ fn a_surfaced_sub_dives_again_while_it_attacks_with_phobos() {
         }
         assert!(sim.substrate.entities.health(ship).unwrap().current() < 30_000);
     }
+}
+
+#[test]
+fn a_targeter_keeps_a_building_when_its_centre_is_sensed() {
+    let rules = rules();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    let target = sim
+        .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("RANKED", "Russians", 17, 15, 0, &rules)
+        .unwrap();
+    assert!(crate::sim::combat::install_entity_attack_target_for_test(
+        &mut sim.substrate.entities,
+        tank,
+        target
+    ));
+    let owner = sim.interner.get("Russians").unwrap();
+    sim.fog.increment_sensor_at(owner, 10, 10);
+    assert!(
+        sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, target)
+            .is_empty()
+    );
+    sim.fog.increment_sensor_at(owner, 11, 11);
+    assert_eq!(
+        sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, target),
+        vec![tank]
+    );
 }

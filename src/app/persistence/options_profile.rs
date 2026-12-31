@@ -30,6 +30,9 @@ use crate::util::npatch_launch::NpatchSetting;
 use super::options::audio::AudioVolume;
 use super::profile_file;
 
+/// How far `TeammateCursorNameX=` and `Y=` may move the name, in pixels.
+const TEAMMATE_CURSOR_NAME_LIMIT: i32 = 200;
+
 /// How many builds one Shift-click queues when `[VERA] ShiftQueueCount=` is
 /// absent, and the inclusive bounds a configured value is clamped to.
 ///
@@ -49,6 +52,9 @@ const WONLINE_SECTION: &str = "WOnline";
 const NETWORK_SECTION: &str = "Network";
 /// VERA's own display preferences. gamemd never reads this section.
 const VERA_SECTION: &str = "VERA";
+const VERA_OPTION_COUNT: usize = 97
+    + 3 * cfg!(target_os = "android") as usize
+    + cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) as usize;
 
 /// `[VERA] GraphicsAPI=`: the type lives with the Options window's list.
 pub use crate::ui::main_menu_dialogs::options::GraphicsApi;
@@ -240,6 +246,9 @@ pub struct RetailOptionsProfile {
     /// Android it picks the launcher icon and is on by default, matching the
     /// manifest's enabled alias: the VERA emblem on a radar (`docs/en/android.md`).
     vera_icon: bool,
+    /// Desktop only. Share the activity with a running Discord client.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    discord_presence: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
     /// `[VERA] HdRadar=` draws enlarged radar terrain on a finer grid
@@ -302,6 +311,19 @@ pub struct RetailOptionsProfile {
     /// action and only recentres the view. A local input preference: the
     /// beacon travels as the ordinary beacon record. Off by default.
     minimap_beacons: bool,
+    /// `[VERA] TeammateCursors=`: the Options page's Teammate Cursors box. On,
+    /// an online or LAN match shows where the players sharing the local
+    /// House (shared starts) point and what they select, and sends them the
+    /// local pointer and selection
+    /// (`app::match_runtime::teammate_cursors`,
+    /// `docs/en/teammate-cursors.md`). Client presentation only: no sim, state
+    /// hash or replay reads it. On by default.
+    teammate_cursors: bool,
+    /// `[VERA] TeammateCursorNameX=` and `TeammateCursorNameY=`: where a
+    /// teammate cursor's name box starts, in pixels right of and below the
+    /// pointed-at pixel at normal zoom, each within ±[`TEAMMATE_CURSOR_NAME_LIMIT`].
+    /// `VERA.INI` only.
+    teammate_cursor_name: [i32; 2],
     /// `[VERA] TerrainDeformation=`: the skirmish Game Options' Terrain Deformation
     /// box. Explosions dent open ground as in Tiberian Sun and a nuke leaves a
     /// crater (`docs/en/terrain-deformation.md`). Unlike the presentation boxes it
@@ -663,6 +685,8 @@ impl Default for RetailOptionsProfile {
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: true,
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,
             smooth_online_menus: false,
@@ -681,6 +705,8 @@ impl Default for RetailOptionsProfile {
             auto_repair: false,
             ra2_mode: false,
             minimap_beacons: false,
+            teammate_cursors: true,
+            teammate_cursor_name: [23, 17],
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
             fix_original_bugs: false,
@@ -759,7 +785,8 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 94 + 3 * cfg!(target_os = "android") as usize],
+    /// Desktop also stores whether to share activity on Discord.
+    pub vera: [(&'static str, String); VERA_OPTION_COUNT],
 }
 
 impl RetailOptionsLoad {
@@ -1051,6 +1078,10 @@ impl RetailOptionsProfile {
             }
             self.lock_cursor = vera.read_bool(LOCK_CURSOR_KEY, self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            {
+                self.discord_presence = vera.read_bool("DiscordPresence", self.discord_presence);
+            }
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
             }
@@ -1112,6 +1143,16 @@ impl RetailOptionsProfile {
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
             self.ra2_mode = vera.read_bool("RA2Mode", self.ra2_mode);
             self.minimap_beacons = vera.read_bool("MinimapBeacons", self.minimap_beacons);
+            self.teammate_cursors = vera.read_bool("TeammateCursors", self.teammate_cursors);
+            for (value, key) in self
+                .teammate_cursor_name
+                .iter_mut()
+                .zip(["TeammateCursorNameX", "TeammateCursorNameY"])
+            {
+                *value = vera
+                    .read_int(key, *value)
+                    .clamp(-TEAMMATE_CURSOR_NAME_LIMIT, TEAMMATE_CURSOR_NAME_LIMIT);
+            }
             self.autosave_minutes = vera
                 .read_int("AutosaveMinutes", i32::from(self.autosave_minutes))
                 .clamp(0, 60) as u8;
@@ -1413,6 +1454,11 @@ impl RetailOptionsProfile {
                 ("AudioOutput", self.audio_output.clone()),
                 (LOCK_CURSOR_KEY, format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                (
+                    "DiscordPresence",
+                    format_bool(self.discord_presence).to_string(),
+                ),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
                 ("Ares", self.ares.ini_value().to_string()),
@@ -1588,6 +1634,18 @@ impl RetailOptionsProfile {
                 (
                     "MinimapBeacons",
                     format_bool(self.minimap_beacons).to_string(),
+                ),
+                (
+                    "TeammateCursors",
+                    format_bool(self.teammate_cursors).to_string(),
+                ),
+                (
+                    "TeammateCursorNameX",
+                    self.teammate_cursor_name[0].to_string(),
+                ),
+                (
+                    "TeammateCursorNameY",
+                    self.teammate_cursor_name[1].to_string(),
                 ),
                 (
                     "ShowStringKeys",
@@ -1906,6 +1964,10 @@ impl RetailOptionsProfile {
     pub fn vera_icon(&self) -> bool {
         self.vera_icon
     }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn discord_presence(&self) -> bool {
+        self.discord_presence
+    }
     pub fn graphics_api(&self) -> GraphicsApi {
         self.graphics_api
     }
@@ -1959,6 +2021,14 @@ impl RetailOptionsProfile {
     }
     pub fn minimap_beacons(&self) -> bool {
         self.minimap_beacons
+    }
+
+    pub fn teammate_cursors(&self) -> bool {
+        self.teammate_cursors
+    }
+
+    pub fn teammate_cursor_name(&self) -> [i32; 2] {
+        self.teammate_cursor_name
     }
 
     /// The player's own rules for startup and an offline skirmish probe.
@@ -2362,8 +2432,11 @@ macro_rules! stored_box {
             C::ClassicTouch => $($borrow)+ $profile.classic_touch,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
             C::MinimapBeacons => $($borrow)+ $profile.minimap_beacons,
+            C::TeammateCursors => $($borrow)+ $profile.teammate_cursors,
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
             C::VeraIcon => $($borrow)+ $profile.vera_icon,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            C::DiscordPresence => $($borrow)+ $profile.discord_presence,
             C::HdRadar => $($borrow)+ $profile.hd_radar,
             C::SmoothOnlineMenus => $($borrow)+ $profile.smooth_online_menus,
             C::WideMainMenu => $($borrow)+ $profile.wide_main_menu,
@@ -3239,12 +3312,17 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     #[test]
     fn viewer_gifts_local_setting_keeps_cheat_rpc_off() {
         let startup = RetailStartupOptions::default();
-        let mut profile = load_snapshot(&startup, b"[VERA]\nCheatRpc=yes\n").retained_profile;
+        let mut profile = load_snapshot(
+            &startup,
+            b"[VERA]\nCheatRpc=yes\nDiscordPresence=no\nTeammateCursors=no\n",
+        )
+        .retained_profile;
         assert!(!profile.viewer_gifts());
         profile.set_viewer_gifts(true);
         let saved = profile.transform_settings(b"");
         let loaded = load_snapshot(&startup, &saved).retained_profile;
         assert!(loaded.viewer_gifts());
+        assert!(!loaded.discord_presence() && !loaded.teammate_cursors());
         assert!(!loaded.skirmish_cheats() && !loaded.cheat_rpc_default());
     }
 
@@ -3373,6 +3451,28 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let saved = profile.transform_settings(b"");
         let reloaded = load_snapshot(&startup, &saved).retained_profile;
         assert_eq!(reloaded.graphics_api.backend(), Some(wgpu::Backend::Gl));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn discord_presence_defaults_on_and_persists_the_players_choice() {
+        let startup = RetailStartupOptions::default();
+        let id = LauncherCheckboxId::DiscordPresence;
+        let mut bytes = b"[VERA]\nVeraIcon=yes\nUnknown=keep\n".to_vec();
+        let mut profile = load_snapshot(&startup, &bytes).retained_profile;
+        assert!(profile.discord_presence() && profile.box_ticked(id));
+        for on in [false, true] {
+            profile.tick_box(id, on);
+            assert_eq!(profile.discord_presence(), on);
+            bytes = profile.transform_settings(&bytes);
+            let saved = String::from_utf8_lossy(&bytes);
+            assert!(saved.contains(if on { "DiscordPresence=yes" } else { "DiscordPresence=no" }));
+            assert!(saved.contains("Unknown=keep"));
+            profile = load_snapshot(&startup, &bytes).retained_profile;
+            assert_eq!(profile.box_ticked(id), on);
+            assert_eq!(profile.discord_presence(), on);
+            assert!(profile.vera_icon());
+        }
     }
 
     #[test]
@@ -3704,6 +3804,31 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .right_click_orders
         );
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+    }
+
+    #[test]
+    fn teammate_cursor_name_position_loads_clamped_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let load = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile;
+        assert_eq!(load(b"").teammate_cursor_name(), [23, 17]);
+        let moved = load(b"[VERA]\nTeammateCursorNameX=-40\nTeammateCursorNameY=9999\n");
+        assert_eq!(moved.teammate_cursor_name(), [-40, 200]);
+        let written = moved.transform_settings(b"");
+        assert_eq!(load(&written).teammate_cursor_name(), [-40, 200]);
+    }
+
+    #[test]
+    fn teammate_cursors_preference_defaults_on_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"").retained_profile;
+        assert!(profile.teammate_cursors());
+        profile.teammate_cursors = false;
+        let written = profile.transform_settings(b"");
+        assert!(
+            !load_snapshot(&startup, &written)
+                .retained_profile
+                .teammate_cursors()
+        );
     }
 
     #[test]

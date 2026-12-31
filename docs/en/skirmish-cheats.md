@@ -76,7 +76,7 @@ you used.
 
 ## TikFinity viewer interactions
 
-1. Start [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi) on
+1. Start **TikFinity Desktop** on
    the game computer and check your TikTok LIVE connection there.
 2. In **Skirmish → Game Options**, enable **Viewer Gifts** and start an
    offline match. You can keep cheat codes off. For **Audience War**, start

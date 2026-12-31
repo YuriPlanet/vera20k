@@ -2494,6 +2494,7 @@ pub(crate) fn unit_teleporter_arm(
             &substrate.occupancy,
             &mut substrate.entities,
             &substrate.miners,
+            &mut substrate.call_follow_ups,
             &*interner,
             houses,
             resolved_terrain.as_ref(),

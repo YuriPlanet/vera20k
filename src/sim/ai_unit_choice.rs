@@ -288,6 +288,69 @@ pub(crate) fn choose(
         .is_some()
     };
     let last_stand = house.commander_last_stand();
+    // The shared Unit field is a suggestion. Once a player-rule factory
+    // owns its paid order, the other production line can use the field.
+    // Keep the recorded choice format and the stock/NPatch paths intact.
+    let concurrent = if kind == UnitChoiceKind::Unit && !rules.npatch() && player_rules
+        && !last_stand && house.plays_commander()
+        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    {
+        use crate::sim::production::{FactoryHolder, ProductionCategory};
+        let commitment = |category| {
+            let line = production.factories().factory(FactoryHolder::House(owner, category))?;
+            let active = line.object()?;
+            let pending = std::iter::once((active.type_id, Some(line.balance())))
+                .chain(line.queue().iter().map(|entry| (entry.type_id, None)));
+            let mut debt = 0i32;
+            let mut counted_replacement = false;
+            for (id, balance) in pending {
+                let Some(ty) = interner.object_type(id, rules) else {
+                    return Some(i32::MAX);
+                };
+                let mut cost = balance.unwrap_or_else(|| cost_of(interner, houses, owner, ty, rules));
+                // Both purchase paths also deduct the plan reserve. Without a
+                // yard that reserve covers the first active or queued MCV.
+                if !counted_replacement
+                    && ty.deploys_into.as_deref().and_then(|name| rules.object(name))
+                        .is_some_and(|building| building.construction_yard)
+                    && let Some(plan) = yard_replacement(interner, house, rules)
+                {
+                    cost = cost.saturating_sub(plan.reserve);
+                    counted_replacement = true;
+                }
+                debt = debt.saturating_add(cost.max(0));
+            }
+            Some(debt)
+        };
+        idle_line(commitment(ProductionCategory::Vehicle), commitment(ProductionCategory::Ship))
+    } else {
+        None
+    };
+    let fits = |ty: &crate::rules::object_type::ObjectType| {
+        concurrent.is_none_or(|(line, debt)| {
+            let funds = crate::sim::credit_income::available_money(houses, owner);
+            let reserve = house.vera_commander().map_or(0, |c| c.plan().reserve);
+            ty.naval == (line == UnitChoiceKind::NavalUnit)
+                && cost_of(interner, houses, owner, ty, rules) <= funds.saturating_sub(debt).saturating_sub(reserve)
+        })
+    };
+    // A new prerequisite can change the scored shortlist between the
+    // suggestion and the factory's next start. The active object is checked
+    // separately below and is never cancelled here.
+    let stale = |ty: &crate::rules::object_type::ObjectType| {
+        if !player_rules || last_stand || ty.harvester || ty.resource_gatherer
+            || !matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit)
+            || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        {
+            return false;
+        }
+        house.vera_commander().is_some_and(|commander| {
+            let plan = commander.plan();
+            let slot = usize::from(ty.naval);
+            let (lead, near) = plan.spread_for_slot(slot);
+            outranked(plan.choices_for_slot(slot), lead, near, current)
+        })
+    };
     // A waiting MCV can outlive the plan or the house's last miner.
     // Recheck idle orders without cancelling anything already in production.
     let reconsider = |ty: &crate::rules::object_type::ObjectType| {
@@ -311,9 +374,9 @@ pub(crate) fn choose(
     if current != -1
         && ((!player_rules && !last_stand)
             || rules.type_array_at(kind.category(), current).is_some_and(|ty| {
-                production.factories().view(owner, crate::sim::production::category_for_object(ty))
+                fits(ty) && (production.factories().view(owner, crate::sim::production::category_for_object(ty))
                     .is_some_and(|factory| factory.object.is_some())
-                    || (!last_stand && available(ty) && !reconsider(ty))
+                    || (!last_stand && available(ty) && !reconsider(ty) && !stale(ty)))
             }))
     {
         return;
@@ -330,7 +393,7 @@ pub(crate) fn choose(
                     .type_array_at(ObjectCategory::Vehicle, index)
                     .is_some_and(|ty| {
                         (!rules.npatch() || ty.naval == (kind == UnitChoiceKind::NavalUnit))
-                            && available(ty)
+                            && fits(ty) && available(ty)
                     })
         })
         .filter(|&index| {
@@ -363,6 +426,7 @@ pub(crate) fn choose(
             owner,
             kind,
             None,
+            concurrent,
         ),
         None => {
             let candidates = candidates(
@@ -425,6 +489,7 @@ pub(crate) fn advance_refused_choice(
         owner,
         kind,
         Some(refused),
+        None,
     );
     if let Some(house) = houses.get_mut(&owner) {
         house.ai_unit_choices_mut().set(kind, next.unwrap_or(-1));
@@ -439,6 +504,19 @@ const fn unit_choice_slot(kind: UnitChoiceKind) -> usize {
         UnitChoiceKind::NavalUnit => 1,
         UnitChoiceKind::Infantry => 2,
         UnitChoiceKind::Aircraft => 3,
+    }
+}
+
+fn outranked(choices: &[i32], lead: usize, near: usize, current: i32) -> bool {
+    !choices.is_empty() && !choices.iter().take(if lead > 0 { lead } else { near.max(1) })
+        .any(|&index| index == current)
+}
+
+fn idle_line(land: Option<i32>, sea: Option<i32>) -> Option<(UnitChoiceKind, i32)> {
+    match (land, sea) {
+        (Some(cost), None) => Some((UnitChoiceKind::NavalUnit, cost)),
+        (None, Some(cost)) => Some((UnitChoiceKind::Unit, cost)),
+        _ => None,
     }
 }
 
@@ -467,9 +545,11 @@ fn commander_choice(
     owner: InternedId,
     kind: UnitChoiceKind,
     after_refusal: Option<i32>,
+    concurrent: Option<(UnitChoiceKind, i32)>,
 ) -> Option<i32> {
     let plan = houses.get(&owner)?.vera_commander()?.plan();
     let lists: [Option<UnitChoiceKind>; 2] = match kind {
+        _ if concurrent.is_some() => [concurrent.map(|(line, _)| line), None],
         UnitChoiceKind::Unit if !rules.npatch() && plan.naval_first => {
             [Some(UnitChoiceKind::NavalUnit), Some(UnitChoiceKind::Unit)]
         }
@@ -480,7 +560,8 @@ fn commander_choice(
     };
     // The factories leave the credits the base's next building needs, but
     // never for the construction yard a house without one rebuilds.
-    let money = crate::sim::credit_income::available_money(houses, owner);
+    let money = crate::sim::credit_income::available_money(houses, owner)
+        .saturating_sub(concurrent.map_or(0, |(_, debt)| debt));
     let category = kind.category();
     let payable = |index: i32| {
         let reserve = if rules.type_array_at(category, index).is_some_and(|object| {

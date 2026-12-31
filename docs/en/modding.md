@@ -702,19 +702,22 @@ left in it or another mix has the same mods in the same order.
 You can put up to 32 mods together in a mix, which you then play like a single mod:
 
 1. In **Options → Mods**, press **Mix Mods**. It lists your installed mods.
+   To change an existing mix, select it and press **Edit Mix**: the same page
+   opens with its mods in order. Make your changes, press **Save Mix**, confirm
+   its name, and the mix is updated in place.
 2. Select each mod you want and press **Add to Mix**. Mods in the mix move to the top of the list
    with their place in the order: `[1]`, `[2]` and so on. For a mod that is in the mix, the same
    button is **Remove from Mix**.
-3. The mods load in the order you add them. Where two mods change the same thing, the later one
-   wins, so add a big mod that changes the whole game first and small ones after it. To move a
-   mod to the end, remove it and add it again.
-4. Press **Create Mix**, give the mix a name and press **OK**. It is now in the list on the Mods
-   page, marked with how many mods it has.
+3. The mods load in the order they stand in the list. Where two mods change the same thing, the
+   later one wins, so keep a big mod that changes the whole game first and small ones after it.
+   Select a mod in the mix and press **Move Up** or **Move Down** to change its place.
+4. For a new mix, press **Create Mix**, give it a name and press **OK**. It is now in the list
+   on the Mods page, marked with how many mods it has.
 5. Press **Play** there. VERA20k restarts with the mods in that order.
 
-Make as many mixes as you like and switch between them on the Mods page. To give a mix another
-name, make it again from the same mods in the same order. To remove one, select it and press
-**Delete**: the mods in it stay installed.
+Make as many mixes as you like and switch between them on the Mods page. To change a saved mix,
+select it, press **Edit Mix** and then **Save Mix**: its name, mods and order are updated in place.
+To remove one, select it and press **Delete**: the mods in it stay installed.
 
 Mixing doesn't change your mod folders. Not every pair of mods works together: the page warns you
 when two of them each replace the whole game's rules. For online and LAN games, everyone needs
@@ -836,8 +839,12 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
 - **Extracted external client folders:** Drop the folder containing
   `Resources/ClientDefinitions.ini` and the game archives directly into `Mods/` and select it:
   - Uses the client's `MPMapsPath` catalog for offline Skirmish maps and modes. (Missing or
-    unreadable catalogs leave those maps unavailable; client-only forced options, random maps,
-    and multiplayer through the client catalog are not used.)
+    unreadable catalogs leave those maps unavailable. Random maps and multiplayer through the
+    client catalog are not supported.)
+  - Honors mode-level `ForceNoTeams` and forced-off checkboxes for `BuildOffAlly` and
+    `AlliesAllowed` in teamless modes. Other forced options remain unsupported. When
+    `[FreeForAll]` shares the `standard` filter and its override is missing, VERA uses the
+    client's teamless `Free for All` entry and its eligible maps if available.
   - Reads static filename rewrites from eligible DLL patch tables (or uses explicit names from
     `mod.ini`).
   - Automatically activates VERA20k's Ares reader when `ares.dll` and `ares.dll.inj` are

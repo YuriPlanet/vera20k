@@ -387,7 +387,7 @@ impl Simulation {
             terrain.bind_deck_edge_rule(rules.phobos());
         }
         self.apply_debug_tools(rules);
-        self.apply_debug_tools_tick(rules);
+        self.apply_debug_tools_tick(rules, effects);
         self.begin_dropship_phase();
         if self.deliver_dropship_loadouts(rules, overlay_registry, effects) {
             self.mission_spawned_entities = true;
@@ -1345,6 +1345,8 @@ impl Simulation {
             && pass != Some(NetworkQueuePass::SkipDispatch)
             && !self.dropship_phase_active()
         {
+            // VERA's Computer Takeover (docs/en/computer-takeover.md).
+            self.play_on_for_absent_players(rules, effects);
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, effects);
