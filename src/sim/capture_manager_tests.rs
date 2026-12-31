@@ -3045,7 +3045,7 @@ fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
         assert!(rules.phobos());
         let mut sim = sim(43);
         let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
-        let nodes: Vec<ControlNode> = (0..2)
+        let nodes: Vec<ControlNode> = (0..3)
             .map(|index| {
                 ControlNode::new(900_000 + index, InternedId::default(), Default::default())
             })
@@ -3078,10 +3078,15 @@ fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
             .entities
             .rocking(mind)
             .map_or(0, |state| state.native_bits()[2]);
+        let expected_magnitude = if counts == "1" {
+            0x3cf5_c28f
+        } else {
+            0x3c75_c28f
+        };
         assert_eq!(
             rate & 0x7fff_ffff,
-            0x3c75_c28f,
-            "{counts}: the raw tier one selects the stronger lean"
+            expected_magnitude,
+            "{counts}: Phobos raw tier one uses 0.03; raw tier beyond the table uses 0.015"
         );
         assert_eq!(
             entity.capture_manager().unwrap().overload_countdown(),
@@ -3093,6 +3098,76 @@ fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
             sim.scenario_rng.state(),
             replay.state(),
             "{counts}: no particle systems, one lean draw"
+        );
+    }
+}
+
+#[test]
+fn phobos_overload_rock_skips_limbo_and_sinking_controllers() {
+    let text = RULES.replace(
+        "[MIND]\nStrength=500",
+        "[MIND]\nStrength=500\n\
+         Overload.Count=1\n\
+         Overload.Damage=10\n\
+         Overload.Frames=4\n\
+         Overload.ParticleSysCount=0\n",
+    );
+    let rules = rules_from(&text);
+    assert!(rules.phobos());
+    for state in ["limbo", "sinking"] {
+        let mut sim = sim(47);
+        let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+        let nodes: Vec<ControlNode> = (0..2)
+            .map(|index| {
+                ControlNode::new(900_000 + index, InternedId::default(), Default::default())
+            })
+            .collect();
+        let mut manager = CaptureManagerState::with_victims_for_test(3, true, &[]);
+        manager.set_nodes_for_test(nodes);
+        manager.set_overload_countdown_for_test(0);
+        manager.set_overload_sound_played_for_test(false);
+        sim.substrate
+            .entities
+            .get_mut(mind)
+            .unwrap()
+            .install_capture_manager(Box::new(manager));
+        match state {
+            "limbo" => {
+                sim.substrate
+                    .entities
+                    .status_mut_for_test(mind)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(true);
+            }
+            "sinking" => {
+                *sim.substrate.entities.get_mut(mind).unwrap().sinking_mut() =
+                    crate::sim::world::SinkingState::active_for_test();
+            }
+            _ => unreachable!(),
+        }
+        sim.scenario_rng = SimRng::new(93);
+        let before = sim.scenario_rng.clone();
+        sim.capture_manager_update(
+            mind,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(
+            sim.scenario_rng.state(),
+            before.state(),
+            "{state}: Phobos rock guard skips the RandomRanged(0, 100) draw"
+        );
+        let rate = sim
+            .substrate
+            .entities
+            .rocking(mind)
+            .map_or(0, |state| state.native_bits()[2]);
+        assert_eq!(
+            rate & 0x7fff_ffff,
+            0,
+            "{state}: no sideways rock is written"
         );
     }
 }
@@ -3190,6 +3265,56 @@ fn convert_reset_mind_control_gates_on_effective_count_and_clears_zero_capacity(
     );
     assert_eq!(owner(&zero_sim, first), "Americans");
     assert_eq!(owner(&zero_sim, second), "Americans");
+}
+
+#[test]
+fn convert_mind_control_capacity_reads_wasm_module_weapon_override() {
+    let rules = enhanced_rules(&[(
+        "[MIND]\nStrength=500",
+        "[MIND]\nStrength=500\nConvert.ResetMindControl=yes",
+    )]);
+    assert!(rules.phobos());
+    let mut sim = sim(23);
+    let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    assert!(
+        sim.substrate
+            .entities
+            .get(mind)
+            .unwrap()
+            .capture_manager()
+            .is_some()
+    );
+    let module_weapon = i64::from(rules.weapon_index("MultipleMindControlTank").unwrap());
+    let mut effects = FrameEffects::default();
+    sim.add_module_modifier(
+        &rules,
+        &mut effects,
+        crate::sim::ext_state::Modifier {
+            target: mind,
+            stat: crate::sim::ext_state::Stat::PrimaryWeapon,
+            op: crate::sim::ext_state::ModifierOp::Override,
+            value: module_weapon,
+            expires: None,
+            source: 0,
+            group: 0,
+            origin: crate::sim::ext_state::ModuleSource::Mod,
+        },
+    )
+    .expect("module weapon modifier installs");
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: "HTNK".to_owned(),
+    };
+    assert!(sim.convert_techno_type(mind, &target, &rules, &mut effects));
+    let manager = sim
+        .substrate
+        .entities
+        .get(mind)
+        .unwrap()
+        .capture_manager()
+        .expect("module mind-control weapon keeps the manager");
+    assert_eq!(manager.max_control(), 3);
+    assert!(manager.infinite());
 }
 
 #[test]

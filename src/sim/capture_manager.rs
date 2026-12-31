@@ -589,16 +589,18 @@ pub(crate) fn init_capture_manager(
 /// = 18`) whose warhead sets `MindControl=yes` contributes its `Damage=`;
 /// the largest wins and an `InfiniteMindControl=yes` weapon makes the
 /// manager infinite. No qualifying weapon answers `(0, false)`.
+/// Reads through `own_weapon`, the native `TechnoClass::GetWeapon` owner, so
+/// Wasm `PrimaryWeapon`/`SecondaryWeapon` module overrides are included.
 pub(crate) fn mind_control_capacity(
+    entity: &GameEntity,
     object_type: &ObjectType,
-    veterancy_rank: u16,
     rules: &RuleSet,
 ) -> (i32, bool) {
     let mut max_control = 0;
     let mut infinite = false;
     for slot in 0..18 {
         let Some(weapon_name) =
-            crate::sim::combat::combat_weapon::weapon_for_index(object_type, veterancy_rank, slot)
+            crate::sim::combat::combat_weapon::own_weapon(entity, object_type, slot, rules)
                 .and_then(|weapon| weapon.weapon_id)
         else {
             continue;
@@ -1114,7 +1116,10 @@ impl Simulation {
         ) {
             return false;
         }
-        let Some(controller) = self.substrate.entities.get_mut_if_object_alive(controller_id)
+        let Some(controller) = self
+            .substrate
+            .entities
+            .get_mut_if_object_alive(controller_id)
         else {
             return false;
         };
@@ -2783,7 +2788,7 @@ pub(crate) struct OverloadHit {
 /// (`update_attached_managers`) commits the hit
 /// (`commit_direct_damage_receiver`), then
 /// [`capture_overload_aftermath`] plays the overload voice once
-/// per episode and throws five spark systems.
+/// per episode and spawns its configured spark systems (stock five).
 #[must_use = "commit_direct_damage_receiver the event, then capture_overload_aftermath"]
 pub(crate) fn capture_overload_hit(
     substrate: &mut ObjectSubstrate,
@@ -2881,9 +2886,9 @@ pub(crate) fn capture_overload_hit(
 /// `CaptureManagerClass::Update @ 0x00471A50` after its overload hit on
 /// the controller (`0x00471B04`), which the world caller
 /// (`update_attached_managers`) commits between [`capture_overload_hit`]
-/// and this: the overload voice once per episode, five spark systems and
-/// a surviving controller's sideways rock, at the Location read before
-/// the hit.
+/// and this: the overload voice once per episode, configured spark systems
+/// (stock five) and a surviving controller's sideways rock, at the Location
+/// read before the hit.
 pub(crate) fn capture_overload_aftermath(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -2958,16 +2963,37 @@ pub(crate) fn capture_overload_aftermath(
             rules,
         );
     }
-    // 0x00471C29..0x00471C78: after the receiver and all five full Spark
-    // constructors, a surviving controller above row zero replaces its
-    // sideways angular rate. These are original MOV binary32 literals,
-    // with FCHS for draws below 50, not an ApplyRocker impulse. The common
-    // Techno rocking slot already ran, so integration waits for its next
-    // visit; preserve both angles and the forward rate here.
+    // 0x00471C29..0x00471C78: after the receiver and all configured Spark
+    // constructors (stock five), a surviving controller above row zero
+    // replaces its sideways angular rate. These are original MOV binary32
+    // literals, with FCHS for draws below 50, not an ApplyRocker impulse. The
+    // common Techno rocking slot already ran, so integration waits for its
+    // next visit; preserve both angles and the forward rate here.
+    // Phobos additionally requires Health > 0, not in limbo and not sinking,
+    // and swaps the two magnitudes for its raw row index.
     let alive = substrate.entities.is_object_alive(controller_id);
-    if index > 0 && alive {
+    let can_rock = if rules.phobos() {
+        substrate
+            .entities
+            .get_with_core(controller_id)
+            .is_some_and(|(entity, core)| {
+                alive
+                    && core.is_alive()
+                    && !core.status().in_limbo()
+                    && !entity.sinking().is_active()
+            })
+    } else {
+        alive
+    };
+    if index > 0 && can_rock {
         let lean_left = rng.next_range_i32_inclusive(0, 100) < 50;
-        let magnitude = if index == 1 { 0x3c75_c28f } else { 0x3cf5_c28f };
+        let magnitude = if rules.phobos() {
+            if index == 1 { 0x3cf5_c28f } else { 0x3c75_c28f }
+        } else if index == 1 {
+            0x3c75_c28f
+        } else {
+            0x3cf5_c28f
+        };
         let velocity = crate::util::native_x87::NativeF32Bits::from_bits(
             magnitude | if lean_left { 0x8000_0000 } else { 0 },
         );

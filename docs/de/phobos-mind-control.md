@@ -75,10 +75,11 @@ Overload.ParticleSysCount=         ; nullable integer; fehlt -> [CombatDamage] O
 
 - `Overload.Count`, `Overload.Damage` und `Overload.Frames` sind indexgleiche Listen je
   Überlaststufe: Anzahl kontrollierter Einheiten, Schaden pro Tick und Tick-Abstand in
-  Frames. `<default>` löscht die Überschreibung des Typs, sodass die globalen Tabellen
-  gelten; ungültige Einträge werden übersprungen.
-- `Overload.DeathSound=` spielt, wenn die kontrollierte Anzahl den `Damage=`-Wert der
-  Gedankenkontrollwaffe übersteigt. Ein explizites `none` oder `<none>` schaltet stumm,
+  Frames. `<default>` als vollständiger Wert löscht die Überschreibung des Typs, sodass die
+  globalen Tabellen gelten; ungültige Einträge werden übersprungen.
+- `Overload.DeathSound=` spielt beim ersten fälligen Überlast-Tick mit positivem Schaden;
+  ein Tick mit aufgelöstem Schaden <= 0 setzt das Merkmal zurück, sodass ein späterer
+  positiver Tick ihn erneut spielt. Ein explizites `none` oder `<none>` schaltet stumm,
   statt den globalen Sound zu erben.
 - `Overload.ParticleSys=` wählt das bei Überlast erzeugte Partikelsystem,
   `Overload.ParticleSysCount=` dessen Anzahl. Jedes Partikelsystem verbraucht die zwei
@@ -92,18 +93,20 @@ Overload.ParticleSysCount=         ; nullable integer; fehlt -> [CombatDamage] O
 `Convert.ResetMindControl=` (`[General]` Standard `false`, pro Typ überschreibbar) wird
 nach Abschluss der Umwandlung vom **vorherigen Typ** gelesen:
 
-- Ist der Schlüssel aktiv, werden die Waffen des Zieltyps nach dem größten `Damage=` eines
-  `MindControl=yes`-Warheads (mit der aktuellen Veteranen-Stufe der Einheit) und nach
-  `InfiniteMindControl=yes` durchsucht.
+- Nach der Umwandlung werden die Waffen des Zieltyps (mit der aktuellen Veteranen-Stufe der
+  Einheit) nach dem größten `Damage=` eines `MindControl=yes`-Warheads und nach
+  `InfiniteMindControl=yes` durchsucht; dies und die Prüfung auf einen neuen Manager unten
+  hängen nicht von diesem Schlüssel ab.
 - Ein Zieltyp mit positiver Gedankenkontrollkapazität (`MindControl=yes`-Waffe mit
   `Damage > 0`), aber ohne Controller legt einen neuen Capture Manager an.
-- Bei vorhandenem Manager: Ein Zieltyp ohne positive Kapazität gibt alle Opfer frei und
-  entfernt den Manager. Andernfalls gibt ein endlicher Manager Knoten ab dem Index des neuen
-  Limits neueste zuerst frei, wenn die effektive kontrollierte Anzahl des Zieltyps (bei
+- Bei vorhandenem Manager entscheidet `Convert.ResetMindControl=` des vorherigen Typs, ob
+  er zurückgesetzt wird: Ist der Schlüssel aus, bleibt der vorhandene Manager unverändert.
+  Ist er aktiv, gibt ein Zieltyp ohne positive Kapazität alle Opfer frei und entfernt den
+  Manager. Andernfalls gibt ein endlicher Manager Knoten ab dem Index des neuen Limits
+  neueste zuerst frei, wenn die effektive kontrollierte Anzahl des Zieltyps (bei
   `IgnoreSize=no` die Summe der Opfergrößen) das Limit überschreitet, und aktualisiert danach
   Limit und Unendlich-Flag; ein unendlicher Manager behält seine Opfer und aktualisiert nur
   diese Werte.
-- Ist der Schlüssel am vorherigen Typ aus, bleibt der vorhandene Manager unverändert.
 
 ## Restabweichungen
 

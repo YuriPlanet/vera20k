@@ -70,11 +70,12 @@ Overload.ParticleSysCount=         ; nullable integer; unset inherits [CombatDam
 
 - `Overload.Count`, `Overload.Damage` and `Overload.Frames` are index-aligned lists for
   each overload tier: controlled count, damage per tick and tick interval in frames.
-  `<default>` clears the type's override so the global tables apply; invalid tokens are
-  skipped.
-- `Overload.DeathSound=` plays when the controlled count exceeds the `Damage=` set on the
-  mind-control weapon. An explicit `none` or `<none>` silences it instead of inheriting
-  the global sound.
+  `<default>` as the full value clears the type's override so the global tables apply;
+  invalid tokens are skipped.
+- `Overload.DeathSound=` plays the first time a due overload tick has positive damage; a
+  tick whose resolved damage is non-positive resets the latch so a later positive tick
+  plays it again. An explicit `none` or `<none>` silences it instead of inheriting the
+  global sound.
 - `Overload.ParticleSys=` picks the particle system spawned on overload and
   `Overload.ParticleSysCount=` sets how many. Each particle system consumes the native
   spark's two direction draws. An unknown particle system name falls back to the default
@@ -87,17 +88,19 @@ Overload.ParticleSysCount=         ; nullable integer; unset inherits [CombatDam
 `Convert.ResetMindControl=` (`[General]` default `false`, overridable per type) is read
 from the **pre-conversion** type after a unit finishes converting:
 
-- If enabled, the destination type's weapons are scanned for the largest `Damage=` of a
-  `MindControl=yes` warhead (using the unit's current veterancy) and for
-  `InfiniteMindControl=yes`.
+- After conversion, the destination type's weapons are scanned (using the unit's current
+  veterancy) for the largest `Damage=` of a `MindControl=yes` warhead and for
+  `InfiniteMindControl=yes`. This scan and the new-manager check below do not depend on
+  the key.
 - A destination with positive mind-control capacity (`MindControl=yes` weapon with
   `Damage > 0`) but no manager installs a new capture manager.
-- With an existing manager: a destination without positive capacity releases every victim
-  and removes the manager. Otherwise a finite manager frees nodes at indexes at or above
-  the new limit newest-first when the destination's effective controlled count (the sum of
-  victim sizes with `IgnoreSize=no`) exceeds that limit, then updates its limit and
-  infinite flag; an infinite manager keeps its victims and only updates them.
-- When the pre-conversion type leaves the key off, the existing manager is unchanged.
+- With an existing manager, the pre-conversion type's `Convert.ResetMindControl=` decides
+  whether it is reset: when off, the manager is unchanged. When on, a destination without
+  positive capacity releases every victim and removes the manager; otherwise a finite
+  manager frees nodes at indexes at or above the new limit newest-first when the
+  destination's effective controlled count (the sum of victim sizes with `IgnoreSize=no`)
+  exceeds that limit, then updates its limit and infinite flag, while an infinite manager
+  keeps its victims and only updates those values.
 
 ## Residuals
 

@@ -467,22 +467,15 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(veterancy_rank) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.veterancy.rank())
+        let Some((max_control, infinite, has_manager)) =
+            self.substrate.entities.get(id).map(|entity| {
+                let (max_control, infinite) =
+                    crate::sim::capture_manager::mind_control_capacity(entity, destination, rules);
+                (max_control, infinite, entity.capture_manager().is_some())
+            })
         else {
             return;
         };
-        let (max_control, infinite) =
-            crate::sim::capture_manager::mind_control_capacity(destination, veterancy_rank, rules);
-        let has_manager = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.capture_manager())
-            .is_some();
         let reset = rules.convert_reset_mind_control_for(source);
         if max_control > 0 {
             if !has_manager {
