@@ -1068,7 +1068,13 @@ fn authority_token_issuers_are_pinned() {
             "AirMembershipAuthority",
             &[("sim/entity_store/indexes.rs", 1)],
         ),
-        ("AnimHolderAuthority", &[("sim/entity_store/indexes.rs", 1)]),
+        (
+            "AnimHolderAuthority",
+            &[
+                ("sim/entity_store/indexes.rs", 1),
+                ("sim/entity_store/parasite.rs", 1),
+            ],
+        ),
         (
             "LiveTypeStore",
             &[("sim/game_entity/type_conversion.rs", 1)],
