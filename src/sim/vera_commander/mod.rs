@@ -1617,6 +1617,7 @@ fn think_with_cache(
         }
         .max(i32::from(need_lift || flank_lift)),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
+        ferry_room: capacity.saturating_sub(waiting),
         wants_mcv,
         gunner_seats: seats.gunners,
         rider_seats: seats.riders,

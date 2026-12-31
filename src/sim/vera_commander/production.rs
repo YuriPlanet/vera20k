@@ -128,6 +128,7 @@ pub(crate) struct Situation {
     pub island_load: i32,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
+    pub ferry_room: i32,
     /// It has neither a construction yard nor a vehicle that deploys into one.
     pub wants_mcv: bool,
     /// Seats free in the army's carriers that infantry fires from
@@ -1387,7 +1388,8 @@ pub(crate) fn plan_with_roster(
         }
         // An ambusher that outranges enemy armor can join the close choices
         // for a tank order. Never use crew or bombardment value as its floor.
-        if tuning.next_gen && kind == UnitChoiceKind::Unit && situation.land_reach
+        if tuning.next_gen && kind == UnitChoiceKind::Unit
+            && (situation.land_reach || (situation.ferry && !situation.ferry_full && situation.ferry_room > 0))
             && !needs_cover && !situation.incoming_siege && !situation.wants_mcv
             && !situation.save_for_mcv && situation.enemy_vehicles >= 3 && armor >= 2
             && ambush * 3 < armor && situation.approach != Approach::LastStand
@@ -1402,6 +1404,7 @@ pub(crate) fn plan_with_roster(
                 for entry in &mut scored {
                     let Some(ty) = rules.type_array_at(category, entry.1) else { continue };
                     if profiles.get(entry.2).is_some_and(|g| ambush_vehicle(g, ty)
+                        && (situation.land_reach || situation.ferry_room >= g.size.max(1))
                         && situation.enemy_units.parts().any(|(part, _, _)| profiles.part(part)
                             .is_some_and(|t| ambush_target(g, t))))
                         && cost_of(sim.interner(), sim.houses(), owner, ty, rules)
