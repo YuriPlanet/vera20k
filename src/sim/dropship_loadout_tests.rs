@@ -646,7 +646,7 @@ fn offline_countdown_expires_at_the_stored_game_speed() {
             phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
         sim.session.game_options_mut_for_test().game_speed = speed;
         assert!(sim.session.network_command_timing().is_none());
-        assert_eq!(sim.dropship_frames_per_second(), rate);
+        assert_eq!(sim.match_frames_per_second(), rate);
         sim.commit_dropship_loadout(one, &[e1()], &rules);
         // Five real seconds of frames, each as long as the pacer makes it.
         let frames = 5000_u32.div_ceil(1000 / rate);
@@ -722,7 +722,7 @@ fn synchronized_network_rate_overrides_stored_game_speed() {
     sim.session
         .install_network_command_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
     sim.session.configure_sequenced_clock(45);
-    assert_eq!(sim.dropship_frames_per_second(), 45);
+    assert_eq!(sim.match_frames_per_second(), 45);
     sim.commit_dropship_loadout(one, &[e1()], &rules);
     // 22 ms a frame: 228 frames of choosing, then 91 to the start.
     step(&mut sim, &rules, 227);
@@ -865,7 +865,7 @@ fn say_still_choosing(
 
 /// So many frames of the phase take `seconds`.
 fn frames(sim: &Simulation, seconds: u32) -> u32 {
-    (seconds * 1000).div_ceil(1000 / sim.dropship_frames_per_second())
+    (seconds * 1000).div_ceil(1000 / sim.match_frames_per_second())
 }
 
 #[test]

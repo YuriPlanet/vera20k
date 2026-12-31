@@ -1557,6 +1557,7 @@ mod tests {
             page_len: 8,
             country_flags: false,
             vera_pathfinding: true,
+            offers_takeover: false,
             roster_scroll: (0, 0),
             dialog: SetupDialog {
                 host: true,

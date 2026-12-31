@@ -900,10 +900,7 @@ mod receiver {
         }
         let repeated = (!settings.cumulative())
             .then(|| {
-                substrate
-                    .entities
-                    .get(target)
-                    .unwrap()
+                victim
                     .seldom
                     .ares
                     .attach_effects

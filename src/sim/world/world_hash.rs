@@ -1173,6 +1173,12 @@ fn hash_houses<'a>(
             house.player_control().hash(hasher);
         }
         (house.difficulty() as i32).hash(hasher);
+        // VERA's stand-in for a player, folded only while there is one.
+        if let Some(stand_in) = house.stand_in() {
+            b"house-stand-in-v1".hash(hasher);
+            (stand_in.difficulty() as i32).hash(hasher);
+            stand_in.player_left().hash(hasher);
+        }
         // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
         // without it hashes as before.
         match house.ai_profile() {

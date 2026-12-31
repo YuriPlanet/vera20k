@@ -412,6 +412,9 @@ pub struct LiveService {
     finish_decided: Option<Instant>,
     /// docs/en/spawn.md: every opponent left before the local player did.
     finish_opponents_left: bool,
+    /// docs/en/spawn.md: the player left for now, and the lobby lets them
+    /// back into the match.
+    finish_can_return: bool,
     /// The match's network report (`network_quality`), kept as its transport
     /// returned, for its `finish`.
     network_quality: Option<Value>,

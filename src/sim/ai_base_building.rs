@@ -422,6 +422,12 @@ impl HouseAiProduction {
         self.mode = mode;
     }
 
+    /// VERA: chooses `building` itself, whatever the base planner would put
+    /// first.
+    pub(crate) fn choose_building(&mut self, building: i32) {
+        self.building_choice = building;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
         self.mode = mode;
@@ -734,10 +740,21 @@ fn unit_choice_is_harvester(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
+    // VERA: a base its player may come back to that has no miner builds no
+    // soldiers beside one. Yuri's Slave Miner is no `HarvesterUnit=`.
+    let choice = house.ai_unit_choices().get(UnitChoiceKind::Unit);
+    if house.player_may_return()
+        && house.tracking().resource_gatherers() <= 0
+        && rules
+            .type_array_at(ObjectCategory::Vehicle, choice)
+            .is_some_and(|unit| unit.resource_gatherer)
+    {
+        return true;
+    }
     let country_bit = rules.country_owner_mask(interner.resolve(house.house_type_id()));
     crate::sim::ai_buildable::first_owner_compatible_harvester(rules, country_bit)
         .and_then(|harvester| rules.type_array_index(ObjectCategory::Vehicle, &harvester.id))
-        .is_some_and(|index| index == house.ai_unit_choices().get(UnitChoiceKind::Unit))
+        .is_some_and(|index| index == choice)
 }
 
 /// Whether `node` is an unplaced WallTower node that `choose_building` routes
@@ -1091,7 +1108,7 @@ fn node_is_open_in_plan(
 
 /// Whether choosing `ty` requires splicing a power plant first, given `power`
 /// plus any pending drain (`extra_drain`) from already-chosen/queued structures.
-fn building_needs_power_splice(
+pub(crate) fn building_needs_power_splice(
     power: &PowerState,
     rules: &RuleSet,
     session: &ScenarioSession,

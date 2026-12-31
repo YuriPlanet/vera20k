@@ -4042,6 +4042,51 @@ fn finish_simulation_frame(
                         .gadgets_mut()
                         .reopen_command_bar_at_match_end(match_decided);
                 }
+                LifecycleOutput::HouseHandedOver { owner, now } => {
+                    state.match_state.sim_runtime.stop_copilot_of(owner);
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    );
+                    let mut sounds = UiSounds::default();
+                    // A leaver's own line comes first.
+                    super::network_match_driver::drain_departures(
+                        &state.platform,
+                        &state.renderer,
+                        &state.diag,
+                        &state.frontend,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.strings,
+                        &mut sounds,
+                        &state.settings,
+                    );
+                    super::network_match_driver::post_hand_over(
+                        &state.platform,
+                        &state.renderer,
+                        &state.diag,
+                        &state.frontend,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.strings,
+                        &mut sounds,
+                        &state.settings,
+                        owner,
+                        now,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                }
                 LifecycleOutput::SidebarConstructionOption { .. }
                 | LifecycleOutput::SidebarRecalculated { .. }
                 | LifecycleOutput::ProductionBeginAttempted { .. }

@@ -330,6 +330,9 @@ export const I18N: Record<UiLang, Translations> = {
       optMcvRepacks: 'MCV Repacks',
       optNoHarv: 'No Harv Auto-Attack',
       optExtraUpgradeCrates: 'Extra Upgrade Crates',
+      optComputerTakeover: 'Computer Takeover',
+      computerTakeoverHelp:
+        'When a player quits or drops out, the computer plays their base until they are back. Unranked.',
       upgradeCrateLimit: 'Upgrade Crate Limit',
       upgradeCrateLimitOff: 'Off',
       optTerrainDeform: 'Terrain Deformation',
@@ -857,6 +860,9 @@ export const I18N: Record<UiLang, Translations> = {
       optMcvRepacks: 'MBF neu einpacken',
       optNoHarv: 'Sammler nicht autom. angreifen',
       optExtraUpgradeCrates: 'Zusätzliche Upgrade-Kisten',
+      optComputerTakeover: 'Computer übernimmt',
+      computerTakeoverHelp:
+        'Geht ein Spieler oder verliert er die Verbindung, spielt der Computer seine Basis, bis er zurück ist. Ungewertet.',
       upgradeCrateLimit: 'Upgrade-Kisten-Limit',
       upgradeCrateLimitOff: 'Aus',
       optTerrainDeform: 'Terrainverformung',
@@ -1384,6 +1390,9 @@ export const I18N: Record<UiLang, Translations> = {
       optMcvRepacks: '基地车重新部署',
       optNoHarv: '矿车不被自动攻击',
       optExtraUpgradeCrates: '额外升级宝箱',
+      optComputerTakeover: '电脑接管',
+      computerTakeoverHelp:
+        '有玩家退出或掉线时，在其回来之前由电脑操作其基地。本局不计排名。',
       upgradeCrateLimit: '升级宝箱上限',
       upgradeCrateLimitOff: '关闭',
       optTerrainDeform: '地形变形',
@@ -1911,6 +1920,9 @@ export const I18N: Record<UiLang, Translations> = {
       optMcvRepacks: 'พับรถฐานทัพได้',
       optNoHarv: 'ไม่โจมตีรถเก็บแร่อัตโนมัติ',
       optExtraUpgradeCrates: 'กล่องอัปเกรดเพิ่มเติม',
+      optComputerTakeover: 'คอมพิวเตอร์เล่นแทน',
+      computerTakeoverHelp:
+        'เมื่อผู้เล่นออกหรือหลุด คอมพิวเตอร์จะเล่นฐานของเขาจนกว่าเขาจะกลับมา และเล่นแบบไม่จัดอันดับ',
       upgradeCrateLimit: 'ขีดจำกัดกล่องอัปเกรด',
       upgradeCrateLimitOff: 'ปิด',
       optTerrainDeform: 'การเปลี่ยนรูปภูมิประเทศ',
@@ -2438,6 +2450,9 @@ export const I18N: Record<UiLang, Translations> = {
       optMcvRepacks: 'Thu gọn xe MCV',
       optNoHarv: 'Không tự tấn công xe khai thác',
       optExtraUpgradeCrates: 'Thùng nâng cấp thêm',
+      optComputerTakeover: 'Máy chơi thay',
+      computerTakeoverHelp:
+        'Khi người chơi thoát hoặc mất kết nối, máy chơi căn cứ của họ đến khi họ quay lại. Không tính xếp hạng.',
       upgradeCrateLimit: 'Giới hạn thùng nâng cấp',
       upgradeCrateLimitOff: 'Tắt',
       optTerrainDeform: 'Biến dạng địa hình',

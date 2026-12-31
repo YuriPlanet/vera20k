@@ -713,6 +713,7 @@ impl App {
                 );
             }
         }
+        crate::app::match_runtime::network_match_driver::say_player_is_here(&mut state.match_state);
         // The world is home until this pass lends the next tick: the client
         // modules get the frame a picture drawn beside the last one left owed,
         // unless the match is already ending.

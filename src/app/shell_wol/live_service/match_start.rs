@@ -145,9 +145,13 @@ pub fn begin_spawned_exit_cleanup(
             service.finish_opponents_left = opponents_left;
             service.begin_finish(now);
         }
-    } else if let Some(pending) = pending.filter(|pending| pending.resume_pings.is_none()) {
+    } else if let Some(pending) =
+        pending.filter(|pending| pending.resume_pings.is_none() || service.finish_can_return)
+    {
         if service.back_to_room {
-            // Abort a fresh pending match on the lobby without leaving the custom room.
+            // Abort a fresh pending match on the lobby without leaving the
+            // custom room. One the player was coming back to counts them as
+            // there already, so it hears that they are away again.
             service.hold_match(Some(pending.match_id));
             service.begin_finish(now);
         } else {

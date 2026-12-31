@@ -895,6 +895,8 @@ pub(super) struct SequencedSession {
     suppress_narrative_pause_notice: bool,
     last_narrative_pause_attempt: Option<u32>,
     keep_running_for_exit: bool,
+    /// The relay has every order this game gave, since its player leaves.
+    exit_delivered: bool,
     next_sequence: u64,
     entries: BTreeMap<u64, ReceivedEntry>,
     contiguous_received_at: Option<Instant>,
@@ -930,6 +932,9 @@ pub(super) struct SequencedSession {
     // among them, and the changes the app has yet to post.
     behind: u32,
     lag_changes: Vec<MatchLagChange>,
+    /// The frame at which this game last said that its player is here, in a
+    /// match that goes by such signs (`crate::sim::stand_in`).
+    signed: Option<u32>,
 }
 
 impl super::LiveCommandSession {
@@ -1044,6 +1049,7 @@ impl SequencedSession {
             suppress_narrative_pause_notice: false,
             last_narrative_pause_attempt: None,
             keep_running_for_exit: false,
+            exit_delivered: false,
             next_sequence: 1,
             entries: BTreeMap::new(),
             contiguous_received_at: None,
@@ -1071,7 +1077,22 @@ impl SequencedSession {
             connection_changes: Vec::new(),
             behind: 0,
             lag_changes: Vec::new(),
+            signed: None,
         }
+    }
+
+    /// See [`super::LiveCommandSession::sign_due`].
+    pub(super) fn sign_due(&self, frame: u32, every: u32) -> bool {
+        !self.restoring
+            && self.watch.is_none()
+            && !self.keep_running_for_exit
+            && self
+                .signed
+                .is_none_or(|last| frame.wrapping_sub(last) >= every)
+    }
+
+    pub(super) fn note_signed(&mut self, frame: u32) {
+        self.signed = Some(frame);
     }
 
     /// A watcher joins a match under way too, but sends nothing: it has no
@@ -1419,6 +1440,11 @@ impl SequencedSession {
 
     pub(super) fn exit_requested(&self) -> bool {
         self.keep_running_for_exit
+    }
+
+    /// See [`super::LiveCommandSession::exit_delivered`].
+    pub(super) fn exit_delivered(&self) -> bool {
+        self.exit_delivered
     }
 
     /// Before the relay commits to a start there is no stream to recover.
@@ -2783,6 +2809,8 @@ impl SequencedSession {
             let records = queues
                 .local_records_after(self.submissions.iter().flat_map(|batch| &batch.records))
                 .map_err(super::CommandExchangeError::from)?;
+            self.exit_delivered =
+                self.keep_running_for_exit && self.submissions.is_empty() && records.is_empty();
             if !records.is_empty() {
                 if records
                     .iter()

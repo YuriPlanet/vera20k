@@ -3095,6 +3095,11 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
+        // VERA: a computer that took a player's House over without a yard
+        // plans its base here, around what already stands.
+        let first_plan = self.houses.get(&owner_id).is_some_and(|house| {
+            house.stand_in().is_some() && house.base_plan().nodes().is_empty()
+        });
         refresh_ai_base_after_deploy(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -3121,7 +3126,10 @@ impl Simulation {
             rules,
             registry,
             frame_effects,
-        )
+        );
+        if first_plan {
+            self.adopt_standing_base(owner_id, rules);
+        }
     }
 }
 
@@ -3167,8 +3175,9 @@ pub(crate) fn refresh_ai_base_after_deploy(
         return;
     };
     // 0x005051AF: the computer's deploy requests Paranoid before base
-    // recalculation, independently of [AI] Paranoid.
-    if session.rule_policy().permits_paranoid_reactions() && !house.is_human() {
+    // recalculation, independently of [AI] Paranoid. Not VERA's computer that
+    // stands in for a player: the others stay as they were with them.
+    if session.rule_policy().permits_paranoid_reactions() && !house.is_player_seat() {
         computer_paranoid(
             playfield_bounds,
             playfield_size_height,

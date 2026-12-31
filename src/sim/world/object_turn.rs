@@ -1726,7 +1726,10 @@ impl Simulation {
                 .houses
                 .keys()
                 .copied()
-                .filter(|&house| owner_is_human(&self.session, &self.houses, house))
+                .filter(|&house| {
+                    owner_is_human(&self.session, &self.houses, house)
+                        || self.houses[&house].is_player_seat()
+                })
                 .chain([current])
                 // A module seat's map answers its module's decisions during
                 // the pass (`Visible`, `Revealed`).
