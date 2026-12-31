@@ -2240,6 +2240,19 @@ pub fn gattling_idle(
         -1
     };
     let effective_mission = substrate.entities.mission(id).map(|m| m.effective());
+    // Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E) calls
+    // TechnoClass::Reload (vt+0x424) with its clock and ReloadAmount. Run it
+    // through the Phobos shared-ammo hook before the Gattling arms; the
+    // `get_mut_if` guard below admits every refilling type when Ares plays.
+    if refills && rules.ares() && substrate.entities.get(id).is_some() {
+        crate::sim::transport_reloaders::reload_techno_ammo_with_shared(
+            &mut substrate.entities,
+            interner,
+            rules,
+            id,
+            now,
+        );
+    }
     let mut advance_anim_steps = 0u8;
     // Only a Gattling type, or an empty count it refills, changes anything.
     // Ares reloads by its own clock, so there every refilling type is taken.
@@ -2262,10 +2275,8 @@ pub fn gattling_idle(
         if pre_decay_positive {
             advance_anim_steps += 1;
         }
-        if refills {
-            if rules.ares() {
-                entity.reload_techno_ammo(obj, now, rules.ares());
-            } else if let Some(ammo) = entity.ammo_mut() {
+        if refills && !rules.ares() {
+            if let Some(ammo) = entity.ammo_mut() {
                 ammo.refill_empty_from_type(obj.ammo);
             }
         }

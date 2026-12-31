@@ -195,6 +195,7 @@ impl Simulation {
         // `TechnoExt::~TechnoExt` removes the object from
         // `ScenarioExt::AutoDeathObjects`; a later stable id must not revive it.
         self.auto_death_objects.remove(stable_id);
+        self.transport_reloaders.remove(stable_id);
         // `ObjectClass::UnInit` kills a Techno's passengers with no attacker
         // (`0x005F660D`).
         kill_passengers(

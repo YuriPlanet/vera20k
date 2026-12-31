@@ -35,7 +35,7 @@ impl RuleSet {
         self.source_ini_hash.hash(&mut hasher);
         // OFF must preserve every old digest. The approved profile belongs
         // to the deterministic Rules identity, not the controller's state.
-        if let Some(profile)=self.match_cheat() {
+        if let Some(profile) = self.match_cheat() {
             b"vera-match-cheat-v1".hash(&mut hasher);
             profile.hash(&mut hasher);
         }

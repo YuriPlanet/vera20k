@@ -217,9 +217,17 @@
 //! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
 //! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
 //! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
-//! `Psychedelic.StackingMode`), and the extended Gattling rate-down keys (a
+//! `Psychedelic.StackingMode`), the extended Gattling rate-down keys (a
 //! TechnoType's `RateDown.Delay`, `RateDown.Reset`, `RateDown.Cover.Value` and
-//! `RateDown.Cover.AmmoBelow`). Phobos also reads the Ares-owned
+//! `RateDown.Cover.AmmoBelow`), and the transport/passenger keys
+//! (`PassengerDeletion.*` with its `[General]` defaults, a TechnoType's
+//! `OpenTopped.*`/`ReloadInTransport`/`Passengers.SyncOwner*` with their
+//! `[General]` defaults, `Ammo.Shared*`, and a TechnoType's `OpenTransport.*`
+//! with its `[CombatDamage]` `OpenTransport.RangeBonus`/
+//! `OpenTransport.DamageMultiplier` defaults, plus `[CombatDamage]`
+//! `OpenToppedDamageMultiplier`/`OpenToppedRangeBonus`/
+//! `OpenToppedWarpDistance`). Phobos also reads the
+//! Ares-owned
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! Phobos also turns on from the mind-control threat delay (`[General]` and a
