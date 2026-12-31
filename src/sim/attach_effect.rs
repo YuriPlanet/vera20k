@@ -17,6 +17,7 @@ use crate::rules::phobos_shields::AffectedHouse;
 use crate::sim::world::Simulation;
 pub(crate) use vera20k_sim_world::sim::attach_effect_state::range_modifier_source;
 pub use vera20k_sim_world::sim::attach_effect_state::range_with_attach_effects;
+pub use vera20k_sim_world::sim::game_entity::attach_effect_state::EffectOrigin;
 
 use vera20k_sim_world::sim::attach_effect_state::paired;
 pub use vera20k_sim_world::sim::attach_effect_state::{

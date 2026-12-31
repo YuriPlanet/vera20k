@@ -25,25 +25,47 @@ fn safe(view: &View, cell: Cell) -> bool {
     })
 }
 
-fn priority(sim: &Simulation, rules: &RuleSet, id: u64) -> Option<u8> {
-    let site = sim
-        .interner()
-        .object_type(sim.entities().get(id)?.type_ref(), rules)?;
+fn priority(sim: &Simulation, rules: &RuleSet, owner: InternedId, id: u64) -> Option<u8> {
+    let site = sim.interner().object_type_in_category(
+        sim.entities().get(id)?.type_ref(),
+        crate::rules::object_type::ObjectCategory::Building,
+        rules,
+    )?;
     if !site.needs_engineer {
         return None;
     }
-    if [site.super_weapon.as_deref(), site.super_weapon2.as_deref()]
-        .into_iter()
-        .flatten()
-        .chain(site.additional_super_weapons().iter().map(String::as_str))
-        .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
-    {
+    if crate::sim::superweapon::capture_grants_power(sim, rules, owner, site, |name| {
+        crate::sim::commander_bridge::commander_takes_paradrop(rules, name)
+    }) {
         Some(0)
     } else if site.produce_cash_amount > 0 && site.produce_cash_delay > 0 {
         Some(1)
     } else {
         None
     }
+}
+
+// A dry cell within a few tiles of the target can be on the wrong bank.
+// Use the same access as the infantry guarding a captured site.
+pub(in super::super) fn site_reach(
+    sim: &Simulation,
+    zone: MovementZone,
+    site: Cell,
+) -> Option<Reach> {
+    let map = sim.zone_grid()?.map_for(zone)?;
+    let component = crate::sim::commander_bridge::income_post_access(map, site)?;
+    Some(Reach::new(zone, component))
+}
+
+pub(super) fn can_walk_to_site(
+    sim: &Simulation,
+    profiles: &Profiles,
+    engineer: &Own,
+    cell: Cell,
+) -> bool {
+    sim.zone_grid().is_none()
+        || reach_of(sim, profiles, engineer)
+            .is_some_and(|foot| site_reach(sim, foot.zone(), cell) == Some(foot))
 }
 
 // A walking engineer on the target bank gets first refusal. Being close
@@ -53,11 +75,12 @@ fn local_engineer(sim: &Simulation, view: &View, state: &ArmyState, id: u64, cel
         u.kind == Kind::Engineer
             && !u.in_team
             && !u.docked
+            && !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && state.hut_trips.get(&u.id).is_none_or(|t| t.hut == id)
             && distance_sq(u.cell, cell) < 100
             && reach_at(sim, MovementZone::Infantry, u.cell)
-                .is_some_and(|r| reaches(sim, r, cell, 3))
+                .is_some_and(|r| site_reach(sim, r.zone(), cell) == Some(r))
     })
 }
 
@@ -71,10 +94,10 @@ pub(crate) fn needs_crossing(
         return false;
     };
     view.tech.iter().any(|&(id, c)| {
-        priority(sim, rules, id).is_some()
+        priority(sim, rules, view.owner, id).is_some()
             && safe(view, c)
             && !hut_given_up(state, id, view.frame)
-            && !reaches(sim, home, c, 3)
+            && site_reach(sim, home.zone(), c).is_some_and(|target| target != home)
             && !local_engineer(sim, view, state, id, c)
     })
 }
@@ -97,15 +120,30 @@ pub(crate) fn request_shuttle(
     situation: &mut super::super::production::Situation,
 ) -> bool {
     use crate::sim::ai_unit_choice::UnitChoiceKind;
-    let waiting = view.own.iter().find(|u| {
-        u.kind == Kind::Engineer
-            && !u.in_team
-            && !u.docked
+    use super::super::supply;
+    let shuttles = || {
+        supply::supplied(sim, view, profiles, |_| true).filter(|&id| {
+            profiles
+                .get(id)
+                .is_some_and(|p| p.kind == Kind::Transport && crosses(p))
+        })
+    };
+    let mut riders = supply::supplied(sim, view, profiles, |u| {
+        !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && !state.hut_trips.contains_key(&u.id)
             && u.mission != Some(MissionType::Capture)
-    });
-    let Some(passenger) = waiting.map(|u| u.type_id).or_else(|| {
+    })
+    .filter(|&id| profiles.get(id).is_some_and(|p| p.kind == Kind::Engineer));
+    let waiting = riders.next();
+    if waiting
+        .into_iter()
+        .chain(riders)
+        .any(|rider| shuttles().any(|carrier| accepts(sim, rules, carrier, rider)))
+    {
+        return false;
+    }
+    let Some(passenger) = waiting.or_else(|| {
         profiles
             .production_candidates(UnitChoiceKind::Infantry)
             .iter()
@@ -120,12 +158,7 @@ pub(crate) fn request_shuttle(
         return false;
     };
     let carries = |id| accepts(sim, rules, id, passenger);
-    if view.own.iter().any(|u| {
-        u.kind == Kind::Transport
-            && !u.in_team
-            && profiles.get(u.type_id).is_some_and(crosses)
-            && carries(u.type_id)
-    }) {
+    if shuttles().any(carries) {
         situation.wants_engineer |= waiting.is_none();
         return false;
     }
@@ -209,7 +242,8 @@ fn landing(
     car: &Own,
     goal: Cell,
 ) -> Option<Cell> {
-    landing_near(sim, view, profiles, car, goal, None, None)
+    let side = site_reach(sim, MovementZone::Infantry, goal)?;
+    landing_near(sim, view, profiles, car, (goal, side), None, None)
 }
 
 fn landing_near(
@@ -217,7 +251,7 @@ fn landing_near(
     view: &View,
     profiles: &Profiles,
     car: &Own,
-    goal: Cell,
+    (goal, side): (Cell, Reach),
     preferred: Option<Cell>,
     blocked: Option<Cell>,
 ) -> Option<Cell> {
@@ -238,22 +272,69 @@ fn landing_near(
             ]
         })
         .filter_map(|(x, y)| Some((goal.0.checked_add_signed(x)?, goal.1.checked_add_signed(y)?)));
-    preferred.into_iter().chain(nearby).find(|&c| {
-        blocked.is_none_or(|old| distance_sq(c, old) > 4)
-            && (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
+    let usable = |c: Cell| {
+        (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
             && reach_at(sim, MovementZone::Normal, c).is_some()
-            && reach_at(sim, MovementZone::Infantry, c).is_some_and(|r| reaches(sim, r, goal, 2))
+            && reach_at(sim, MovementZone::Infantry, c) == Some(side)
             && !view
                 .own
                 .iter()
                 .any(|u| u.kind.building() && distance_sq(u.cell, c) <= 4)
             && safe(view, c)
-    })
+    };
+    preferred
+        .into_iter()
+        .chain(nearby)
+        .find(|&c| blocked.is_none_or(|old| distance_sq(c, old) > 4) && usable(c))
+        // A temporary obstruction can clear even if this small patch of
+        // ground has no other landing. Recheck safety before trying again.
+        .or_else(|| {
+            blocked.filter(|&c| c == goal && car.mission != Some(MissionType::Unload) && usable(c))
+        })
 }
 
 // Remember a home unload separately from a move. A ramp can remain open
 // with a passenger inside if all exits were blocked after arrival.
 const RETURN_UNLOAD: u8 = 31;
+
+// A broken bridge can cut off a ground carrier after boarding. A busy
+// ramp or nearby enemy alone is no reason to abandon the home bank.
+fn stranded_on_land(
+    sim: &Simulation,
+    profiles: &Profiles,
+    car: &Own,
+    home: Cell,
+    bank: Reach,
+) -> bool {
+    let Some(profile) = profiles.get(car.type_id) else {
+        return false;
+    };
+    if profile.flies || crosses(profile) {
+        return false;
+    }
+    let Some(road) = reach_of(sim, profiles, car) else {
+        return false;
+    };
+    let Some(grid) = sim.zone_grid() else {
+        return false;
+    };
+    let (Some(drive), Some(walk)) = (grid.map_for(road.zone()), grid.map_for(bank.zone())) else {
+        return false;
+    };
+    // Look throughout the return area, including places currently
+    // unsafe or occupied. Only terrain should rule out the way home.
+    !(-8i16..=8).any(|dx| {
+        let Some(x) = home.0.checked_add_signed(dx) else {
+            return false;
+        };
+        (-8i16..=8).any(|dy| {
+            home.1.checked_add_signed(dy).is_some_and(|y| {
+                drive.zone_at(x, y, MovementLayer::Ground) == road.component()
+                    && walk.zone_at(x, y, MovementLayer::Ground) == bank.component()
+            })
+        })
+    })
+}
 
 pub(super) fn return_passenger(
     sim: &Simulation,
@@ -270,31 +351,51 @@ pub(super) fn return_passenger(
     if waiting.is_some_and(|o| view.frame.saturating_sub(o.frame) < 300) {
         return;
     }
+    let foot = reach_at(sim, MovementZone::Infantry, car.cell);
+    let home_bank = infantry_reach_near(sim, home);
+    let local = overdue
+        && foot.is_some()
+        && foot != home_bank
+        && home_bank.is_some_and(|bank| stranded_on_land(sim, profiles, car, home, bank));
+    let (goal, side) = if local {
+        (car.cell, foot)
+    } else {
+        (home, home_bank)
+    };
     // Keep a replacement destination while approaching it. Re-evaluate
     // terrain, walking access and threats on every decision.
     let previous = last
         .filter(|o| o.kind == MOVE)
         .map(|o| decode_cell_key(o.target))
-        .filter(|&cell| distance_sq(cell, home) <= 72);
-    let next = landing_near(
-        sim,
-        view,
-        profiles,
-        car,
-        home,
-        previous,
-        waiting.map(|_| car.cell),
-    );
-    let point = next.unwrap_or(home);
-    let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
-        && reach_at(sim, MovementZone::Infantry, car.cell)
-            .is_some_and(|r| reaches(sim, r, point, 3));
-    let near = overdue
-        && distance_sq(car.cell, home) <= 64
-        && (car.mission != Some(MissionType::Move) || previous.is_none());
-    if ashore
-        && (distance_sq(car.cell, point) <= 4 || (near && (waiting.is_none() || next.is_none())))
-    {
+        .filter(|&cell| distance_sq(cell, goal) <= 72)
+        .filter(|&cell| !local || reach_at(sim, MovementZone::Infantry, cell) == foot);
+    let next = side.and_then(|side| {
+        landing_near(
+            sim,
+            view,
+            profiles,
+            car,
+            (goal, side),
+            previous.or_else(|| local.then_some(car.cell)),
+            waiting.map(|_| car.cell),
+        )
+    });
+    let point = next.unwrap_or(goal);
+    let unload = if local {
+        // The fallback must itself be safe, dry and clear of buildings.
+        next == Some(car.cell)
+    } else {
+        let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
+            && foot.is_some()
+            && foot == home_bank;
+        let near = overdue
+            && distance_sq(car.cell, home) <= 64
+            && (car.mission != Some(MissionType::Move) || previous.is_none());
+        ashore
+            && (distance_sq(car.cell, point) <= 4
+                || (near && (waiting.is_none() || next.is_none())))
+    };
+    if unload {
         if car.mission != Some(MissionType::Unload) {
             orders.unload(car.id);
         }
@@ -330,6 +431,44 @@ pub(super) fn committed_to_trip(view: &View, state: &ArmyState, unit: &Own) -> b
             .any(|d| d.lift == unit.id || d.passengers.contains(&unit.id))
 }
 
+/// Neither a ride to a derrick nor an offensive raid should take
+/// the engineer needed at a reachable site that grants a power.
+pub(super) fn preferred_power(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    state: &ArmyState,
+    eng: &Own,
+    foot: Reach,
+) -> Option<u64> {
+    view.tech
+        .iter()
+        .filter(|&&(id, cell)| {
+            super::super::prefers_tech_power(
+                sim,
+                rules,
+                view.owner,
+                id,
+                distance_sq(eng.cell, cell),
+            ) && state
+                .tech_ride
+                .is_none_or(|ride| ride.returning || ride.target != id)
+                && !hut_given_up(state, id, view.frame)
+                && !state.hut_trips.values().any(|trip| trip.hut == id)
+                && site_reach(sim, foot.zone(), cell) == Some(foot)
+                && super::super::safe_for_engineer(view, true, cell)
+        })
+        .min_by_key(|&&(id, cell)| {
+            (
+                view.contact(id)
+                    .is_some_and(|e| view.enemies.contains(&e.owner)),
+                distance_sq(eng.cell, cell),
+                id,
+            )
+        })
+        .map(|&(id, _)| id)
+}
+
 fn plan(
     sim: &Simulation,
     rules: &RuleSet,
@@ -345,6 +484,7 @@ fn plan(
             && !u.docked
             && !committed_to_trip(view, state, u)
             && !orders.held(u.id)
+            && !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && !state.hut_trips.contains_key(&u.id)
             && u.mission != Some(MissionType::Capture)
@@ -352,10 +492,14 @@ fn plan(
         let Some(foot) = reach_of(sim, profiles, eng) else {
             continue;
         };
+        let preferred = preferred_power(sim, rules, view, state, eng, foot);
         for &(id, c) in &view.tech {
-            let walk = reaches(sim, foot, c, 3);
+            if preferred.is_some_and(|best| best != id) {
+                continue;
+            }
+            let walk = site_reach(sim, foot.zone(), c) == Some(foot);
             let dist = distance_sq(eng.cell, c);
-            let rank = priority(sim, rules, id);
+            let rank = priority(sim, rules, view.owner, id);
             if (walk && dist < 35 * 35)
                 || (!walk && rank.is_none())
                 || !safe(view, c)
@@ -371,6 +515,7 @@ fn plan(
                     && !u.docked
                     && u.passengers == 0
                     && !orders.held(u.id)
+                    && !insertion::reserved(state, u.id)
                     && !state.boarding.values().any(|&(to, _)| to == u.id)
                     && !committed_to_trip(view, state, u)
                     && !u.deployed
@@ -487,10 +632,11 @@ pub(super) fn manage_tech_ride(
                 state.hut_fails.push((ride.target, view.frame));
             }
         }
-        if let (Some(point), Some(destination)) = (dest, goal) {
+        if let Some(point) = dest {
+            // Arrival tolerance must not permit an unload across the channel.
             let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
                 && reach_at(sim, MovementZone::Infantry, car.cell)
-                    .is_some_and(|r| reaches(sim, r, destination, 3));
+                    .is_some_and(|r| reaches(sim, r, point, 0));
             if ashore && distance_sq(car.cell, point) <= 4 {
                 if car.mission != Some(MissionType::Unload) {
                     orders.unload(car.id);
@@ -506,7 +652,7 @@ pub(super) fn manage_tech_ride(
         .filter(|e| !e.in_team && !orders.held(e.id))
     {
         if ride.loaded {
-            if let Some(cell) = goal.filter(|&at| unit_reaches(sim, profiles, eng, at, 3)) {
+            if let Some(cell) = goal.filter(|&at| can_walk_to_site(sim, profiles, eng, at)) {
                 orders.capture(state, eng, ride.target);
                 state.hut_trips.insert(
                     eng.id,
@@ -559,6 +705,9 @@ pub(super) fn manage_tech_ride(
     orders.hold(car.id);
     state.tech_ride = Some(ride);
 }
+
+#[cfg(all(test, tests_sim_commander))]
+mod channel_tests;
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
@@ -841,11 +990,20 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
     }
 }
 
-fn fits(sim: &Simulation, rules: &RuleSet, carrier: &Own, passenger: &Own) -> bool {
+pub(super) fn fits(sim: &Simulation, rules: &RuleSet, carrier: &Own, passenger: &Own) -> bool {
     accepts(sim, rules, carrier.type_id, passenger.type_id)
 }
 
-fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
+pub(super) fn fits_type(
+    sim: &Simulation,
+    rules: &RuleSet,
+    carrier: &Own,
+    passenger: InternedId,
+) -> bool {
+    accepts(sim, rules, carrier.type_id, passenger)
+}
+
+pub(super) fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
     use crate::sim::passenger::PassengerCargo;
     let Some(car) = sim.interner().object_type(carrier, rules) else {
         return false;

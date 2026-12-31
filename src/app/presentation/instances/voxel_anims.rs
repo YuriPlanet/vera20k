@@ -191,6 +191,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
     if sim.voxel_anims().is_empty() {
         return None;
     }
+    let sight = super::MatchEffectSight::new(sim, match_state.sandbox_full_visibility());
     let rules = &rt.resources.rules;
     let view = DebrisView {
         terrain,
@@ -214,6 +215,10 @@ pub(crate) fn voxel_anim_visitor<'a>(
             let Some(piece) = sim.voxel_anims().get(id).filter(|piece| view.admits(piece)) else {
                 return;
             };
+            let at = piece.world_coord();
+            if sight.is_some_and(|sight| !sight.shows(at.x, at.y)) {
+                return;
+            }
             let kind = rules.voxel_anim_type(piece.type_id());
             // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
             // own `Image=` art declares `Model=`, or that shares a part of a

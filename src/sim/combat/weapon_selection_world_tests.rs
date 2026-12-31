@@ -71,10 +71,11 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
         &rules,
         host,
         obj,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             host,
             world.substrate.entities.mission(1).unwrap_or_default(),
             obj,
+            world.substrate.entities.gattling(1).stage(),
         ),
         Some(&TargetFacts::Cell {
             land_type: 0,

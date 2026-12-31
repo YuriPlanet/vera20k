@@ -566,12 +566,16 @@ impl LanLobbyState {
 
     pub fn replace_games(&mut self, games: Vec<LanGameRow>) -> Option<LanLobbyAction> {
         let before = self.selected_game;
+        let old_id = self.selected_game().map(|row| row.id);
         self.games = games;
         //5DB9B0 clamps the numeric selection, preserving top index; it does
         // not reselect by name when discovery rows are reordered.
         self.selected_game = before.min(self.games.len());
-        (self.selected_game != before).then(|| LanLobbyAction::SelectGame {
-            game_id: self.selected_game().map(|row| row.id),
+        // A route change may remove a row in the middle. Keep the numeric
+        // selection but ask for the players of the game now at that index.
+        let game_id = self.selected_game().map(|row| row.id);
+        (self.selected_game != before || game_id != old_id).then_some(LanLobbyAction::SelectGame {
+            game_id,
             change: LanSelectionChange::Clamped,
         })
     }
@@ -1114,6 +1118,23 @@ mod tests {
             ),
             vec![LanLobbyAction::NameChanged("玩家".into())]
         );
+    }
+
+    #[test]
+    fn retiring_a_route_refreshes_the_game_at_the_same_index() {
+        let mut lobby = LanLobbyState::new("Guest");
+        let row = |id| LanGameRow { id, name: format!("Game {id}"), open: true };
+        lobby.replace_games(vec![row(1), row(2)]);
+        lobby.select_game(1);
+        assert_eq!(
+            lobby.replace_games(vec![row(2)]),
+            Some(LanLobbyAction::SelectGame {
+                game_id: Some(2),
+                change: LanSelectionChange::Clamped,
+            })
+        );
+        assert_eq!(lobby.selected_game, 1);
+        assert_eq!(lobby.replace_games(vec![row(2)]), None);
     }
 
     #[test]

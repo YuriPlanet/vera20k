@@ -73,7 +73,6 @@
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::mind_control_rules::CaptureReason;
@@ -412,18 +411,19 @@ impl CaptureVictimFacts {
         target_obj: &ObjectType,
         frame: u32,
         ares: bool,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> Self {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction. A
         // module's `ImmunityFlags` bit 0 replaces gate 3.
         let refused = target.module_immune(MindControl, target_obj.immune_to_psionics)
-            || (target.category() == EntityCategory::Unit
+            || (target.category().is_unit()
                 && target.bunker.link().installed_in().is_some())
             || target.seldom.mind_control.is_mind_controlled()
             || target.seldom.mind_control.house_controller().is_some()
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability(),
+                invulnerability.as_ref(),
                 frame,
             )
             // CanCapture471D1E..471D2C reads raw current +AC for every
@@ -462,6 +462,31 @@ pub(crate) struct CaptureControllerFacts {
 }
 
 impl CaptureControllerFacts {
+    /// Capacity of a fresh recruit that can hold multiple victims.
+    /// A single replacement link can hold only one at a time.
+    pub(crate) fn new_multi(owner: InternedId, unit: &ObjectType, rules: &RuleSet) -> Option<Self> {
+        let manager = init_capture_manager(unit, rules)?;
+        let max_control = manager.max_control();
+        if max_control <= 1
+            && (!manager.infinite() || (!cfg!(feature = "phobos") && max_control == 1))
+        {
+            return None;
+        }
+        Some(Self {
+            owner,
+            max_control,
+            count: 0,
+            total_size: 0,
+            infinite: manager.infinite(),
+            #[cfg(feature = "phobos")]
+            ignore_size: rules.mind_control_ignore_size_for(unit),
+            #[cfg(not(feature = "phobos"))]
+            ignore_size: true,
+            // There is no earlier victim to release.
+            release_victim: false,
+        })
+    }
+
     /// `None` without a manager or resolvable owner type. GetFireError
     /// dereferences the manager unconditionally for a MindControl warhead
     /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose
@@ -850,12 +875,13 @@ fn ra2_can_capture_victim(
     target: &GameEntity,
     target_obj: &ObjectType,
     binary_frame: u32,
+    invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
 ) -> bool {
     target.owner() != controller_owner
         && !target.module_immune(MindControl, target_obj.immune_to_psionics)
         && !target.seldom.mind_control.is_mind_controlled()
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            invulnerability.as_ref(),
             binary_frame,
         )
 }
@@ -880,7 +906,13 @@ pub(crate) fn can_capture(
     };
     if rules.ra2() {
         return controller.capture_manager().is_some()
-            && ra2_can_capture_victim(controller.owner(), target, target_obj, binary_frame);
+            && ra2_can_capture_victim(
+                controller.owner(),
+                target,
+                target_obj,
+                binary_frame,
+                entities.invulnerability(target_id),
+            );
     }
     let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
         return false;
@@ -893,6 +925,7 @@ pub(crate) fn can_capture(
             target_obj,
             binary_frame,
             rules.ares_form(),
+            entities.invulnerability(target_id),
         ),
     )
 }
@@ -914,7 +947,7 @@ fn announce_controlled_building(
 ) {
     if entities
         .get(target_id)
-        .is_some_and(|target| target.category() == EntityCategory::Structure)
+        .is_some_and(|target| target.category().is_structure())
     {
         announce_building_capture(
             entities, interner, session, sounds, houses, target_id, new_owner, rules,
@@ -1201,14 +1234,16 @@ impl Simulation {
         ) {
             return false;
         }
-        reset_captured_orders(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            target_id,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
+        if !rules.captive_keeps_orders() {
+            reset_captured_orders(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                target_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+        }
         decide_unit_fate(
             self.playfield_bounds(),
             &mut self.substrate,
@@ -1277,7 +1312,7 @@ impl Simulation {
 /// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
 /// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
 /// already controlled.
-pub(crate) fn can_be_perma_mind_controlled(
+pub fn can_be_perma_mind_controlled(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1292,7 +1327,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     if rules.ares_form() && object.driver_killed() {
         return false;
     }
-    if object.category() == EntityCategory::Structure {
+    if object.category().is_structure() {
         return false;
     }
     let Some(object_type) = interner.object_type(object.type_ref(), rules) else {
@@ -1300,7 +1335,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     };
     !object.module_immune(MindControl, object_type.immune_to_psionics)
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            object.invulnerability(),
+            entities.invulnerability(id).as_ref(),
             binary_frame,
         )
         && !object_type.balloon_hover
@@ -1805,6 +1840,7 @@ impl Simulation {
 /// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
 /// is deploying (Unload) or the object is Selling or under Construction,
 /// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
+/// [`RuleSet::captive_keeps_orders`] leaves this out.
 fn reset_captured_orders(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -1816,7 +1852,7 @@ fn reset_captured_orders(
         return;
     };
     let target_mission = target_hot.mission();
-    let simple_deployer_unloading = target.category() == EntityCategory::Unit
+    let simple_deployer_unloading = target.category().is_unit()
         && target_mission.current().known() == Some(MissionType::Unload)
         && interner
             .object_type(target.type_ref(), rules)
@@ -1846,7 +1882,7 @@ pub(crate) fn mind_control_ring_z_offset(
     rules: &RuleSet,
 ) -> Option<i32> {
     let object = interner.object_type(target.type_ref(), rules)?;
-    Some(if target.category() == EntityCategory::Structure {
+    Some(if target.category().is_structure() {
         let height = rules
             .art()
             .get(&object.image)
@@ -1885,7 +1921,7 @@ fn attach_control_ring(
     let Some(target) = substrate.entities.get(target_id) else {
         return;
     };
-    let building = target.category() == EntityCategory::Structure;
+    let building = target.category().is_structure();
     let Some(offset) = mind_control_ring_z_offset(target, interner, rules) else {
         return;
     };
@@ -2023,10 +2059,11 @@ impl Simulation {
             target,
             target_obj,
             self.session.binary_frame(),
+            self.substrate.entities.invulnerability(target_id),
         ) {
             return false;
         }
-        let foot = target.category() != EntityCategory::Structure;
+        let foot = !target.category().is_structure();
         if !self.transfer_and_enlist(
             controller_id,
             target_id,
@@ -2349,7 +2386,7 @@ fn decide_unit_fate(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    if unit.category() != EntityCategory::Structure {
+    if !unit.category().is_structure() {
         let left = substrate.call_follow_ups.len();
         crate::sim::teams::leave_team(
             object_placement_scope.depth(),
@@ -2489,7 +2526,7 @@ pub(crate) fn decide_unit_fate_tail(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    let unit_is_foot = unit.category() != EntityCategory::Structure;
+    let unit_is_foot = !unit.category().is_structure();
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
         return;
     };
@@ -2878,10 +2915,7 @@ pub(crate) fn capture_overload_aftermath(
         );
         substrate
             .entities
-            .get_mut(controller_id)
-            .expect("live overload controller remains represented")
-            .rocking_mut()
-            .set_vel_sideways_native(velocity);
+            .set_vel_sideways_native(controller_id, velocity);
     }
 }
 
@@ -2946,3 +2980,7 @@ fn capture_decision(table: &[i32], roll: i32) -> Option<u8> {
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "capture_manager_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "capture_manager_orders_tests.rs"]
+mod orders_tests;

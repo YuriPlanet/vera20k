@@ -14,16 +14,20 @@ use std::hash::{Hash, Hasher};
 
 use vera20k_wasm_ext_abi::{ModuleState, PAGE_BYTES};
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{CommandEnvelope, CommandRefusal, CommandSender};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::GameEntityRuntime;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub use vera20k_sim_world::sim::ext_state::ext_state_state::ModuleSource;
@@ -60,6 +64,61 @@ pub(crate) use decide::{
 };
 pub use decide::{DecideAsk, Decided};
 pub(crate) use event_types::ModuleShot;
+/// Captured own-actor ownership/type and observable target cell for a real
+/// F3 errand effect event. Captured before the effect mutates/removes the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ErrandEffectMeta {
+    pub(crate) house_index: u32,
+    pub(crate) type_id: i32,
+    pub(crate) cell: (u16, u16),
+}
+
+impl ErrandEffectMeta {
+    /// Capture the own actor facts and target observability for one real
+    /// errand effect event. Returns None unless the actor exists and the target
+    /// exists as itself/own or as a currently visible non-disguised object for
+    /// the actor owner: hidden/foreign target IDs are never published.
+    pub(crate) fn capture(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        houses: &Houses,
+        alliances: &HouseAlliances,
+        fog: &FogState,
+        terrain: Option<&ResolvedTerrainGrid>,
+        rules: &RuleSet,
+        actor: u64,
+        target: u64,
+    ) -> Option<Self> {
+        let actor_entity = entities.get(actor)?;
+        let owner = actor_entity.owner();
+        let house_index = u32::try_from(houses.index_of(owner)?).ok()?;
+        let handle = interner.type_handle(actor_entity.type_ref(), rules)?;
+        let type_id = i32::try_from(handle.0).ok()?;
+        let (target_entity, target_status) = entities.get_with_status(target)?;
+        if target_entity.owner() != owner
+            && (!crate::sim::world::object_seen_by(
+                interner,
+                session,
+                houses,
+                fog.simulation_sight(owner),
+                alliances,
+                terrain,
+                rules,
+                target_entity,
+                target_status,
+            ) || target_entity.is_disguised_to(owner, Some(fog), Some(alliances), interner))
+        {
+            return None;
+        }
+        Some(Self {
+            house_index,
+            type_id,
+            cell: (target_entity.position.rx(), target_entity.position.ry()),
+        })
+    }
+}
+
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
     module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,
@@ -496,6 +555,34 @@ pub struct OrderReceipt {
     pub state: DispatchState,
 }
 impl OrderReceipt {
+    /// Deterministic guest notification payload. The caller must authenticate
+    /// the current standard seat and emit only inside the canonical drain.
+    /// value: submit_frame:u32 | ordinal:u32, high word first;
+    /// value2: requested:u16 | applied:u16 | refused:u16, low word first.
+    /// id: 0 not dispatched, 1 receiver results, 2 cancelled.
+    /// EventRecord.frame is the dispatch frame (not the delivery frame).
+    /// Counts beyond the wire bound are unavailable, never truncated.
+    pub(crate) fn dispatch_event(self, product: Option<u64>) -> Option<ModuleEvent> {
+        let house = u32::try_from(self.ticket.house).ok()?;
+        let key = (u64::from(self.ticket.frame) << 32) | u64::from(self.ticket.ordinal);
+        let requested = u64::from(u16::try_from(self.requested).ok()?);
+        let applied = u64::from(u16::try_from(self.applied).ok()?);
+        let refused = u64::from(u16::try_from(self.refused).ok()?);
+        Some(ModuleEvent {
+            house: Some(house),
+            other: if self.state == DispatchState::ReceiverResults
+                && self.requested == 1 && self.applied == 1 && self.refused == 0
+            { product.filter(|&id| i64::try_from(id).is_ok()).unwrap_or(0) } else { 0 },
+            value: key as i64,
+            value2: (requested | (applied << 16) | (refused << 32)) as i64,
+            id: match self.state {
+                DispatchState::NotDispatched => 0,
+                DispatchState::ReceiverResults => 1,
+                DispatchState::Cancelled => 2,
+            },
+            ..ModuleEvent::new(vera20k_wasm_ext_abi::triggers::EVENT_ORDER_DISPATCHED, 0)
+        })
+    }
     pub fn note(&mut self, applied: usize, refused: usize) {
         self.applied = self.applied.saturating_add(applied);
         self.refused = self.refused.saturating_add(refused);
@@ -1385,6 +1472,159 @@ impl Simulation {
         }
         if let Some(vtable) = self.ext_driver.vtable() {
             (vtable.raise_event)(self, rules, frame_effects, event);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn errand_effect_observable_for_test(&self, rules: &RuleSet, actor: u64, target: u64) -> bool {
+        ErrandEffectMeta::capture(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            &self.house_alliances,
+            &self.fog,
+            self.map.resolved_terrain.as_ref(),
+            rules,
+            actor,
+            target,
+        )
+        .is_some()
+    }
+
+    /// Raise one own-seat F3 errand positive effect event from captured real
+    /// effect metadata. Payload: house actor-owner index, subject actor raw,
+    /// other target raw, id actor TechnoType low ID, cell target cell, value=0,
+    /// value2=0; frame is stamped when the EventRecord is built.
+    pub(crate) fn raise_errand_effect_event(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        kind: i32,
+        actor: u64,
+        target: u64,
+        meta: ErrandEffectMeta,
+    ) {
+        self.raise_module_event(
+            rules,
+            frame_effects,
+            ModuleEvent {
+                house: Some(meta.house_index),
+                other: target,
+                cell: Some(meta.cell),
+                id: meta.type_id,
+                value: 0,
+                value2: 0,
+                ..ModuleEvent::new(kind, actor)
+            },
+        );
+    }
+
+    /// Raise `RepairToggled` for a recorded exact 0<->1 repair-byte
+    /// transition using the owner and type captured at the switch. Payload
+    /// matches the original command emit: `house=owner index`, `subject=id`,
+    /// `other=0`, `id=TechnoType low ID`, `value=on`, `value2=previous`.
+    fn raise_repair_toggled_transition(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        building: u64,
+        owner: crate::sim::intern::InternedId,
+        type_ref: crate::sim::intern::InternedId,
+        on: bool,
+        previous: bool,
+        source: i64,
+    ) {
+        if on == previous {
+            return;
+        }
+        let Some(name) = self.interner.try_resolve(type_ref) else {
+            return;
+        };
+        let Some(handle) = rules.type_handle(name) else {
+            return;
+        };
+        let Ok(type_id) = i32::try_from(handle.0) else {
+            return;
+        };
+        let Some(house) = self
+            .houses
+            .index_of(owner)
+            .and_then(|index| u32::try_from(index).ok())
+        else {
+            return;
+        };
+        self.raise_module_event(
+            rules,
+            frame_effects,
+            ModuleEvent {
+                house: Some(house),
+                value: on as i64,
+                value2: previous as i64,
+                other: source.max(0) as u64,
+                id: type_id,
+                ..ModuleEvent::new(
+                    vera20k_wasm_ext_abi::triggers::EVENT_REPAIR_TOGGLED,
+                    building,
+                )
+            },
+        );
+    }
+
+    /// Raise `RepairToggled` if `id` is now in a different repair state than
+    /// `previous`. Used by direct writes outside the production queue (e.g.
+    /// `ChangeOwner` capture stop). Never emits for an unchanged byte.
+    pub(crate) fn raise_repair_toggled(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        id: u64,
+        previous: bool,
+        source: i64,
+    ) {
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let on = entity.building.repairing.is_on();
+        if on == previous {
+            return;
+        }
+        let owner = entity.owner();
+        let type_ref = entity.type_ref();
+        self.raise_repair_toggled_transition(
+            rules,
+            frame_effects,
+            id,
+            owner,
+            type_ref,
+            on,
+            previous,
+            source,
+        );
+    }
+
+    /// Drain every exact repair-byte transition recorded by low-level repair
+    /// writers and raise its `RepairToggled` module event in order. Call at
+    /// the command/world boundary right after the repair-producing call.
+    pub(crate) fn drain_repair_toggles(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        if self.substrate.repair_toggles.is_empty() {
+            return;
+        }
+        for toggle in self.substrate.repair_toggles.take() {
+            self.raise_repair_toggled_transition(
+                rules,
+                frame_effects,
+                toggle.building,
+                toggle.owner,
+                toggle.type_ref,
+                toggle.on,
+                !toggle.on,
+                toggle.source as i64,
+            );
         }
     }
 

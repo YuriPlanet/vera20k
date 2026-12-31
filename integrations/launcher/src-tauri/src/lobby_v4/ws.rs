@@ -7,16 +7,57 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::watch;
+use tokio::time::MissedTickBehavior;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 use super::{
     emit_lobby_status_alert, extract_api_error, normalize_lobby_url, status_from_session,
-    ActiveSession, LobbyEventsPayload, LobbyManager, GAME_QUICK_MATCH_FLAG,
+    ActiveSession, LobbyEventsPayload, LobbyManager, Request, GAME_QUICK_MATCH_FLAG,
 };
+
+/// The game's own lobby connection uses the same times.
+const ACK_INTERVAL: Duration = Duration::from_secs(15);
+const ACK_REPLY: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const ROOM_LIST_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The lobby answers every ACK. One left unanswered means the connection has
+/// died, even while the socket still looks open.
+#[derive(Default)]
+pub(super) struct AckWatch {
+    pub(super) due: Option<Instant>,
+}
+
+impl AckWatch {
+    /// Later ACKs do not extend the wait for the first unanswered one.
+    pub(super) fn sent(&mut self, now: Instant) {
+        self.due.get_or_insert(now + ACK_REPLY);
+    }
+
+    pub(super) fn heard(&mut self) {
+        self.due = None;
+    }
+
+    async fn overdue(&self) {
+        match self.due {
+            Some(due) => tokio::time::sleep_until(due.into()).await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// Ends its task when the one that holds it ends.
+struct AbortOnDrop(tauri::async_runtime::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 pub fn build_events_ws_url(lobby_url: &str, after: u64) -> Result<String, String> {
     let base = normalize_lobby_url(Some(lobby_url));
@@ -81,6 +122,11 @@ pub(super) fn update_session_from_events(sess: &mut ActiveSession, events: &[Val
                     continue;
                 }
                 let channel = payload.and_then(|p| p.get("channel"));
+                // The answer to the request that led here may be lost.
+                if let Some(name) = channel.and_then(|c| c.get("name")).and_then(Value::as_str) {
+                    let led_here = |request: &Request| request.room.eq_ignore_ascii_case(name);
+                    sess.requests.moved(led_here);
+                }
                 let ch_kind = channel.and_then(|c| c.get("kind")).and_then(Value::as_u64);
                 if ch_kind == Some(41) {
                     let tournament = channel
@@ -111,6 +157,7 @@ pub(super) fn update_session_from_events(sess: &mut ActiveSession, events: &[Val
                     sess.active_match_id = Some(mid.to_string());
                 }
             }
+            "start_rejected" => sess.active_match_id = None,
             "channel_left" | "kicked" => {
                 sess.active_match_id = None;
                 sess.room_tournament = 0;
@@ -135,9 +182,8 @@ impl LobbyManager {
             }
             return Ok(payload);
         }
-        // The lobby's `POST /v1/commands` returns already-pending unread events first
-        // (`pendingResponse`), queuing `watch_started` at the next cursor, and the concurrent
-        // WebSocket stream may consume it in parallel. Drain /v1/events and check recorded grants.
+        // The grant can also come behind the reply, or on the WebSocket stream, which records it.
+        // Drain /v1/events and check recorded grants.
         for _ in 0..8 {
             if let Some(payload) = {
                 let mut guard = self.session.lock().await;
@@ -179,7 +225,12 @@ impl LobbyManager {
 
     /// Starts a relay probe pass when one is due, never while a game starts
     /// or runs.
-    pub(super) fn maybe_probe(&self, app: &AppHandle, base: &str, stop_rx: &watch::Receiver<bool>) {
+    pub(super) fn maybe_probe(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        base: &str,
+        stop_rx: &watch::Receiver<bool>,
+    ) {
         if *stop_rx.borrow() {
             return;
         }
@@ -195,7 +246,7 @@ impl LobbyManager {
     /// otherwise.
     fn spawn_relay_probe_task(
         &self,
-        app: AppHandle,
+        app: AppHandle<impl Runtime>,
         base: String,
         token: String,
         mut stop_rx: watch::Receiver<bool>,
@@ -237,15 +288,7 @@ impl LobbyManager {
                 }
                 stop_watch.store(true, Ordering::Release);
             });
-            struct AbortOnDrop(Option<tauri::async_runtime::JoinHandle<()>>);
-            impl Drop for AbortOnDrop {
-                fn drop(&mut self) {
-                    if let Some(handle) = self.0.take() {
-                        handle.abort();
-                    }
-                }
-            }
-            let _watcher_guard = AbortOnDrop(Some(watcher_handle));
+            let _watcher_guard = AbortOnDrop(watcher_handle);
 
             let res = match mgr
                 .http
@@ -390,9 +433,32 @@ impl LobbyManager {
         });
     }
 
+    /// Refreshes the room list, and starts relay probe passes as they come
+    /// due (`maybe_probe`). The lobby can take many seconds to answer, and
+    /// its news must not wait for that.
+    fn spawn_room_list_refresh(
+        &self,
+        app: AppHandle<impl Runtime>,
+        base: String,
+        stop_rx: watch::Receiver<bool>,
+    ) -> AbortOnDrop {
+        let mgr = self.clone();
+        AbortOnDrop(tauri::async_runtime::spawn(async move {
+            let mut tick = tokio::time::interval(ROOM_LIST_INTERVAL);
+            tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                if let Ok(snap) = mgr.fetch_snapshot_internal().await {
+                    let _ = app.emit("lobby-snapshot", &snap);
+                    mgr.maybe_probe(&app, &base, &stop_rx);
+                }
+            }
+        }))
+    }
+
     pub(super) async fn spawn_stream_worker(
         &self,
-        app: AppHandle,
+        app: AppHandle<impl Runtime>,
         session_base: String,
     ) -> watch::Receiver<bool> {
         if let Some(old) = self.stop_tx.lock().await.take() {
@@ -404,10 +470,8 @@ impl LobbyManager {
 
         let mgr = self.clone();
         tauri::async_runtime::spawn(async move {
+            let _room_list = mgr.spawn_room_list_refresh(app.clone(), session_base, rx.clone());
             let mut backoff_secs = 5u64;
-            // The snapshot refresh also starts relay probe passes as they come
-            // due (`maybe_probe`), while the lobby answers.
-            let mut snapshot_tick = tokio::time::interval(Duration::from_secs(5));
             // A stream that was up has dropped: probe again once it is back.
             // A first connect that fails is not one; sign-in already probed.
             let mut ws_disconnected = false;
@@ -434,43 +498,41 @@ impl LobbyManager {
                 }
 
                 let ws_connect = match req_ok {
-                    Ok(r) => tokio_tungstenite::connect_async(r).await,
-                    Err(e) => Err(e),
+                    Ok(r) => tokio::select! {
+                        _ = rx.changed() => continue,
+                        connected = tokio::time::timeout(
+                            CONNECT_TIMEOUT,
+                            tokio_tungstenite::connect_async(r),
+                        ) => connected.ok().and_then(Result::ok),
+                    },
+                    Err(_) => None,
                 };
 
                 match ws_connect {
-                    Ok((ws_stream, _)) => {
+                    Some((ws_stream, _)) => {
                         backoff_secs = 5;
                         mgr.set_stream_mode(&app, "ws").await;
                         if ws_disconnected {
                             mgr.probe_again();
                         }
                         let (mut ws_tx, mut ws_rx) = ws_stream.split();
-                        let mut ack_tick = tokio::time::interval(Duration::from_secs(15));
+                        let mut ack_tick = tokio::time::interval(ACK_INTERVAL);
                         ack_tick.tick().await; // skip immediate tick
+                        let mut ack = AckWatch::default();
 
                         loop {
+                            // In this order, frames that arrived while this loop was held
+                            // up count before the silence is judged.
                             tokio::select! {
+                                biased;
                                 _ = rx.changed() => {
                                     if *rx.borrow() {
                                         let _ = ws_tx.close().await;
                                         return;
                                     }
                                 }
-                                _ = ack_tick.tick() => {
-                                    let cur = mgr.session.lock().await.as_ref().map(|s| s.cursor).unwrap_or(0);
-                                    let ack_msg = json!({ "ack": cur }).to_string();
-                                    if ws_tx.send(Message::Text(ack_msg.into())).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                _ = snapshot_tick.tick() => {
-                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
-                                        let _ = app.emit("lobby-snapshot", &snap);
-                                        mgr.maybe_probe(&app, &session_base, &rx);
-                                    }
-                                }
                                 maybe_msg = ws_rx.next() => {
+                                    ack.heard();
                                     match maybe_msg {
                                         Some(Ok(Message::Text(txt))) => {
                                             if let Ok(parsed) = serde_json::from_str::<Value>(&txt) {
@@ -497,11 +559,20 @@ impl LobbyManager {
                                         _ => {}
                                     }
                                 }
+                                _ = ack.overdue() => break,
+                                _ = ack_tick.tick() => {
+                                    let cur = mgr.session.lock().await.as_ref().map(|s| s.cursor).unwrap_or(0);
+                                    let ack_msg = json!({ "ack": cur }).to_string();
+                                    if ws_tx.send(Message::Text(ack_msg.into())).await.is_err() {
+                                        break;
+                                    }
+                                    ack.sent(Instant::now());
+                                }
                             }
                         }
                         ws_disconnected = true;
                     }
-                    Err(_) => {
+                    None => {
                         // Fall back to HTTP polling during reconnect window
                         mgr.set_stream_mode(&app, "poll").await;
                         let deadline = tokio::time::Instant::now() + Duration::from_secs(backoff_secs);
@@ -516,12 +587,6 @@ impl LobbyManager {
                                         return;
                                     }
                                 }
-                                _ = snapshot_tick.tick() => {
-                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
-                                        let _ = app.emit("lobby-snapshot", &snap);
-                                        mgr.maybe_probe(&app, &session_base, &rx);
-                                    }
-                                }
                             }
                         }
                         backoff_secs = (backoff_secs * 2).min(60);
@@ -532,7 +597,7 @@ impl LobbyManager {
         initial_stop_rx
     }
 
-    async fn set_stream_mode(&self, app: &AppHandle, mode: &str) {
+    async fn set_stream_mode(&self, app: &AppHandle<impl Runtime>, mode: &str) {
         let guard = {
             let mut g = self.session.lock().await;
             if let Some(s) = g.as_mut() {
@@ -546,7 +611,11 @@ impl LobbyManager {
         }
     }
 
-    async fn deliver_polled_frame(&self, app: &AppHandle, parsed: Value) {
+    async fn deliver_polled_frame(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        parsed: Value,
+    ) -> LobbyEventsPayload {
         let mut events = parsed
             .get("events")
             .and_then(|v| v.as_array())
@@ -565,18 +634,20 @@ impl LobbyManager {
                 update_session_from_events(sess, &events);
             }
         }
-        if !events.is_empty() {
-            let _ = app.emit(
-                "lobby-events",
-                &LobbyEventsPayload {
-                    events,
-                    cursor: new_cursor,
-                },
-            );
+        let news = LobbyEventsPayload {
+            events,
+            cursor: new_cursor,
+        };
+        if !news.events.is_empty() {
+            let _ = app.emit("lobby-events", &news);
         }
+        news
     }
 
-    async fn poll_events_once(&self, app: &AppHandle) -> Result<(), String> {
+    pub(super) async fn poll_events_once(
+        &self,
+        app: &AppHandle<impl Runtime>,
+    ) -> Result<LobbyEventsPayload, String> {
         let (base, token, cursor, active_match_id) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
@@ -598,21 +669,29 @@ impl LobbyManager {
             .await;
         if let Ok(r) = res {
             let st = r.status();
+            let body = r.text().await;
+            if !self.signed_in_with(&token).await {
+                return Err("signed_out".to_string());
+            }
             if st == reqwest::StatusCode::UNAUTHORIZED {
                 *self.session.lock().await = None;
                 let status_ev = status_from_session(&None, &base, Some("Session expired".to_string()));
                 let _ = app.emit("lobby-status", &status_ev);
                 return Err("unauthorized".to_string());
             }
-            if st == reqwest::StatusCode::GONE {
+            // The lobby no longer has the news after this cursor.
+            if st == reqwest::StatusCode::CONFLICT {
                 if let Some(mid) = active_match_id {
-                    if self.resume_match(app, &mid).await.is_ok() {
-                        return Ok(());
+                    match self.try_resume_match(app, &mid).await {
+                        Err(e) if !e.temporary => {}
+                        // Resumed, or the lobby is busy and the next poll asks again. It
+                        // takes no logout during a match.
+                        _ => return Ok(LobbyEventsPayload::default()),
                     }
                 }
-                // Cursor evicted outside an active match, or match resume failed:
-                // terminate the stale session cleanly instead of looping on 410 GONE.
-                *self.session.lock().await = None;
+                // Outside an active match, or match resume failed: sign out, so that
+                // the room does not keep this player, instead of looping on the refusal.
+                self.sign_out(app).await;
                 let status_ev = status_from_session(
                     &None,
                     &base,
@@ -622,17 +701,17 @@ impl LobbyManager {
                 return Err("cursor_expired".to_string());
             }
             if st == reqwest::StatusCode::UPGRADE_REQUIRED {
-                let txt = r.text().await.unwrap_or_default();
+                let txt = body.unwrap_or_default();
                 let err = extract_api_error(st, &txt);
                 emit_lobby_status_alert(app, st, &txt, &err);
-                return Ok(());
+                return Ok(LobbyEventsPayload::default());
             }
             if st.is_success() {
-                if let Ok(parsed) = r.json::<Value>().await {
-                    self.deliver_polled_frame(app, parsed).await;
+                if let Some(parsed) = body.ok().and_then(|txt| serde_json::from_str(&txt).ok()) {
+                    return Ok(self.deliver_polled_frame(app, parsed).await);
                 }
             }
         }
-        Ok(())
+        Ok(LobbyEventsPayload::default())
     }
 }

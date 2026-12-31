@@ -10,6 +10,9 @@ type Point = (u16, u16);
 const RAMP_TURN: f32 = 2.0;
 const CHANGE_LANE: f32 = 16.0;
 const AGAINST_FLOW: f32 = 8.0;
+// Leaving the lane and coming back costs less than waiting for a parked
+// friend, which may refuse to make room for a driver it faces.
+const PARKED_AHEAD: f32 = 2.0 * CHANGE_LANE;
 const LOOK_PAST_RAMP: u16 = 8;
 
 #[derive(Clone, Copy)]
@@ -246,6 +249,23 @@ impl<'a, E: SearchFootEntry + ?Sized> Guide<'a, E> {
         }
     }
 
+    fn parked(&self, pos: Point) -> bool {
+        self.entry.corridor_parked(pos, MovementLayer::Bridge)
+    }
+
+    /// Whether another lane has no one parked in this row and the next.
+    /// Without one there is no easy way round, and friends scattered over
+    /// the deck are no reason to take a distant bridge.
+    fn room_beside(&self, span: &Span, pos: Point) -> bool {
+        let (along, _) = span.project(pos);
+        let next = along.saturating_add_signed(span.advance as i16);
+        (span.center.saturating_sub(1)..=span.center.saturating_add(1)).any(|side| {
+            [along, next]
+                .iter()
+                .all(|&row| !self.parked(span.project((row, side))))
+        })
+    }
+
     pub(super) fn cost(&mut self, from: Point, to: Point, on: bool, next: bool) -> f32 {
         let spot = if on { from } else { to };
         if !self.span.is_some_and(|s| s.contains(spot)) {
@@ -254,7 +274,10 @@ impl<'a, E: SearchFootEntry + ?Sized> Guide<'a, E> {
         let Some(span) = self.span else {
             return 0.0;
         };
-        let turn = span.penalty(from, to, on, next);
+        let mut turn = span.penalty(from, to, on, next);
+        if next && self.parked(to) && self.room_beside(&span, to) {
+            turn += PARKED_AHEAD;
+        }
         // Just past a ramp, a retry around a moving neighbour can
         // otherwise send the driver back across the entire bridge.
         // Price re-entry away from a nearby goal like a marked,

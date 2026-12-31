@@ -130,12 +130,12 @@ fn relocating_owner(category: EntityCategory, type_name: &str, target: (u16, u16
         category,
         0,
         5,
-        category == EntityCategory::Unit,
+        category.is_unit(),
     );
     // Preserve this fixture's original centre pose: the target coordinate is
     // also the centre. An Infantry constructor starts in slot2, so name the
     // supplied centre premise rather than accidentally changing the old test.
-    if category == EntityCategory::Infantry {
+    if category.is_infantry() {
         entity
             .position
             .set_sub_x_for_test(crate::util::lepton::CELL_CENTER_LEPTON);

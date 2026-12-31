@@ -428,7 +428,7 @@ impl Simulation {
             .entities
             .iter_sorted()
             .find(|(_, entity)| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
             })
             .map(|(id, _)| id)
             .expect("simulation has a structure");

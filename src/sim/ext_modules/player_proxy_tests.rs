@@ -107,9 +107,11 @@ fn player_proxy_manual_records_hold_only_what_they_command() {
         .write_into(&mut cameo);
     let special = SpecialPlaceRecord { house_id, frame, type_index: 0, cell: (12, 10) }.encode().unwrap();
     let planning = CommandRecord::encode(0x2B, i32::from(house_id), frame, header.payload()).unwrap();
+    let here = scene.sim.encode_presence_record(owner, true, 0).unwrap();
     assert_eq!(left(cameo), (true, [true, false, true, true]));
     assert_eq!(left(place(0, 12, 10)), (true, [true, true, false, true]));
     assert_eq!(left(place(-1, 0, 0)), (false, [true; 4]), "a finished unit leaves by itself");
+    assert_eq!(left(here), (false, [true; 4]), "the game says by itself that its player is here");
     assert_eq!(left(special), (true, [true, true, true, false]));
     assert_eq!(left(planning), (true, [false, true, true, true]));
     assert_eq!(left(stop(actor)), (true, [false, true, true, true]));
@@ -129,6 +131,25 @@ fn player_proxy_authority_refuses_unapproved_network_and_foreign_actor() {
     scene.sim.session_mut_for_test().set_current_house_for_test(None);
     assert!(matches!(authority.issue(&mut scene.sim, &scene.rules, &movement(scene.hidden_enemy)), Err(Refusal::Authority)));
     assert_eq!(scene.sim.pending_local_command_count(), 0);
+}
+
+#[test]
+fn player_proxy_deploy_waits_for_berserk_to_expire() {
+    let mut scene = local_scene(false);
+    let sim = &mut scene.sim;
+    let mcv = sim.spawn_object("MCV", "Americans", 15, 15, 0, &scene.rules).unwrap();
+    sim.resolve_type_handles(&scene.rules);
+    let authority = PlayerAuthority::bind(sim, Policy::OfflineOnly).unwrap();
+    let deploy = Command::DeployMcv { entity_id: mcv };
+    assert!(sim.entities_mut_for_test().apply_psychedelic(mcv, 1, true));
+    assert!(matches!(
+        authority.issue(sim, &scene.rules, &deploy),
+        Err(Refusal::NativeRefused)
+    ));
+    assert_eq!(sim.pending_local_command_count(), 0);
+    assert!(sim.entities_mut_for_test().count_down_berserk(mcv));
+    authority.issue(sim, &scene.rules, &deploy).unwrap();
+    assert_eq!(sim.pending_local_command_count(), 1);
 }
 
 #[test]

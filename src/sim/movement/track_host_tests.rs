@@ -154,6 +154,136 @@ fn terminal_saved_reached_clears_callback_navcom_and_only_live_queue_head() {
     );
 }
 
+/// Drive 0x004B2121..0x004B21A6 / Ship 0x006A1764..0x006A17E9: the NavCom
+/// cell, then the height against the destination's Z, which is 0 when the
+/// destination is empty.
+#[test]
+fn arrival_measures_an_empty_destination_from_height_zero() {
+    use crate::sim::components::NavTargetRef;
+    let rules = RuleSet::empty_for_test();
+    for family in [TrackFamily::Drive, TrackFamily::Ship] {
+        let (mut sim, _, _) = fixture(family, 0);
+        // The terminal has retired the head by the time it asks.
+        set_head(sim.substrate.entities.get_mut(1).unwrap(), family, None);
+        let mut reached = |z, destination, nav| {
+            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            entity.position.set_exact_z_leptons_for_test(Some(z));
+            entity.navigation.set_nav_com_for_test(nav);
+            assert!(
+                entity
+                    .locomotor
+                    .as_mut()
+                    .unwrap()
+                    .store_track_destination(family, destination)
+            );
+            track_reached_destination(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.house_alliances,
+                sim.session.binary_frame(),
+                1,
+                family,
+                rules,
+            )
+            .unwrap()
+        };
+        let here = Some(NavTargetRef::cell(10, 10));
+        for (z, arrives) in [
+            (0, true),
+            (207, true),
+            (-207, true),
+            (208, false),
+            (-208, false),
+            (312, false),
+        ] {
+            assert_eq!(reached(z, None, here), arrives, "{family:?} z={z}");
+        }
+        // A destination on the same high ground still counts.
+        assert!(reached(312, Some(DriveCoord::cell(10, 10, 312)), here));
+        assert!(!reached(0, None, Some(NavTargetRef::cell(10, 9))));
+        assert!(!reached(0, None, None));
+    }
+}
+
+/// A vehicle whose locomotor is stopped on its way into the ordered cell
+/// still finishes that step. It has then arrived: the order ends, and the
+/// vehicle takes up its idle mission, which for a miner on ore is Harvest.
+#[test]
+fn a_vehicle_stopped_on_its_last_step_finishes_its_order_there() {
+    use crate::sim::components::NavTargetRef;
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=TANK\n1=SHIP\n2=MINER\n\
+         [TANK]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [SHIP]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={2BEA74E1-7CCA-11D3-BE14-00104B62A16C}\n\
+         [MINER]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\nMovementZone=Normal\n\
+         Harvester=yes\nResourceGatherer=yes\nStorage=20\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    let goal = (12, 10);
+    for (name, family, idle) in [
+        ("TANK", TrackFamily::Drive, MissionType::Guard),
+        ("SHIP", TrackFamily::Ship, MissionType::Guard),
+        ("MINER", TrackFamily::Drive, MissionType::Harvest),
+    ] {
+        for stopped in [false, true] {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1097);
+            let id = sim
+                .spawn_object(name, "Americans", 10, 10, 0, &rules)
+                .unwrap();
+            sim.map
+                .resolved_terrain
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(goal.0, goal.1)
+                .unwrap()
+                .land_type = crate::rules::terrain_rules::LandType::Tiberium.as_index();
+            let grid = sim.map.path_grid.clone();
+            let tick = |sim: &mut Simulation| {
+                sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 67);
+            };
+            assert!(sim.set_unit_destination(
+                id,
+                NavTargetRef::cell(goal.0, goal.1),
+                &rules,
+                true,
+                &mut FrameEffects::default(),
+            ));
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+            let last_step = (0..200).any(|_| {
+                tick(&mut sim);
+                cell(head(sim.substrate.entities.get(id).unwrap(), family)) == goal
+            });
+            assert!(last_step, "{name} never began its last step");
+            if stopped {
+                sim.foot_stop_driver(id, &rules).unwrap();
+            }
+            for _ in 0..60 {
+                if cell(head(sim.substrate.entities.get(id).unwrap(), family)) != goal {
+                    break;
+                }
+                tick(&mut sim);
+            }
+            let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+            let state = (
+                cell(position_world_coord(&entity.position)),
+                entity.navigation.nav_com(),
+                hot.mission().effective().known(),
+            );
+            assert_eq!(state, (goal, None, Some(idle)), "{name} stopped={stopped}");
+        }
+    }
+}
+
 #[test]
 fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
     use super::super::drive_track;
@@ -1168,8 +1298,15 @@ fn drive_crush_fixture_with(
     let mut rocking = crate::sim::rocking::RockingState::default();
     rocking.set_angles_native_for_test([0.0, f32::from_bits(0x3e99_999a)]);
     rocking.set_vel_forwards_native(NativeF32Bits::from_bits(0x3d23_d70a));
-    actor.set_rocking(Some(rocking));
-    let loco = actor.locomotor.as_mut().unwrap();
+    assert!(sim.substrate.entities.set_rocking_for_test(1, Some(rocking)));
+    let loco = sim
+        .substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap();
     loco.store_drive_straight(input["straight"].as_bool().unwrap());
     loco.store_track_target_fraction(TrackFamily::Drive, SIM_ONE);
     loco.store_track_destination(TrackFamily::Drive, Some(DriveCoord::cell(20, 10, 0)));
@@ -1177,7 +1314,12 @@ fn drive_crush_fixture_with(
     (sim, invocation, rules, registry)
 }
 
-fn assert_crush_history_state(actor: &GameEntity, expected: &serde_json::Value) {
+fn assert_crush_history_state(
+    entities: &crate::sim::entity_store::EntityStore,
+    id: u64,
+    expected: &serde_json::Value,
+) {
+    let actor = entities.get(id).unwrap();
     let word =
         |field: &serde_json::Value| u32::from_str_radix(field.as_str().unwrap(), 16).unwrap();
     let fraction = |key: &str| {
@@ -1188,7 +1330,7 @@ fn assert_crush_history_state(actor: &GameEntity, expected: &serde_json::Value) 
         expected["crush_flag"] == 1
     );
     assert_eq!(
-        actor.rocking().unwrap().native_bits(),
+        entities.rocking(id).unwrap().native_bits(),
         [
             word(&expected["rocking_bits"][0]),
             word(&expected["rocking_bits"][1]),
@@ -1293,7 +1435,7 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
         );
         assert_eq!(moved, 1, "{input}");
         assert!(marked);
-        assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["pre_entry"]);
+        assert_crush_history_state(&sim.substrate.entities, 1, &row["pre_entry"]);
         let advance_speed = |sim: &mut Simulation| {
             let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
             let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
@@ -1309,14 +1451,14 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             );
         };
         advance_speed(&mut sim);
-        assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["speed"]);
-        assert!(!crate::sim::rocking::rocking_system::update(
-            sim.substrate.entities.get_mut(1).unwrap(),
+        assert_crush_history_state(&sim.substrate.entities, 1, &row["speed"]);
+        assert!(!sim.substrate.entities.update_rocking(
+            1,
             rules.object("MTNK").unwrap(),
             SIM_ONE,
             0,
         ));
-        assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["rocking"]);
+        assert_crush_history_state(&sim.substrate.entities, 1, &row["rocking"]);
         let at = {
             let actor = sim.substrate.entities.get(1).unwrap();
             (actor.position.rx(), actor.position.ry())
@@ -1329,7 +1471,7 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-        assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["per_cell"]);
+        assert_crush_history_state(&sim.substrate.entities, 1, &row["per_cell"]);
         assert_eq!(
             sim.map
                 .overlay_grid
@@ -1342,10 +1484,7 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
                 || (input["crusher"].as_bool().unwrap() && input["wall"].as_bool().unwrap())
         );
         advance_speed(&mut sim);
-        assert_crush_history_state(
-            sim.substrate.entities.get(1).unwrap(),
-            &row["retained_speed"],
-        );
+        assert_crush_history_state(&sim.substrate.entities, 1, &row["retained_speed"]);
         let (entity, hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
         let health = hot.health();
         let on_bridge = hot.status().on_bridge();
@@ -1363,10 +1502,7 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED,
         );
         advance_speed(&mut sim);
-        assert_crush_history_state(
-            sim.substrate.entities.get(1).unwrap(),
-            &row["refreshed_speed"],
-        );
+        assert_crush_history_state(&sim.substrate.entities, 1, &row["refreshed_speed"]);
         checked += 1;
     }
     assert_eq!(checked, 13);
@@ -1502,9 +1638,8 @@ fn phobos_overlay_key_false_suppresses_the_whole_wall_tilt() {
         },
     );
     assert_eq!(moved, 1);
-    let actor = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
-        actor.rocking().unwrap().native_bits()[3],
+        sim.substrate.entities.rocking(1).unwrap().native_bits()[3],
         0x3d23_d70a,
         "the overlay key false keeps the pre-crush rate"
     );
@@ -1540,9 +1675,8 @@ fn phobos_vehicle_key_false_suppresses_the_unit_crush_tilt() {
         &mut |_, _, _| {},
     );
     assert_eq!(moved, 1);
-    let actor = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
-        actor.rocking().unwrap().native_bits()[3],
+        sim.substrate.entities.rocking(1).unwrap().native_bits()[3],
         0x3d23_d70a,
         "the vehicle key false keeps the pre-crush rate"
     );

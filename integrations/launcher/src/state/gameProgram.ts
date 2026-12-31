@@ -44,6 +44,8 @@ export async function selectGameProgram(path: string | null, current = () => tru
   const accepted = rejected ? null : path;
   if (accepted !== engine.veraBin || rejected || (version && engine.versionStr !== version)) {
     engine.liveProbeJson = null;
+    engine.modError = undefined;
+    state.localMods = null;
     engine.versionStr = version;
     engine.isAppBundle = false;
     forgetMatchDefaults();

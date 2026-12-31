@@ -654,7 +654,7 @@ fn crit_admits(
     if !cell_eligible(land, crit.affects_target(), None, false) {
         return false;
     }
-    let is_strange_building = target.category() == EntityCategory::Structure
+    let is_strange_building = target.category().is_structure()
         && target_object.is_some_and(|object| object.is_1x1_with_undeploy());
     techno_eligible(
         target.category(),
@@ -912,7 +912,7 @@ pub(crate) fn open_topped_damage_factors(
 
 /// `TechnoExt::GetCurrentFirepowerMultiplier` (`Body.cpp:195..223`):
 /// `Techno+0x158`-adjacent `FirepowerMultiplier`, the house bias, the
-/// AttachEffect firepower product, the FIREPOWER rank stage, then the Phobos
+/// AttachEffect firepower products (Phobos and Kratos), the FIREPOWER rank stage, then the Phobos
 /// stage: an occupiable firing building's type `OccupyDamageMultiplier=`,
 /// else a linked bunker's type `BunkerDamageMultiplier=`, else an open-topped
 /// passenger's transport type `OpenTopped.DamageMultiplier=` and the
@@ -933,6 +933,7 @@ pub(crate) fn current_firepower_multiplier(
         .get(&entity.owner())
         .map_or(1.0, |house| f64_bits(house.firepower_bias()));
     multiplier *= entity.phobos_stat_multipliers().firepower;
+    multiplier *= entity.kratos_ae_stats().firepower;
     let object = interner.object_type(entity.type_ref(), rules);
     if let Some(object) = object {
         if has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Firepower) {
@@ -942,7 +943,7 @@ pub(crate) fn current_firepower_multiplier(
     if !rules.phobos() {
         return multiplier;
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         if let Some(object) = object
             && object.can_be_occupied
             && object.can_occupy_fire

@@ -267,6 +267,19 @@ fn desktop_table_covers_every_supported_row() {
     }
 }
 
+/// HD art starts on, but the launcher's row is Off and fixed without a pack,
+/// as in the game's own list. Another test may have a pack just now, so this
+/// goes by what the row says.
+#[test]
+fn hd_art_reads_on_only_with_a_pack() {
+    let profile = read(b"");
+    assert!(profile.hd_art_on());
+    let (_, rows) = controls::edit(&profile, &BTreeMap::new(), &devices()).unwrap();
+    let row = rows.iter().find(|row| row["id"] == "HdLook").unwrap();
+    let pack = row["disabled"] == false;
+    assert_eq!(row["value"], pack.to_string());
+}
+
 #[test]
 fn music_and_zoom_leave_other_profile_bytes_intact() {
     let bytes=b"; Hello\r\n[Audio]\r\nSoundVolume=0.735000\r\nScoreVolume=0.3\r\n[VERA]\r\nZoom=2\r\n[Other]\r\nUnknown=\xe9\r\n";
@@ -275,6 +288,37 @@ fn music_and_zoom_leave_other_profile_bytes_intact() {
     let (after, _) = controls::edit(&profile, &changes, &devices()).unwrap();
     assert_eq!(patch_options(&profile,&after,bytes),
         b"; Hello\r\n[Audio]\r\nSoundVolume=0.735000\r\nScoreVolume=0.600000\r\n[VERA]\r\nZoom=150\r\n[Other]\r\nUnknown=\xe9\r\n");
+}
+
+/// The launcher's switch for the experimental features once decided whether
+/// a saved mix was played, so changing it must not change the mods.
+#[test]
+fn the_experimental_switch_changes_no_saved_mods() {
+    use crate::ui::main_menu_dialogs::options::LauncherCheckboxId::ExperimentalMaster;
+    for (was_on, saved) in [
+        (true, "[Paths]\nMod=A\n[MultiMod]\nFollowsMod=yes\n0=A\n1=B\n"),
+        (false, "[Paths]\nMod=Solo\n"),
+    ] {
+        let master = if was_on { "yes" } else { "no" };
+        let old = format!(
+            "[Paths]\nMod=Solo\n[VERA]\nExperimentalMaster={master}\nMultiModMode=yes\n\
+             [MultiMod]\n0=A\n1=B\n"
+        );
+        let before = read(old.as_bytes());
+        assert_eq!(patch_options(&before, &before, old.as_bytes()), old.as_bytes());
+        let mut after = before.clone();
+        after.tick_box(ExperimentalMaster, !was_on);
+        let output = patch_options(&before, &after, old.as_bytes());
+        assert_eq!(read(&output).box_ticked(ExperimentalMaster), !was_on);
+        // The next save, with the switch as it is now, finds nothing to settle.
+        assert_eq!(crate::util::config::settle_mod_order(&output), output);
+        let text = String::from_utf8(output).unwrap().replace("\r\n", "\n");
+        for line in saved.lines() {
+            assert!(text.lines().any(|kept| kept == line), "{line} in {text}");
+        }
+        assert_eq!(text.contains("[MultiMod]"), was_on, "{text}");
+        assert!(!text.contains("MultiModMode"), "{text}");
+    }
 }
 
 #[test]
@@ -304,29 +348,26 @@ fn unexpected_keys_bad_ranges_and_runtime_actions_are_rejected() {
 }
 
 #[test]
-fn copilot_and_automation_rows_are_hidden_and_ini_values_survive_edits() {
+fn copilot_and_automation_rows_edit_apart_and_survive_other_edits() {
     let bytes = b"[VERA]\nAutomationAllowed=yes\nCopilot=autoplay_copilot.wasm\n";
     let before = read(bytes);
     let dev = devices();
-    let (_, rows) = controls::edit(&before, &BTreeMap::new(), &dev).unwrap();
-    assert!(
-        rows.iter()
-            .all(|row| row["id"] != "Copilot" && row["id"] != "AutomationAllowed")
-    );
-    for (id, value) in [
-        ("Copilot", json!("autoplay_copilot.wasm")),
-        ("AutomationAllowed", json!(false)),
-    ] {
-        assert!(
-            controls::edit(&before, &BTreeMap::from([(id.into(), value)]), &dev).is_err(),
-            "{id} should not be editable via desktop options while hidden"
-        );
-    }
-    let (after, _) =
-        controls::edit(&before, &BTreeMap::from([("Score".into(), json!(50))]), &dev).unwrap();
-    let saved = read(&patch_options(&before, &after, bytes));
-    assert!(saved.automation_allowed());
-    assert_eq!(saved.copilot(), "autoplay_copilot.wasm");
+    let save = |id: &str, value| {
+        let edits = BTreeMap::from([(id.to_owned(), value)]);
+        let (after, _) = controls::edit(&before, &edits, &dev).unwrap();
+        read(&patch_options(&before, &after, bytes))
+    };
+    let kept = save("Score", json!(50));
+    assert!(kept.automation_allowed());
+    assert_eq!(kept.copilot(), "autoplay_copilot.wasm");
+    let revoked = save("AutomationAllowed", json!(false));
+    assert!(!revoked.automation_allowed());
+    assert_eq!(revoked.copilot(), "autoplay_copilot.wasm");
+    let off = save("Copilot", json!(""));
+    assert!(off.automation_allowed());
+    assert!(off.copilot().is_empty());
+    let missing = BTreeMap::from([("Copilot".to_owned(), json!("missing.wasm"))]);
+    assert!(controls::edit(&before, &missing, &dev).is_err());
 }
 
 #[test]

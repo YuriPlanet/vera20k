@@ -3,6 +3,8 @@
 //! difficulty and extra registered Houses.
 
 use super::*;
+use crate::rules::ini_parser::IniFile;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::flag_house_to_die;
 
@@ -711,11 +713,21 @@ fn gsi_04_18_spy_sat_latch_and_erased_map_knowledge_roundtrip_at_v65() {
     house.set_map_is_clear_for_test(true);
     sim.houses.register(house);
     sim.fog.reveal_all_for_owner(owner);
-    crate::sim::vision::apply_gap_generators(
+    crate::sim::vision::publish_gap_generator_event(
         &mut sim.fog,
         &sim.house_alliances,
-        &[(gapper, 6, 6, 2)],
+        owner,
+        crate::sim::vision::GapGeneratorSource {
+            stable_id: 0,
+            owner: gapper,
+            rx: 6,
+            ry: 6,
+            radius: 2,
+        },
+        true,
+        false,
         &sim.interner,
+        &Default::default(),
     );
     assert!(sim.fog.is_cell_revealed(owner, 0, 0));
     assert!(!sim.fog.is_cell_revealed(owner, 6, 6));
@@ -820,4 +832,52 @@ fn additionally_registered_scenario_house_round_trips_through_snapshot() {
         rejected.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InvalidHouseScenarioName { owner, .. }) if owner == hostile
     ));
+}
+
+/// A save made while the computer plays the player's base keeps who it stands
+/// in for, so the player can still take the base back after the load.
+#[test]
+fn a_base_the_computer_plays_for_its_player_roundtrips() {
+    use crate::sim::command::HouseController;
+    use crate::sim::house_state::{HouseState, HouseUiName};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::FrameEffects;
+    use crate::skirmish_launch::AiDifficulty;
+    use crate::skirmish_modes::MpModeClass;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n[Sides]\nAllied=Americans\n[Americans]\nSide=Allied\n",
+    ))
+    .expect("stand-in rules");
+    let mut sim = Simulation::new();
+    // This load does not bring the random numbers back.
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    let (mode, class) = (ScenarioGameMode::Skirmish, Some(MpModeClass::Battle));
+    sim.install_session_admission(mode, class, mode.stock_rule_policy(class));
+    let owner = sim.interner.intern("Ann");
+    let country = sim.interner.intern("Americans");
+    let mut house = HouseState::new(owner, 0, Some(country), true, 5_000, 10);
+    house.set_ui_name(HouseUiName::handle("Ann"));
+    house.assign_player_control(true);
+    sim.houses.register(house);
+    sim.session.install_current_house(Some(owner));
+    let before = sim.houses[&owner].clone();
+    let effects = &mut FrameEffects::default();
+    let level = AiDifficulty::Vera.seat_code() as u8;
+    let computer = HouseController::Computer { level };
+    assert!(sim.hand_house_over(owner, owner, computer, &rules, effects));
+    let played = &sim.houses[&owner];
+    assert_eq!(played.stand_in_level(), Some(AiDifficulty::Vera));
+    assert_ne!(played.ui_name(), before.ui_name());
+
+    let bytes = GameSnapshot::save(&sim, 0, 0, "stand-in", 0);
+    let mut restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
+    assert_eq!(restored.houses[&owner].stand_in(), played.stand_in());
+    assert_eq!(restored.state_hash(), sim.state_hash());
+
+    assert!(restored.hand_house_over(owner, owner, HouseController::Player, &rules, effects));
+    let back = &restored.houses[&owner];
+    assert!(back.stand_in().is_none() && back.is_human() && back.player_control());
+    assert_eq!(back.ui_name(), before.ui_name());
+    assert_eq!(back.difficulty(), before.difficulty());
 }

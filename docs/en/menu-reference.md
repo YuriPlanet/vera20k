@@ -53,7 +53,8 @@ Launch
     │   │   │     Longer Queues (Off, 50, 100, 250, 500, 1000)【[VERA] ProductionQueueLimit】, including the active order,
     │   │   │     Terrain Deformation【[VERA] TerrainDeformation】, Allow cheat codes【[VERA] SkirmishCheats】,
     │   │   │     Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】,
-    │   │   │     Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】
+    │   │   │     Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】,
+    │   │   │     Dropships【[VERA] DropshipLoadout】
     │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
@@ -103,7 +104,8 @@ Launch
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
-    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance; Main Options
+    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance, Dropships,
+    │             Computer Takeover; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
     │
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu
@@ -112,8 +114,10 @@ Launch
     │   ├─ Display, Game Options, UI Options and Audio Options
     │   ├─ Enhancements, Experimental, Extensions and General
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
-    │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
-    │   │   Open Mods Folder, Check Files, New Mod
+    │   ├─ Mods (not in the web build): list of mods and mixes, Play【VERA.INI [Paths] Mod, [MultiMod]; restarts】, Delete;
+    │   │   Mix Mods / Edit Mix → Add to Mix or Remove from Mix, Move Up, Move Down, Create Mix / Save Mix【[ModMix1]…】, Back;
+    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download or Uninstall, Back;
+    │   │   Add Mod → import ZIPs or folders, or Make Your Own; Open Mods Folder
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │
@@ -129,8 +133,8 @@ Launch
 |---|---|
 | **Display** | Zoom【[VERA] Zoom】, Display (monitor)【[VERA] Display】, Graphics API【[VERA] GraphicsAPI】*(Windows only, next start)*, Color Vision【[VERA] ColorVisionMode】, Team Color Strength 1–10【[VERA] HouseColorStrength】*(locked in a match)*, Visual Details (Low/High)【[Options] DetailLevel】, Full Screen【[VERA] FullScreen】, VSync【[VERA] VSync】*(not in the web build)*, High refresh rate in battle【[VERA] HighRefreshRateInBattle】*(not in the web build)*, Original 4:3 Shape【[VERA] OriginalShape】, Performance Stats *(not saved)* |
 | **Game Options** | Shift-Click Batch Queue【[VERA] ShiftQueue】, Building Production Queue【[VERA] BuildingProductionQueue】*(next game)*, Auto Repair【[VERA] AutoRepair】, Ares (Auto/On/Off)【[VERA] Ares】*(next launch)* |
-| **UI Options** | Sidebar size (Normal/Large/XL)【[VERA] Sidebar】, Sidebar Columns 2–5【[VERA] SidebarColumns】, HD Radar【[VERA] HdRadar】, Smooth Sidebar【[VERA] SmoothSidebar】, Health Bars (Original/All/Damaged Only)【[VERA] HealthBars】, Tooltips【[Options] ToolTips】, Target Lines【[Options] UnitActionLines】, See Hidden Objects【[Options] ShowHidden】, Compact Super Timers【[VERA] CompactSuperTimers】, Grouped Super Timers【[VERA] GroupedSuperTimers】, Detailed EVA Text【[VERA] DetailedEvaText】, EVA Notification Compensation (Off/Low 4 per 10s/Medium 2 per 10s/High 1 per 10s)【[VERA] EvaNotificationCompensation】, Convenience Help【[VERA] ConvenienceHelp】; button: Edit Layout *(match only)* |
-| **Audio Options** | Output Device【[VERA] AudioOutput】*(not in the web build)*, Music Volume【[Audio] ScoreVolume】, Sound Volume【[Audio] SoundVolume】, Voice Volume【[Audio] VoiceVolume】, Mix Edition Playlists【[VERA] MixEditionPlaylists】*(off by default: Yuri's Revenge plays only `THEMEMD.INI`'s songs and RA2 Mode only `THEME.INI`'s; on, each also plays the other edition's songs)* |
+| **UI Options** | Sidebar size (Normal/Large/XL)【[VERA] Sidebar】, Sidebar Columns 2–5【[VERA] SidebarColumns】, HD Radar【[VERA] HdRadar】, Health Bars (Original/All/Damaged Only)【[VERA] HealthBars】, Tooltips【[Options] ToolTips】, Target Lines【[Options] UnitActionLines】, See Hidden Objects【[Options] ShowHidden】, Compact Super Timers【[VERA] CompactSuperTimers】, Grouped Super Timers【[VERA] GroupedSuperTimers】, Detailed EVA Text【[VERA] DetailedEvaText】, EVA Notification Compensation (Off/Low 4 per 10s/Medium 2 per 10s/High 1 per 10s)【[VERA] EvaNotificationCompensation】, Convenience Help【[VERA] ConvenienceHelp】, Teammate Cursors【[VERA] TeammateCursors】; button: Edit Layout *(match only)* |
+| **Audio Options** | Output Device【[VERA] AudioOutput】*(not in the web build)*, Music Volume【[Audio] ScoreVolume】, Sound Volume【[Audio] SoundVolume】, Voice Volume【[Audio] VoiceVolume】, Mix Edition Playlists【[VERA] MixEditionPlaylists】*(off by default: Yuri's Revenge plays only `THEMEMD.INI`'s songs and RA2 Mode only `THEME.INI`'s; on, each also plays the other edition's songs)*, Distance Sound【[VERA] DistanceSound】*(on by default: explosions, wrecks and crashes on ground the player can see carry further, and the battle gets quieter as the camera zooms out; off, the original sound)* |
 | **Controls** | Scroll Rate【[Options] ScrollRate】, Right-Click Orders【[VERA] RightClickOrders】, Minimap Beacons【[VERA] MinimapBeacons】, Mouse Wheel Zoom【[VERA] MouseWheelZoom】, Mouse Wheel Unit Queue【[VERA] ScrollWheelQueue】, Touch Controls【[VERA] TouchControls】*(Android only, next battle)*, Lock Cursor to Window【[VERA] LockCursorInMatch】*(during a match, freed while the in-game menu is open; the browser page's `?lock-cursor=on|off`, or `VERA20K_LOCK_CURSOR=on|off` when the game starts, sets it and saves it)* |
 | **General** | Language【[VERA] Language】, Original YR Style【[VERA] YROriginalStyle】, Smooth unit movement【[VERA] RenderInterpolation】, Smooth Online Menus【[VERA] SmoothOnlineMenus】, Widescreen Menus【[VERA] WideMainMenu】, HD Map Previews【[VERA] HdMapPreviews】*(not in the web build)*, VERA Icon【[VERA] VeraIcon】, Skip Intro【[VERA] SkipIntro】*(next launch)*, Show String Keys【[VERA] ShowStringKeys】; button: Check for Updates *(locked in a match, not in the web build)* |
 
@@ -140,7 +144,9 @@ High refresh rate in battle is off by default. Turn it on in Display or set `Hig
 
 Turn on **Fog of War** in a skirmish or as the host of a LAN or online match. All players start with the terrain explored under mist. Fine wisps drift inside the mist, and the sight boundary glides as forces move. The host’s choice applies to everyone without a separate graphics setting.
 
-Infantry, vehicles and aircraft see 25% farther across explored ground. For example, a unit with sight 8 can see enemies 10 cells away in fog. It still uncovers only 8 cells of unexplored terrain. Building sight and weapon range stay the same.
+In Fog of War, infantry and vehicles see 50% farther and aircraft see 75% farther. For example, a tank with sight 8 can spot enemies 12 cells away. Attack dogs and Terror Drones keep their usual sight. Building sight, exploration and weapon ranges stay the same.
+
+An enemy building you've seen leaves a dim, still image when you lose sight of it. Even if the enemy sells it, the image stays until you see the site again. It gives no live information about the building. Loading a game or switching players clears these images.
 
 Loading a save preserves the terrain you have explored. Authored campaigns retain their own discovery rules. The optional `TranslucentFog=yes` setting under `[VERA]` in `VERA.INI` still selects translucent rendering in other modes. It defaults to `no`.
 
@@ -156,9 +162,13 @@ Select Skywarden and drag **Hold** to aim. **Spin** keeps the array turning. **A
 
 **Air Track** searches for aircraft at up to 1.5 times the ground range. Skywarden can track three aircraft at once. Each beam follows a live contact, and the panel shows how many tracks are in use. Ground coverage and ground contacts stay hidden in this mode, even while searching.
 
+In a local skirmish, the lamp on top of your Skywarden’s antenna shows its tilt: green when low, as for ground coverage, and amber when raised, as for aircraft. The **Tilt** arrows change it too. It goes dark when the radar is off or the antenna is level.
+
 Click **Arc** to cycle through Auto, 120° (30 cells on the ground), 90° (36 cells) and 60° (45 cells). The corresponding air ranges are 45, 54 and 67.5 cells. Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
 
-Diamonds mark unidentified contacts. A unit you have seen keeps its class symbol while radar tracks it. Contacts give approximate positions. Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Ground contacts refresh when the radar scans them.
+Diamonds mark unidentified contacts. After you spot a unit, its class symbol and a translucent silhouette follow its approximate radar position in the fog. The silhouette turns with the radar track. If you lose both sight and radar, it disappears. A fresh radar contact starts as a diamond until you spot the unit again.
+
+Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Ground contacts refresh when the radar scans them.
 
 With **Fog of War** on, a powered **Spy Satellite Uplink** reveals a different strip every game minute. A faint blue tint on the minimap shows the area in view. Fog returns about six seconds after the satellite passes each point.
 
@@ -197,7 +207,8 @@ In a match
 │   ├─ Pause All Players / Resume All Players (relay matches only)
 │   └─ Resume Mission (shows "Return to Game" with shared pause)
 ├─ Diplomacy (sidebar Diplomacy tab or Tab): Allies and Chat checkboxes per player;
-│     Taunts On【[MultiPlayer] LANTaunts / WOLTaunts】; Return
+│     Taunts On【[MultiPlayer] LANTaunts / WOLTaunts】; Your base is played by (offline skirmish: You,
+│     Easy AI, Medium AI, Brutal AI, VERA AI; this match only); Return
 │   └─ In campaign and co-op the tab opens the Mission Briefing instead (Return only)
 ├─ Page dialog (U, WOL only)
 ├─ Reconnect / kick dialog (opens when a player stalls): propose removing a player, Quit Game
@@ -239,7 +250,7 @@ Remove an item here once it is fixed.
 
 - Skirmish, LAN rooms and online rooms each keep their own Short Game, Crates, Credits and so on: in `[Skirmish]`, `[LAN]` and `[WonlinePref]`.
 - **VERA20K Pathfinding** is on by default. Turn it off for original RA2/YR movement. Skirmish remembers the choice. Each LAN or custom online room starts on VERA20K and the host chooses for everyone. Retail games are unranked. Quick Match uses VERA20K.
-- The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation, Building Production Queue and Fix Original Gameplay Bugs are never saved when changed in the room.
+- The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance, Dropships and Computer Takeover are never saved when changed in the room.
 - Room name, ranked game, lobby watching and max players reset when the game restarts.
 
 **Changes not saved, or shown state out of date**

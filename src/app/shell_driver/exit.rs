@@ -80,6 +80,15 @@ pub(crate) enum ShellExitThen {
     OpenUpdateOffer,
     /// Mods' Back: Options again.
     CloseMods,
+    /// Mods' Mix Mods.
+    OpenMixMods,
+    /// Mix Mods' Back: Mods again.
+    CloseMixMods,
+    /// Mods' Get Mods.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    OpenGetMods,
+    /// Get Mods' Back: Mods again.
+    CloseGetMods,
     /// The replay list's Back.
     CloseReplays,
     /// A replay starts loading.
@@ -341,6 +350,37 @@ impl ShellExitThen {
                     &mut state.dialogs,
                 );
                 Self::OpenLauncherOptions.run(state);
+            }
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Self::OpenGetMods => crate::app::shell_get_mods::open_get_mods_page(
+                state.config.game_config(),
+                &state.renderer.gpu,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+            ),
+            Self::OpenMixMods => crate::app::shell_mix_mods::open_mix_mods_page(
+                state.config.game_config(),
+                &state.renderer.gpu,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+            ),
+            Self::CloseMixMods | Self::CloseGetMods => {
+                state.frontend.mods.library_mut().close();
+                crate::app::shell_mods::open_mods_page(
+                    state.config.game_config(),
+                    &state.renderer.gpu,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                );
             }
             Self::CloseReplays => {
                 crate::app::shell_movies_credits::commit_replays_back(

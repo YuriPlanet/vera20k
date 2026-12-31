@@ -812,7 +812,7 @@ mod tests {
     use super::*;
     use crate::app::match_runtime::session::NetworkReturnContext;
     use crate::skirmish_modes::MpModeClass;
-    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::net::{Ipv4Addr, SocketAddr};
 
     #[test]
     fn cooperative_result_progress_only_runs_for_a_playing_connection() {
@@ -829,7 +829,7 @@ mod tests {
         let class = Some(MpModeClass::Cooperative);
         assert!(runs_cooperative_progress(&session, SessionMode::Wol, class));
         session
-            .admit_local_network_watcher(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30_010))
+            .admit_local_network_watcher(SocketAddr::from((Ipv4Addr::LOCALHOST, 30_010)))
             .unwrap();
         assert!(!runs_cooperative_progress(
             &session,

@@ -18,10 +18,10 @@ mod early_columns;
 pub mod migration;
 pub mod player_restore;
 pub mod repository;
+pub use saved_ids::SavedIdError;
 pub use vera20k_sim_world::sim::snapshot::retired_driver;
 use vera20k_sim_world::sim::snapshot::saved_ids;
 pub use vera20k_sim_world::sim::snapshot::static_sound;
-pub use saved_ids::SavedIdError;
 // The local view's saved records and the sidebar's cameo identity, compiled in
 // `vera20k-sim-base` so the client's interface reads them without depending on
 // this crate.
@@ -37,6 +37,8 @@ use scenario_resources::{SavedScenarioResources, SavedScenarioResourcesRef};
 use crate::rules::compatibility::RulesCompatibility;
 use crate::sim::intern::InternedId;
 use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::sim::snapshot_restore::adopt_manager_caches_for_test;
 use crate::sim::snapshot_restore::{
     AdmittedSnapshotCheckError, ManagerStores, ManagerStoresRef, SnapshotContinuation,
 };
@@ -44,8 +46,6 @@ pub use crate::sim::snapshot_restore::{
     PlayerSaveCells, SnapshotMapRestoreOutput, SnapshotRestoreError,
     SnapshotTerrainAssetPreparation, retains_snapshot_continuation, validate_ares_state_for_load,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use crate::sim::snapshot_restore::adopt_manager_caches_for_test;
 use crate::sim::world::Simulation;
 use crate::util::save_codec;
 
@@ -413,6 +413,9 @@ define_snapshot_envelopes! {
         pub map_name: String,
         /// Capability of the retained Rules owner, or this build for synthetic saves.
         compatibility: RulesCompatibility,
+        /// VERA20K release version of the build that wrote this save. Empty in
+        /// older saves that predate the field; lists fall back to the layout map.
+        pub build_version: String,
     ],
     body: [
         /// Presentation-owned Techno+3CA waterline shorts by stable entity ID.
@@ -470,6 +473,23 @@ struct LegacyGameSnapshotHeader {
     tick: u64,
     save_timestamp: u64,
     map_name: String,
+}
+
+/// The metadata prefix of version 1 saves written after the capability marker,
+/// before the build version field existed. Freezing this shape keeps those
+/// incompatible saves listable without reading body bytes as a newer header.
+#[derive(Serialize, Deserialize)]
+struct LegacyCompatibleGameSnapshotHeader {
+    product_magic: [u8; 8],
+    envelope_version: u32,
+    layout: u32,
+    description: String,
+    map_hash: u64,
+    rules_hash: u64,
+    tick: u64,
+    save_timestamp: u64,
+    map_name: String,
+    compatibility: RulesCompatibility,
 }
 
 /// Errors that can occur during snapshot deserialization.
@@ -576,6 +596,7 @@ impl GameSnapshot {
                 .map_or_else(RulesCompatibility::default, |resources| {
                     resources.compatibility()
                 }),
+            build_version: crate::util::version::GAME_VERSION.to_owned(),
             sim,
             sinking_waterlines,
             anim_intensities,
@@ -1144,7 +1165,8 @@ impl GameSnapshot {
     }
 
     fn read_compatible_header(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
-        let header: GameSnapshotHeader = save_codec::deserialize(bytes)?;
+        let preamble = Self::read_preamble(bytes)?;
+        let header = Self::deserialize_header_for_layout(bytes, preamble.layout)?;
         if !header.compatibility.matches_build() {
             return Err(SnapshotError::CapabilityMismatch {
                 expected: RulesCompatibility::default(),
@@ -1152,6 +1174,41 @@ impl GameSnapshot {
             });
         }
         Ok(header)
+    }
+
+    /// Read the header as its saved layout wrote it. A layout from the
+    /// migration history predates fields this build added to the header.
+    fn deserialize_header_for_layout(
+        bytes: &[u8],
+        layout: u32,
+    ) -> Result<GameSnapshotHeader, save_codec::Error> {
+        match migration::lacking(layout) {
+            Some(previous) => save_codec::deserialize_previous_with_removals(
+                bytes,
+                previous,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .map(|(header, _)| header),
+            None => save_codec::deserialize(bytes),
+        }
+    }
+
+    /// Read the plaintext header and return the bytes after it, using the saved
+    /// layout when that layout predates fields added to the current header.
+    pub fn read_stored_header(bytes: &[u8]) -> Result<(GameSnapshotHeader, &[u8]), SnapshotError> {
+        let preamble = Self::read_preamble(bytes)?;
+        match migration::lacking(preamble.layout) {
+            Some(previous) => Ok(save_codec::deserialize_previous_with_removals(
+                bytes,
+                previous,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )?),
+            None => Ok(save_codec::deserialize_with_remainder(bytes)?),
+        }
     }
 
     /// SaveInfo681840/559ED0 reads metadata even when its internal version is
@@ -1185,16 +1242,32 @@ impl GameSnapshot {
                     // The schema mismatch always rejects this row. The old format
                     // did not record a capability and cannot certify either mode.
                     compatibility: RulesCompatibility::Retail,
+                    build_version: String::new(),
+                });
+            }
+            SaveLayoutRoute::LegacyMetadataOnly {
+                pre_capability: false,
+            } => {
+                let header: LegacyCompatibleGameSnapshotHeader = save_codec::deserialize(bytes)?;
+                return Ok(GameSnapshotHeader {
+                    product_magic: header.product_magic,
+                    envelope_version: header.envelope_version,
+                    layout: header.layout,
+                    description: header.description,
+                    map_hash: header.map_hash,
+                    rules_hash: header.rules_hash,
+                    tick: header.tick,
+                    save_timestamp: header.save_timestamp,
+                    map_name: header.map_name,
+                    compatibility: header.compatibility,
+                    build_version: String::new(),
                 });
             }
             SaveLayoutRoute::Current
             | SaveLayoutRoute::EarlyColumns(_)
-            | SaveLayoutRoute::LayoutMismatch { .. }
-            | SaveLayoutRoute::LegacyMetadataOnly {
-                pre_capability: false,
-            } => {}
+            | SaveLayoutRoute::LayoutMismatch { .. } => {}
         }
-        Ok(save_codec::deserialize(bytes)?)
+        Ok(Self::deserialize_header_for_layout(bytes, preamble.layout)?)
     }
 
     /// Read the product and fixed version/layout words before variable data.

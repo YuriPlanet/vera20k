@@ -1557,6 +1557,7 @@ mod tests {
             page_len: 8,
             country_flags: false,
             vera_pathfinding: true,
+            offers_takeover: false,
             roster_scroll: (0, 0),
             dialog: SetupDialog {
                 host: true,
@@ -1580,7 +1581,7 @@ mod tests {
             trackbars: Vec::new(),
             checks: [false; 5],
             session_checks: [false; 5],
-            room_checks: [false; 10],
+            room_checks: [false; ROOM_CHECKBOXES.len()],
             row_icons: std::array::from_fn(|row| {
                 (row == 0).then_some(SetupRowIcon {
                     country: None,

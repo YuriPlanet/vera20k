@@ -114,7 +114,7 @@ ReloadInTransport=yes
 
 ## Saves and digest
 
-- New saved fields: `GameEntity.seldom.original_passenger_owner` and `Simulation.transport_reloaders`; the current layout is `0x9EB881AB`, with its history entry and frozen save `tools/save_compatibility/fixtures/9EB881AB.sav` updated.
+- New saved fields: `GameEntity.seldom.original_passenger_owner` and `Simulation.transport_reloaders`; their writer layout is `0x9EB881AB` (frozen save `tools/save_compatibility/fixtures/9EB881AB.sav`), and the merged current layout is `0xB73C7FE7` (`tools/save_compatibility/fixtures/B73C7FE7.sav`).
 - `phobos-original-passenger-owner-v1` enters the world hash only when an owner is stored; `phobos-transport-reloaders-v1` only when the list is non-empty.
 - The new rules block `phobos-transport-passengers-v1` changes the rules digest only when one of these global or type keys is non-default and the game has Phobos on.
 

@@ -35,7 +35,7 @@ impl RuleSet {
         self.source_ini_hash.hash(&mut hasher);
         // OFF must preserve every old digest. The approved profile belongs
         // to the deterministic Rules identity, not the controller's state.
-        if let Some(profile)=self.match_cheat() {
+        if let Some(profile) = self.match_cheat() {
             b"vera-match-cheat-v1".hash(&mut hasher);
             profile.hash(&mut hasher);
         }
@@ -378,6 +378,47 @@ impl RuleSet {
             self.phobos_super_weapon_metadata.hash(&mut hasher);
         }
         if self.kratos {
+            if !self.kratos_attach_effect_types.types().is_empty()
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.kratos_attach_effect().has_non_default_config())
+                || self
+                    .weapon_types
+                    .iter()
+                    .any(|weapon| weapon.kratos_attach_effect.has_non_default_config())
+                || self
+                    .warhead_types
+                    .iter()
+                    .any(|warhead| warhead.kratos_attach_effect.has_non_default_config())
+            {
+                b"kratos-attach-effect-v1".hash(&mut hasher);
+                let state = (
+                    &self.kratos_attach_effect_types,
+                    Self::by_upper_id(
+                        self.object_list
+                            .iter()
+                            .map(|object| (&object.id, object.kratos_attach_effect())),
+                    ),
+                    Self::by_upper_id(
+                        self.weapon_types
+                            .iter()
+                            .map(|weapon| (&weapon.id, &weapon.kratos_attach_effect)),
+                    ),
+                    Self::by_upper_id(
+                        self.warhead_types
+                            .iter()
+                            .map(|warhead| (&warhead.id, &warhead.kratos_attach_effect)),
+                    ),
+                );
+                match serde_json::to_vec(&state) {
+                    Ok(bytes) => bytes.hash(&mut hasher),
+                    Err(error) => {
+                        log::warn!("Kratos AttachEffect rules do not serialize: {error}");
+                        b"unserializable".hash(&mut hasher);
+                    }
+                }
+            }
             b"kratos-anim-damage-globals-v1".hash(&mut hasher);
             self.combat_damage
                 .allow_anim_damage_take_over_by_kratos
@@ -385,6 +426,7 @@ impl RuleSet {
             self.combat_damage
                 .allow_damage_if_debris_hit_water
                 .hash(&mut hasher);
+
             b"kratos-infantry-flh-v1".hash(&mut hasher);
             Self::by_upper_id(
                 self.object_list
@@ -1639,94 +1681,6 @@ impl RuleSet {
                 settings.report_sound.hash(&mut hasher);
                 settings.anim.hash(&mut hasher);
                 settings.under_emp.hash(&mut hasher);
-            }
-        }
-        let transport_passenger_types = self.object_list.iter().any(|object| {
-            object.reload_in_transport().is_some()
-                || object.open_topped_range_bonus().is_some()
-                || object.open_topped_warp_distance().is_some()
-                || object.open_topped_ignore_rangefinding().is_some()
-                || object.open_topped_allow_firing_if_deactivated().is_some()
-                || object
-                    .open_topped_allow_firing_if_attacked_by_locomotor()
-                    .is_some()
-                || object.open_topped_share_transport_target().is_some()
-                || object.open_topped_decloak_to_fire().is_some()
-                || object.open_transport_range_bonus().is_some()
-                || object.ammo_shared()
-                || object.ammo_shared_group() != -1
-                || object.passengers_sync_owner().is_some()
-                || object.passengers_sync_owner_revert_on_exit().is_some()
-        });
-        if self.phobos()
-            && (self.phobos_globals.transport_globals_changed()
-                || self.garrison_rules.open_transport_range_bonus != 0
-                || transport_passenger_types)
-        {
-            b"phobos-transport-passengers-v1".hash(&mut hasher);
-            self.phobos_globals.reload_in_transport.hash(&mut hasher);
-            self.phobos_globals
-                .open_topped_ignore_rangefinding
-                .hash(&mut hasher);
-            self.phobos_globals
-                .open_topped_allow_firing_if_deactivated
-                .hash(&mut hasher);
-            self.phobos_globals
-                .open_topped_allow_firing_if_attacked_by_locomotor
-                .hash(&mut hasher);
-            self.phobos_globals
-                .open_topped_share_transport_target
-                .hash(&mut hasher);
-            self.phobos_globals
-                .open_topped_decloak_to_fire
-                .hash(&mut hasher);
-            self.phobos_globals.passengers_sync_owner.hash(&mut hasher);
-            self.phobos_globals
-                .passengers_sync_owner_revert_on_exit
-                .hash(&mut hasher);
-            self.garrison_rules
-                .open_transport_range_bonus
-                .hash(&mut hasher);
-            for object in &self.object_list {
-                let default = object.reload_in_transport().is_none()
-                    && object.open_topped_range_bonus().is_none()
-                    && object.open_topped_warp_distance().is_none()
-                    && object.open_topped_ignore_rangefinding().is_none()
-                    && object.open_topped_allow_firing_if_deactivated().is_none()
-                    && object
-                        .open_topped_allow_firing_if_attacked_by_locomotor()
-                        .is_none()
-                    && object.open_topped_share_transport_target().is_none()
-                    && object.open_topped_decloak_to_fire().is_none()
-                    && object.open_transport_range_bonus().is_none()
-                    && !object.ammo_shared()
-                    && object.ammo_shared_group() == -1
-                    && object.passengers_sync_owner().is_none()
-                    && object.passengers_sync_owner_revert_on_exit().is_none();
-                if !default {
-                    object.id.hash(&mut hasher);
-                    object.reload_in_transport().hash(&mut hasher);
-                    object.open_topped_range_bonus().hash(&mut hasher);
-                    object.open_topped_warp_distance().hash(&mut hasher);
-                    object.open_topped_ignore_rangefinding().hash(&mut hasher);
-                    object
-                        .open_topped_allow_firing_if_deactivated()
-                        .hash(&mut hasher);
-                    object
-                        .open_topped_allow_firing_if_attacked_by_locomotor()
-                        .hash(&mut hasher);
-                    object
-                        .open_topped_share_transport_target()
-                        .hash(&mut hasher);
-                    object.open_topped_decloak_to_fire().hash(&mut hasher);
-                    object.open_transport_range_bonus().hash(&mut hasher);
-                    object.ammo_shared().hash(&mut hasher);
-                    object.ammo_shared_group().hash(&mut hasher);
-                    object.passengers_sync_owner().hash(&mut hasher);
-                    object
-                        .passengers_sync_owner_revert_on_exit()
-                        .hash(&mut hasher);
-                }
             }
         }
         // The process registry is admitted only when its retained capability
@@ -3354,7 +3308,7 @@ impl RuleSet {
         }
         // Routes and the number of re-paths answered in a frame can change.
         if self.general.astar_corridor {
-            let tag: &[u8] = b"astar-corridor-v21";
+            let tag: &[u8] = b"astar-corridor-v22";
             tag.hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
@@ -3886,6 +3840,25 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        if self.kratos() {
+            let extra_fire_art_flh = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let art = self
+                        .art_registry
+                        .get(&object.image)
+                        .or_else(|| self.art_registry.get(&object.id))?;
+                    let pair = &art.kratos_extra_fire_flh;
+                    (pair.base.enabled || pair.elite.enabled)
+                        .then(|| (object.id.to_ascii_uppercase(), pair.clone()))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !extra_fire_art_flh.is_empty() {
+                b"kratos-art-extra-fire-flh-v1".hash(&mut hasher);
+                extra_fire_art_flh.hash(&mut hasher);
+            }
+        }
         self.hash_building_body_config(&mut hasher);
         self.hash_building_slot_config(&mut hasher);
         hasher

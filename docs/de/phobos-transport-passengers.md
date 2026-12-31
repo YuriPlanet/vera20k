@@ -114,7 +114,7 @@ ReloadInTransport=yes
 
 ## Spielstände und Digest
 
-- Neue gespeicherte Felder: `GameEntity.seldom.original_passenger_owner` und `Simulation.transport_reloaders`; das aktuelle Layout ist `0x9EB881AB`, sein Historieneintrag und der eingefrorene Spielstand `tools/save_compatibility/fixtures/9EB881AB.sav` wurden aktualisiert.
+- Neue gespeicherte Felder: `GameEntity.seldom.original_passenger_owner` und `Simulation.transport_reloaders`; ihr Writer-Layout ist `0x9EB881AB` (eingefrorener Spielstand `tools/save_compatibility/fixtures/9EB881AB.sav`), und das aktuelle zusammengeführte Layout ist `0xB73C7FE7` (`tools/save_compatibility/fixtures/B73C7FE7.sav`).
 - `phobos-original-passenger-owner-v1` geht nur bei gespeichertem Besitzer in den Welthash ein; `phobos-transport-reloaders-v1` nur bei nicht-leerer Liste.
 - Der neue Regelblock `phobos-transport-passengers-v1` ändert den Regel-Digest nur, wenn einer dieser globalen oder Typschlüssel vom Standard abweicht und Phobos im Spiel aktiv ist.
 

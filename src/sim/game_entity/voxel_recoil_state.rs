@@ -1,6 +1,6 @@
-//! State that `game_entity::voxel_recoil` owns.
+//! State that the `entity_store::voxel_recoil` column owns.
 
-use crate::rules::recoil::RecoilControl;
+use crate::rules::recoil::{RecoilConfig, RecoilControl};
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Recoil {
@@ -115,6 +115,14 @@ impl VoxelRecoil {
     /// The turret and barrel parts.
     pub fn new(parts: [Recoil; 2]) -> Self {
         Self { parts }
+    }
+
+    /// The recoil a new object starts with: both parts at rest for a type
+    /// enabling `TurretRecoil`, nothing for any other.
+    pub fn for_type(config: RecoilConfig) -> Option<Box<Self>> {
+        config
+            .enabled()
+            .then(|| Box::new(Self::new(config.controls().map(Recoil::new))))
     }
 
     /// The turret and barrel parts.

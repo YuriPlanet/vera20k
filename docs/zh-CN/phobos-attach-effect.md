@@ -214,6 +214,7 @@ BunkerWallsDownSound=                ; 缺省继承 [AudioVisual]
 - `sim/combat/world_receiver.rs`：伤害时的分支——死亡时的到期/复仇武器（`0x702050`）、伤害反射，以及在原生范围伤害之前运行 AttachEffect 列表与暴击的逐目标趟（`BulletClass_Detonate 0x46920B`、`MapClass_DamageArea 0x489286`）。
 - `sim/combat/fire_error.rs` 与武器侧门控：`Required`/`Disallowed` 的类型与组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses`（`TechnoClass_CanFire 0x6FC339`）；`DisableWeapons` 返回 Rearm（`0x6FC0C5`），`OpenTopped.CheckTransportDisableWeapons` 在 T32/T33 之后、T34 之前返回 OutOfRange（`0x6FC5C7`）。
 - 表现层：色调块接入现有的受击色调通道；载体的 `ForceDecloak` 走原版隐形切换。
+- `sim/world/fly_process.rs`：战机的速度。与 Phobos（`0x4CDA78`）一致，`SpeedMultiplier`、阵营速度加成、加速箱和带 `FASTER` 的军衔对战机同样生效。加速箱只有在 Ares 也开启时才会给战机倍率；原版把战机排除在外。
 
 开启 `ApplyPerTargetEffectsOnDetonate=yes` 后，精神控制等特殊弹头会先逐个施加效果，再执行主要作用。`CellSpread` 大于零时，范围内的每个地面和空中目标只检查一次。
 

@@ -454,6 +454,13 @@ pub fn place_production_with_overlays<'k>(
             sim.production
                 .factories()
                 .player_building_factories(owner_id, category)
+                .filter(|(building_id, _)| {
+                    super::per_factory::player_factory_holder_admits(
+                        &sim.substrate.entities,
+                        *building_id,
+                        owner_id,
+                    )
+                })
                 .filter_map(|(_, factory)| factory.view().complete_object())
                 .find(|obj| requested_type_id.is_none_or(|tid| obj.type_id == tid))
         })
@@ -568,7 +575,7 @@ pub fn place_production_with_overlays<'k>(
         ) {
             return Err(CommandRefusal::CannotPlace);
         }
-        let (exit, clone_ticket) = super::production_queue::exit_paid_product(
+        let (exit, clone_ticket, receiver) = super::production_queue::exit_paid_product(
             sim,
             rules,
             super::FactoryHolder::House(owner_id, category),
@@ -619,6 +626,7 @@ pub fn place_production_with_overlays<'k>(
                 owner_id,
                 category,
                 cancellation,
+                receiver,
                 effects,
             );
             super::production_queue::finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
@@ -685,32 +693,58 @@ pub fn place_production_with_overlays<'k>(
     // Original PLACE4FB1DA keeps Object::FindFactory(0,0)'s yard through
     // HELLO, Unlimbo (including the wall arm), the child's C message and the
     // yard's FirstContact BREAK. The House factory owns the completed object.
-    let Some(yard) = super::object_find_factory(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
-        rules,
-        held.entity_id(),
-        false,
-        false,
-    ) else {
-        // HouseClass::Place_Production4FB1E4 returns early before clear/retry
-        // when no active Construction Yard exists (e.g. yard selling or lost).
-        // Drop the matching saved pending foundation while leaving the held
-        // product and any unrelated active cursor untouched.
-        sim.lifecycle_outputs
-            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
-                owner: owner_id,
-                category,
-                cell: (rx, ry),
-            });
-        return Err(CommandRefusal::CannotPlace);
+    // PerFactoryQueues=yes: the completed building lives in its exact holding
+    // yard's PlayerBuilding slot. That holder is the receiver/producer for
+    // HELLO, radio/Birth attribution and promotion; FindFactory cannot name a
+    // different yard when the primary changes between completion and PLACE.
+    let per_factory_yard = held.per_factory_holder().and_then(|holder| match holder {
+        super::FactoryHolder::PlayerBuilding(building_id, _) => Some(building_id),
+        _ => None,
+    });
+    let yard = if let Some(building_id) = per_factory_yard {
+        if !super::per_factory::player_factory_holder_admits(
+            &sim.substrate.entities,
+            building_id,
+            owner_id,
+        ) {
+            sim.lifecycle_outputs
+                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                    owner: owner_id,
+                    category,
+                    cell: (rx, ry),
+                });
+            return Err(CommandRefusal::CannotPlace);
+        }
+        building_id
+    } else {
+        let Some(yard) = super::object_find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            held.entity_id(),
+            false,
+            false,
+        ) else {
+            // HouseClass::Place_Production4FB1E4 returns early before clear/retry
+            // when no active Construction Yard exists (e.g. yard selling or lost).
+            // Drop the matching saved pending foundation while leaving the held
+            // product and any unrelated active cursor untouched.
+            sim.lifecycle_outputs
+                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                    owner: owner_id,
+                    category,
+                    cell: (rx, ry),
+                });
+            return Err(CommandRefusal::CannotPlace);
+        };
+        yard
     };
     crate::sim::radio::transmit(
         sim,
@@ -1252,7 +1286,7 @@ fn evaluate_resolved_building_placement(
                 .any(|member| {
                     matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
                     if entities.get(id).is_some_and(|e| {
-                        e.category() == EntityCategory::Structure
+                        e.category().is_structure()
                     }))
                 })
             });
@@ -1373,7 +1407,6 @@ impl Simulation {
         if debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).build_anywhere {
             return Vec::new();
         }
-        let owner_name = self.interner.resolve(owner);
         let has_mobile = rules.has_mobile_base_normal();
         let mut cells = std::collections::BTreeSet::new();
         for category in [
@@ -1381,7 +1414,7 @@ impl Simulation {
             EntityCategory::Unit,
             EntityCategory::Infantry,
         ] {
-            if category != EntityCategory::Structure && !has_mobile {
+            if !category.is_structure() && !has_mobile {
                 continue;
             }
             for (entity, status) in self
@@ -1402,11 +1435,11 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     rules,
-                    owner_name,
+                    owner,
                 ) {
                     continue;
                 }
-                if category != EntityCategory::Structure {
+                if !category.is_structure() {
                     cells.insert((entity.position.rx(), entity.position.ry()));
                     continue;
                 }
@@ -1550,7 +1583,7 @@ fn mobile_entity_provides_build_area(
     if !rules.kratos() || !existing.base_normal {
         return false;
     }
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         return false;
     }
     let is_jumpjet = existing.jumpjet
@@ -1582,7 +1615,7 @@ pub(crate) fn entity_provides_build_area_for_relation(
     if status.is_dying() || status.in_limbo() {
         return false;
     }
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return mobile_entity_provides_build_area(entity, existing, rules, own, allied);
     }
     let ares = rules.ares_form();
@@ -1609,8 +1642,8 @@ pub(crate) fn entity_provides_build_area_for_relation(
     }
 }
 
-/// Relation-from-owner-name wrapper used by callers that only have a name.
-pub(crate) fn entity_provides_build_area_for_owner(
+/// Relation-from-owner-id wrapper for callers with an [`InternedId`].
+pub fn entity_provides_build_area_for_owner(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
     existing: &ObjectType,
@@ -1618,12 +1651,16 @@ pub(crate) fn entity_provides_build_area_for_owner(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     rules: &RuleSet,
-    owner: &str,
+    owner: InternedId,
 ) -> bool {
-    let provider_owner = interner.resolve(entity.owner());
-    let own = provider_owner.eq_ignore_ascii_case(owner);
+    let own = entity.owner() == owner;
     // The provider checks its alliance with the placing house.
-    let allied = !own && is_allied_with(alliances.as_map(), provider_owner, owner);
+    let allied = !own
+        && is_allied_with(
+            alliances.as_map(),
+            interner.resolve(entity.owner()),
+            interner.resolve(owner),
+        );
     entity_provides_build_area_for_relation(entity, status, existing, session, rules, own, allied)
 }
 
@@ -1699,7 +1736,7 @@ impl BuildAreaProviders {
         let mut cells = Vec::new();
         for slot in entities.live_slots() {
             let category = slot.category();
-            if category != EntityCategory::Structure && !has_mobile {
+            if !category.is_structure() && !has_mobile {
                 continue;
             }
             let status = slot.status();
@@ -1713,11 +1750,11 @@ impl BuildAreaProviders {
             }
             let mut state = owner_state[idx];
             if state == 0 {
-                let ent_name = interner.resolve(ent_owner);
-                state = if ent_name.eq_ignore_ascii_case(owner_name) {
-                    2
-                } else if (has_mobile || build_off_ally)
-                    && is_allied_with(alliances.as_map(), ent_name, owner_name)
+                // `owner_state[owner_idx]` is pre-seeded to `2` (`own`), and
+                // `StringInterner` is case-insensitive, so any unvisited ID is
+                // a distinct house.
+                state = if (has_mobile || build_off_ally)
+                    && is_allied_with(alliances.as_map(), interner.resolve(ent_owner), owner_name)
                 {
                     3
                 } else {
@@ -1748,7 +1785,7 @@ impl BuildAreaProviders {
             }
             let rx = e.position.rx();
             let ry = e.position.ry();
-            if category != EntityCategory::Structure {
+            if !category.is_structure() {
                 if let Some((b_min_x, b_min_y, b_max_x, b_max_y)) = provider_bounds {
                     let (rxi, ryi) = (i32::from(rx), i32::from(ry));
                     if rxi < b_min_x || rxi > b_max_x || ryi < b_min_y || ryi > b_max_y {
@@ -1843,7 +1880,7 @@ pub fn is_within_build_area(
     let has_mobile = rules.has_mobile_base_normal();
     for slot in entities.live_slots() {
         let category = slot.category();
-        if category != EntityCategory::Structure && !has_mobile {
+        if !category.is_structure() && !has_mobile {
             continue;
         }
         let status = slot.status();
@@ -1853,13 +1890,12 @@ pub fn is_within_build_area(
         let Some(e) = slot.entity() else {
             continue;
         };
-        let provider_owner = interner.resolve(slot.owner());
-        let own = owner_id.is_some_and(|id| slot.owner() == id)
-            || provider_owner.eq_ignore_ascii_case(owner);
-        if category == EntityCategory::Structure && !own && !build_off_ally {
+        let own = owner_id.is_some_and(|id| slot.owner() == id);
+        if category.is_structure() && !own && !build_off_ally {
             continue;
         }
-        let allied = !own && is_allied_with(alliances.as_map(), provider_owner, owner);
+        let allied = !own
+            && is_allied_with(alliances.as_map(), interner.resolve(slot.owner()), owner);
         if !own && !allied {
             continue;
         }
@@ -1871,7 +1907,7 @@ pub fn is_within_build_area(
         ) {
             continue;
         }
-        if category != EntityCategory::Structure {
+        if !category.is_structure() {
             // Kratos `CanBeBase` uses the object's coordinate cell directly;
             // a mobile provider has no building-layer occupancy marker.
             if cell_in_build_area_ring(
@@ -1911,7 +1947,7 @@ pub fn build_area_reach_cells(obj: &ObjectType) -> i32 {
     obj.adjacent.saturating_add(1).saturating_add(span)
 }
 
-fn cell_in_build_area_ring(
+pub fn cell_in_build_area_ring(
     placed: (u16, u16, u16, u16),
     provider_cell: (u16, u16),
     adjacent: i32,

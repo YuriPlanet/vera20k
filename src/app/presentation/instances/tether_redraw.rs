@@ -69,7 +69,7 @@ pub(crate) fn tether_draw(entity: &GameEntity, entities: &EntityStore) -> Tether
                             .get_with_status(contact)
                             .is_some_and(|(contact, status)| {
                                 !status.in_limbo()
-                                    && contact.category() != EntityCategory::Structure
+                                    && !contact.category().is_structure()
                             })
                     })
                     .collect(),
@@ -84,7 +84,7 @@ pub(crate) fn tether_draw(entity: &GameEntity, entities: &EntityStore) -> Tether
                 .slot(0)
                 .and_then(|contact| entities.get_with_core_and_mission(contact))
                 .is_some_and(|(building, _, mission)| {
-                    building.category() == EntityCategory::Structure
+                    building.category().is_structure()
                         && (gets_unload(*mission)
                             || mission.queued().known() == Some(MissionType::Unload))
                 }),

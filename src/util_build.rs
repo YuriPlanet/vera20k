@@ -20,6 +20,20 @@ fn main() {
     let manifest = std::fs::read_to_string("../../Cargo.toml").expect("read the root manifest");
     let version = package_version(&manifest).expect("the root manifest names a [package] version");
     println!("cargo::rustc-env=VERA20K_GAME_VERSION={version}");
+
+    // The UCRT import library otherwise satisfies the executable's
+    // `_seh_filter_exe` reference before the rlib object defining the override
+    // is pulled in; root the symbol for Windows test binaries.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        let symbol = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86") {
+            "__seh_filter_exe"
+        } else {
+            "_seh_filter_exe"
+        };
+        println!("cargo::rustc-link-arg=/include:{symbol}");
+    }
 }
 
 /// The `version` of a manifest's `[package]` table.

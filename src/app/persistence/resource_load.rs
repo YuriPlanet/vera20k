@@ -115,7 +115,7 @@ impl PreparedSavedGame {
         view: &SavedGamePreparationView<'_>,
         assets: &mut AssetManager,
     ) -> Result<PreparedSavedResources, PreparedLoadError> {
-        let mut staged = StagedPlayerSave::load(bytes, vera20k_core::sim_drivers())?;
+        let mut staged = StagedPlayerSave::load_for_player(bytes, vera20k_core::sim_drivers())?;
         let elapsed_clock =
             crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::from_saved_accumulator(
                 staged.saved_resources().map().elapsed_buckets(),
@@ -250,6 +250,7 @@ impl PreparedSavedGame {
         )
         .map_err(|error| PreparedLoadError::Resources(format!("{error:#}")))?;
         let overlays = crate::app::frontend::skirmish::build_overlay_presentation(
+            terrain.has_high_bridge_tiles(),
             &world.map_restore.occupied_overlays,
             map.terrain_objects(),
             assets,

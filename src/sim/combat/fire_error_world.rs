@@ -6,8 +6,8 @@
 //! owning row in `fire_error.rs`):
 //! - `deploy_cell_ok` answers true: `CellClass 0x00487C10` is not ported, and
 //!   only U4's dormant DeployToFire reads it.
-//! - `locomotor_can_fire` answers OK: only the Tunnel locomotor, unused in
-//!   retail, refuses.
+//! - `locomotor_can_fire` answers OK: natively only the Tunnel locomotor,
+//!   unused in retail, refuses; Phobos adds a crashing Jumpjet.
 
 use super::combat_weapon::SelectedWeapon;
 use super::fire_error::{
@@ -311,6 +311,18 @@ impl<'a> FireSubject<'a> {
         }
         let warhead = preselected_warhead.or_else(|| self.rules.weapon_warhead(weapon));
         let projectile = self.rules.weapon_projectile(weapon);
+        // Kratos `NoMoneyNoTalkState` supplies the weapon's `NoMoneyNoTalk`
+        // when the weapon itself leaves the key at 0 (`CanFireCheck.cpp:15..18`).
+        let ae_no_money = if self.rules.kratos() {
+            self.firer.kratos_ae_stats().no_money_no_talk
+        } else {
+            0
+        };
+        let no_money_no_talk = if weapon.no_money_no_talk != 0 {
+            weapon.no_money_no_talk
+        } else {
+            ae_no_money
+        };
         WeaponFacts {
             damage: weapon.damage,
             ambient_damage: weapon.ambient_damage,
@@ -328,7 +340,7 @@ impl<'a> FireSubject<'a> {
             fire_in_transport: weapon.fire_in_transport,
             area_fire: weapon.area_fire,
             is_mag_beam: weapon.is_mag_beam,
-            no_money_no_talk: weapon.no_money_no_talk,
+            no_money_no_talk,
             dont_need_money: weapon.dont_need_money,
             warhead: warhead.map(|warhead| WarheadFacts {
                 mind_control: warhead.mind_control,
@@ -457,6 +469,7 @@ impl<'a> FireSubject<'a> {
             .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
         let firer_core = self.entities.core_at(firer_slot);
+        let berserk = self.entities.berserk_is_active_at(firer_slot);
         let firer_mission = self.entities.mission_at(firer_slot);
         let body_facing_now = firer_core.body_facing().current(frame);
         let firer_status = firer_core.status();
@@ -480,7 +493,7 @@ impl<'a> FireSubject<'a> {
             let temporal = firer.temporal();
             (
                 firer.emp_remaining(),
-                firer.berserk().is_active(),
+                berserk,
                 firer.is_falling_down(),
                 firer.sinking().is_active(),
                 firer.passenger_role().in_open_transport(),
@@ -524,7 +537,7 @@ impl<'a> FireSubject<'a> {
         } else {
             (
                 0,
-                false,
+                berserk,
                 false,
                 false,
                 false,
@@ -631,7 +644,7 @@ impl<'a> FireSubject<'a> {
             tethered,
             radio_link: match radio_link {
                 None => RadioLink::None,
-                Some(contact) if contact.category() == EntityCategory::Structure => {
+                Some(contact) if contact.category().is_structure() => {
                     RadioLink::Building
                 }
                 Some(_) => RadioLink::Other,
@@ -721,24 +734,20 @@ impl<'a> FireSubject<'a> {
                 (Some(entity), Some(target_obj)) => {
                     let target_status = resolved.status;
                     let category = entity.category();
-                    let (sinking, iron_curtained, parasite_lock_until) = if entity.has_attachments()
-                    {
-                        (
-                            entity.sinking().is_active(),
-                            crate::sim::superweapon::invulnerability::is_invulnerable(
-                                entity.invulnerability(),
-                                frame,
-                            ),
-                            entity.parasite().launch_lock() as i32,
-                        )
+                    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
+                        self.entities.invulnerability(entity.stable_id()).as_ref(),
+                        frame,
+                    );
+                    let (sinking, parasite_lock_until) = if entity.has_attachments() {
+                        (entity.sinking().is_active(), entity.parasite().launch_lock() as i32)
                     } else {
-                        (false, false, 0)
+                        (false, 0)
                     };
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
                     }) && entity.chrono_warp_latch();
-                    let deploying = category == EntityCategory::Unit
+                    let deploying = category.is_unit()
                         && entity.mission_leaf.as_unit().is_some_and(|leaf| {
                             leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0
                         });
@@ -792,7 +801,7 @@ impl<'a> FireSubject<'a> {
                             organic: target_obj.organic,
                             is_simple_deployer: target_obj.is_simple_deployer,
                             non_vehicle: target_obj.non_vehicle,
-                            is_1x1_with_undeploy: category == EntityCategory::Structure
+                            is_1x1_with_undeploy: category.is_structure()
                                 && target_obj.is_1x1_with_undeploy(),
                             allow_airstrike: target_obj.allow_airstrike,
                             can_c4: target_obj.can_c4,
@@ -1078,6 +1087,30 @@ impl FireQuery for WorldQuery<'_, '_> {
         true
     }
 
+    #[inline]
+    fn kratos_target_refuses_fire(&mut self, weapon_index: i32) -> bool {
+        let Some(target) = self.target.entity else {
+            return false;
+        };
+        let Some(immune) = target.kratos_ae_stats().immune.as_ref() else {
+            return false;
+        };
+        if !immune.enabled() {
+            return false;
+        }
+        let Some(weapon) = self.slot_weapon_only(weapon_index) else {
+            return false;
+        };
+        let warhead = self
+            .selected_at(weapon_index)
+            .map(|selected| selected.warhead)
+            .or_else(|| self.subject.rules.weapon_warhead(weapon));
+        let Some(warhead) = warhead else {
+            return false;
+        };
+        immune.blocks_fire(&warhead.id, warhead.temporal, warhead.is_locomotor)
+    }
+
     fn in_range(&mut self) -> bool {
         let subject = self.subject;
         let Some(target) = subject.target else {
@@ -1224,7 +1257,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             return 0;
         };
         let invisible = obj.invisible
-            || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+            || target.category().is_structure() && obj.invisible_in_game;
         // Fast path: an ordinary visible, non-cloaking, non-tunnel target always
         // reports VisualType 0 without querying fog sensors or reading Box<Seldom>.
         if !invisible
@@ -1327,7 +1360,7 @@ impl FireQuery for WorldQuery<'_, '_> {
         let Some(target) = self.target.entity else {
             return i32::from(crate::sim::world::display_layers::DisplayLayer::GROUND.index());
         };
-        if target.category() != EntityCategory::Structure
+        if !target.category().is_structure()
             && target.locomotor.as_ref().is_none_or(|loco| {
                 !matches!(
                     loco.active_kind(),
@@ -1363,7 +1396,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             // an already-resolved real `target_center_cell` skips both world
             // coordinate conversion and redundant cell lookups without changing
             // fallback-cell stamps.
-            if target.category() != EntityCategory::Structure
+            if !target.category().is_structure()
                 && let Some(cell @ NativeCellIdentity::Real(_)) = self.target_center_cell
             {
                 cell
@@ -1552,9 +1585,23 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     /// Every retail locomotor answers Ok; Tunnel's (`0x0072A1C0`) answers
-    /// FIRE_MOVING while its State is set.
+    /// FIRE_MOVING while its State is set. Phobos
+    /// `JumpjetLocomotionClass_Can_Fire` (vtable slot `0x007ECDF4`) answers
+    /// CANT while a Jumpjet falls in its crash state.
     #[inline]
     fn locomotor_can_fire(&mut self) -> FireError {
+        use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_CRASH;
+        if self.subject.rules.phobos()
+            && self
+                .subject
+                .firer
+                .locomotor
+                .as_ref()
+                .and_then(|locomotor| locomotor.jumpjet_runtime())
+                .is_some_and(|flight| flight.phase() == STATE_CRASH)
+        {
+            return FireError::Cant;
+        }
         let digging = self
             .subject
             .firer
@@ -1781,7 +1828,7 @@ impl WorldQuery<'_, '_> {
     fn direction(&self) -> u16 {
         let subject = self.subject;
         let firer = subject.firer;
-        if firer.category() == EntityCategory::Structure {
+        if firer.category().is_structure() {
             return subject.target.map_or(0, |target| {
                 super::fire_coord::building_direction_to(
                     subject.entities,
@@ -1852,7 +1899,7 @@ mod terrain_target_tests {
             rules,
             firer,
             obj,
-            &combat_weapon::attacker_facts(
+            &combat_weapon::attacker_facts_with_gattling_stage(
                 firer,
                 world
                     .substrate
@@ -1860,6 +1907,7 @@ mod terrain_target_tests {
                     .mission(firer_id)
                     .unwrap_or_default(),
                 obj,
+                world.substrate.entities.gattling(firer_id).stage(),
             ),
             Some(&target),
             &world.substrate.entities,

@@ -1336,8 +1336,9 @@ fn vera_room_view() -> SetupView {
         trackbars: Vec::new(),
         checks: [false; 5],
         session_checks: [false; 5],
-        room_checks: [false; 10],
+        room_checks: [false; ROOM_CHECKBOXES.len()],
         vera_pathfinding: true,
+        offers_takeover: true,
         row_icons: std::array::from_fn(|_| None),
         headers: std::array::from_fn(|_| None),
         lobby_enabled: false,
@@ -1448,45 +1449,90 @@ fn pathfinder_checkbox_shows_the_host_choice_and_only_the_host_can_toggle_it() {
 
 #[test]
 fn unit_rebalance_checkbox_shows_help_and_only_the_host_can_toggle_it() {
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it(
+        UNIT_REBALANCE,
+        game_options::UNIT_REBALANCE_HELP,
+    );
+}
+
+#[test]
+fn dropships_checkbox_shows_help_and_only_the_host_can_toggle_it() {
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it(
+        DROPSHIP_LOADOUT,
+        game_options::DROPSHIP_LOADOUT_HELP,
+    );
+}
+
+/// A lobby refuses options it does not know, so an online room shows Computer
+/// Takeover only where the lobby takes it. The help says what each room does.
+#[test]
+fn computer_takeover_shows_in_local_rooms_and_where_the_lobby_takes_it() {
+    let control = COMPUTER_TAKEOVER;
+    for (room, help) in [
+        (SetupFlavor::Lan, "VERA:ComputerTakeoverHelp"),
+        (SetupFlavor::Wol, "VERA:ComputerTakeoverOnlineHelp"),
+    ] {
+        room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(&[room], control, help);
+    }
+    let mut view = vera_room_view();
+    assert!(on_game_options_page(&view, RoomBox::MoreOptions, control));
+    view.offers_takeover = false;
+    assert!(!view.enabled(control));
+    assert!(!on_game_options_page(&view, RoomBox::MoreOptions, control));
+}
+
+/// No two boxes of the room's Game Options share a control or a place.
+#[test]
+fn room_checkboxes_have_their_own_ids_and_places() {
+    let layout = MultiplayerSetupLayout::new(dialog(true, SetupFlavor::Lan, true), 800, 600, false);
+    for (index, a) in layout.room_checkboxes.iter().enumerate() {
+        for (other, b) in layout.room_checkboxes.iter().enumerate().skip(index + 1) {
+            assert_ne!(ROOM_CHECKBOXES[index], ROOM_CHECKBOXES[other]);
+            assert_ne!((a.x, a.y), (b.x, b.y), "{index} and {other}");
+        }
+    }
+}
+
+fn room_checkbox_shows_help_and_only_the_host_can_toggle_it(control: u16, help: &str) {
+    let rooms = [SetupFlavor::Lan, SetupFlavor::Wol];
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(&rooms, control, help);
+}
+
+fn room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(
+    rooms: &[SetupFlavor],
+    control: u16,
+    help: &str,
+) {
     let index = ROOM_CHECKBOXES
         .iter()
-        .position(|&id| id == UNIT_REBALANCE)
+        .position(|&id| id == control)
         .unwrap();
-    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
+    for &flavor in rooms {
         let mut view = vera_room_view();
         let page = RoomBox::MoreOptions;
-        let toggle =
-            |view: &SetupView, on| action(view, page, PageEvent::Toggled(UNIT_REBALANCE, on));
+        let toggle = |view: &SetupView, on| action(view, page, PageEvent::Toggled(control, on));
         let mut ui = MultiplayerSetupState::default();
         ui.show_game_options(Some(RoomBox::MoreOptions));
         for enabled in [false, true] {
             view.room_checks[index] = enabled;
             view.dialog = dialog(true, flavor, true);
-            assert!(view.enabled(UNIT_REBALANCE));
-            assert_eq!(
-                tooltip_key(view.dialog, UNIT_REBALANCE).as_deref(),
-                Some(game_options::UNIT_REBALANCE_HELP)
-            );
+            assert!(view.enabled(control));
+            assert_eq!(tooltip_key(view.dialog, control).as_deref(), Some(help));
             assert_eq!(
                 toggle(&view, !enabled),
-                Some(SetupAction::Toggle {
-                    control: UNIT_REBALANCE
-                })
+                Some(SetupAction::Toggle { control })
             );
             view.locked = true;
-            assert!(!view.enabled(UNIT_REBALANCE));
+            assert!(!view.enabled(control));
             view.locked = false;
             view.dialog = dialog(false, flavor, true);
-            assert!(!view.enabled(UNIT_REBALANCE));
-            assert_eq!(
-                tooltip_key(view.dialog, UNIT_REBALANCE).as_deref(),
-                Some(game_options::UNIT_REBALANCE_HELP)
-            );
+            assert!(!view.enabled(control));
+            assert_eq!(tooltip_key(view.dialog, control).as_deref(), Some(help));
             let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
             let controller = widgets(&ui, &view, &layout);
             let root = controller.root_in(GAME_OPTIONS_BOX).unwrap();
             let gui = controller.gui();
-            let node = gui.find_id(root, i32::from(UNIT_REBALANCE)).unwrap();
+            let node = gui.find_id(root, i32::from(control)).unwrap();
             assert_eq!(
                 gui.get(node, Prop::Visible).unwrap(),
                 Some(&Value::Bool(true))

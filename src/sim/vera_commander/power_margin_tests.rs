@@ -7,18 +7,22 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 
 fn rules() -> RuleSet {
-    RuleSet::from_ini(&clear_ground_ini(
-        "[AI]\nBuildPower=NAPOWR\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\nBuildTech=NATECH\n\
+    rules_with_country_plants("")
+}
+
+fn rules_with_country_plants(override_list: &str) -> RuleSet {
+    RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[General]\nNodAdvancedPower=NANRCT\n[AI]\nBuildPower=NAPOWR\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\nBuildTech=NATECH\n\
          [Countries]\n0=Americans\n1=Russians\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n{override_list}\n\
          [BuildingTypes]\n0=NACNST\n1=NAREFN\n2=NAWEAP\n3=NAPOWR\n4=NATECH\n5=NANRCT\n\
          [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [NAREFN]\nStrength=900\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nPower=-50\n\
          [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nPower=-25\n\
          [NAPOWR]\nStrength=750\nCost=600\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=200\n\
          [NATECH]\nStrength=500\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=-100\n\
-         [NANRCT]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=2000\n",
-    ))
+         [NANRCT]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST,NATECH\nAIBuildThis=yes\nTechLevel=1\nPower=2000\n",
+    )))
     .unwrap()
 }
 
@@ -38,6 +42,7 @@ fn base(
     let owner = sim.interner().get("Russians").unwrap();
     {
         let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_side_index_for_test(2);
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
         house.economy_mut().add_credits(20_000);
@@ -151,7 +156,9 @@ fn a_battle_lab_wants_two_plants_of_reserve() {
         1800,
         1600,
     );
-    assert_eq!(wanted(&sim, &rules, owner, true), plant(&rules));
+    let reactor = rules.building_type_index("NANRCT");
+    assert_eq!(wanted(&sim, &rules, owner, true), reactor);
+    assert_ne!(wanted(&sim, &rules, owner, false), reactor);
     // 400 spare covers two.
     let (sim, owner) = base(
         &rules,
@@ -161,7 +168,7 @@ fn a_battle_lab_wants_two_plants_of_reserve() {
         2000,
         1600,
     );
-    assert_ne!(wanted(&sim, &rules, owner, true), plant(&rules));
+    assert_ne!(wanted(&sim, &rules, owner, true), reactor);
 }
 
 #[test]
@@ -337,4 +344,124 @@ fn large_power_totals_keep_the_plant_cap_and_defense_floor() {
         reserve_power(i32::MAX, 10_000_000_000, 200, false),
         i32::MAX
     );
+}
+
+#[test]
+fn a_failed_reactor_site_uses_the_regular_plant_until_a_retry() {
+    for listed_first in [false, true] {
+        let mut rules = rules();
+        if listed_first {
+            rules.build_power_types.insert(0, "NANRCT".to_owned());
+        }
+        let (limited, owner) = base(&rules, 2, true, &["NAPOWR"], 200, 600);
+        assert_eq!(wanted(&limited, &rules, owner, true), plant(&rules));
+        let (mut sim, owner) = base(&rules, 2, true, &["NAPOWR", "NATECH"], 200, 600);
+        let reactor = rules.building_type_index("NANRCT").unwrap();
+        crate::sim::commander_bridge::fixtures::insert_base_plan_node(
+            sim.houses_mut_for_test().get_mut(&owner).unwrap(),
+            0,
+            crate::sim::base_plan::BasePlanNode {
+                type_or_control: reactor,
+                packed_cell: 0,
+                filled: false,
+                retry_count: super::super::FAILED_SITES,
+            },
+        );
+        assert_eq!(wanted(&sim, &rules, owner, true), plant(&rules));
+        super::super::forgive_failed_sites(&mut sim, &rules, owner, true, false, false, true);
+        assert_eq!(wanted(&sim, &rules, owner, true), Some(reactor));
+    }
+}
+
+#[test]
+fn a_reactor_must_be_plannable_on_the_current_side_and_country_list() {
+    let mut plain = rules();
+    plain
+        .object_mut_for_test("NANRCT")
+        .unwrap()
+        .ai_base_planning_side = 1;
+    let (sim, owner) = base(&plain, 2, true, &["NAPOWR", "NATECH"], 200, 600);
+    assert_eq!(wanted(&sim, &plain, owner, true), plant(&plain));
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for (allowed, expected) in [("NAPOWR", "NAPOWR"), ("NAPOWR,NANRCT", "NANRCT")] {
+        let mut country = rules_with_country_plants(&format!("AI.PowerPlants={allowed}"));
+        assert!(country.ares_form());
+        country.build_power_types.insert(0, "NANRCT".to_owned());
+        let (sim, owner) = base(&country, 2, true, &["NAPOWR", "NATECH"], 200, 600);
+        assert_eq!(
+            wanted(&sim, &country, owner, true),
+            country.building_type_index(expected),
+            "{allowed}"
+        );
+    }
+}
+
+#[test]
+fn reserve_skips_a_locked_plant_when_no_listed_plant_stands() {
+    let mut rules = rules();
+    rules.build_power_types.insert(0, "NANRCT".to_owned());
+    let (sim, owner) = base(&rules, 2, true, &[], 400, 325);
+    assert_eq!(wanted(&sim, &rules, owner, true), plant(&rules));
+}
+
+#[test]
+fn a_custom_side_opens_with_its_country_plant_or_its_normal_build_list() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for country in ["", "AI.PowerPlants=NAPOWR"] {
+        let mut rules = rules_with_country_plants(country);
+        assert!(rules.ares_form());
+        if country.is_empty() {
+            assert!(rules.ares_power_plants("Russians", 2).is_empty());
+        } else {
+            rules.build_power_types = vec!["NANRCT".to_owned()];
+        }
+        let (sim, owner) = base(&rules, 0, false, &[], 0, 0);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let tuning = BrainTuning {
+            next_gen: true,
+            smart_macro: true,
+            power_margin: true,
+            ..Default::default()
+        };
+        let mut state = CommanderState::default();
+        think(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        assert_eq!(state.wanted_building, plant(&rules), "{country}");
+        let (powered, owner) = base(&rules, 0, false, &["NAPOWR"], 200, 0);
+        let profiles = model::Profiles::new(powered.interner(), &rules);
+        think(
+            &powered,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        assert_eq!(
+            state.wanted_building,
+            rules.building_type_index("NAREFN"),
+            "{country}"
+        );
+
+        // Keep spare power later in the game, even if our only ordinary
+        // plant comes from the country list.
+        for built in [&[][..], &["NAPOWR"][..]] {
+            let (low, owner) = base(&rules, 2, true, built, 400, 325);
+            assert_eq!(
+                wanted(&low, &rules, owner, true),
+                plant(&rules),
+                "{country} {built:?}"
+            );
+        }
+    }
 }

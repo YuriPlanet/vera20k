@@ -581,12 +581,7 @@ fn crushable_fence_falls_to_any_crusher_and_plays_its_crush_sound() {
         .find(|row| row["input"]["name"] == "numeric_00000000_r0_d0")
         .unwrap();
     assert_eq!(
-        sim.entities()
-            .get(2)
-            .unwrap()
-            .rocking()
-            .unwrap()
-            .native_bits()[3],
+        sim.entities().rocking(2).unwrap().native_bits()[3],
         u32::from_str_radix(expected["output"]["velocity_bits"].as_str().unwrap(), 16).unwrap()
     );
 }

@@ -113,16 +113,22 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
         entity.set_category_for_test(category);
-        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-            TubeId(0),
-            1,
-            DriveCoord {
-                x: 384,
-                y: 128,
-                z: 17,
-            },
-        )));
         sim.test_parts_mut().substrate.entities.insert(entity);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .set_low_bridge_tube_state(
+                1,
+                Some(LowBridgeTubeMovementState::for_test(
+                    TubeId(0),
+                    1,
+                    DriveCoord {
+                        x: 384,
+                        y: 128,
+                        z: 17,
+                    },
+                )),
+            );
         sim.test_parts_mut()
             .substrate
             .entities
@@ -142,11 +148,10 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
             sim.test_parts_mut().substrate.entities.estimated_health(1).unwrap().get(),
             -100
         );
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .get_mut(1)
-            .unwrap()
-            .set_low_bridge_tube_state(None);
+            .set_low_bridge_tube_state(1, None);
         sim.object_ai_stage(None);
         assert_eq!(
             sim.test_parts_mut().substrate.entities.estimated_health(1).unwrap().get(),

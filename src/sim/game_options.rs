@@ -81,6 +81,14 @@ pub struct GameOptions {
     /// [`ScenarioSession::extra_upgrade_crates`](crate::sim::scenario_session::ScenarioSession::extra_upgrade_crates).
     #[serde(default)]
     pub extra_upgrade_crates: bool,
+    /// VERA's Computer Takeover, an option gamemd never had: the computer
+    /// plays the base of a player who leaves on, while a teammate still plays,
+    /// and online that of anyone who is away, until they are back
+    /// ([`stand_in`](crate::sim::stand_in)). Without it a leaver's base blows
+    /// up, as in gamemd. Read through
+    /// [`ScenarioSession::computer_takeover`](crate::sim::scenario_session::ScenarioSession::computer_takeover).
+    #[serde(default)]
+    pub computer_takeover: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -140,6 +148,7 @@ impl Default for GameOptions {
             no_harvester_auto_attack: false,
             upgrade_crate_limit: 0,
             extra_upgrade_crates: false,
+            computer_takeover: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,

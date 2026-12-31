@@ -135,11 +135,7 @@ impl PreparedSavedLocalView {
             .view_bookmarks
             .restore_saved_cells(self.saved.view_bookmarks());
         let modes = self.saved.modes();
-        sidebar.repair_mode_on = modes.repair;
-        sidebar.sell_mode_on = modes.sell;
-        // Saved cursor modes do not persist power-toggle mode, so clear any
-        // outgoing world's mode.
-        sidebar.power_mode_on = false;
+        sidebar.restore_saved_cursor_modes(modes.repair, modes.sell);
         sidebar.command_bar_closed = modes.command_bar_closed;
         input.targeting_mode = self.targeting;
         input.foundation_latch = FoundationLatch::from_saved(modes.foundation);

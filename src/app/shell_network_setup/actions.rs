@@ -230,6 +230,7 @@ pub fn apply_action(
     sim_runtime_rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
+    clipboard: &mut crate::app::os_clipboard::OsClipboard,
     action: SetupAction,
 ) -> SetupActionOutcome {
     let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
@@ -633,6 +634,40 @@ pub fn apply_action(
             }
             Ok(())
         }
+        SetupAction::CopyAddress => {
+            if !dialog.host || !dialog.modern || dialog.wol()
+                || session_mode != SessionMode::Lan
+                || phase.in_progress()
+                || !protocol.as_ref().is_some_and(|p| !p.locked && !p.external)
+            {
+                return SetupActionOutcome::None;
+            }
+            let Some(service) = lan_service.as_mut() else {
+                return SetupActionOutcome::None;
+            };
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            let address = service.address_for_clipboard();
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            let address = service.lan_share_address()
+                .ok_or_else(|| crate::i18n::tr("VERA:ClipboardUnavailable"));
+            let message = match address {
+                Ok(addr) if clipboard.copy_text(&addr) => crate::i18n::tr("VERA:AddressCopied"),
+                Ok(_) => crate::i18n::tr("VERA:ClipboardUnavailable"),
+                Err(message) => message,
+            };
+            super::room_notice(
+                renderer,
+                route,
+                multiplayer_setup,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
+                &message,
+            );
+            Ok(())
+        }
         SetupAction::Lobby => {
             crate::app::shell_wol::lobby::visit_lobby(route, protocol.as_ref(), wol.as_mut());
             Ok(())
@@ -809,6 +844,13 @@ fn toggle(
         crate::ui::multiplayer_setup::UNIT_REBALANCE => {
             let rules = &mut options.host_rules;
             rules.unit_rebalance = !rules.unit_rebalance;
+        }
+        crate::ui::multiplayer_setup::DROPSHIP_LOADOUT => {
+            let rules = &mut options.host_rules;
+            rules.dropship_loadout = !rules.dropship_loadout;
+        }
+        crate::ui::multiplayer_setup::COMPUTER_TAKEOVER => {
+            options.computer_takeover = !options.computer_takeover;
         }
         VERA_PATHFINDING => {
             let rules = &mut options.host_rules;
@@ -1776,6 +1818,7 @@ pub fn prepare_commit_start(
     // VERA's LAN room comes back after the match; the original one does not.
     use crate::app::match_runtime::session::NetworkRoomReturn;
     let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
+    let dropships = session.hosts_network_dropships();
     let room_return = if !dialog.modern || super::external(protocol.as_ref()) {
         NetworkRoomReturn::Lobby
     } else if dialog.wol() {
@@ -1783,12 +1826,16 @@ pub fn prepare_commit_start(
             NetworkRoomReturn::Lobby
         } else {
             NetworkRoomReturn::Wol {
+                dropships,
                 cooperative: None,
                 campaign: None,
             }
         }
     } else if dialog.host {
-        NetworkRoomReturn::LanHost
+        NetworkRoomReturn::LanHost {
+            dropships,
+            campaign: None,
+        }
     } else {
         crate::app::lan_service::admitted_host_room(lan_service)
             .map(|(host, game_id)| NetworkRoomReturn::LanGuest {

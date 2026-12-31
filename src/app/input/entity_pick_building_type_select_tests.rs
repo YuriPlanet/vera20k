@@ -3,12 +3,13 @@
 //! Retail's ID match (`0x00732C30`) admits a building only when its type has
 //! `UndeploysInto=` (`0x00732C61..0x00732C83`). Phobos
 //! `[General] BuildingTypeSelectable`, live only with Ares, admits every
-//! building. These tests drive the tap that reads that gate, not the gate
-//! alone.
+//! building that passes its TechnoClass checks. These tests drive the tap that
+//! reads that gate, not the gate alone.
 use crate::app::input::entity_pick::compute_type_select_tap;
 use crate::app::types::TypeSelectOutcome;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::ruleset::BuildingTypeSelectAdmission;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
@@ -133,7 +134,10 @@ fn tap(
 fn a_plain_building_is_not_a_type_select_seed_without_the_switch() {
     let (sim, order) = two_buildings("GAPOWR");
     let rules = rules("");
-    assert!(!rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Refused
+    );
     assert!(
         tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
         "the retail gate admits no plain building"
@@ -150,7 +154,10 @@ fn a_considered_vehicle_is_a_type_select_seed() {
             .is_some_and(|object| object.is_1x1_with_undeploy()),
         "ConsideredVehicle=yes replaces the stock CanBeSelectedNow answer"
     );
-    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::CanBeSelectedNow
+    );
     assert_eq!(
         tap(sim.entities(), &order, &rules, sim.interner()),
         vec![1, 2]
@@ -161,7 +168,10 @@ fn a_considered_vehicle_is_a_type_select_seed() {
 fn an_undeploysinto_building_stays_admissible() {
     let (sim, order) = two_buildings("GACNST");
     let rules = rules("");
-    assert!(rules.structure_type_selectable("GACNST"));
+    assert_eq!(
+        rules.building_type_select_admission("GACNST"),
+        BuildingTypeSelectAdmission::Unconditional
+    );
     assert_eq!(
         tap(sim.entities(), &order, &rules, sim.interner()),
         vec![1, 2]
@@ -178,14 +188,20 @@ fn ra2_admits_a_plain_building_without_the_phobos_switch() {
     let mut rules = rules("");
     assert!(!rules.ra2(), "a new rule set starts in YR mode");
     assert!(!rules.phobos());
-    assert!(!rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Refused
+    );
     assert!(
         tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
         "YR keeps the native UndeploysInto gate"
     );
 
     rules.set_ra2_for_test(true);
-    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Unconditional
+    );
     assert_eq!(
         tap(sim.entities(), &order, &rules, sim.interner()),
         vec![1, 2],
@@ -242,11 +258,14 @@ fn ra2_type_select_does_not_need_ares_or_phobos() {
     assert!(!rules.phobos());
     assert!(!rules.ares());
     rules.set_ra2_for_test(true);
-    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Unconditional
+    );
 }
 
 #[test]
-fn the_switch_admits_every_building() {
+fn the_switch_admits_a_plain_building() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (sim, order) = two_buildings("GAPOWR");
     let rules = rules("BuildingTypeSelectable=yes\n");
@@ -254,7 +273,10 @@ fn the_switch_admits_every_building() {
         rules.phobos(),
         "reading the key as a Phobos key turns Phobos on"
     );
-    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::CanBeSelectedNow
+    );
     assert_eq!(
         tap(sim.entities(), &order, &rules, sim.interner()),
         vec![1, 2]
@@ -267,7 +289,10 @@ fn the_switch_stays_off_without_ares() {
     let rules = rules("BuildingTypeSelectable=yes\n");
     assert!(rules.phobos(), "the Phobos key alone is enough to load it");
     assert!(!rules.ares(), "no Ares key or ares.mix is present");
-    assert!(!rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Refused
+    );
     assert!(
         tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
         "Phobos' hook returns before Ares loads"
@@ -279,7 +304,87 @@ fn the_phobos_master_switch_can_keep_the_building_switch_off() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = rules("Phobos=no\nBuildingTypeSelectable=yes\n");
     assert!(!rules.phobos(), "[General] Phobos=no wins over the key");
-    assert!(!rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Refused
+    );
+}
+
+/// Phobos' hook only makes the `0x00465D40` type query answer true; the
+/// building must still pass `CanBeSelectedNow`'s TechnoClass checks
+/// (`0x006FC030`). A bunker-linked building is refused there.
+#[test]
+fn the_switch_still_requires_the_techno_class_checks() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, order) = two_buildings("GAPOWR");
+    let rules = rules("BuildingTypeSelectable=yes\n");
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::CanBeSelectedNow
+    );
+    sim.entity_mut_for_test(1)
+        .unwrap()
+        .bunker
+        .set_bunker_occupant_for_test(Some(2));
+    assert_eq!(
+        tap(sim.entities(), &order, &rules, sim.interner()),
+        vec![2],
+        "the hooked type query does not bypass the TechnoClass checks"
+    );
+}
+
+/// Ares `MassSelectable=no` (`0x00459C03`) still overrides the Phobos hook's
+/// `0x00465D40` answer.
+#[test]
+fn ares_mass_selectable_no_overrides_the_phobos_switch() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (sim, order) = two_buildings("GAPOWR");
+    let rules = rules_with_gapowr("BuildingTypeSelectable=yes\n", "MassSelectable=no\n");
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Refused
+    );
+    assert!(
+        tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
+        "Ares MassSelectable=no overrides the Phobos type query"
+    );
+}
+
+/// `ConsideredVehicle=yes` also reaches `CanBeSelectedNow` through the
+/// `0x00465D40` type query, so it still needs the TechnoClass checks.
+#[test]
+fn a_considered_vehicle_still_requires_the_techno_class_checks() {
+    let (mut sim, order) = two_buildings("GAPOWR");
+    let rules = rules_with_gapowr("Phobos=yes\n", "ConsideredVehicle=yes\n");
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::CanBeSelectedNow
+    );
+    sim.entity_mut_for_test(1)
+        .unwrap()
+        .bunker
+        .set_bunker_occupant_for_test(Some(2));
+    assert_eq!(tap(sim.entities(), &order, &rules, sim.interner()), vec![2]);
+}
+
+/// The YR ID match's independent `UndeploysInto=` arm bypasses
+/// `CanBeSelectedNow`, including its TechnoClass checks.
+#[test]
+fn an_undeploysinto_building_bypasses_the_techno_class_checks() {
+    let (mut sim, order) = two_buildings("GACNST");
+    let rules = rules("");
+    assert_eq!(
+        rules.building_type_select_admission("GACNST"),
+        BuildingTypeSelectAdmission::Unconditional
+    );
+    sim.entity_mut_for_test(1)
+        .unwrap()
+        .bunker
+        .set_bunker_occupant_for_test(Some(2));
+    assert_eq!(
+        tap(sim.entities(), &order, &rules, sim.interner()),
+        vec![1, 2]
+    );
 }
 
 /// NPatch (NPExt bug-fix changelog item 45, issue #2980): the native seed set
@@ -298,7 +403,10 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
     .expect("rules read");
     assert!(rules.npatch(), "the fixture key turns NPatch on");
     rules.set_npatch_for_test(true);
-    assert!(rules.structure_type_selectable("GACNST"));
+    assert_eq!(
+        rules.building_type_select_admission("GACNST"),
+        BuildingTypeSelectAdmission::Unconditional
+    );
     let mut sim = Simulation::new();
     let owner = sim.intern("me");
     let mcv_type = sim.intern("AMCV");

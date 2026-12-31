@@ -114,7 +114,7 @@ ReloadInTransport=yes
 
 ## 存档与摘要
 
-- 新增存档字段：`GameEntity.seldom.original_passenger_owner` 与 `Simulation.transport_reloaders`；当前布局为 `0x9EB881AB`，历史条目与冻结存档 `tools/save_compatibility/fixtures/9EB881AB.sav` 已更新。
+- 新增存档字段：`GameEntity.seldom.original_passenger_owner` 与 `Simulation.transport_reloaders`；其写入器布局为 `0x9EB881AB`（冻结存档 `tools/save_compatibility/fixtures/9EB881AB.sav`），合并后的当前布局为 `0xB73C7FE7`（`tools/save_compatibility/fixtures/B73C7FE7.sav`）。
 - `phobos-original-passenger-owner-v1` 仅在记录存在时进入世界哈希；`phobos-transport-reloaders-v1` 仅在列表非空时进入世界哈希。
 - 新规则块 `phobos-transport-passengers-v1` 只在上述全局键或类型键取非默认值、且游戏打开 Phobos 时改变规则摘要。
 

@@ -5,7 +5,7 @@ pub(crate) use vera20k_app_match::app::match_runtime::audio_pump::movie_owns_the
 pub(crate) use vera20k_app_match::app::match_runtime::{
     beacons, deferred_effects, hud_message, narrative_sync, network_match, network_quality,
     scenario_exit, scenario_pause, session, sim_host, sim_tick, sound_dispatch, startup,
-    tactical_queries,
+    tactical_queries, teammate_cursors,
 };
 
 mod frame_effects;

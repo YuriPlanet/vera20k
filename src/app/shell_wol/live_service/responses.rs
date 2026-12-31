@@ -7,7 +7,7 @@ pub use crate::app::services_protocol::DecodedRelayGrant;
 use anyhow::{Result, anyhow, ensure};
 use base64::Engine;
 use serde_json::Value;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|_| anyhow!("invalid lobby message"))
@@ -141,7 +141,7 @@ pub fn decode_watch_grant(
 /// A spawn.ini `[Relay]` section carries the same `game_started` grant fields
 /// (docs/en/spawn.md); admit it through the lobby's own decoder.
 pub fn decode_external_relay_grant(
-    address: SocketAddrV4,
+    address: SocketAddr,
     ticket: String,
     packet_key: String,
     payload_key: String,

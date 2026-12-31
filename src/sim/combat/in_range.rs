@@ -40,6 +40,7 @@
 //! Does NOT depend on render/ui/audio/net.
 
 use crate::map::cell_index::NativeCellIdentity;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::projectile_type::ProjectileType;
@@ -116,7 +117,7 @@ fn reach_leptons(
     // Rules+F54 cells before open-topped, MinimumRange and the arcing split.
     // Both SHL and ADD operate on signed dword bits, including overflow.
     // Steam executable controls: tools/spatial_oracle/walk_cell_range_bunker.json.
-    if attacker.category() != EntityCategory::Structure
+    if !attacker.category().is_structure()
         && attacker.bunker.link().installed_in().is_some()
     {
         range_lep = i64::from(
@@ -181,6 +182,19 @@ pub(crate) struct RangeMemo {
     coords: Option<Option<(i64, i64, i64)>>,
     /// Whether the cell under a target point carries a structural bridge deck.
     ceiling_bridge: Option<((i64, i64), bool)>,
+    /// Whether the attacker's type gives it a SpawnManager (`+0x2D0`).
+    spawns: Option<bool>,
+}
+
+impl RangeMemo {
+    /// A memo for a carrier whose aircraft are already out: standing beside a
+    /// bridge does not put their target out of its range.
+    pub(crate) fn for_launched_wing() -> Self {
+        Self {
+            spawns: Some(false),
+            ..Self::default()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -435,7 +449,7 @@ fn foundation_reach_leptons(
     rules: &RuleSet,
     interner: &StringInterner,
 ) -> i64 {
-    if target.category() != EntityCategory::Structure {
+    if !target.category().is_structure() {
         return 0;
     }
     interner
@@ -497,7 +511,7 @@ fn direct_reaches(src: (i64, i64, i64), target: (i64, i64, i64), range: i64, pla
 
 /// The `planar` argument of [`direct_reaches`] for `attacker`.
 fn direct_reach_is_planar(attacker: &GameEntity, ares: bool) -> bool {
-    ares && attacker.category() == EntityCategory::Aircraft
+    ares && attacker.category().is_aircraft()
 }
 
 /// `0x006F727E..0x006F729F`: an occupied building
@@ -515,7 +529,7 @@ fn occupied_range_leptons(
 ) -> Option<i64> {
     // Only a building overrides vt+0x400; every other class answers false
     // (`0x0041BFB0`) without a type lookup.
-    if attacker.category() != EntityCategory::Structure {
+    if !attacker.category().is_structure() {
         return None;
     }
     let obj = interner.object_type(attacker.type_ref(), rules)?;
@@ -979,6 +993,30 @@ pub(crate) fn compute_range_target(
         return false;
     }
 
+    if rules.phobos()
+        && attacker.category().is_foot()
+        && *memo.spawns.get_or_insert_with(|| {
+            interner
+                .object_type(attacker.type_ref(), rules)
+                .and_then(|obj| crate::sim::spawn_manager::manager_spawn_type(obj, rules))
+                .is_some()
+        })
+        && !attacker_status.on_bridge()
+        && near_bridge_for_firing(src.0 as i32 >> 8, src.1 as i32 >> 8, cells.terrain())
+        && !memo.attacker_flies(
+            attacker,
+            attacker_status,
+            Some(cells),
+            (rules, interner),
+            true,
+        )
+    {
+        // Phobos asks this as the last step (`0x006F7647`), at the firing point
+        // the caller names, so that a search for a firing cell passes over the
+        // cells beside a bridge. It covers every weapon of such a unit.
+        return false;
+    }
+
     // The arcing arm, `0x006F7404..0x006F7519`: every cannon tank's shot
     // (`Cannon`, `Ballistic`, `FlakTProj`, `GrandCannonBall`, `Lobbed`,
     // `Lobbed2` and `DogShard` are the stock arcing projectiles). It measures
@@ -1421,13 +1459,19 @@ pub(crate) fn is_on_bridge_for_firing(
     on_bridge: bool,
     terrain: &ResolvedTerrainGrid,
 ) -> bool {
-    if on_bridge {
-        return false;
-    }
-    let (rx, ry) = (entity.position.rx(), entity.position.ry());
+    !on_bridge
+        && near_bridge_for_firing(
+            i32::from(entity.position.rx()),
+            i32::from(entity.position.ry()),
+            terrain,
+        )
+}
+
+/// The cell half of [`is_on_bridge_for_firing`], for any cell.
+fn near_bridge_for_firing(rx: i32, ry: i32, terrain: &ResolvedTerrainGrid) -> bool {
     let flags = |dx: i32, dy: i32| {
-        let x = u16::try_from(i32::from(rx) + dx).ok()?;
-        let y = u16::try_from(i32::from(ry) + dy).ok()?;
+        let x = u16::try_from(rx + dx).ok()?;
+        let y = u16::try_from(ry + dy).ok()?;
         terrain.hot_cell_at(x, y).map(|cell| cell.raw_flags)
     };
     let Some(own) = flags(0, 0) else {
@@ -1465,8 +1509,39 @@ pub fn can_fire_at_target(
     alliances: Option<&HouseAlliances>,
     los: &line_of_fire::LineOfFireInputs<'_>,
 ) -> bool {
+    can_fire_at_target_kept(
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        rules,
+        interner,
+        attacker_id,
+        target,
+        terrain,
+        alliances,
+        los,
+        &mut RangeMemo::default(),
+    )
+}
+
+/// [`can_fire_at_target`] with the caller's memo.
+pub(crate) fn can_fire_at_target_kept(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    attacker_id: u64,
+    target: &TargetKind,
+    terrain: &ResolvedTerrainGrid,
+    alliances: Option<&HouseAlliances>,
+    los: &line_of_fire::LineOfFireInputs<'_>,
+    memo: &mut RangeMemo,
+) -> bool {
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-    can_fire_at_target_in_query(
+    can_fire_at_target_in_query_kept(
         entities,
         terrain_objects,
         overlays,
@@ -1479,6 +1554,7 @@ pub fn can_fire_at_target(
         alliances,
         los,
         Some(target),
+        memo,
     )
 }
 
@@ -1633,6 +1709,39 @@ pub fn can_fire_at_target_in_query(
     los: &line_of_fire::LineOfFireInputs<'_>,
     selection_target: Option<&TargetKind>,
 ) -> bool {
+    can_fire_at_target_in_query_kept(
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        rules,
+        interner,
+        attacker_id,
+        target,
+        cells,
+        alliances,
+        los,
+        selection_target,
+        &mut RangeMemo::default(),
+    )
+}
+
+/// [`can_fire_at_target_in_query`] with the caller's memo.
+fn can_fire_at_target_in_query_kept(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    attacker_id: u64,
+    target: &TargetKind,
+    cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
+    alliances: Option<&HouseAlliances>,
+    los: &line_of_fire::LineOfFireInputs<'_>,
+    selection_target: Option<&TargetKind>,
+    memo: &mut RangeMemo,
+) -> bool {
     let Some((attacker_slot, attacker)) = entities.get_in_hot_slot(attacker_id) else {
         return false;
     };
@@ -1644,7 +1753,12 @@ pub fn can_fire_at_target_in_query(
         rules,
         attacker,
         attacker_obj,
-        &combat_weapon::attacker_facts(attacker, entities.mission_at(attacker_slot), attacker_obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            attacker,
+            entities.mission_at(attacker_slot),
+            attacker_obj,
+            entities.gattling_at(attacker_slot).stage(),
+        ),
         selection_target,
         entities,
         terrain_objects,
@@ -1670,7 +1784,6 @@ pub fn can_fire_at_target_in_query(
         return false;
     };
     let target = RangeTarget::from_target(target, entities, terrain_objects, cells.terrain());
-    let mut memo = RangeMemo::default();
     let Some(source) = fire_source_for_target(
         attacker,
         attacker_status,
@@ -1678,7 +1791,7 @@ pub fn can_fire_at_target_in_query(
         weapon,
         cells,
         (rules, interner),
-        &mut memo,
+        memo,
     ) else {
         return false;
     };
@@ -1693,7 +1806,7 @@ pub fn can_fire_at_target_in_query(
         cells,
         los,
         Some(entities),
-        &mut memo,
+        memo,
     )
 }
 

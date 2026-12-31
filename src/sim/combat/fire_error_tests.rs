@@ -610,6 +610,44 @@ fn original_fire_error_rows() {
     );
 }
 
+/// T58 with a deck between firer and target: Phobos (hook at `0x006FCBE6`)
+/// skips it for a target in the air.
+#[test]
+fn a_bridge_does_not_shield_a_target_in_the_air_with_phobos() {
+    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/fire_error.json",
+    ))
+    .unwrap();
+    let row = corpus["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["name"] == "T58.firer_on_bridge_target_below.unit")
+        .unwrap();
+    let error = |phobos, in_air: bool| {
+        let mut input = resolve(&corpus["defaults"], &row["input"]);
+        input["verdicts"]["high_flying"] = Value::Bool(in_air);
+        input["projectile"]["aa"] = Value::Bool(true);
+        let mut facts = facts(&input, false);
+        facts.phobos = phobos;
+        let mut query = RowQuery {
+            input: &input,
+            weapons: input["weapons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|slot| weapon(slot, &input))
+                .collect(),
+            calls: Vec::new(),
+        };
+        get_fire_error(&facts, &mut query, true)
+    };
+    assert_eq!(error(false, false), FireError::Illegal);
+    assert_eq!(error(false, true), FireError::Illegal);
+    assert_eq!(error(true, false), FireError::Illegal);
+    assert_eq!(error(true, true), FireError::Ok);
+}
+
 /// `tools/spatial_oracle/aircraft_attack_release.json` runs the original's
 /// Ammo check (T47, `0x006FCA0D`) alone over signed counts. Each count, put
 /// in the otherwise passing `T47.twin.ammo_1.aircraft` row, answers the
@@ -719,6 +757,47 @@ fn fixed_vehicle_out_of_range_is_illegal() {
     assert_eq!(evaluate(&input, false).0, FireError::Range as i32);
     input["firer_type"]["fixed_vehicle"] = Value::Bool(true);
     assert_eq!(evaluate(&input, false).0, FireError::Illegal as i32);
+}
+
+/// T35 beside a bridge: the original answers CANT, which leaves a spawner
+/// standing there. Phobos (hook at `0x006FC617`) answers RANGE, so it looks
+/// for another cell, and asks nothing of a spawner in the air.
+#[test]
+fn a_spawner_beside_a_bridge_is_out_of_range_with_phobos() {
+    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/fire_error.json",
+    ))
+    .unwrap();
+    let row = corpus["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["name"] == "T35.spawner_on_bridge.unit")
+        .unwrap();
+    let error = |phobos, in_air: bool, paralyzed: bool| {
+        let mut input = resolve(&corpus["defaults"], &row["input"]);
+        input["verdicts"]["firer_high_flying"] = Value::Bool(in_air);
+        let mut facts = facts(&input, false);
+        facts.phobos = phobos;
+        facts.firer.paralyzed = paralyzed;
+        let mut query = RowQuery {
+            input: &input,
+            weapons: input["weapons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|slot| weapon(slot, &input))
+                .collect(),
+            calls: Vec::new(),
+        };
+        get_fire_error(&facts, &mut query, true)
+    };
+    assert_eq!(error(false, false, false), FireError::Cant);
+    assert_eq!(error(false, true, false), FireError::Cant);
+    assert_eq!(error(true, false, false), FireError::Range);
+    assert_ne!(error(true, true, false), FireError::Range);
+    assert_ne!(error(true, true, false), FireError::Cant);
+    assert_eq!(error(true, true, true), FireError::Cant, "still paralysed");
 }
 
 /// Retail `rulesmd.ini` through the production reader: the type flags and the

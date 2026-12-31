@@ -54,6 +54,7 @@ pub mod app {
     pub mod app_bundle;
     pub mod audio_runtime;
     pub mod cheat_panel;
+    pub mod cheat_rpc;
     pub mod config;
 
     pub mod diagnostics {
@@ -120,7 +121,9 @@ pub mod app {
         target_os = "android"
     ))]
     pub mod mod_import_picker;
+    pub mod mod_library;
     pub mod mods;
+    pub mod multi_mod;
     pub mod movie_playback;
     pub mod movie_subtitles;
     pub mod os_clipboard;
@@ -173,6 +176,7 @@ pub mod app {
     pub mod shell_route;
     pub mod shell_rules;
     pub mod spawn_frame_cost;
+    pub mod spawn_screen;
     pub mod startup;
     pub mod startup_timing;
 

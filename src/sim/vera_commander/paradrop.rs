@@ -10,7 +10,7 @@
 //! Where, in this order:
 //! - a clear chance in the enemy's base: the target of an attack under way
 //!   whose army stands within `SUPPORT_CELLS` of it, or an enemy refinery it
-//!   knows with no base defense it knows of in reach and less than
+//!   knows (also exposed production, power and tech for NextGen), with no base defense it knows of in reach and less than
 //!   `ESCORT_WORTH` of enemy ground units it knows of near; either with no
 //!   anti-aircraft it knows of within `CLEAR_CELLS`. The paratroopers that
 //!   land there go for the enemy building nearest them, then for the
@@ -152,7 +152,7 @@ pub(crate) fn drop(
     log: &mut Vec<String>,
 ) {
     let target = if leads_raiders(tuning) {
-        enemy_target(interner, rules, view, memory, profiles, army)
+        enemy_target(interner, rules, view, memory, profiles, army, tuning.next_gen)
     } else {
         None
     };
@@ -175,12 +175,50 @@ fn enemy_target(
     memory: &Memory,
     profiles: &Profiles,
     army: &ArmyState,
+    openings: bool,
 ) -> Option<((u16, u16), &'static str)> {
     let known = || {
         memory
             .objects
             .iter()
             .filter(|(_, object)| !object.lost && view.enemies.contains(&object.owner))
+    };
+    let exposed = |cell| {
+        let mut escort = 0_i64;
+        for (_, other) in known() {
+            let Some(profile) = profiles.get(other.type_id) else {
+                continue;
+            };
+            let d = distance_sq(other.cell, cell);
+            if profile.hits_air() && (d <= CLEAR_CELLS * CLEAR_CELLS
+                || openings && d <= profile.air_range.clamp(0, 64).pow(2)) {
+                return None;
+            }
+            if openings && profile.occupy_fire && !other.cargo.is_empty()
+                && d <= CLEAR_CELLS * CLEAR_CELLS
+            {
+                return None;
+            }
+            if other.building
+                && (profile.kind == Kind::Defense || openings && profile.hits_ground())
+                && i64::from(d)
+                    <= i64::from(profile.ground_range.max(0))
+                        .saturating_add(1)
+                        .saturating_pow(2)
+            {
+                return None;
+            }
+            if !other.building
+                && matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
+                && d <= ESCORT_CELLS * ESCORT_CELLS
+            {
+                escort += i64::from(profile.cost);
+            }
+        }
+        if escort >= ESCORT_WORTH {
+            return None;
+        }
+        Some(escort)
     };
     // Behind the enemy's lines, beside its attack.
     if army.mode == Mode::Advance
@@ -199,55 +237,37 @@ fn enemy_target(
                     .get(other.type_id)
                     .is_some_and(|profile| profile.hits_air())
         });
-        if near && air_clear {
+        if near && air_clear && (!openings || (view.enemies.contains(&object.owner)
+            && profiles.get(object.type_id).is_some_and(|p| !p.naval)
+            && exposed(object.cell).is_some()))
+        {
             return Some((object.cell, "behind the enemy lines its attack hits"));
         }
     }
-    // An enemy refinery nothing guards. (Not a miner: the raiders go for
-    // buildings, and a miner has moved on by the time they land.)
+    // Compare exposed buildings across the whole enemy base. Mobile
+    // targets can be gone before the paratroopers reach the ground.
     known()
         .filter(|(_, object)| {
-            object.building
-                && interner
-                    .object_type(object.type_id, rules)
-                    .is_some_and(|ty| is_refinery(rules, ty))
-        })
-        .filter(|(_, target)| {
-            let mut escort = 0_i64;
-            for (_, other) in known() {
-                let Some(profile) = profiles.get(other.type_id) else {
-                    continue;
-                };
-                let d = distance_sq(other.cell, target.cell);
-                if profile.hits_air() && d <= CLEAR_CELLS * CLEAR_CELLS {
-                    return false;
-                }
-                if other.building
-                    && profile.kind == Kind::Defense
-                    && i64::from(d)
-                        <= i64::from(profile.ground_range.max(0))
-                            .saturating_add(1)
-                            .saturating_pow(2)
-                {
-                    return false;
-                }
-                if !other.building
-                    && matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
-                    && d <= ESCORT_CELLS * ESCORT_CELLS
-                {
-                    escort += i64::from(profile.cost);
-                }
+            object.building && if openings {
+                profiles.get(object.type_id).is_some_and(|p| {
+                    !p.naval && (p.refinery || p.construction_yard || p.is_tech_building
+                        || p.factory.is_some() || p.power > 0)
+                })
+            } else {
+                interner.object_type(object.type_id, rules).is_some_and(|ty| is_refinery(rules, ty))
             }
-            escort < ESCORT_WORTH
         })
-        // The one nearest home.
-        .min_by_key(|(id, target)| (distance_sq(target.cell, view.base_center), **id))
-        .map(|(_, target)| {
-            (
-                target.cell,
-                "an enemy refinery without anti-aircraft or guards",
-            )
+        .filter_map(|(&id, target)| {
+            let escort = exposed(target.cell)?;
+            let value = if openings {
+                let p = profiles.get(target.type_id)?;
+                i64::from(p.cost.max(1)) + if p.construction_yard { 1000 } else { 0 }
+            } else { 0 };
+            let risk = if openings { escort * 2 } else { 0 };
+            Some(((risk - value, distance_sq(target.cell, view.base_center), id), target.cell))
         })
+        .min_by_key(|&(rank, _)| rank)
+        .map(|(_, cell)| (cell, "an exposed enemy building"))
 }
 
 /// The own building nearest the enemy ground unit nearest its base's

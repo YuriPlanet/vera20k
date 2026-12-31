@@ -96,6 +96,11 @@ pub enum Mode {
     Retreat,
 }
 
+/// A grinder reserving a site for a pending genetic conversion.
+pub const STAGE_MUTATION: u8 = 26;
+pub const COLLECT_MUTANTS: u8 = 27;
+pub const MUTATION_TIMEOUT: u32 = 3600;
+
 /// The last order a unit got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LastOrder {
@@ -332,6 +337,43 @@ pub struct TechRide {
     pub returning: bool,
 }
 
+/// One infiltrator per transport. The building ID stays fixed through capture.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Insertion {
+    pub passenger: u64,
+    pub carrier: u64,
+    pub target: u64,
+    pub spy: bool,
+    pub since: u32,
+    pub boarded: bool,
+    pub turning: Option<(u16, u16)>,
+    pub released: Option<u32>,
+    /// A sale needs a fresh capture by the infantry type sent on this raid.
+    pub captor: Option<i32>,
+}
+
+impl ArmyState {
+    /// Only the actual entrant can complete an assigned raid. A different
+    /// engineer of the same type can reach the target in the same frame.
+    pub fn note_engineer_capture(
+        &mut self,
+        building: u64,
+        engineer: u64,
+        infantry_type: i32,
+        frame: u32,
+    ) {
+        if self.insertions.iter().any(|raid| {
+            !raid.spy
+                && raid.target == building
+                && (raid.passenger != engineer
+                    || (raid.released.is_some() && raid.captor != Some(infantry_type)))
+        }) {
+            return;
+        }
+        self.pending_sales.insert(building, frame);
+    }
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -347,6 +389,15 @@ pub struct ArmyState {
     pub scout: Option<u64>,
     pub scout_cell: (u16, u16),
     pub scout_frame: u32,
+    #[serde(default)]
+    pub insertions: Vec<Insertion>,
+    /// Hostile engineer captures awaiting a legal sale, by building and frame.
+    #[serde(default)]
+    pub pending_sales: BTreeMap<u64, u32>,
+    #[serde(default)]
+    pub spy_goals: BTreeMap<u64, u64>,
+    #[serde(default)]
+    pub insertion_retry: u32,
     /// Whether its land units reach the enemy base, and when it last looked.
     pub land_reach: Option<bool>,
     pub naval_reach: Option<bool>,

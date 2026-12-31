@@ -3,7 +3,6 @@
 //! The iterator owns only candidate order. The live simulation remains the
 //! placement authority through `production::placement_preview_for_owner_with_overlays`.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::pathfinding::PathGrid;
@@ -140,7 +139,7 @@ pub(crate) fn first_valid_placement(
             .get_with_status(anchor_yard_id)
             .is_some_and(|(entity, status)| {
                 status.is_active()
-                    && entity.category() == EntityCategory::Structure
+                    && entity.category().is_structure()
                     && (sim.interner().resolve(entity.owner()) == owner
                         || sim.house_display_name(entity.owner()) == owner)
                     && (entity.position.rx(), entity.position.ry()) == anchor_cell

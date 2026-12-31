@@ -524,15 +524,19 @@ fn parse_mod_ini(mod_dir: &Path, folder_name: &str) -> LocalModEntry {
     let mut description = String::new();
     let mut requires_ares = false;
 
-    let ini_path = mod_dir.join("mod.ini");
-    if let Ok(text) = fs::read_to_string(&ini_path) {
+    let ini_path = vera20k_util::util::case_insensitive_path::find(mod_dir, "mod.ini");
+    if let Some(text) = ini_path.and_then(|path| fs::read_to_string(path).ok()) {
+        let mut metadata = true;
+        let mut extensions = false;
         for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty()
-                || trimmed.starts_with(';')
-                || trimmed.starts_with('#')
-                || trimmed.starts_with('[')
-            {
+            let trimmed = line.trim_start_matches('\u{feff}').trim();
+            if let Some(header) = trimmed.strip_prefix('[') {
+                let section = header.split(']').next().unwrap_or("").trim();
+                metadata = section.eq_ignore_ascii_case("Mod");
+                extensions = section.eq_ignore_ascii_case("Extensions");
+                continue;
+            }
+            if trimmed.is_empty() || trimmed.starts_with([';', '#']) {
                 continue;
             }
             let Some((k, v)) = trimmed.split_once('=') else {
@@ -540,15 +544,18 @@ fn parse_mod_ini(mod_dir: &Path, folder_name: &str) -> LocalModEntry {
             };
             let key = k.trim();
             let val = v.trim();
+            if !(metadata || extensions && key.eq_ignore_ascii_case("Ares")) {
+                continue;
+            }
             if key.eq_ignore_ascii_case("Title") || key.eq_ignore_ascii_case("Name") {
                 if !val.is_empty() {
                     title = val.to_string();
                 }
             } else if key.eq_ignore_ascii_case("Version") {
                 version = val.to_string();
-            } else if key.eq_ignore_ascii_case("Description") {
+            } else if key.eq_ignore_ascii_case("Description") || key.eq_ignore_ascii_case("About") {
                 description = val.to_string();
-            } else if key.eq_ignore_ascii_case("RequiresAres") {
+            } else if key.eq_ignore_ascii_case("RequiresAres") || key.eq_ignore_ascii_case("Ares") {
                 requires_ares = val.eq_ignore_ascii_case("yes")
                     || val.eq_ignore_ascii_case("true")
                     || val == "1";
@@ -567,7 +574,46 @@ fn parse_mod_ini(mod_dir: &Path, folder_name: &str) -> LocalModEntry {
 }
 
 pub fn scan_local_mods(vera_bin: Option<&str>) -> LocalModCatalog {
-    scan_local_mods_in_dir(&vera_profile_dir(vera_bin).join("Mods"))
+    let mut catalog = scan_local_mods_in_dir(&vera_profile_dir(vera_bin).join("Mods"));
+    let stack = crate::config::game_mods(vera_bin);
+    if stack.len() > 1 {
+        catalog.mods.insert(
+            0,
+            LocalModEntry {
+                folder: crate::config::PROFILE_MODS.into(),
+                title: stack.join(" + "),
+                version: String::new(),
+                description: String::new(),
+                requires_ares: false,
+                path: String::new(),
+            },
+        );
+    }
+    catalog
+}
+
+pub fn install_mod(mods: &Path, source: &Path) -> Result<String, String> {
+    use std::sync::atomic::AtomicBool;
+    use vera20k_util::util::mod_package::ModImport;
+
+    let plan = ModImport::plan(&[source.to_owned()]).map_err(|err| err.to_string())?;
+    fs::create_dir_all(mods).map_err(|err| err.to_string())?;
+    let destination = mods.canonicalize().map_err(|err| err.to_string())?;
+    let input = source.canonicalize().map_err(|err| err.to_string())?;
+    if destination.starts_with(&input) {
+        return Err("Choose the folder containing a single mod.".into());
+    }
+    if input.is_dir() && input.parent() == Some(destination.as_path()) {
+        return input
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.starts_with('.'))
+            .map(str::to_owned)
+            .ok_or_else(|| "Choose a visible mod folder.".into());
+    }
+    plan.prepare(mods, &AtomicBool::new(false))
+        .and_then(|prepared| prepared.install())
+        .map_err(|err| err.to_string())
 }
 
 pub fn scan_local_mods_in_dir(mods_dir: &Path) -> LocalModCatalog {
@@ -1059,6 +1105,7 @@ pub fn launch_replay_managed(
             duration_seconds: 0.0,
             frames: 0,
             watch: true,
+            can_return: false,
             log_tail: None,
             run_dir: run_dir_clone,
         };
@@ -2161,6 +2208,28 @@ Theater=TEMPERATE
             assert_eq!(Path::new(&map.path), root.join(name));
             assert_eq!(map.source, if i == 4 { "custom" } else { "vera-maps" });
         }
+    }
+
+    #[test]
+    fn install_mod_uses_the_game_importer_and_preserves_existing_content() {
+        let root = make_catalog_temp_dir("import_mod");
+        let mods = root.join("Mods");
+        let source = root.join("Winter Ops");
+        fs::create_dir_all(&source).unwrap();
+        let manifest = "[Mod]\nName=Winter\nVersion=2\nAbout=Snow\n[Extensions]\nAres=yes\n[Files]\nName=other\n";
+        fs::write(source.join("mod.ini"), manifest).unwrap();
+        fs::write(source.join("rulesmd.ini"), "[General]\n").unwrap();
+        let first = install_mod(&mods, &source).unwrap();
+        assert_eq!(install_mod(&mods, &mods.join(&first)).unwrap(), first);
+        assert!(install_mod(&mods, &root).is_err());
+        let second = install_mod(&mods, &source).unwrap();
+        assert_ne!(first, second);
+        let catalog = scan_local_mods_in_dir(&mods);
+        assert_eq!(catalog.mods.len(), 2);
+        assert!(catalog.mods.iter().all(|m| m.title == "Winter"
+            && m.version == "2" && m.description == "Snow" && m.requires_ares));
+        assert!(source.join("mod.ini").exists());
+        assert_eq!(fs::read_to_string(mods.join(first).join("mod.ini")).unwrap(), manifest);
     }
 
     #[test]

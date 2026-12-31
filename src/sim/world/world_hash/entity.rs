@@ -96,6 +96,17 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
+    damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    rocking: Option<&crate::sim::rocking::RockingState>,
+    berserk: vera20k_sim_world::sim::combat::BerserkState,
+    low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    kratos_aircraft_attitude: Option<
+        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
+    >,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -119,7 +130,7 @@ pub(super) fn hash_entity(
     b"techno-ammo-reload-v1".hash(hasher);
     entity.ammo().is_some().hash(hasher);
     if let Some(ammo) = entity.ammo() {
-        if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+        if entity.category().is_aircraft() {
             b"aircraft-ammo-v170".hash(hasher);
             ammo.hash(hasher);
         } else {
@@ -271,6 +282,11 @@ pub(super) fn hash_entity(
         b"phobos-passenger-deletion-timer-v1".hash(hasher);
         entity.passenger_deletion_timer().hash(hasher);
     }
+    // Phobos `TechnoExt::CanCloakDuringRearm`: true lets a cloaked firer
+    // re-dive while the last weapon's rearm timer runs. False adds no bytes.
+    if entity.can_cloak_during_rearm() {
+        b"phobos-can-cloak-during-rearm-v1".hash(hasher);
+    }
     if entity.tracking_facts().naval_combatant() {
         // Retained across reload: later Remove_Tracking must use the same
         // Naval/Passengers admission as construction, even while in limbo.
@@ -300,18 +316,18 @@ pub(super) fn hash_entity(
             bale.value.hash(hasher);
         }
     }
-    entity.air_spatial_bucket().hash(hasher);
-    entity.air_spatial_enter_order().hash(hasher);
+    foot_air.air_spatial_bucket().hash(hasher);
+    foot_air.air_spatial_enter_order().hash(hasher);
     // Foot+560/+564 are independent retained native Cells. Constructor
     // NativeNull contributes no bytes, like the other sparse native
     // fields; either non-null cache independently affects continuation.
-    if entity.air_tracker_cell() != (0, 0) {
+    if foot_air.air_tracker_cell() != (0, 0) {
         b"foot-air-tracker-cell-v289".hash(hasher);
-        entity.air_tracker_cell().hash(hasher);
+        foot_air.air_tracker_cell().hash(hasher);
     }
-    if entity.air_slot_cell() != (0, 0) {
+    if foot_air.air_slot_cell() != (0, 0) {
         b"foot-air-slot-cell-v289".hash(hasher);
-        entity.air_slot_cell().hash(hasher);
+        foot_air.air_slot_cell().hash(hasher);
     }
     // Independent lifecycle axes and deterministic Rust bookkeeping.
     // Keep this order fixed: it is part of the lockstep hash contract.
@@ -406,7 +422,7 @@ pub(super) fn hash_entity(
     if !entity.building_art.stuff_enabled() {
         b"building-stuff-disabled-v1".hash(hasher);
     }
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && !entity.building_online()
     {
         b"building-online-latch-off-v1".hash(hasher);
@@ -425,7 +441,7 @@ pub(super) fn hash_entity(
     }
     // Native Building ComputeCRC4542E0 includes the retained +53C value,
     // not merely the -1 loss gate. Keep the constructor-zero stream stable.
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && entity.building_loss_index() != 0
     {
         b"building-loss-index-v1".hash(hasher);
@@ -437,11 +453,11 @@ pub(super) fn hash_entity(
     if entity.ares_chronoshifting() {
         b"ares-building-chronoshift-v1".hash(hasher);
     }
-    if let Some(origin) = entity.ares_super_weapon() {
+    if let Some(origin) = rare_links.ares_super_weapon {
         b"hunter-seeker-source-v1".hash(hasher);
         origin.hash(hasher);
     }
-    if let Some(target) = entity.ares_super_target() {
+    if let Some(target) = rare_links.ares_super_target {
         b"ares-super-target-v1".hash(hasher);
         target.hash(hasher);
     }
@@ -496,9 +512,10 @@ pub(super) fn hash_entity(
     }
     entity.hash_attach_effects(hasher);
     entity.hash_phobos_attach_effects(hasher);
+    entity.hash_kratos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
-    if entity.category() != crate::map::entities::EntityCategory::Infantry
+    if !entity.category().is_infantry()
         && let Some(animation) = hot.animation()
     {
         b"entity-animation-v1".hash(hasher);
@@ -597,16 +614,16 @@ pub(super) fn hash_entity(
         entity.seldom.crate_multipliers.levels().hash(hasher);
         entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
-    entity.berserk().hash(hasher);
+    berserk.hash(hasher);
     entity
         .seldom
         .ai_sell_repair
         .was_attacked_by_enemy()
         .hash(hasher);
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
+    if entity.category().is_structure() {
         entity.seldom.ai_sell_repair.ai_sellable().hash(hasher);
     }
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
+    if entity.category().is_structure() {
         entity.building.repairing.is_on().hash(hasher);
         entity.seldom.ai_sell_repair.ai_repairable().hash(hasher);
     }
@@ -619,8 +636,8 @@ pub(super) fn hash_entity(
     entity.seldom.base_defense_response.hash(hasher);
     hot.mover_facts().regular_crusher().hash(hasher);
     hot.mover_facts().drive_accelerates().hash(hasher);
-    entity.damage_fires().is_active().hash(hasher);
-    entity.damage_fires().anim_ids().hash(hasher);
+    damage_fires.is_active().hash(hasher);
+    damage_fires.anim_ids().hash(hasher);
     entity.seldom.sight.range().hash(hasher);
     entity.seldom.sight_refresh_timers.hash(hasher);
     if entity.building.gap_generator != crate::sim::world::GapGeneratorRuntime::default() {
@@ -681,7 +698,7 @@ pub(super) fn hash_entity(
         0x2e8_u32.hash(hasher);
         entity.flight_attitude().hash(hasher);
     }
-    if let Some(attitude) = entity.kratos_aircraft_attitude() {
+    if let Some(attitude) = kratos_aircraft_attitude {
         if attitude.is_active() {
             0x3a71_u32.hash(hasher);
             attitude.pitch_bits().hash(hasher);
@@ -721,8 +738,9 @@ pub(super) fn hash_entity(
         house.hash(hasher);
     }
     // Techno+0x1F8 is up only between the Teleporter arm's can't-end
-    // branch and the next Unit setter call; the tag keeps every
-    // established stream unchanged while it is clear.
+    // branch and the next Unit setter call, and within an infantryman's
+    // Unlimbo; the tag keeps every established stream unchanged while it
+    // is clear.
     if entity.seldom.setter_force_reassign.is_raised() {
         0x1f8_u32.hash(hasher);
     }
@@ -768,7 +786,9 @@ pub(super) fn hash_entity(
         .spotlight_capable()
         .hash(hasher);
     entity.building.building_light.light().hash(hasher);
-    entity.low_bridge_tube_state().hash(hasher);
+    // Unconditional: the Some-vs-None discriminant is load-bearing, and
+    // the raw column value is folded, never the signed-byte gate.
+    low_bridge_tube_state.hash(hasher);
     entity.stealth_ability.granted().hash(hasher);
     // The Ares attached cloak, folded only while set, so a stock game's
     // stream stays as it was.
@@ -796,7 +816,7 @@ pub(super) fn hash_entity(
         0u8.hash(hasher);
     }
 
-    if let Some(inv) = entity.invulnerability() {
+    if let Some(inv) = invulnerability {
         1u8.hash(hasher);
         inv.hash_state(hasher);
     } else {
@@ -874,7 +894,7 @@ pub(super) fn hash_entity(
         entity.seldom.mcv_deploy_pending.is_pending().hash(hasher);
     }
     entity.hash_deploy_attachment(hasher);
-    entity.hash_behind_anim(hasher);
+    rare_links.hash_behind_anim(hasher);
 
     if let Some(infantry) = entity.infantry {
         1u8.hash(hasher);
@@ -1023,7 +1043,7 @@ pub(super) fn hash_entity(
     // preserving unrelated replay controls. A nonzero signed +69C still
     // contributes even when pointer expiry has emptied the vector.
     let occupants = role.occupants();
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && (!occupants.is_empty() || occupants.fire_index() != 0)
     {
         b"building-occupants-694-69c".hash(hasher);
@@ -1101,9 +1121,9 @@ pub(super) fn hash_entity(
     }
     // Gattling stage, value and report latch (+140, +144, +4B8); an
     // object that never spun folds nothing.
-    if *entity.gattling() != crate::sim::combat::gattling::GattlingState::default() {
+    if *gattling != crate::sim::combat::gattling::GattlingState::default() {
         0x140_u32.hash(hasher);
-        entity.gattling().hash(hasher);
+        gattling.hash(hasher);
     }
     // Turret rotation-sound latch (`+0x49C`): unarmed suppresses another
     // playback request until idle, even if no source exists. No other
@@ -1131,7 +1151,7 @@ pub(super) fn hash_entity(
     // rate can select a different damping branch on the next visit, so the
     // presentation's fixed getters cannot stand in for retained state.
     // Drive/Ship slope state is hashed with its locomotor payload below.
-    if let Some(r) = entity.rocking() {
+    if let Some(r) = rocking {
         1u8.hash(hasher);
         r.native_bits().hash(hasher);
     } else {

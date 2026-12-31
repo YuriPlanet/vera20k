@@ -73,6 +73,9 @@ pub const BUILDING_PRODUCTION_QUEUE_LABEL: &str = "VERA:BuildingProductionQueue"
 pub const BUILDING_PRODUCTION_QUEUE_HELP: &str = "VERA:BuildingProductionQueueHelp";
 pub const AUTO_REPAIR_LABEL: &str = "VERA:AutoRepair";
 pub const AUTO_REPAIR_HELP: &str = "VERA:AutoRepairHelp";
+/// `docs/en/dropship-loadout.md`.
+pub const DROPSHIP_LOADOUT_LABEL: &str = "VERA:DropshipLoadoutOption";
+pub const DROPSHIP_LOADOUT_HELP: &str = "VERA:DropshipLoadoutOptionHelp";
 pub const PAGE_NAV_HELP: &str = "VERA:ProfilesPageHelp";
 /// Static text showing `"Page X/Y"` when pinned controls span multiple pages.
 pub const PAGE_INDICATOR_ID: i32 = 25;
@@ -190,8 +193,11 @@ pub struct MatchRules {
     pub unit_rebalance: bool,
     pub retail_pathfinding: bool,
     pub skirmish_cheats: bool,
+    /// Local desktop preference. Absent on platforms without TikFinity.
+    pub viewer_gifts: Option<bool>,
     pub building_production_queue: bool,
     pub auto_repair: bool,
+    pub dropship_loadout: bool,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
     /// The page's Short Game, which unticking Bases unticks.
@@ -214,10 +220,12 @@ impl MatchRules {
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::UnitRebalance => Some(&mut self.unit_rebalance),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
+            GameOptionsControl::ViewerGifts => self.viewer_gifts.as_mut(),
             GameOptionsControl::BuildingProductionQueue => {
                 Some(&mut self.building_production_queue)
             }
             GameOptionsControl::AutoRepair => Some(&mut self.auto_repair),
+            GameOptionsControl::DropshipLoadout => Some(&mut self.dropship_loadout),
             GameOptionsControl::SuperweaponsReset
             | GameOptionsControl::PrevPage
             | GameOptionsControl::NextPage
@@ -276,6 +284,7 @@ pub enum GameOptionsControl {
     NoHarvesterAutoAttack,
     TerrainDeformation,
     SkirmishCheats,
+    ViewerGifts,
     ExtraUpgradeCrates,
     /// Button on the dedicated Superweapons page that resets per-weapon overrides.
     SuperweaponsReset,
@@ -284,6 +293,7 @@ pub enum GameOptionsControl {
     Pathfinding,
     BuildingProductionQueue,
     AutoRepair,
+    DropshipLoadout,
     /// Pager buttons shown when more than one page of controls is pinned.
     PrevPage,
     NextPage,
@@ -292,7 +302,7 @@ pub enum GameOptionsControl {
 }
 
 /// Every control in paint order.
-const CONTROLS: [GameOptionsControl; 21] = [
+const CONTROLS: [GameOptionsControl; 23] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -304,12 +314,14 @@ const CONTROLS: [GameOptionsControl; 21] = [
     GameOptionsControl::NoHarvesterAutoAttack,
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
+    GameOptionsControl::ViewerGifts,
     GameOptionsControl::ExtraUpgradeCrates,
     GameOptionsControl::FixOriginalBugs,
     GameOptionsControl::Pathfinding,
     GameOptionsControl::UnitRebalance,
     GameOptionsControl::BuildingProductionQueue,
     GameOptionsControl::AutoRepair,
+    GameOptionsControl::DropshipLoadout,
     GameOptionsControl::PrevPage,
     GameOptionsControl::NextPage,
     GameOptionsControl::SuperweaponsReset,
@@ -353,6 +365,7 @@ impl GameOptionsControl {
             SkirmishControlKey::Pathfinding => Self::Pathfinding,
             SkirmishControlKey::BuildingProductionQueue => Self::BuildingProductionQueue,
             SkirmishControlKey::AutoRepair => Self::AutoRepair,
+            SkirmishControlKey::DropshipLoadout => Self::DropshipLoadout,
         }
     }
 
@@ -362,6 +375,7 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => 1,
             Self::TerrainDeformation => 2,
             Self::SkirmishCheats => 3,
+            Self::ViewerGifts => 33,
             Self::Ok => 4,
             Self::Slider(GameOptionsSlider::TechLevel) => 6,
             Self::Bases => 7,
@@ -379,6 +393,7 @@ impl GameOptionsControl {
             Self::UnitRebalance => 22,
             Self::PrevPage => 23,
             Self::NextPage => 24,
+            Self::DropshipLoadout => 29,
             Self::SuperweaponsReset => 31,
         }
     }
@@ -413,7 +428,7 @@ impl GameOptionsControl {
     ];
 
     /// Every checkbox control Skirmish Game Options can display across pages.
-    pub const ALL_CHECKBOXES: [Self; 13] = [
+    pub const ALL_CHECKBOXES: [Self; 15] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -427,6 +442,8 @@ impl GameOptionsControl {
         Self::UnitRebalance,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::DropshipLoadout,
+        Self::ViewerGifts,
     ];
 
     /// The control's caption.
@@ -445,6 +462,7 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_LABEL,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
+            Self::ViewerGifts => "VERA:ViewerGifts",
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
             Self::SuperweaponsReset => superweapons::RESET_LABEL,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
@@ -452,6 +470,7 @@ impl GameOptionsControl {
             Self::Pathfinding => PATHFINDING_LABEL,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_LABEL,
             Self::AutoRepair => AUTO_REPAIR_LABEL,
+            Self::DropshipLoadout => DROPSHIP_LOADOUT_LABEL,
             Self::PrevPage => "VERA:Previous",
             Self::NextPage => "VERA:Next",
             Self::Ok => "TXT_OK",
@@ -474,6 +493,7 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_HELP,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
+            Self::ViewerGifts => "VERA:ViewerGiftsHelp",
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
             Self::SuperweaponsReset => superweapons::HELP,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
@@ -481,6 +501,7 @@ impl GameOptionsControl {
             Self::Pathfinding => PATHFINDING_HELP,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_HELP,
             Self::AutoRepair => AUTO_REPAIR_HELP,
+            Self::DropshipLoadout => DROPSHIP_LOADOUT_HELP,
             Self::PrevPage | Self::NextPage => PAGE_NAV_HELP,
             Self::Ok => return None,
         })
@@ -613,10 +634,17 @@ impl GameOptionsBox {
     }
 
     fn visible_checkboxes(&self) -> impl Iterator<Item = GameOptionsControl> + '_ {
-        self.visible.iter().filter_map(|&key| {
+        // Keep the local integration outside shared rule profiles. Show it
+        // beside Allow cheat codes, or last if a profile hides that option.
+        let show = self.rules.viewer_gifts.is_some();
+        let separate = show && !self.visible.contains(&SkirmishControlKey::SkirmishCheats);
+        self.visible.iter().flat_map(move |&key| {
             let control = GameOptionsControl::from_skirmish_key(key);
-            matches!(control, GameOptionsControl::Slider(_)).then_some(()).is_none().then_some(control)
-        })
+            let checkbox = (!matches!(control, GameOptionsControl::Slider(_))).then_some(control);
+            let gifts = (show && key == SkirmishControlKey::SkirmishCheats)
+                .then_some(GameOptionsControl::ViewerGifts);
+            checkbox.into_iter().chain(gifts)
+        }).chain(separate.then_some(GameOptionsControl::ViewerGifts))
     }
 
     /// Sliders displayed on the active page (all visible sliders sit on page 0).
@@ -1409,6 +1437,33 @@ mod tests {
     }
 
     #[test]
+    fn viewer_gifts_checkbox_toggles_without_changing_cheats() {
+        let mut open = Open::all_visible(MatchRules {
+            viewer_gifts: Some(false),
+            ..Default::default()
+        });
+        let control = GameOptionsControl::ViewerGifts;
+        let rect = layout()
+            .placement_for(open.1.game_options().unwrap())
+            .checkbox_rect(control)
+            .unwrap();
+        for enabled in [true, false] {
+            let (x, y) = (rect.x + 4, rect.y + 8);
+            assert_eq!(open.mouse_down(x, y), [PageCue::Checkbox]);
+            open.mouse_up(x, y);
+            assert_eq!(open.rules().viewer_gifts, Some(enabled));
+            assert!(!open.rules().skirmish_cheats);
+        }
+        let other = Open::all_visible(MatchRules::default());
+        assert!(
+            layout()
+                .placement_for(other.1.game_options().unwrap())
+                .checkbox_rect(control)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn pathfinder_checkbox_starts_checked_and_toggles_from_its_lamp_or_label() {
         let mut open = Open::all_visible(MatchRules::default());
         let control = GameOptionsControl::Pathfinding;
@@ -1811,7 +1866,7 @@ mod tests {
         open.mouse_up(sw_bar.x + sw_bar.w - 51, sw_row);
         assert_eq!(open.rules().superweapon_limit, SUPERWEAPON_LIMIT_MAX);
 
-        // Click Next to reach page 2 of 3 (UnitRebalance, BuildingProductionQueue, AutoRepair).
+        // Click Next to reach page 2 of 3 (UnitRebalance, BuildingProductionQueue, AutoRepair, Dropships).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
         open.mouse_up(layout.next_page.x + 5, layout.next_page.y + 5);
         assert_eq!(open.1.game_options().unwrap().page(), 1);
@@ -1838,6 +1893,7 @@ mod tests {
             GameOptionsControl::UnitRebalance,
             GameOptionsControl::BuildingProductionQueue,
             GameOptionsControl::AutoRepair,
+            GameOptionsControl::DropshipLoadout,
         ] {
             let rect = placement.checkbox_rect(control).unwrap();
             let check = checkbox_icon_rect(rect, layout.scale);
@@ -1847,6 +1903,7 @@ mod tests {
         assert!(open.rules().unit_rebalance);
         assert!(open.rules().building_production_queue);
         assert!(open.rules().auto_repair);
+        assert!(open.rules().dropship_loadout);
 
         // Click Next again to reach page 3 of 3 (Superweapons).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);

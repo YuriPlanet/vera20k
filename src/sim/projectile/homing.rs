@@ -365,7 +365,23 @@ pub(super) fn step(
         };
         if let Some(bridge) = bridge {
             let floor = super::projectile_ground_z(terrain, shared_cell_dummy, candidate);
+            // 46706A..467083 always adds the deck rise to the candidate's
+            // floor, even when only the old cell has the bridge. On that exit
+            // the old deck applies only if it differs from its local ground + 4.
             let deck = super::fixed_deck_z_for_cell_ref(terrain, &bridge)
+                .filter(|&deck| {
+                    candidate_structural
+                        || deck
+                            != crate::sim::sim_geo::z_at_height(
+                                super::projectile_ground_z(
+                                    terrain,
+                                    shared_cell_dummy,
+                                    previous_position,
+                                ),
+                                0,
+                                true,
+                            )
+                })
                 .unwrap_or_else(|| crate::sim::sim_geo::z_at_height(floor, 0, true));
             if (previous_position.z < deck && candidate.z > deck)
                 || (previous_position.z > deck && candidate.z < deck)
@@ -715,6 +731,98 @@ mod tests {
             }
         }
         assert_eq!(compared, 125);
+    }
+
+    /// Guided bridge contact 467032..4670BE reads the bridge bit from the
+    /// candidate cell, then the old one, and the ground from the candidate.
+    #[test]
+    fn guided_bridge_contact_uses_the_candidate_ground_unless_the_deck_is_levelled() {
+        use super::super::{ProjectileStore, ProjectileTarget};
+        use crate::map::bridge_facts::{BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL};
+
+        // One visit from cell (12, 20) into (13, 20). Each cell is its ground
+        // level and, for a bridge, its deck level.
+        let visit = |old: (u8, Option<i16>), new: (u8, Option<i16>), z, dz| {
+            let mut terrain = crate::map::resolved_terrain::test_flat_ground_grid(32);
+            for (x, (level, deck)) in [(12, old), (13, new)] {
+                let cell = terrain.cell_mut_for_test(x, 20).unwrap();
+                cell.level = level;
+                if deck.is_some() {
+                    cell.bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_ANCHOR_SELF;
+                    cell.bridge_facts.fixed_deck_level = deck;
+                }
+            }
+            let mut shot = super::super::tests::spawn(ProjectileTarget::Cell { rx: 18, ry: 20 });
+            shot.origin = Coord::new(13 * 256 - 20, 20 * 256 + 128, z);
+            shot.velocity = Velocity::new(40, 0, dz);
+            shot.collision.level = true;
+            shot.guidance = Some(ProjectileGuidance {
+                rot: 60,
+                missile_rot_var: D::from_bits(0),
+                course_lock_duration: 0,
+                course_frames: 0,
+                course_locked: false,
+                very_high: false,
+                max_speed: 50,
+                acceleration: 0,
+                closing_frames: 0,
+                closing_accumulator_bits: 0,
+            });
+            let mut store = ProjectileStore::new();
+            store.spawn_at(1, 0, shot, shot.origin);
+            let result = step(
+                store.get_mut(1).unwrap(),
+                Coord::new(18 * 256 + 128, 20 * 256 + 128, z),
+                1,
+                false,
+                i32::MAX,
+                Some(&terrain),
+                &terrain.shared_cell_dummy(),
+            );
+            assert_eq!(result.candidate.x >> 8, 13);
+            (result.impact, result.candidate.z)
+        };
+        let level = |level: i32| level * 104;
+
+        // Leaving a bridge over level 6 for open ground at level 7.
+        let (over_6, open_7) = ((6, Some(10)), (7, None));
+        assert!(!visit(over_6, open_7, level(10) - 10, 30).0);
+        assert!(!visit(over_6, open_7, level(10) + 10, -30).0);
+        assert_eq!(visit(over_6, open_7, level(11) - 10, 30), (true, level(11)));
+        assert_eq!(
+            visit(over_6, open_7, level(11) + 10, -30),
+            (true, level(11))
+        );
+        // Both comparisons are strict.
+        assert!(!visit(over_6, open_7, level(11), 30).0);
+        assert!(!visit(over_6, open_7, level(11) - 30, 30).0);
+
+        // Entering and following a bridge use the candidate's own deck.
+        for old in [(7, None), (7, Some(11)), (6, Some(10))] {
+            assert_eq!(visit(old, over_6, level(10) - 10, 30), (true, level(10)));
+            assert!(!visit(old, over_6, level(11) - 10, 30).0);
+        }
+
+        // A deck kept level over a dip holds its own height at the exit too.
+        let levelled = (4, Some(10));
+        assert_eq!(
+            visit(levelled, (4, None), level(10) - 10, 30),
+            (true, level(10))
+        );
+        assert!(!visit(levelled, (4, None), level(8) - 10, 30).0);
+        assert_eq!(
+            visit(levelled, levelled, level(10) - 10, 30),
+            (true, level(10))
+        );
+
+        // Entering it uses its height too, also from ground four levels below it.
+        assert_eq!(
+            visit((6, None), levelled, level(10) - 10, 30),
+            (true, level(10))
+        );
+
+        // No bridge on either side.
+        assert!(!visit((6, None), open_7, level(11) - 10, 30).0);
     }
 
     #[test]

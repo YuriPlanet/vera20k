@@ -76,6 +76,24 @@ impl Simulation {
         // carried bomb silently: sold, crushed, erased.
         self.bombs.defuse(&mut self.sound_events, stable_id);
         self.notify_pointer_expired(stable_id, context.reborrow());
+        // Sale and removal drop the field before the entity leaves the map.
+        if kind == ObjectKind::Entity
+            && crate::sim::world::cloak_generator::step_cloak_field(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                stable_id,
+                context.rules(),
+                context.registry(),
+                crate::sim::world::cloak_generator::FieldVisit::Collapse,
+            )
+        {
+            self.apply_call_follow_ups(context.rules(), context.effects());
+        }
         self.finish_uninit_kind(stable_id, kind, context);
         pending_delete::queue_uninit_delete(
             &mut self.substrate.phobos_limbo_control,

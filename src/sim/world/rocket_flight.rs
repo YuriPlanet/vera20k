@@ -149,7 +149,7 @@ impl RocketHost for RocketProcessHost<'_> {
         );
     }
     fn tracker_cell(&self) -> (i16, i16) {
-        self.owner().air_tracker_cell()
+        self.sim.substrate.entities.air_tracker_cell(self.id)
     }
     fn tracker_add(&mut self) {
         Simulation::aircraft_tracker_add(&self.sim.session, &mut self.sim.substrate, self.id);
@@ -398,6 +398,9 @@ impl RocketHost for RocketProcessHost<'_> {
         destroy_unfired_projectile(&mut self.sim.substrate, &self.sim.projectiles, bullet_id);
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.frame_effects);
+    }
+    fn rocket_explosion(&mut self) {
+        self.sim.kratos_on_rocket_explosion(self.id, self.rules);
     }
     fn uninit(&mut self) {
         self.sim.uninit_with_context(

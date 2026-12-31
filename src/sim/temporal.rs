@@ -280,7 +280,7 @@ impl Simulation {
                     }
                 }
                 match entity.bunker.link().installed_in() {
-                    Some(bunker) if entity.category() == EntityCategory::Unit => {
+                    Some(bunker) if entity.category().is_unit() => {
                         // vtable +0x3C8 Assign_Target(bunker) on the firer.
                         let requested = Some(crate::sim::combat::TargetKind::Entity(bunker));
                         let before = module_target_before(
@@ -518,7 +518,7 @@ impl Simulation {
         // forces its independent online latch off and freezes its slot anims
         // (`0x004521C0`), then marks the House's Super passes.
         if let Some(owner) = self.substrate.entities.get(target).and_then(|entity| {
-            (entity.category() == EntityCategory::Structure).then_some(entity.owner())
+            (entity.category().is_structure()).then_some(entity.owner())
         }) {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false); //71B126, before release
             self.substrate.set_building_online_for_temporal(
@@ -684,7 +684,7 @@ fn can_warp_target(
         return false;
     }
     if crate::sim::superweapon::invulnerability::is_invulnerable(
-        entity.invulnerability(),
+        entities.invulnerability(target).as_ref(),
         binary_frame,
     ) {
         return false;
@@ -755,7 +755,27 @@ impl Simulation {
                 ),
             )
         {
-            let distance = crate::util::native_x87::distance_3d_leptons(
+            // The original measures in space from the target's centre. Phobos
+            // replaces that (`0x0071A7BC`) with Distance_To, which ignores
+            // height and takes off a building's size as the shot's own range
+            // check does.
+            let open_topped_beam_distance = |victim: [i32; 3], owner: [i32; 3]| {
+                rules
+                    .phobos()
+                    .then(|| {
+                        crate::sim::combat::object_distance_to(
+                            head,
+                            &crate::sim::combat::TargetKind::Entity(target),
+                            &self.substrate.entities,
+                            &self.terrain_objects,
+                            &self.projectiles,
+                            self.map.resolved_terrain.as_ref(),
+                        )
+                    })
+                    .flatten()
+                    .unwrap_or_else(|| crate::util::native_x87::distance_3d_leptons(victim, owner))
+            };
+            let distance = open_topped_beam_distance(
                 [victim.x, victim.y, victim.z],
                 [owner.x, owner.y, owner.z],
             );
@@ -1068,7 +1088,7 @@ fn phobos_temporal_chain_damage(
                     multiplier /= armor;
                 }
                 if apply_versus {
-                    if category == EntityCategory::Infantry {
+                    if category.is_infantry() {
                         if deployed {
                             multiplier *= warhead.phobos_damage_deployed();
                         } else if prone {
@@ -1108,7 +1128,10 @@ fn temporal_owner_weapon<'r>(
     }
     let (entity, hot) = entities.get_with_hot(attacker)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
+    let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+        entity, hot.mission(), object,
+        entities.gattling(attacker).stage(),
+    );
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
         object,
@@ -1270,7 +1293,7 @@ impl Simulation {
         else {
             return;
         };
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             // Ares 3.0 100177B0 (hook 0x71A995): an erased last tunnel
             // entrance kills its owner's network, credited to the eraser
             // (`sim::ares_tunnel`).
@@ -1342,7 +1365,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(bunker)
-                .is_some_and(|building| building.category() == EntityCategory::Structure)
+                .is_some_and(|building| building.category().is_structure())
         {
             crate::sim::docking::bunker_link::clear_bunker(
                 self.object_placement_scope_depth(),
@@ -1401,7 +1424,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return;
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             // 0x0071AA3A vtable +0x3B8: `BuildingClass::Death_Announcement @
             // 0x0044D760`, the warp's owner as its Killer.
             building_death_announcement(
@@ -1456,7 +1479,7 @@ impl Simulation {
         self.uninit_with_context(target, UninitContext::new(rules).with_effects(effects));
         //71AA5A..71AA60 requests the owner's House tail; the actual late
         //Building destructor separately calls hold/revoke43BEF0.
-        if category == EntityCategory::Structure
+        if category.is_structure()
             && let Some(owner) = target_owner
         {
             self.houses.request_house_tech_tree_recheck(owner);
@@ -1696,7 +1719,7 @@ impl Simulation {
                     substrate.clear_temporal_target(target);
                     substrate.set_building_online_for_temporal(target, true, refresh_factories);
                     if let Some(owner) = substrate.entities.get(target).and_then(|entity| {
-                        (entity.category() == EntityCategory::Structure).then_some(entity.owner())
+                        (entity.category().is_structure()).then_some(entity.owner())
                     }) {
                         Self::invalidate_house_power(&*houses, power_states, owner, false); //71AC36
                         houses.request_house_tech_tree_recheck(owner); //71AC49
@@ -2028,7 +2051,7 @@ impl Simulation {
             return false;
         }
         // Infantry sparkles before its head's Update; the others after.
-        if category == EntityCategory::Infantry {
+        if category.is_infantry() {
             warp_foot_sparkle(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -2084,7 +2107,7 @@ impl Simulation {
                 rules,
             );
         }
-        if category != EntityCategory::Structure
+        if !category.is_structure()
             && self
                 .substrate
                 .entities
@@ -2144,7 +2167,7 @@ impl Simulation {
         {
             return false;
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             temporal_building_sparkle(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -2185,7 +2208,7 @@ impl Simulation {
             // Tesla Trooper's automatic charging intent at51B33F.
             let _ = self.assign_target_represented(id, None, rules, &mut ctx.effects);
         }
-        let clears_destination = category != EntityCategory::Structure
+        let clears_destination = !category.is_structure()
             && self
                 .substrate
                 .entities
@@ -2233,7 +2256,7 @@ fn warp_foot_sparkle(
     {
         return;
     }
-    let offset = if entity.category() == EntityCategory::Aircraft {
+    let offset = if entity.category().is_aircraft() {
         0
     } else {
         SPARKLE_OFFSET_LEPTONS
