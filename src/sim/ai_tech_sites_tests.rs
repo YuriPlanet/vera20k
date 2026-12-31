@@ -2261,3 +2261,19 @@ fn an_oversized_build_radius_only_searches_the_map() {
         Some(site)
     );
 }
+
+#[test]
+fn a_second_interceptor_covers_an_unprotected_factory() {
+    let rules = tech_rules_with_extra(false,
+        "[AA]\nPrimary=Screen\n[Screen]\nDamage=40\nRange=6\nProjectile=Rocket\nWarhead=AP\n[Rocket]\nAA=yes\nAG=no\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 5000);
+    sim.spawn_object("AA", "Russians", 34, 31, 0, &rules).unwrap();
+    let mut tower = rules.object("AA").unwrap().clone();
+    tower.id = "OtherScreen".into();
+    let at = tech_site(&sim, &rules, owner, &tower).unwrap();
+    assert!(i32::from(at.0-26).pow(2) + i32::from(at.1-30).pow(2) <= 25);
+    assert!(i32::from(at.0-34).pow(2) + i32::from(at.1-31).pow(2) >= 9);
+    let mut lost = rules.object("PILL").unwrap().clone();
+    lost.id = tower.id;
+    assert!(super::air_screen(&sim.open_site_test(&rules, owner, &lost).unwrap()).is_none());
+}

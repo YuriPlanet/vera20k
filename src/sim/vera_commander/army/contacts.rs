@@ -2,8 +2,9 @@
 //! engagement envelopes. Never use the longest one for both targets.
 use super::*;
 
-pub(super) fn in_range(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen) -> bool {
-    let Some(weapon) = strikes::selected_weapon(sim, rules, ship, enemy) else {
+pub(super) fn in_range(weapon: Option<&crate::rules::weapon_type::WeaponType>,
+    ship: &Own, enemy: &Seen) -> bool {
+    let Some(weapon) = weapon else {
         return false;
     };
     let d = i64::from(distance_sq(ship.cell, enemy.cell)) * 256 * 256;
@@ -69,7 +70,7 @@ pub(super) fn engage(
                 && !e.invulnerable
                 && e.hp > 0
                 && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
-                && in_range(sim, rules, ship, e)
+                && in_range(strikes::selected_weapon(sim, rules, ship, e), ship, e)
         });
         let missed = shore.is_some_and(|e| {
             let Some(w) = strikes::selected_weapon(sim, rules, ship, e) else {
@@ -112,7 +113,7 @@ pub(super) fn engage(
                 let mut exposed;
                 let target = if naval && target.underwater && surface_window(gun, target,
                     sim.entities().get(e.id)?.cloak().is_some_and(|c| c.state() != 0)) {
-                    if !ready || !in_range(sim, rules, ship, e) { return None; }
+                    if !ready { return None; }
                     exposed = target.clone();
                     exposed.underwater = false;
                     &exposed
@@ -122,7 +123,7 @@ pub(super) fn engage(
                         && (!counterbattery::hunter(gun, target)
                             || !counterbattery::same_sea(sim, ship.cell, e.cell)))
                     || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
-                    || !in_range(sim, rules, ship, e)
+                    || !in_range(strikes::selected_weapon(sim, rules, ship, e), ship, e)
                 {
                     return None;
                 }
@@ -268,11 +269,11 @@ fn a_dual_role_hull_uses_torpedoes_in_passing_and_missiles_ashore() {
     };
     assert_eq!(gathering(&view), Some((ATTACK, cruiser)));
     view.seen[0].cell = (33, 46);
-    assert!(!in_range(&sim, rules, &ship, &view.seen[0]));
+    assert!(!in_range(strikes::selected_weapon(&sim, rules, &ship, &view.seen[0]), &ship, &view.seen[0]));
     assert_eq!(target(&view), Some((ATTACK, tank)));
     assert_eq!(gathering(&view), None);
     view.seen[0].cell = (53, 53);
-    assert!(!in_range(&sim, rules, &ship, &view.seen[0]));
+    assert!(!in_range(strikes::selected_weapon(&sim, rules, &ship, &view.seen[0]), &ship, &view.seen[0]));
     assert_eq!(target(&view), Some((ATTACK, tank)));
     view.seen[0].cell = (33, 46);
     view.seen[1].invulnerable = true;

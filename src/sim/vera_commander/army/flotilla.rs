@@ -56,7 +56,7 @@ pub(super) fn naval_firing_position(
 ) -> Option<(u16, u16)> {
     if outrun(view, profiles, ship, gun, target,
             sim.entities().get(target.id).and_then(|unit| unit.navigation.nav_com()),
-            || contacts::in_range(sim, rules, ship, target)) { return None; }
+            || contacts::in_range(strikes::selected_weapon(sim, rules, ship, target), ship, target)) { return None; }
     if !strikes::shore_blocked(view, profiles, gun, ship.cell, target.cell) {
         return Some(target.cell);
     }
@@ -112,7 +112,7 @@ fn sail(
             .is_some_and(|(gun, p)| counterbattery::hunter(gun, p)
                 && !outrun(view, profiles, s, gun, e,
             sim.entities().get(e.id).and_then(|unit| unit.navigation.nav_com()),
-            || contacts::in_range(sim, rules, s, e)))
+            || contacts::in_range(strikes::selected_weapon(sim, rules, s, e), s, e)))
     };
     let viable = |e: &Seen| {
         e.kind == Kind::Naval
@@ -191,7 +191,7 @@ fn sail(
         .filter(|s| {
             !orders.held(s.id)
                 && (distance_sq(s.cell, target.cell) <= (reach + 2).pow(2)
-                    || contacts::in_range(sim, rules, s, target))
+                    || contacts::in_range(strikes::selected_weapon(sim, rules, s, target), s, target))
         })
         .count();
     let enough = |n: usize| n * 4 >= group.len() * 3;
@@ -247,7 +247,7 @@ fn sail(
             let Some(at) = naval_firing_position(sim, rules, view, profiles, s, gun, target) else {
                 continue;
             };
-            if at != target.cell && !contacts::in_range(sim, rules, s, target) {
+            if at != target.cell && !contacts::in_range(strikes::selected_weapon(sim, rules, s, target), s, target) {
                 orders.move_to_exact(state, s, at);
                 orders.hold(s.id);
             }
@@ -603,7 +603,7 @@ pub(super) fn assemble(
                             let Some(at) = naval_firing_position(sim, rules, view, profiles, s, gun, e) else {
                                 continue;
                             };
-                            if at == e.cell || contacts::in_range(sim, rules, s, e) {
+                            if at == e.cell || contacts::in_range(strikes::selected_weapon(sim, rules, s, e), s, e) {
                                 orders.attack(state, &[s], e);
                             } else {
                                 orders.move_to_exact(state, s, at);

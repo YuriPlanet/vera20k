@@ -1297,7 +1297,7 @@ pub(super) fn local_gun_target(
     enemy.kind == Kind::Naval && !enemy.invulnerable && enemy.hp > 0
         && profiles.get(enemy.type_id).is_some_and(|p| !p.underwater)
         && selected_weapon(sim, rules, ship, enemy).is_some_and(|w| !w.spawner && w.damage > 0)
-        && contacts::in_range(sim, rules, ship, enemy)
+        && contacts::in_range(selected_weapon(sim, rules, ship, enemy), ship, enemy)
         && !crate::sim::commander_bridge::strike_sheltered(sim, rules, enemy.id)
 }
 
@@ -1316,7 +1316,7 @@ fn fire_from_station(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &
         let p = profiles.get(e.type_id)?;
         if p.is_wall || p.is_insignificant || p.capturable_tech || hull.rate_vs(p) <= 0 {return None;}
         let w = selected_weapon(sim,rules,ship,e)?;
-        if w.spawner || w.never_use || w.damage <= 0 || !contacts::in_range(sim,rules,ship,e) {return None;}
+        if w.spawner || w.never_use || w.damage <= 0 || !contacts::in_range(Some(w), ship, e) {return None;}
         let strategic = sim.interner().object_type(e.type_id, rules)
             .is_some_and(|ty| profiles.offensive_sw_plan_indices().contains(&ty.base_plan_type_index));
         Some(((strategic, current == Some(e.id), building_worth(profiles,e.type_id), std::cmp::Reverse(e.id)), e))
@@ -1373,7 +1373,7 @@ fn patrol_aircraft(
         } else {
             fire_from_station(sim, rules, view, profiles, state, orders, ship, hull);
             if state.orders.get(&ship.id).is_some_and(|o| o.kind == ATTACK
-                && view.contact(o.target).is_some_and(|e| e.kind.building() && contacts::in_range(sim,rules,ship,e))) {
+                && view.contact(o.target).is_some_and(|e| e.kind.building() && contacts::in_range(selected_weapon(sim, rules, ship, e), ship, e))) {
                 return true;
             }
             let chasing = ship.mission == Some(MissionType::Attack)
@@ -1508,10 +1508,10 @@ pub(super) fn reposition(
             .and_then(|id| view.contact(id))
         && flotilla::outrun(view, profiles, ship, hull, e,
             sim.entities().get(e.id).and_then(|unit| unit.navigation.nav_com()),
-            || contacts::in_range(sim, rules, ship, e))
+            || contacts::in_range(selected_weapon(sim, rules, ship, e), ship, e))
         && !view.contacts().any(|other| other.kind == Kind::Naval && !other.invulnerable
             && profiles.get(other.type_id).is_some_and(|p| counterbattery::hunter(hull,p))
-            && contacts::in_range(sim,rules,ship,other))
+            && contacts::in_range(selected_weapon(sim, rules, ship, other), ship, other))
     {
         orders.push([Command::Stop { entity_id: ship.id }]);
         state.orders.remove(&ship.id);

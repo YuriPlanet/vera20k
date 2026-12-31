@@ -397,6 +397,65 @@ fn provides_paradrop(rules: &RuleSet, building: &ObjectType) -> bool {
             .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
 }
 
+// With no specific inbound salvo, buy coverage over exposed buildings.
+// Count existing and unfinished sites so that a power cut or a second
+// builder does not send another tower to the same corner.
+fn air_screen(test: &OpenSiteTest) -> Option<(i16, i16)> {
+    use crate::sim::ai_tower_caps::{air_reach, base_defense, distance_sq};
+    use std::cmp::Reverse;
+    let ty = test.ty;
+    if !base_defense(test.rules, ty) || ty.wall || ty.gate || ty.naval
+        || ty.anti_armor_value > 0 || ty.anti_infantry_value > 0 {
+        return None;
+    }
+    let reach = i64::from(air_reach(test.rules, ty));
+    // Placement cannot improve coverage for a map-wide weapon.
+    let span_sq = i64::from(test.terrain.width()).pow(2) + i64::from(test.terrain.height()).pow(2);
+    if reach < 3 || reach * reach >= span_sq {return None;}
+    let mut guns = Vec::new();
+    let mut assets = Vec::new();
+    for &id in test.substrate.entities.owned_ids(test.owner, EntityCategory::Structure) {
+        let Some((e, status)) = test.substrate.entities.get_with_status(id) else { continue };
+        if !status.is_object_alive() || status.in_limbo() || status.is_dying() {continue;}
+        let Some(b) = test.interner.object_type_in_category(
+            e.type_ref(), ObjectCategory::Building, test.rules) else {continue};
+        let at = (e.position.rx(), e.position.ry());
+        if base_defense(test.rules, b) {
+            let range = i64::from(air_reach(test.rules,b));
+            if range > 0 {guns.push((at, range));}
+        } else if !b.wall && !b.gate && !b.insignificant {
+            let value = if b.construction_yard || b.refinery || b.factory_type().is_some()
+                || is_tech_building(b) { 3_i64 } else { 1 };
+            assets.push((at, value));
+        }
+    }
+    let mut cells = std::collections::BTreeMap::new();
+    let span = reach.min(6) as i16;
+    for (at, value) in assets {
+        let layers = guns.iter().filter(|&&(gun,r)| distance_sq(gun,at) <= r*r).count();
+        for dx in -span..=span {
+            for dy in -span..=span {
+                let (Some(x),Some(y)) = (at.0.checked_add_signed(dx), at.1.checked_add_signed(dy))
+                    else {continue};
+                let here = (x,y);
+                if distance_sq(here,at) > (reach-1).pow(2) {continue;}
+                let score = cells.entry(here).or_insert([0_i64;3]);
+                score[layers.min(2)] += value;
+            }
+        }
+    }
+    let mut ranked: Vec<_> = cells.into_iter().map(|(at, coverage)| {
+        let space = guns.iter().map(|&(gun,_)| distance_sq(at,gun)).min().unwrap_or(i64::MAX);
+        let gap = (reach / 2).clamp(3,6);
+        (space < gap*gap, Reverse(coverage), Reverse(space.min(reach*reach)), at)
+    }).collect();
+    ranked.sort_unstable();
+    ranked.into_iter().find_map(|(.., (x,y))| {
+        let (x,y) = (i32::from(x),i32::from(y));
+        test.admits(x, y, test.level(x,y))
+    })
+}
+
 /// Intercept along the approach to an exposed building, keeping it in range.
 fn missile_cover(
     test: &OpenSiteTest,
@@ -1282,7 +1341,7 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     if !is_tech_building(ty) && !strategic {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
             && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
-            && let Some(site) = missile_cover(test, &brain.memory)
+            && let Some(site) = missile_cover(test, &brain.memory).or_else(|| air_screen(test))
         {
             return Some(site);
         }

@@ -109,7 +109,7 @@ pub(super) fn firing(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &
     // just because the shore weapon could have reached that far.
     (e.kind.building() || e.kind == Kind::Naval)
         && (e.kind != Kind::Naval || gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE
-            || contacts::in_range(sim,rules,ship,e))
+            || contacts::in_range(strikes::selected_weapon(sim, rules, ship, e), ship, e))
         && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
         && objective::damage_in_reach(sim, ship, gun, e, target, distance_sq(ship.cell, e.cell)) > 0
 }
@@ -275,7 +275,7 @@ pub(super) fn respond(
                 let r = gun.ground_range.clamp(1, 32);
                 // Bombardment ships may return fire, but should not cross
                 // the sea chasing a moving escort instead of hitting shore.
-                if (r >= crate::sim::ai_tower_caps::SIEGE_RANGE && !contacts::in_range(sim,rules,s,e))
+                if (r >= crate::sim::ai_tower_caps::SIEGE_RANGE && !contacts::in_range(strikes::selected_weapon(sim, rules, s, e), s, e))
                     || (d > r * r && unsafe_screen_chase(gun, p)) {
                     return false;
                 }
@@ -300,7 +300,7 @@ pub(super) fn respond(
         }
         choices.sort_unstable_by_key(|c| c.0);
         if let Some((_, enemy)) = choices.into_iter().find(|(_, e)|
-            contacts::in_range(sim, rules, ship, e)
+            contacts::in_range(strikes::selected_weapon(sim, rules, ship, e), ship, e)
                 || flotilla::naval_firing_position(sim, rules, view, profiles, ship, gun, e).is_some())
         {
             assigned.insert(ship.id, (enemy.id, current == Some(enemy.id)));
@@ -311,7 +311,7 @@ pub(super) fn respond(
         let mut ships: Vec<_> = fleet.iter().copied().filter(|s| {
             assigned.get(&s.id).is_some_and(|&(id,_)| id == e.id)
                 || (overflow.contains(&s.id) && can_reach(s, e, p, danger)
-                    && (contacts::in_range(sim, rules, s, e)
+                    && (contacts::in_range(strikes::selected_weapon(sim, rules, s, e), s, e)
                         || profiles.get(s.type_id).is_some_and(|gun|
                             flotilla::naval_firing_position(sim, rules, view, profiles, s, gun, e).is_some())))
         }).collect();
