@@ -106,6 +106,8 @@ pub(crate) struct Profile {
     /// Its weapon latches onto a vehicle and keeps hurting it from inside
     /// (a terror drone, `Parasite=`), out of reach of the victim's friends.
     pub parasite: bool,
+    /// Firing this loadout consumes the attacker.
+    pub expendable: bool,
     /// A vehicle that runs infantry over (`Crusher=`, `OmniCrusher=`), and
     /// infantry that can be run over (`Crushable=`).
     pub crusher: bool,
@@ -201,6 +203,10 @@ pub(crate) struct Profile {
     pub spy: bool,
     /// C4 sabotage commando (`C4=`: Tanya, Navy SEAL).
     pub c4: bool,
+    /// Ordinary fire has negligible effect on hard targets. A separate
+    /// demolition action must not make the rifle look like an anti-tank gun.
+    pub personnel_only: bool,
+    pub infantry: bool,
     /// This loaded carrier can fight with this passenger's weapon.
     combat_gunner: bool,
     /// A building that C4 can destroy (`CanC4=`).
@@ -646,6 +652,7 @@ impl Profile {
             direct_load: [0; ARMORS],
             direct_hit: [0; ARMORS],
             parasite: false,
+            expendable: false,
             crusher: object.category == ObjectCategory::Vehicle
                 && !object.naval
                 && (object.crusher || object.omni_crusher),
@@ -726,6 +733,8 @@ impl Profile {
                 && object.agent
                 && object.infiltrate
                 && object.can_disguise,
+            personnel_only: false,
+            infantry: object.category == ObjectCategory::Infantry,
             c4: object.category == ObjectCategory::Infantry && object.c4,
             combat_gunner: false,
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
@@ -883,6 +892,7 @@ impl Profile {
                     / (i64::from(damage.ivan_timed_delay.max(0)) + rof);
             }
             if weapon.suicide {
+                profile.expendable |= weapon.damage > 0 && warhead.verses_f64.iter().any(|&v| v > 0.0);
                 // One blast in a fight of about `FIGHT_FRAMES`.
                 rate = i64::from(weapon.damage.max(0)) * 1000 / FIGHT_FRAMES;
             }
@@ -1043,6 +1053,9 @@ impl Profile {
                 && object.elite_weapon_at(1).is_none_or(charges);
         }
         profile.siege_range = profile.ground_range.max(profile.deployed_range);
+        profile.personnel_only = crate::sim::combat::combat_weapon::personnel_fire_only(
+            object, 0, only.unwrap_or_default() as i32, rules,
+        );
         profile.refresh_cached_rates();
         let armed = profile.hits_ground() || profile.hits_air();
         let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
@@ -1164,7 +1177,9 @@ impl Profile {
         hull.splash = 0;
         hull.siege_range = 0;
         hull.bridge_blow = 0;
+        hull.personnel_only = false;
         hull.parasite = false;
+        hull.expendable = false;
         hull.drains_buildings = false;
         hull.refresh_cached_rates();
         hull
@@ -1240,6 +1255,9 @@ impl Profile {
         if target.flies {
             return i64::from(self.vs_air[target.armor]);
         }
+        if self.personnel_only && !target.infantry {
+            return 0;
+        }
         let may = if target.underwater {
             self.hits_submerged
         } else if target.naval {
@@ -1273,7 +1291,7 @@ impl Profile {
     /// Damage per 1000 frames it deals buildings, concrete armor.
     #[inline]
     pub(crate) fn rate_vs_buildings(&self) -> i64 {
-        self.rate_vs_buildings_cached
+        if self.personnel_only { 0 } else { self.rate_vs_buildings_cached }
     }
 }
 

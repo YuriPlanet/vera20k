@@ -62,6 +62,35 @@ use crate::util::native_x87::{
     MaskedX87Chop53 as X87Chop53, MaskedX87Ordering as X87Ordering, MaskedX87Value,
 };
 
+/// Apply the same choice to automatic acquisition and retaliation, including
+/// recorded VERA seats. Direct sabotage orders bypass the normal gun scan.
+pub(crate) fn skip_hard_auto_target(
+    house: Option<&crate::sim::house_state::HouseState>,
+    human: bool,
+    actor: &GameEntity,
+    obj: &ObjectType,
+    target: &ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    !human
+        && (obj.category == crate::rules::object_type::ObjectCategory::Infantry || obj.gunner)
+        && matches!(
+            target.category,
+            crate::rules::object_type::ObjectCategory::Vehicle
+                | crate::rules::object_type::ObjectCategory::Building
+        )
+        && house.is_some_and(|h| {
+            h.commander_controls_units(rules)
+                && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        })
+        && super::combat_weapon::personnel_fire_only(
+            obj,
+            actor.veterancy.rank(),
+            actor.current_weapon_number(),
+            rules,
+        )
+}
+
 pub use super::combat_weapon::GarrisonSnapshot;
 
 /// Snapshot of an attacker's state for target scanning.
@@ -344,7 +373,9 @@ pub(crate) fn should_retaliate(
     if rules.ares() && victim.driver_killed() {
         return false;
     }
-    if !victim_type.can_retaliate
+    if skip_hard_auto_target(
+        house, human, victim, victim_type, source_type, rules,
+    ) || !victim_type.can_retaliate
         || victim.seldom.slave.owner().is_some()
         || slave_managers.get(victim_id).is_some()
     {

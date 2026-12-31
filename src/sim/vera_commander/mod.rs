@@ -1161,6 +1161,7 @@ fn think_with_cache(
             army::pickups::staff(sim, rules, &mut view, profiles, &mut state.army, &mut orders);
             orders.begin_jobs(&state.army, &view);
         }
+        orders.service_policy(sim, &state.army, &view, profiles);
         orders.reconcile_jobs(&mut state.army);
         army::recovery::review(sim, rules, &view, profiles, &mut state.army);
         orders.reserve_patients(&state.army, &view);

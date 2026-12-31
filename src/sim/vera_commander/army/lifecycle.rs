@@ -140,7 +140,7 @@ pub(super) fn reconcile(jobs: &Jobs, state: &mut ArmyState) {
         if compatible(jobs, id, t.duty) {
             return true;
         }
-        if jobs.owner(id) == Some(Job::Raid) {
+        if t.duty == Service || jobs.owner(id) == Some(Job::Raid) {
             state.orders.remove(&id);
         }
         false

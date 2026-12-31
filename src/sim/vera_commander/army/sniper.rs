@@ -15,7 +15,7 @@ pub(in super::super) fn assign(view: &View, profiles: &Profiles, orders: &mut Or
     for u in view.army().filter(|u| matches!(u.kind, Kind::Infantry | Kind::Vehicle)) {
         if (u.kind == Kind::Infantry
             || profiles.get(u.type_id).is_some_and(|p| p.gunner && !u.cargo.is_empty()))
-            && fighting_profile(profiles, u).is_some_and(sniper_weapon)
+            && fighting_profile(profiles, u).is_some_and(|p| p.personnel_only || sniper_weapon(p))
         {
             orders.marksmen.insert(u.id);
         }
@@ -23,7 +23,7 @@ pub(in super::super) fn assign(view: &View, profiles: &Profiles, orders: &mut Or
     if !orders.marksmen.is_empty() {
         orders.soft_targets.extend(
             view.contacts()
-                .filter(|u| u.kind == Kind::Infantry && profiles.get(u.type_id).is_some_and(|p| !p.flies))
+                .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.infantry && !p.flies))
                 .map(|u| u.id),
         );
     }
@@ -46,6 +46,23 @@ pub(super) fn kite(
             continue;
         }
         let Some(gun) = fighting_profile(profiles, u) else { continue };
+        // Short-range crews can shoot nearby infantry while the column
+        // advances. Leave movement, boarding and demolition to their owners.
+        if !sniper_weapon(gun) {
+            if !state.boarding.contains_key(&u.id)
+                && !state.orders.get(&u.id).is_some_and(|o| o.kind == PLANT_C4)
+                && let Some(enemy) = view.contacts()
+                    .filter(|e| orders.soft_targets.contains(&e.id) && e.hp > 0 && !e.invulnerable
+                        && distance_sq(u.cell, e.cell) <= gun.ground_range.min(64).pow(2)
+                        && profiles.get(e.type_id).is_some_and(|p| gun.rate_vs(p) > 0)
+                        && !deck_between(sim, (u.cell, u.on_bridge), (e.cell, e.on_bridge)))
+                    .min_by_key(|e| (distance_sq(u.cell, e.cell), e.id))
+            {
+                orders.attack(state, &[u], enemy);
+                orders.hold(u.id);
+            }
+            continue;
+        }
         let range = gun.ground_range.min(30);
         let (index, reach) = contacts.get_or_insert_with(|| {
             let mut longest = 0;
@@ -75,7 +92,7 @@ pub(super) fn kite(
         let risk = danger(u.cell);
         let target = index.within(u.cell, range + 5)
             .filter(|e| {
-                e.kind == Kind::Infantry
+                orders.soft_targets.contains(&e.id)
                     && !e.invulnerable
                     && e.hp > 0
                     && !separated(e)
@@ -331,4 +348,51 @@ fn sniper_role_excludes_repairs_and_high_damage_anti_armor_guns() {
     assert!(!sniper_weapon(&gun));
     gun.vs_ground[3] = i32::MAX / 2;
     assert!(sniper_weapon(&gun));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn demolition_and_rifle_fire_use_different_targets_on_foot_and_in_a_car() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let p = Profiles::new(sim.interner(), rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let foot = Own { type_id: id("GHOST"), kind: Kind::Infantry, ..engineer_at(1, (6, 6)) };
+    let car = Own {
+        type_id: id("FV"),
+        kind: Kind::Vehicle,
+        passengers: 1,
+        cargo: vec![id("GHOST")],
+        ..engineer_at(2, (6, 7))
+    };
+    let mut crew = vec![foot, car];
+    for name in ["SNIPE", "VIRUS"] {
+        crew.push(Own { id: crew.len() as u64 + 1, type_id: id(name), ..crew[0].clone() });
+        crew.push(Own { id: crew.len() as u64 + 1, cargo: vec![id(name)], ..crew[1].clone() });
+    }
+    let view = huts_view(90, crew, vec![]);
+    let mut o = Orders::new(view.owner, 1, 90);
+    let mut s = ArmyState::default();
+    assign(&view, &p, &mut o);
+    assert!(p.get(id("DTRUCK")).unwrap().expendable);
+    assert!(p.get(id("DRON")).unwrap().parasite);
+    for u in &view.own {
+        let gun = fighting_profile(&p, u).unwrap();
+        assert!(gun.personnel_only && o.marksmen.contains(&u.id), "crew {}", u.id);
+        assert!(gun.rate_vs(p.get(id("E1")).unwrap()) > 0);
+        assert_eq!(gun.rate_vs(p.get(id("MTNK")).unwrap()), 0);
+        assert_eq!(gun.rate_vs(p.get(id("DEST")).unwrap()), 0);
+        assert!(gun.rate_vs(p.get(id("ENGINEER")).unwrap()) > 0);
+        o.issue_attack(&mut s, &[u], 99);
+        o.push([Command::Attack { attacker_id: u.id, target_id: 99 }]);
+    }
+    assert!(s.orders.is_empty() && o.groups().is_empty());
+    assert!(o.plant_c4(&mut s, &view.own[0], 100));
+    assert!(!fighting_profile(&p, &view.own[1]).unwrap().c4);
+    let other = Own { cargo: vec![id("GGI")], ..view.own[1].clone() };
+    assert!(!fighting_profile(&p, &other).unwrap().personnel_only);
 }

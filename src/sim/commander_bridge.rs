@@ -519,6 +519,14 @@ pub fn can_link(sim: &Simulation, rules: &RuleSet, controller: u64, victim: u64)
     )
 }
 
+/// An attached hostile bomb is a threat, not our demolition plan.
+pub fn friendly_charge(sim: &Simulation, owner: InternedId, target: u64) -> bool {
+    sim.bombs.record(target).is_some_and(|charge| {
+        let house = charge.planter_house();
+        house == owner || sim.house_alliances().is_allied(sim.interner(), owner, house)
+    })
+}
+
 pub fn has_charge(sim: &Simulation, target: u64) -> bool {
     sim.bombs.record(target).is_some()
 }

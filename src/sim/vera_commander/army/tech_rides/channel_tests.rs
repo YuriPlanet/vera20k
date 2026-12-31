@@ -378,3 +378,38 @@ fn an_unarmed_passing_carrier_does_not_cover_the_door() {
     view.seen.last_mut().unwrap().cargo.push(sim.interner().get("WORKER").unwrap());
     assert!(!approach_open(&view, &ps, (20,14), (15,14), true));
 }
+
+#[test]
+fn a_short_ground_drop_survives_one_passing_patrol_but_not_crossfire_or_a_channel() {
+    let (sim, rules, ps, mut view, mut state, van) = returning("VAN");
+    let ride_state = state.tech_ride.as_mut().unwrap();
+    ride_state.returning = false;
+    let target = (21, 11);
+    view.tech = vec![(ride_state.target, target)];
+    let owner = sim.interner().get("Americans").unwrap();
+    let other = Seen {
+        owner,
+        id: 999,
+        kind: Kind::Vehicle,
+        type_id: sim.interner().get("VAN").unwrap(),
+        hp: 200,
+        cell: (21, 16),
+        cargo: vec![sim.interner().get("WORKER").unwrap()],
+        on_bridge: false,
+        invulnerable: false,
+    };
+    view.own.iter_mut().find(|u| u.id == van).unwrap().hp = 1;
+    view.seen.push(other.clone());
+    assert!(!approach_open(&view, &ps, target, target, false));
+    let car = view.unit(van).unwrap();
+    assert!(finish_delivery(&sim, &view, &ps, car, target).is_some());
+    assert_eq!(finish_delivery(&sim, &view, &ps, car, (12, 11)), None);
+    let mut more = state.clone();
+    let sent = ride(&sim, &rules, &ps, &view, &mut state);
+    assert!(!sent.is_empty());
+    assert!(!state.tech_ride.unwrap().returning);
+    view.seen.push(Seen { id: 1000, ..other });
+    view.frame = 600;
+    ride(&sim, &rules, &ps, &view, &mut more);
+    assert!(more.tech_ride.unwrap().returning);
+}
