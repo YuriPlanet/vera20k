@@ -162,6 +162,7 @@ fn launch_site(
     u: &Own,
     goal: Cell,
     used: &[(&Own, Cell)],
+    sites: &formation::Bombardment,
 ) -> Option<Cell> {
     let hull = profiles.get(u.type_id)?;
     let reach = reach_of(sim, profiles, u)?;
@@ -175,8 +176,7 @@ fn launch_site(
             } else {
                 0
             };
-            let aa = p.air_range.clamp(0, 64);
-            (direct > 0 || aa > 0).then_some((e.cell, direct, aa))
+            (direct > 0).then_some((e.cell, direct))
         })
         .collect();
     let mut best = None;
@@ -209,18 +209,13 @@ fn launch_site(
         };
         if distance_sq(at, goal) > r * r
             || distance_sq(at, goal) < (r / 2).pow(2)
-            || guns.iter().any(|&(gun, fire, _)| {
+            || guns.iter().any(|&(gun, fire)| {
                 fire > 0 && distance_to_way_sq(gun, u.cell, at) <= (fire + 1).pow(2)
             })
         {
             continue;
         }
-        let aa = guns
-            .iter()
-            .filter(|&&(gun, _, range)| {
-                range > 0 && distance_to_way_sq(gun, at, goal) <= range * range
-            })
-            .count();
+        let aa = sites.exposure(at, goal);
         let crowd = used
             .iter()
             .filter(|(_, p)| distance_sq(*p, at) <= (r / 2).max(4).pow(2))
@@ -228,7 +223,7 @@ fn launch_site(
         // An apparently optimal lane is not an extra launch position
         // when a teammate already occupies it.
         if used.iter().any(|(_,p)|distance_sq(*p,at)<=4) {continue;}
-        let key = (aa + crowd, aa, distance_sq(u.cell, at), at);
+        let key = (aa + 2 * crowd as i64, aa, distance_sq(u.cell, at), at);
         if best.is_none_or(|old| key < old) {
             best = Some(key);
         }
@@ -311,6 +306,7 @@ fn split_fire(
     sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, state: &mut ArmyState,
     orders: &mut Orders<'_>, units: &[&Own], goal: &Seen, fallback: bool,
 ) {
+    let sites = formation::Bombardment::read(view, profiles);
     let guns: Vec<_> = view.contacts().filter_map(|e| {
         let p = profiles.get(e.type_id)?;
         p.hits_air().then_some((e.cell,p))
@@ -331,24 +327,30 @@ fn split_fire(
                 return None;
             }
             let site=e.kind.building();
-            if !site && (!fallback || sim.entities().get(e.id)?.navigation.nav_com().is_some()
-                || state.avoid.iter().any(|&(id,until)| id==e.id && view.frame<until)) {
+            if !site && (!fallback || !formation::mobile_sortie_ok(sim.entities(), state, e, view.frame)) {
                 return None;
             }
             let d=distance_sq(u.cell,e.cell);
             let damage=super::super::model::sortie_damage(ty,rules,p.armor,d)?;
             let cover=guns.iter().filter(|(at,g)| covering(e.cell,*at,g)).map(|(_,g)|i64::from(g.cost.max(0))).sum();
-            if needed(cover)>1 && !(fallback && site && p.hits_air()) {return None;}
+            let screened = needed(cover) > 1;
+            let worth = if site { sites.worth(e.owner, p, screened) } else { i64::from(p.cost) };
+            // Try disabling the screen before spending fallback shots on
+            // units. A redundant power plant does not open a gap.
+            if screened && !(fallback && site && (p.hits_air()
+                || sites.blackout(e.owner, p) > 0)) { return None; }
             let hp=orders.remaining_hp(e);
-            Some(((site, fallback && p.hits_air(), hp<i64::from(e.hp), damage>=hp, e.id==goal.id,
-                p.cost, std::cmp::Reverse(d), std::cmp::Reverse(e.id)),e,damage))
+            let score = formation::Bombardment::return_on_fire(worth, hp, damage, sites.exposure(u.cell, e.cell));
+            Some(((site, score, hp<i64::from(e.hp), damage>=hp, e.id==goal.id,
+                std::cmp::Reverse(d), std::cmp::Reverse(e.id)),e,damage))
         }).max_by_key(|x|x.0);
         if let Some((_,e,damage))=shot {
             orders.attack(state,&[u],e);
             orders.assign_damage(e,damage);
             orders.hold(u.id);
-            if !e.kind.building() {
-                state.avoid.push((e.id,view.frame.saturating_add(1200)));
+            if !e.kind.building() && state.orders.get(&u.id).is_some_and(|o|
+                o.kind == ATTACK && o.target == e.id) {
+                formation::reserve_sortie(state, e.id, view.frame);
             }
         }
     }
@@ -452,6 +454,7 @@ pub(super) fn coordinate(
         }
         bombing::choose(sim,view,profiles,dangers,state,u,None,None,retry.then_some(wing)).map(|e|e.id)
     });
+    let sites = formation::Bombardment::read(view, profiles);
     let screens: Vec<_> = view.contacts().filter(|_| failed).filter_map(|e| {
         let gun = profiles.get(e.type_id)?;
         gun.hits_air().then(|| (e.cell, (gun.air_range.clamp(1, 64) + 6).pow(2), gun.value(e.hp)))
@@ -485,7 +488,8 @@ pub(super) fn coordinate(
                 alternative,
                 state.barrage.as_ref().is_some_and(|b| b.target == e.id),
                 state.mode == Mode::Advance && distance_sq(e.cell, state.target_cell) <= 16 * 16,
-                building_worth(profiles, e.type_id),
+                profiles.get(e.type_id).map_or(0, |p| sites.worth(e.owner, p,
+                    screens.iter().any(|(at,r,_)| distance_sq(*at,e.cell)<=*r))),
                 std::cmp::Reverse(e.id),
             )
         })
@@ -580,7 +584,7 @@ pub(super) fn coordinate(
         };
         let site = plan.sites.get(&u.id).copied().filter(|&at| clear(view,profiles,at,fly)
             && (fly || !positions.iter().any(|(_,other)|distance_sq(*other,at)<=4))).or_else(|| {
-            if !fly {return launch_site(sim,view,profiles,u,goal,&positions);}
+            if !fly {return launch_site(sim,view,profiles,u,goal,&positions,&sites);}
             [sign, -sign, 0]
                 .into_iter()
                 .find_map(|side| staging(sim, view, profiles, u, goal, side, fly))
