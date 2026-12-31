@@ -19,8 +19,8 @@ use anyhow::{Context, Result, bail, ensure};
 mod legacy;
 mod profile;
 pub use profile::{
-    FILENAME, ini_value, needs_import, profile_for_game, profile_path, settle_mod_order,
-    write_mod_order,
+    FILENAME, change_mod_mixes, ini_value, needs_import, profile_for_game, profile_path,
+    read_mod_mixes, read_mod_order, replace_folder, settle_mod_order, write_mod_order,
 };
 use profile::{StartupIni, read_optional};
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -171,8 +171,42 @@ pub struct PathsConfig {
     /// The mods to play with in load order, at most 32: [`Self::mod_name`]'s,
     /// or the `[MultiMod]` list that starts with it.
     mod_order: Vec<String>,
+    /// The mixes the Mods page lists, from `[ModMix1]` and so on.
+    mod_mixes: Vec<ModMix>,
     saved_game_dir: bool,
     migration: Option<legacy::Migration>,
+}
+
+/// Two or more mods played together, which the player keeps under one name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModMix {
+    /// The player's name for it. Empty: it is called after its mods.
+    pub name: String,
+    /// The mods' folders in load order.
+    pub folders: Vec<String>,
+}
+
+impl ModMix {
+    /// Whether it is the mix that plays `folders` in this order.
+    pub fn plays(&self, folders: &[String]) -> bool {
+        self.folders.len() == folders.len()
+            && self.folders.iter().zip(folders).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+}
+
+/// A change to the player's mixes ([`change_mod_mixes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MixChange {
+    /// Keep this mix, or give the one with its mods its name.
+    Keep(ModMix),
+    /// Replace the saved mix of `from` folders and order with `to`, keeping
+    /// its place in the list; a mix that is gone falls back to [`Self::Keep`].
+    Edit { from: Vec<String>, to: ModMix },
+    /// Forget the mix of these mods.
+    Drop(Vec<String>),
+    /// A mod's folder has the name `to` now, or is gone. A mix that has one mod
+    /// left, or is the same as another then, goes with it.
+    Replace { folder: String, to: Option<String> },
 }
 
 impl PathsConfig {
@@ -227,6 +261,11 @@ impl PathsConfig {
     /// original game.
     pub fn mod_order(&self) -> &[String] {
         &self.mod_order
+    }
+
+    /// The player's mixes of mods, whichever this launch asks for.
+    pub fn mod_mixes(&self) -> &[ModMix] {
+        &self.mod_mixes
     }
 
     /// Play with `folder` alone, or the original game, whatever the settings
@@ -2069,5 +2108,211 @@ mod tests {
         let own = replace_ini_section(&switch(&mix, "yes"), "MultiMod", &[("0", "D"), ("1", "E")]);
         assert_eq!(played(&own), ["D", "E"]);
         assert_eq!(played(&settle_mod_order(&own)), ["D", "E"]);
+    }
+
+    fn mix(name: &str, folders: &[&str]) -> ModMix {
+        ModMix {
+            name: name.into(),
+            folders: folders.iter().map(|folder| (*folder).to_owned()).collect(),
+        }
+    }
+
+    fn changed(ini: &[u8], change: MixChange) -> Vec<u8> {
+        change_mod_mixes(ini, Some(&change)).unwrap()
+    }
+
+    #[test]
+    fn the_players_mixes_are_read_back_as_they_were_saved() {
+        let start = b"[Paths]\nMod=A\n[VERA]\nTooltips=yes\n";
+        // More than nine: they stay in the order they were made.
+        let mut made: Vec<ModMix> = (0..11).map(|n| mix("", &["A", &format!("B{n}")])).collect();
+        made[1].name = "Snow; and \"ice\" = 雪".into();
+        made[2].folders.push("Mod; With Semicolon".into());
+        let mut saved = start.to_vec();
+        for mix in &made {
+            saved = changed(&saved, MixChange::Keep(mix.clone()));
+        }
+        let read = |ini: &[u8]| {
+            let config = StartupIni::new(ini).config(Path::new("/tmp"), Path::new("/tmp/ra2"));
+            config.unwrap().paths.mod_mixes().to_vec()
+        };
+        assert_eq!(read(&saved), made);
+        assert_eq!(read_mod_mixes(&saved), made);
+        assert_eq!(change_mod_mixes(&saved, None).unwrap(), saved);
+        // The same mods in the same order are the same mix, by its new name.
+        made[4].name = "Ice".into();
+        saved = changed(&saved, MixChange::Keep(mix("Ice", &["a", "b4"])));
+        assert_eq!(read_mod_mixes(&saved), made);
+        // Dropping them leaves the file as it was before them.
+        for gone in &made {
+            saved = changed(&saved, MixChange::Drop(gone.folders.clone()));
+        }
+        assert_eq!(saved, start);
+        assert!(change_mod_mixes(start, Some(&MixChange::Keep(mix("a\nb", &["A", "B"])))).is_err());
+    }
+
+    #[test]
+    fn a_mix_that_only_the_load_order_names_is_kept_as_one() {
+        let ini = |text: &str| read_mod_mixes(text.as_bytes());
+        let asked = "[Paths]\nMod=X\n[MultiMod]\nFollowsMod=yes\n0=X\n1=Y\n";
+        let both = format!("{asked}[ModMix1]\nName=Both\n0=x\n1=y\n");
+        assert_eq!(ini(asked), [mix("", &["X", "Y"])]);
+        assert_eq!(ini(&both), [mix("Both", &["x", "y"])]);
+        // Another program has named another mod since.
+        let aside = asked.replace("Mod=X\n", "Mod=Solo\n");
+        assert_eq!(ini(&aside), [mix("", &["X", "Y"])]);
+        // It is a mix of its own before what is played changes.
+        for text in [asked, &aside] {
+            let kept = change_mod_mixes(text.as_bytes(), None).unwrap();
+            let kept = write_mod_order(&kept, &["Z".into()]);
+            assert_eq!(read_mod_mixes(&kept), [mix("", &["X", "Y"])]);
+        }
+        // Saving the settings keeps it too, which a version from the
+        // experimental days had put its switch back into.
+        let old = format!("{aside}[VERA]\nMultiModMode=no\n");
+        let settled = settle_mod_order(old.as_bytes());
+        assert_eq!(read_mod_mixes(&settled), [mix("", &["X", "Y"])]);
+        assert_eq!(read_mod_order(&settled), ["Solo"]);
+        assert_eq!(settle_mod_order(&settled), settled);
+        // A list from when mixing was an option that was off was never played.
+        assert!(ini("[Paths]\nMod=Solo\n[MultiMod]\n0=A\n1=B\n").is_empty());
+    }
+
+    #[test]
+    fn a_change_to_one_mix_leaves_what_else_is_written_alone() {
+        // By hand: one mod is no mix, and other sections are none either.
+        let by_hand = "[ModMix7]\n1=B\n0=A\n[modmix2]\nName=First\n0=C\n1=D\n[ModMix3]\n0=A\n\
+                       [ModMix]\n0=A\n1=B\n[ModMix07]\n0=E\n1=F\n[ModMix9]\nName=Twice\n0=c\n1=d\n";
+        let ini = by_hand.as_bytes();
+        assert_eq!(read_mod_mixes(ini), [mix("First", &["C", "D"]), mix("", &["A", "B"])]);
+        let text = |ini: Vec<u8>| String::from_utf8(ini).unwrap().replace("\r\n", "\n");
+        let more = changed(ini, MixChange::Keep(mix("New", &["E", "F"])));
+        assert_eq!(text(more), format!("{by_hand}[ModMix10]\nName=New\n0=E\n1=F\n"));
+        let named = changed(ini, MixChange::Keep(mix("Second", &["C", "D"])));
+        assert_eq!(text(named), by_hand.replace("Name=First", "Name=Second"));
+        // Both sections that hold it go.
+        let fewer = text(changed(ini, MixChange::Drop(vec!["C".into(), "D".into()])));
+        assert!(!fewer.contains("First") && !fewer.contains("Twice"), "{fewer}");
+        assert_eq!(read_mod_mixes(fewer.as_bytes()), [mix("", &["A", "B"])]);
+        for kept in ["[ModMix3]\n0=A\n", "[ModMix]\n0=A\n1=B\n", "[ModMix07]\n0=E\n1=F\n"] {
+            assert!(fewer.contains(kept), "{fewer}");
+        }
+    }
+
+    #[test]
+    fn editing_a_mix_rewrites_it_in_place() {
+        let start = b"[Paths]\nMod=A\n[VERA]\nTooltips=yes\n";
+        let mixes = [
+            mix("First", &["A", "B"]),
+            mix("Second", &["C", "D"]),
+            mix("Third", &["E", "F"]),
+        ];
+        let mut saved = start.to_vec();
+        for saved_mix in &mixes {
+            saved = changed(&saved, MixChange::Keep(saved_mix.clone()));
+        }
+        let order = |folders: &[&str]| -> Vec<String> {
+            folders.iter().map(|folder| (*folder).to_owned()).collect()
+        };
+        let edit = |ini: Vec<u8>, from: &[&str], to: ModMix| {
+            changed(
+                &ini,
+                MixChange::Edit {
+                    from: order(from),
+                    to,
+                },
+            )
+        };
+        let edited = edit(saved.clone(), &["A", "B"], mix("First", &["B", "A"]));
+        assert_eq!(
+            read_mod_mixes(&edited),
+            [
+                mix("First", &["B", "A"]),
+                mixes[1].clone(),
+                mixes[2].clone()
+            ]
+        );
+        let text = String::from_utf8(edited.clone())
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(text.contains("[ModMix1]\nName=First\n0=B\n1=A"), "{text}");
+        // Shrinking the first mix must discard the old last key without
+        // disturbing its number or the other named mixes.
+        let longer = edit(saved.clone(), &["A", "B"], mix("First", &["A", "B", "G"]));
+        let shorter = edit(longer, &["A", "B", "G"], mixes[0].clone());
+        assert_eq!(read_mod_mixes(&shorter), mixes);
+        assert!(!String::from_utf8_lossy(&shorter).contains("2=G"));
+
+        // Its own name may change without moving or adding a mix.
+        let renamed = edit(edited.clone(), &["B", "A"], mix("Renamed", &["B", "A"]));
+        assert_eq!(
+            read_mod_mixes(&renamed),
+            [
+                mix("Renamed", &["B", "A"]),
+                mixes[1].clone(),
+                mixes[2].clone()
+            ]
+        );
+        // Edited to the mods of another mix, the edited section goes and that
+        // mix goes on with the new name.
+        let merged = edit(edited, &["B", "A"], mix("Together", &["C", "D"]));
+        assert_eq!(
+            read_mod_mixes(&merged),
+            [mix("Together", &["C", "D"]), mixes[2].clone()]
+        );
+        assert!(!String::from_utf8_lossy(&merged).contains("First"));
+        // A mix that is gone falls back to keeping by the new mods: by name
+        // for mods that are a mix already, else as a new one.
+        let renamed_other = edit(saved.clone(), &["Gone", "One"], mix("New", &["C", "D"]));
+        assert_eq!(
+            read_mod_mixes(&renamed_other),
+            [mixes[0].clone(), mix("New", &["C", "D"]), mixes[2].clone()]
+        );
+        let fresh = edit(saved, &["Gone", "One"], mix("New", &["X", "Y"]));
+        assert_eq!(
+            read_mod_mixes(&fresh),
+            [
+                mixes[0].clone(),
+                mixes[1].clone(),
+                mixes[2].clone(),
+                mix("New", &["X", "Y"])
+            ]
+        );
+        assert!(
+            change_mod_mixes(
+                start,
+                Some(&MixChange::Edit {
+                    from: order(&["A", "B"]),
+                    to: mix("a\nb", &["A", "B"]),
+                })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_mix_goes_on_without_a_deleted_mod_and_ends_with_one_left() {
+        let mixes = [
+            mix("Three", &["Alpha", "Beta", "Gamma"]),
+            mix("Two", &["Alpha", "Gamma"]),
+            mix("Pair", &["Beta", "Solo"]),
+            mix("Four", &["Alpha", "Beta", "Gamma", "Delta"]),
+        ];
+        let saved = mixes.iter().fold(Vec::new(), |ini, mix| changed(&ini, MixChange::Keep(mix.clone())));
+        let replaced = |ini: &[u8], folder: &str, to: Option<&str>| {
+            changed(ini, MixChange::Replace { folder: folder.into(), to: to.map(str::to_owned) })
+        };
+        // A new name changes no more than that.
+        let renamed = replaced(&saved, "solo", Some("One"));
+        let mut expected = mixes.clone();
+        expected[2] = mix("Pair", &["Beta", "One"]);
+        assert_eq!(read_mod_mixes(&renamed), expected);
+        // Three is what Two is then, and Two was not touched.
+        let without = replaced(&renamed, "Beta", None);
+        let left = [mixes[1].clone(), mix("Four", &["Alpha", "Gamma", "Delta"])];
+        assert_eq!(read_mod_mixes(&without), left);
+        assert_eq!(replaced(&without, "Other", None), without);
+        let without = replaced(&without, "Gamma", None);
+        assert_eq!(read_mod_mixes(&without), [mix("Four", &["Alpha", "Delta"])]);
     }
 }

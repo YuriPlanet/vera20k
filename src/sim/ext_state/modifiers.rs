@@ -168,6 +168,18 @@
 //! with the power owner's blackout timer, which several owners read);
 //! `CritMultiplier`, `CritExtraChance` and `Unkillable` answer `Unsupported`
 //! in a build without Phobos, whose owners are not compiled there.
+//!
+//! Round31 contract note (no semantic change to existing modifier props):
+//! the properties with real Host modifier terms are the wired ones listed
+//! above; those stages are the module/Phobos composition only, not the full
+//! native effective multiplier (the Round31 StandardPlayer `Effective*`
+//! properties compose additionally with crate levels, Ares/Phobos attached
+//! stages and other native owners as documented at their handlers). The seven
+//! appendix 7.2 properties `TargetPriorityMultiplier`, `DamageReceivedExtra`,
+//! `ReflectDamagePercent`, `RevengeWeapon`, `PenetratesForceShield`,
+//! `LaserTrailType` and `PowerOutage` have no Host modifier handler: they are
+//! not in READABLE, `has_kind(TABLE_PROPERTY)` is false for them, and both
+//! `get` and `modify` answer `Unsupported` (never fabricated state).
 
 use std::collections::BTreeMap;
 
@@ -188,7 +200,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
 use vera20k_sim_world::sim::ext_state::modifiers_state::FIXED_ONE;
-pub(crate) use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
+pub use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::ModifierOp;
 use vera20k_sim_world::sim::ext_state::modifiers_state::Terms;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, ModuleTurret, Stat};

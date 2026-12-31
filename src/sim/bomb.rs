@@ -91,6 +91,7 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -261,6 +262,9 @@ fn within_bomb_sight(detector: DriveCoord, carrier: DriveCoord, range: i32) -> b
 pub(crate) struct BombBlast {
     /// The planter, or `RAD_NO_ATTACKER` once its pointer expired.
     source: u64,
+    /// Raw retained planter id when its pointer is still present (used for exact
+    /// own-seat BombExploded; None once forgotten).
+    planter: Option<u64>,
     /// The carrier's Location, which the blast, its anim and the hut's
     /// bridge all use (`0x00438775..0x0043879F`).
     location: ProjectileCoord,
@@ -1021,10 +1025,10 @@ impl Simulation {
                 bridge_hut,
             )
         };
+        let planter = bomb.planter();
         BombBlast {
-            source: bomb
-                .planter()
-                .unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            source: planter.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            planter,
             location,
             bridge_hut,
             damage,
@@ -1206,6 +1210,23 @@ impl Simulation {
             }
             return None;
         };
+        let event_meta = blast.planter.and_then(|planter| {
+            carrier.and_then(|carrier| {
+                ErrandEffectMeta::capture(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.house_alliances,
+                    &self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    rules,
+                    planter,
+                    carrier,
+                )
+                .map(|meta| (planter, carrier, meta))
+            })
+        });
         let origin = blast.origin(&mut self.interner, warhead);
         let receipt = apply_area_damage(
             self,
@@ -1226,6 +1247,16 @@ impl Simulation {
             receipt.crit_active,
             frame_effects,
         );
+        if let Some((planter, carrier, meta)) = event_meta {
+            self.raise_errand_effect_event(
+                rules,
+                frame_effects,
+                vera20k_wasm_ext_abi::triggers::EVENT_BOMB_EXPLODED,
+                planter,
+                carrier,
+                meta,
+            );
+        }
         Some(receipt.bridge_state_changed | bridge_changed)
     }
 
@@ -1257,6 +1288,21 @@ impl Simulation {
             });
             return None;
         };
+        let event_meta = blast.planter.and_then(|planter| {
+            ErrandEffectMeta::capture(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.house_alliances,
+                &self.fog,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                planter,
+                carrier,
+            )
+            .map(|meta| (planter, meta))
+        });
         let origin = blast.origin(&mut self.interner, warhead);
         let (mut effects, crit_active, _area_result) = apply_area_damage_in_run(
             self,
@@ -1279,6 +1325,16 @@ impl Simulation {
             crit_active,
             run.effects(),
         );
+        if let Some((planter, meta)) = event_meta {
+            self.raise_errand_effect_event(
+                rules,
+                run.effects(),
+                vera20k_wasm_ext_abi::triggers::EVENT_BOMB_EXPLODED,
+                planter,
+                carrier,
+                meta,
+            );
+        }
         Some(effects)
     }
 

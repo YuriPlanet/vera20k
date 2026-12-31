@@ -41,8 +41,9 @@ fn timer(value: &Value) -> CdTimer {
     CdTimer::from_raw(int(&value[0]), int(&value[1]))
 }
 
-/// A Techno of the row's class under the row's curtain, at its tint stage.
-fn curtained(row: &Value) -> GameEntity {
+/// A Techno of the row's class under the row's curtain, at its tint stage,
+/// with the curtain as the store-column value to install before capture.
+fn curtained(row: &Value) -> (GameEntity, Option<InvulnerabilityState>) {
     let category = match row["kind"].as_str() {
         Some("unit") => EntityCategory::Unit,
         Some("aircraft") => EntityCategory::Aircraft,
@@ -50,23 +51,23 @@ fn curtained(row: &Value) -> GameEntity {
     };
     let mut entity =
         GameEntity::test_default_of_category(1, "GAPOWR", "Americans", 10, 10, category);
-    entity.set_invulnerability(Some(InvulnerabilityState::with_tint(
+    let invulnerability = Some(InvulnerabilityState::with_tint(
         timer(&row["curtain"]),
         InvulnKind::ForceShield,
         u8::try_from(int(&row["stage"])).unwrap(),
         timer(&row["tint"]),
-    )));
+    ));
     if !row["airstrike"].is_null() {
         entity.seldom.airstrike.set_test_link(Some(99));
     }
-    entity
+    (entity, invulnerability)
 }
 
 /// A building under the row's curtain: a Force Shield when IronCurtain wrote
 /// its byte 1, else an Iron Curtain (`+0x1C4` holds 0 or 1; a 2 reads as not
 /// shielded, as the Iron Curtain's 0 does).
 #[cfg(not(feature = "phobos"))]
-fn shielded(row: &Value) -> GameEntity {
+fn shielded(row: &Value) -> (GameEntity, Option<InvulnerabilityState>) {
     let mut entity = GameEntity::test_default_of_category(
         1,
         "GAPOWR",
@@ -80,14 +81,11 @@ fn shielded(row: &Value) -> GameEntity {
     } else {
         InvulnKind::IronCurtain
     };
-    entity.set_invulnerability(Some(InvulnerabilityState::new(
-        timer(&row["curtain"]),
-        kind,
-    )));
+    let invulnerability = Some(InvulnerabilityState::new(timer(&row["curtain"]), kind));
     if !row["airstrike"].is_null() {
         entity.seldom.airstrike.set_test_link(Some(99));
     }
-    entity
+    (entity, invulnerability)
 }
 
 #[cfg(not(feature = "phobos"))]
@@ -125,7 +123,8 @@ fn building_voxel_shield_intensity_precedes_the_curtain_without_changing_shp() {
     let original = row(1000);
     let with_custom = row(1500);
     let custom = int(&with_custom["intensity"]) - int(&original["intensity"]);
-    let building = ObjectRecord::of_test(&curtained(original))
+    let (building_entity, building_invulnerability) = curtained(original);
+    let building = ObjectRecord::of_test_with_invulnerability(&building_entity, building_invulnerability)
         .with_flashing_frames_for_test(int(&original["flash"]));
     let draw = |kind| {
         techno_effect_light_at(
@@ -158,8 +157,9 @@ fn assert_curtain_arm_matches(section: &str) {
         let intensity = int(&row["intensity"]);
         sim.session_mut_for_test()
             .set_binary_frame_for_test(int(&row["frame"]) as u32);
+        let (curtained_entity, curtained_invulnerability) = curtained(row);
         let (tint, light) = techno_effect_light_at(
-            &ObjectRecord::of_test(&curtained(row))
+            &ObjectRecord::of_test_with_invulnerability(&curtained_entity, curtained_invulnerability)
                 .with_flashing_frames_for_test(int(&row["flash"])),
             TINT,
             PaletteLight::color_scheme([1000; 3], intensity),
@@ -207,8 +207,9 @@ fn the_building_colour_word_matches_native() {
         }
         sim.session_mut_for_test()
             .set_binary_frame_for_test(int(&row["frame"]) as u32);
+        let (shielded_entity, shielded_invulnerability) = shielded(row);
         let word = shp_colour_word(
-            &ObjectRecord::of_test(&shielded(row)),
+            &ObjectRecord::of_test_with_invulnerability(&shielded_entity, shielded_invulnerability),
             &sim,
             &rules(int(&row["force_color"])),
             || row["shrouded"].as_bool().unwrap(),
@@ -235,7 +236,7 @@ fn phobos_building_colour_word_rebuilds_the_curtain_and_airstrike_parts() {
         rules.set_phobos_for_test(true);
         rules
     }
-    fn building(kind: InvulnKind, marked: bool) -> GameEntity {
+    fn building(kind: InvulnKind, marked: bool) -> (GameEntity, Option<InvulnerabilityState>) {
         let mut entity = GameEntity::test_default_of_category(
             1,
             "GAPOWR",
@@ -244,21 +245,22 @@ fn phobos_building_colour_word_rebuilds_the_curtain_and_airstrike_parts() {
             10,
             EntityCategory::Structure,
         );
-        entity.set_invulnerability(Some(InvulnerabilityState::new(
+        let invulnerability = Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             kind,
-        )));
+        ));
         if marked {
             entity.seldom.airstrike.set_test_link(Some(99));
         }
-        entity
+        (entity, invulnerability)
     }
     let mut sim = Simulation::new();
     sim.session_mut_for_test().set_binary_frame_for_test(1050);
     let rules = rules("");
     let word = |kind, marked| {
+        let (entity, invulnerability) = building(kind, marked);
         shp_colour_word(
-            &ObjectRecord::of_test_in(&building(kind, marked), None, &rules),
+            &ObjectRecord::of_test_in_with_invulnerability(&entity, None, &rules, invulnerability),
             &sim,
             &rules,
             || false,
@@ -282,9 +284,10 @@ fn phobos_building_colour_word_rebuilds_the_curtain_and_airstrike_parts() {
     ))
     .unwrap();
     stock.set_phobos_for_test(false);
+    let (entity, curtain) = building(InvulnKind::IronCurtain, false);
     assert_eq!(
         shp_colour_word(
-            &ObjectRecord::of_test_in(&building(InvulnKind::IronCurtain, false), None, &stock),
+            &ObjectRecord::of_test_in_with_invulnerability(&entity, None, &stock, curtain),
             &sim,
             &stock,
             || false
@@ -371,7 +374,7 @@ fn phobos_building_colour_word_reads_eight_bit_rgb_entries() {
         (InvulnKind::IronCurtain, 1, 0xF821),
         (InvulnKind::ForceShield, 2, 0x07C1),
     ] {
-        let mut entity = GameEntity::test_default_of_category(
+        let entity = GameEntity::test_default_of_category(
             1,
             "GAPOWR",
             "Americans",
@@ -379,13 +382,13 @@ fn phobos_building_colour_word_reads_eight_bit_rgb_entries() {
             10,
             EntityCategory::Structure,
         );
-        entity.set_invulnerability(Some(InvulnerabilityState::new(
+        let invulnerability = Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             kind,
-        )));
+        ));
         assert_eq!(
             shp_colour_word(
-                &ObjectRecord::of_test_in(&entity, None, &rules),
+                &ObjectRecord::of_test_in_with_invulnerability(&entity, None, &rules, invulnerability),
                 &sim,
                 &rules,
                 || false,
@@ -409,7 +412,7 @@ fn phobos_building_colour_word_keeps_stock_for_an_absent_eight_bit_key() {
     assert!(!stock.general.color_add_use_8bit_rgb);
     let mut sim = Simulation::new();
     sim.session_mut_for_test().set_binary_frame_for_test(1050);
-    let mut entity = GameEntity::test_default_of_category(
+    let entity = GameEntity::test_default_of_category(
         1,
         "GAPOWR",
         "Americans",
@@ -417,12 +420,17 @@ fn phobos_building_colour_word_keeps_stock_for_an_absent_eight_bit_key() {
         10,
         EntityCategory::Structure,
     );
-    entity.set_invulnerability(Some(InvulnerabilityState::new(
+    let invulnerability = Some(InvulnerabilityState::new(
         CdTimer::from_raw(1000, 100),
         InvulnKind::IronCurtain,
-    )));
+    ));
     assert_eq!(
-        shp_colour_word(&ObjectRecord::of_test(&entity), &sim, &stock, || false),
+        shp_colour_word(
+            &ObjectRecord::of_test_with_invulnerability(&entity, invulnerability),
+            &sim,
+            &stock,
+            || false
+        ),
         0
     );
 }
@@ -449,15 +457,23 @@ fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() 
     let word = |category, kind, berserk, shield, marked| {
         let mut entity =
             GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.set_invulnerability(Some(InvulnerabilityState::new(
+        let invulnerability = Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
-        )));
+        ));
         if marked {
             entity.seldom.airstrike.set_test_marker(Some(99));
         }
         shp_colour_word(
-            &ObjectRecord::of_test_in_with_berserk(&entity, None, &rules, berserk),
+            &ObjectRecord::of_test_in_with_hot_and_berserk_and_invulnerability(
+                &entity,
+                crate::sim::movement::FacingClass::default(),
+                crate::sim::entity_store::HotStatus::default(),
+                None,
+                &rules,
+                berserk,
+                invulnerability,
+            ),
             &sim,
             &rules,
             || false,
@@ -532,14 +548,21 @@ fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() 
 
     let stock = make_rules(false);
     let stock_word = |category, kind, shield| {
-        let mut entity =
-            GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.set_invulnerability(Some(InvulnerabilityState::new(
+        let entity = GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
+        let invulnerability = Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
-        )));
+        ));
         shp_colour_word(
-            &ObjectRecord::of_test_in_with_berserk(&entity, None, &stock, true),
+            &ObjectRecord::of_test_in_with_hot_and_berserk_and_invulnerability(
+                &entity,
+                crate::sim::movement::FacingClass::default(),
+                crate::sim::entity_store::HotStatus::default(),
+                None,
+                &stock,
+                true,
+                invulnerability,
+            ),
             &sim,
             &stock,
             || false,
@@ -567,7 +590,7 @@ fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() 
     ))
     .unwrap();
     eight.set_phobos_for_test(true);
-    let mut entity = GameEntity::test_default_of_category(
+    let entity = GameEntity::test_default_of_category(
         1,
         "E1",
         "Americans",
@@ -575,13 +598,13 @@ fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() 
         10,
         EntityCategory::Infantry,
     );
-    entity.set_invulnerability(Some(InvulnerabilityState::new(
+    let invulnerability = Some(InvulnerabilityState::new(
         CdTimer::from_raw(1000, 100),
         InvulnKind::IronCurtain,
-    )));
+    ));
     assert_eq!(
         shp_colour_word(
-            &ObjectRecord::of_test_in(&entity, None, &eight),
+            &ObjectRecord::of_test_in_with_invulnerability(&entity, None, &eight, invulnerability),
             &sim,
             &eight,
             || false,
@@ -613,15 +636,23 @@ fn phobos_voxel_colour_words_rebuild_unit_and_aircraft_arms() {
     let word = |category, kind, berserk, shield, marked| {
         let mut entity =
             GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.set_invulnerability(Some(InvulnerabilityState::new(
+        let invulnerability = Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
-        )));
+        ));
         if marked {
             entity.seldom.airstrike.set_test_marker(Some(99));
         }
         let (_, light) = unit_voxel_effect_light(
-            &ObjectRecord::of_test_in_with_berserk(&entity, None, &rules, berserk),
+            &ObjectRecord::of_test_in_with_hot_and_berserk_and_invulnerability(
+                &entity,
+                crate::sim::movement::FacingClass::default(),
+                crate::sim::entity_store::HotStatus::default(),
+                None,
+                &rules,
+                berserk,
+                invulnerability,
+            ),
             [1.; 3],
             PaletteLight::color_scheme([1000; 3], 1000),
             Some(&rules),
@@ -689,14 +720,21 @@ fn phobos_voxel_colour_words_rebuild_unit_and_aircraft_arms() {
 
     let stock = make_rules(false);
     let stock_word = |category, kind, shield| {
-        let mut entity =
-            GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.set_invulnerability(Some(InvulnerabilityState::new(
+        let entity = GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
+        let invulnerability = Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
-        )));
+        ));
         let (_, light) = unit_voxel_effect_light(
-            &ObjectRecord::of_test_in_with_berserk(&entity, None, &stock, true),
+            &ObjectRecord::of_test_in_with_hot_and_berserk_and_invulnerability(
+                &entity,
+                crate::sim::movement::FacingClass::default(),
+                crate::sim::entity_store::HotStatus::default(),
+                None,
+                &stock,
+                true,
+                invulnerability,
+            ),
             [1.; 3],
             PaletteLight::color_scheme([1000; 3], 1000),
             Some(&stock),
@@ -1223,14 +1261,17 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
 
     let mut sim = Simulation::new();
     sim.session_mut_for_test().set_binary_frame_for_test(1050);
-    let mut unit =
+    let unit =
         GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
-    unit.set_invulnerability(Some(InvulnerabilityState::new(
-        CdTimer::from_raw(1050, 1000),
-        InvulnKind::IronCurtain,
-    )));
     let unit_id = unit.stable_id();
     sim.entities_mut_for_test().insert(unit);
+    sim.entities_mut_for_test().set_invulnerability_for_test(
+        unit_id,
+        Some(InvulnerabilityState::new(
+            CdTimer::from_raw(1050, 1000),
+            InvulnKind::IronCurtain,
+        )),
+    );
     sim.entities_mut_for_test().set_berserk_for_test(
         unit_id,
         crate::sim::combat::BerserkState::for_test(true, 0),
@@ -1681,18 +1722,18 @@ fn jumpjet_bridge_test_matches_the_native_cell_flags() {
 /// the native flash stage is not one of them.
 #[test]
 fn disguise_shp_light_skips_only_the_tint_stages() {
-    let mut unit =
+    let unit =
         GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
-    unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
+    let invulnerability = Some(InvulnerabilityState::with_tint(
         CdTimer::from_raw(1050, 1000),
         InvulnKind::IronCurtain,
         2,
         CdTimer::default(),
-    )));
+    ));
     let mut sim = Simulation::new();
     sim.session_mut_for_test().set_binary_frame_for_test(1050);
     let input = PaletteLight::color_scheme([1000; 3], 1000);
-    let record = ObjectRecord::of_test(&unit);
+    let record = ObjectRecord::of_test_with_invulnerability(&unit, invulnerability);
     let (_, normal) = techno_effect_light(&record, TINT, input, &sim, None, TechnoDraw::Shape);
     let (_, disguise) = techno_effect_light_without_tint(&record, TINT, input, &sim);
     assert_ne!(normal.brightness(), 1000);

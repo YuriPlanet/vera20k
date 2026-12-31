@@ -2659,4 +2659,22 @@ mod tests {
         let neutral = rules("FixtureOnly=1", "AffectsNeutral=no\n");
         assert!(!neutral.warhead("W").unwrap().affects_neutral);
     }
+
+    /// The Kratos warhead reader also reads Ares' `AllowZeroDamage` and
+    /// `EffectsRequireDamage`; its copies must leave those shared keys to Ares
+    /// and not select Kratos by themselves.
+    #[test]
+    fn shared_ares_warhead_keys_still_select_ares_with_kratos_reader() {
+        use crate::rules::ruleset::RuleSet;
+
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        for warhead in ["AllowZeroDamage=yes\n", "EffectsRequireDamage=yes\n"] {
+            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nFixtureOnly=1\n[Warheads]\n0=W\n[W]\n{warhead}"
+            )))
+            .expect("shared warhead fixture");
+            assert!(rules.ares(), "{warhead} selects Ares in Auto");
+            assert!(!rules.kratos(), "{warhead} must not select Kratos");
+        }
+    }
 }

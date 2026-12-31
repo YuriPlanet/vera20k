@@ -916,3 +916,124 @@ fn delivering_the_fourth_harrier_keeps_the_next_order_after_airfield_loss() {
     assert_eq!(order(sim), Err(CommandRefusal::QueueFull));
     sim.validate_restored_factory_state(rules).unwrap();
 }
+
+/// PerFactoryQueues=yes: the holding yard owns the completed building.
+/// Placement's receiver/Birth producer must be that holder even after another
+/// yard becomes primary; FindFactory cannot substitute the primary yard.
+#[test]
+fn per_factory_building_place_birth_uses_exact_holding_yard_receiver() {
+    use crate::sim::production::lifecycle_events_tests::{begin_capture, captured, listen_for};
+    let Some(retail) =
+        crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let mut rules = retail.rules;
+    rules.general.per_factory_queues = true;
+    let (mut runtime, owner, yard, _attacker) = fixture(&rules, "GACNST", true);
+    let other_yard = runtime
+        .simulation
+        .entities()
+        .values()
+        .find(|entity| {
+            entity.stable_id() != yard
+                && runtime.simulation.interner.resolve(entity.type_ref()) == "GACNST"
+        })
+        .expect("backup yard")
+        .stable_id();
+    let type_id = runtime.simulation.interner.get("GAPOWR").expect("GAPOWR");
+    frame(
+        &mut runtime,
+        owner,
+        &[Command::QueueProduction { type_id }],
+    );
+    let holder_yard = [yard, other_yard]
+        .into_iter()
+        .find(|&id| {
+            runtime
+                .simulation
+                .production
+                .factories()
+                .factory(FactoryHolder::PlayerBuilding(id, ProductionCategory::Building))
+                .is_some()
+        })
+        .expect("per-factory building holder");
+    for _ in 0..240 {
+        let started = runtime
+            .simulation
+            .production
+            .factories()
+            .player_building_view(holder_yard, ProductionCategory::Building)
+            .is_some_and(|view| view.object.is_some());
+        if started {
+            break;
+        }
+        frame(&mut runtime, owner, &[]);
+    }
+    let product = runtime
+        .simulation
+        .production
+        .factories()
+        .player_building_view(holder_yard, ProductionCategory::Building)
+        .and_then(|view| view.object.and_then(|object| object.entity_id))
+        .expect("held building entity");
+    {
+        let factory = runtime
+            .simulation
+            .production
+            .factories_mut_for_test()
+            .test_first_mut()
+            .expect("per-factory building factory");
+        factory.set_progress_for_test(crate::sim::production::PRODUCTION_STEPS);
+        factory.set_balance_for_test(0);
+    }
+    let primary_yard = if holder_yard == yard { other_yard } else { yard };
+    runtime
+        .simulation
+        .production
+        .set_primary_factory_for_test(primary_yard);
+    listen_for(
+        &mut runtime.simulation,
+        &[vera20k_wasm_ext_abi::triggers::EVENT_BIRTH],
+    );
+    begin_capture();
+    let (rx, ry) = {
+        let yard = runtime.simulation.entities().get(holder_yard).unwrap();
+        (
+            (yard.position.rx() + 4) as u16,
+            yard.position.ry() as u16,
+        )
+    };
+    frame(
+        &mut runtime,
+        owner,
+        &[Command::PlaceReadyBuilding {
+            type_id,
+            rx,
+            ry,
+        }],
+    );
+    let events = captured();
+    let birth = events
+        .iter()
+        .find(|captured| captured.event.kind == vera20k_wasm_ext_abi::triggers::EVENT_BIRTH)
+        .expect("placed building raises Birth");
+    assert_eq!(
+        (birth.event.subject, birth.event.other),
+        (product, holder_yard),
+        "holding yard {holder_yard} is the receiver, not primary yard {primary_yard}"
+    );
+    assert!(!runtime.simulation.entities().in_limbo(product));
+    assert!(
+        runtime
+            .simulation
+            .production
+            .factories()
+            .factory(FactoryHolder::PlayerBuilding(
+                holder_yard,
+                ProductionCategory::Building
+            ))
+            .is_none(),
+        "holding factory releases after placement"
+    );
+}

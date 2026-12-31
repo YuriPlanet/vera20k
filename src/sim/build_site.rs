@@ -75,7 +75,7 @@ const WALL_DAMAGED_DATA: u8 = 0x10;
 /// `BuildingTypeClass::ReadINI` overwrites TechnoType+0x67C with
 /// `WaterBound ? Float : -1` after reading (`0x0045FF85..0x0045FFA9`), so a
 /// building's own `SpeedType=` line never reaches placement.
-pub(crate) fn building_speed_type(ty: &ObjectType) -> Option<SpeedType> {
+pub fn building_speed_type(ty: &ObjectType) -> Option<SpeedType> {
     ty.water_bound.then_some(SpeedType::Float)
 }
 
@@ -275,13 +275,62 @@ pub fn can_place_building_at(
     }
 }
 
+/// Native read-only building footprint admission for a canonical terrain
+/// grid. Callers must first check that their viewer has the footprint in
+/// sight; this function does not grant any visibility.
+/// Unlike the internal placement check this does not accept lifted objects
+/// or a noncanonical cell lookup. The ToTile any/all rule remains native.
+#[allow(clippy::too_many_arguments)]
+pub fn preview_known_building_footprint(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    terrain: &ResolvedTerrainGrid,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    ty: &ObjectType,
+    owner: InternedId,
+    footprint: &[(u16, u16)],
+) -> bool {
+    let native_cells = NativeCellQuery::canonical(terrain);
+    let speed = building_speed_type(ty);
+    let to_tile = resolved_to_tile(terrain, ty);
+    let clear = |&(x, y): &(u16, u16)| {
+        is_clear_to_build(
+            playfield_bounds, object_placement_scope_depth, occupancy,
+            raw_occupation, entities, interner, terrain_objects, session,
+            debug_tools, houses, Some(terrain), overlays, rules, registry,
+            native_cells.lookup((x as i16, y as i16)), speed, Some(ty),
+            Some(owner), Some(&native_cells), None,
+        )
+    };
+    // Preserve the old preview's evaluation of every cell (including the
+    // canonical dummy lookup), rather than short-circuiting the traversal.
+    let mut any = false;
+    let mut all = true;
+    for cell in footprint {
+        let admitted = clear(cell);
+        any |= admitted;
+        all &= admitted;
+    }
+    if to_tile { any } else { all }
+}
+
 /// `CellClass::Is_Clear_To_Build @ 0x0047C620` for `cell`, `speed` (`None` is
 /// -1), the building type (`None` for a TerrainType's test) and the placing
 /// house (`None` is null; it matches an unowned wall).
 /// A supplied query must be the context that resolved `cell`, so retained
 /// Dummy coordinates/ground fields come from that identity without relookup.
 /// `lifted` is a Unit its caller lifts around the test ([`LiftedUnit`]).
-pub(crate) fn is_clear_to_build(
+pub fn is_clear_to_build(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
@@ -868,7 +917,7 @@ fn ares_gate_on_wall(
 /// BuildingType+0xE58: `ToTile=` resolves (`0x00465CC0` → `0x00544CE0`) only
 /// when the theater registers that tile name. A terrain without a resident
 /// tile registry registers none.
-pub(crate) fn resolved_to_tile(terrain: &ResolvedTerrainGrid, ty: &ObjectType) -> bool {
+pub fn resolved_to_tile(terrain: &ResolvedTerrainGrid, ty: &ObjectType) -> bool {
     ty.to_tile.as_deref().is_some_and(|name| {
         terrain
             .resolve_registered_tile_name(name)

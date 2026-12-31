@@ -249,7 +249,9 @@ fn version_labels<'a>(
         let left = layout.tooltip_line.x + layout.tooltip_line.w;
         let width = layout.right_panel.top.x - gap - left;
         if width > 0 {
-            let text = if mods.order().len() > 1 {
+            let text = if let Some(name) = mods.given_name(mods.order()) {
+                crate::i18n::tr_fill("VERA:MainMenuMod", &[("mod", &name)])
+            } else if mods.order().len() > 1 {
                 crate::i18n::tr_fill(
                     "VERA:MainMenuMultiMod",
                     &[("count", &mods.order().len().to_string())],
@@ -1144,10 +1146,10 @@ fn build_shell_message_box_overlay(
         ))]
         ShellMessageBoxPurpose::ModImport(_)
         | ShellMessageBoxPurpose::ModAddChoice(_)
-        | ShellMessageBoxPurpose::UseCopilot(_)
-        | ShellMessageBoxPurpose::ModNotice
-        | ShellMessageBoxPurpose::ModDelete(_) => atlas.ra2_dialog_background,
+        | ShellMessageBoxPurpose::UseCopilot(_) => atlas.ra2_dialog_background,
         ShellMessageBoxPurpose::Notice
+        | ShellMessageBoxPurpose::ModNotice
+        | ShellMessageBoxPurpose::ModDelete(_)
         | ShellMessageBoxPurpose::ModRestart(_) => atlas.ra2_dialog_background,
         _ => None,
     }

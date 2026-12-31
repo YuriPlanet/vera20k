@@ -16,6 +16,9 @@ fn weapon_wave_visible(
     let Some(observer) = observer else {
         return true;
     };
+    if let Some(sight) = super::instances::MatchEffectSight::new(sim, false) {
+        return sight.shows_beam(wave.source(), wave.target());
+    }
     let scenario_fog = sim.effective_fog_of_war(Some(observer));
     if !scenario_fog {
         return true;

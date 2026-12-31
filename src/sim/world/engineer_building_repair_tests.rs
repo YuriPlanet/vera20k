@@ -1130,3 +1130,68 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
         }
     }
 }
+
+/// Native paid Walk arrival into a visible passive occupiable building.
+/// Verify the effect producer itself, not a synthetic hand-raised record.
+#[test]
+#[cfg(tests_sim_ext)]
+fn passive_engineer_native_repair_emits_one_exact_effect() {
+    use crate::sim::ext_modules::{ExtModulesSlotExt, SimExtModulesExt, SimExtRuntime};
+    use crate::sim::ext_state::{ModuleSource, house_ref};
+    use crate::skirmish_launch::BotSeatPolicy;
+    use vera20k_wasm_ext::triggers::{ACTION_MODULE, ActionDef, ActionTarget, EventDef, Repeat, EVENT_ENGINEER_REPAIRED};
+    use vera20k_wasm_ext::{ActionParams, SimHost, Status, TriggerDef};
+    let native = corpus();
+    let route = native["routes"].as_array().unwrap().iter()
+        .find(|r| r["name"] == "allied_damaged").unwrap();
+    let mut f = Fixture::new(route, native, "1.0");
+    let actor = f.engineers[0];
+    let actor_owner = f.sim.substrate.entities.get(actor).unwrap().owner();
+    let target_owner = f.sim.substrate.entities.get(f.building).unwrap().owner();
+    assert_ne!(actor_owner, target_owner);
+    f.rules.object_mut_for_test("GAPOWR").unwrap().can_be_occupied = true;
+    f.sim.house_alliances_mut_for_test().remove("AMERICANS");
+    f.sim.house_alliances_mut_for_test().remove("SECOND");
+    f.sim.houses_mut_for_test().get_mut(&target_owner).unwrap().set_multiplay_passive_for_test(true);
+    for (x,y) in [(10,10),(10,11),(11,10),(11,11)] {
+        f.sim.fog_mut_for_test().mark_visible_for_owner(actor_owner,x,y);
+    }
+    f.sim.resolve_type_handles(&f.rules);
+    let own_index = f.sim.houses().index_of(actor_owner).unwrap();
+    let target_index = f.sim.houses().index_of(target_owner).unwrap();
+    let source = ModuleSource::Bot(0);
+    assert!(f.sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        u32::try_from(own_index).unwrap(),0,BotSeatPolicy::StandardPlayer));
+    f.sim.install_ext_module(&f.rules,source,&wat::parse_str("(module)").unwrap()).unwrap();
+    f.sim.with_module_host(&f.rules,source,|host| {
+        let record = |house| TriggerDef {
+            house, repeat: Repeat::Repeating, difficulty:7, flags:0, decide_key:-1,
+            events:vec![EventDef {kind:EVENT_ENGINEER_REPAIRED, op:0, interval:0,
+                id:0, value:0, clauses:Vec::new()}],
+            actions:vec![ActionDef {kind:ACTION_MODULE,target:ActionTarget::Subject,
+                params:ActionParams {id:974,..Default::default()},text:String::new()}],
+        };
+        assert!(host.has_kind(vera20k_wasm_ext::triggers::TABLE_EVENT,EVENT_ENGINEER_REPAIRED));
+        assert_eq!(host.trigger_create(&record(house_ref(own_index))).unwrap().1,Status::Ok);
+        assert_eq!(host.trigger_create(&record(house_ref(target_index))).unwrap().1,Status::Refused);
+    });
+    let arrival = &route["arrivals"][0];
+    let head = f.prepare_paid_arrival(0,&arrival["before"]);
+    let cell = f.sim.substrate.entities.get(f.building).map(|b|(b.position.rx(),b.position.ry())).unwrap();
+    let actor_type = f.rules.type_handle("ENGINEER").unwrap().0 as i32;
+    let target_type = i64::from(f.rules.type_handle("GAPOWR").unwrap().0);
+    let frame = f.sim.session().binary_frame() as i32;
+    f.sim.run_completed_walk_step(actor,head,&f.rules,Some(&f.registry),
+        &mut crate::sim::world::FrameEffects::default()).unwrap();
+    let count = f.sim.module_triggers_mut().prepare_delivery(source);
+    let records = f.sim.module_triggers_mut().take(source,count);
+    let receipts:Vec<_> = records.iter().filter(|r|r.kind==EVENT_ENGINEER_REPAIRED).collect();
+    assert_eq!(receipts.len(),1);
+    let r=receipts[0];
+    assert_eq!((r.subject,r.other,r.house,r.id,r.cell,r.value,r.value2,r.frame),
+        (actor as i64,f.building as i64,house_ref(own_index),actor_type,
+         crate::sim::ext_modules::cell_ref(cell.0,cell.1),target_type,house_ref(target_index),frame));
+    assert_eq!(f.sim.substrate.entities.get(f.building).unwrap().owner(),target_owner);
+    assert_eq!(f.sim.substrate.entities.hot_of(f.building).unwrap().health().current(),
+        f.rules.object("GAPOWR").unwrap().strength);
+}

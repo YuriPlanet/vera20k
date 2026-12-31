@@ -321,3 +321,100 @@ fn order_succeeded_has_its_provisional_number_and_name() {
         Some(EVENT_ORDER_SUCCEEDED)
     );
 }
+
+#[test]
+fn order_dispatched_has_its_provisional_number_and_name() {
+    use crate::triggers::EVENT_ORDER_DISPATCHED;
+    assert_eq!(EVENT_ORDER_DISPATCHED, 1057);
+    assert_eq!(crate::event_kind_id("OrderDispatched"), Some(EVENT_ORDER_DISPATCHED));
+}
+
+
+#[test]
+fn factory_product_abandoned_has_its_provisional_number_and_name() {
+    use crate::triggers::EVENT_FACTORY_PRODUCT_ABANDONED;
+    assert_eq!(EVENT_FACTORY_PRODUCT_ABANDONED, 1058);
+    assert_eq!(crate::event_kind_id("FactoryProductAbandoned"),
+        Some(EVENT_FACTORY_PRODUCT_ABANDONED));
+}
+
+#[test]
+fn standard_economic_events_have_provisional_numbers_and_names() {
+    use crate::decide::{
+        EVENT_APPROACH_POINT, EVENT_IDLE_MISSION, EVENT_MISSION_STEP, EVENT_MOVE_FRAME,
+        EVENT_PATH_FOUND,
+    };
+    use crate::triggers::{
+        EVENT_PRODUCTION_CANCELLED, EVENT_REPAIR_TOGGLED, EVENT_SALE_REFUND, EVENT_SOLD,
+    };
+    assert_eq!(
+        (EVENT_PRODUCTION_CANCELLED, EVENT_SOLD, EVENT_SALE_REFUND, EVENT_REPAIR_TOGGLED),
+        (1025, 1066, 1067, 1068)
+    );
+    assert_eq!(crate::event_kind_id("ProductionCancelled"), Some(1025));
+    assert_eq!(crate::event_kind_id("Sold"), Some(1066));
+    assert_eq!(crate::event_kind_id("SaleRefund"), Some(1067));
+    assert_eq!(crate::event_kind_id("RepairToggled"), Some(1068));
+    assert_eq!(crate::event_kind_id("repairtoggled"), Some(EVENT_REPAIR_TOGGLED));
+    // The new economic events are appended after the unit-level decision
+    // block (1060, 1062..1065) without renumbering it.
+    for id in [
+        EVENT_IDLE_MISSION, EVENT_MISSION_STEP, EVENT_MOVE_FRAME, EVENT_PATH_FOUND,
+        EVENT_APPROACH_POINT,
+    ] {
+        assert!(id != EVENT_SOLD && id != EVENT_SALE_REFUND, "{id}");
+    }
+    // Names are ASCII case-insensitive like every other event.
+    assert_eq!(crate::event_kind_id("sold"), Some(EVENT_SOLD));
+    assert_eq!(crate::event_kind_id("salerefund"), Some(EVENT_SALE_REFUND));
+}
+
+/// The appended specialist receipts have stable provisional IDs and are
+/// discoverable by name, including the case-insensitive INI lookup.
+#[test]
+fn standard_specialist_events_have_provisional_numbers_and_names() {
+    use crate::triggers::{
+        EVENT_BOMB_EXPLODED, EVENT_C4_EXPLODED, EVENT_C4_PLANTED,
+        EVENT_GRINDER_REFUND, EVENT_SUICIDE_DETONATED, EVENT_ENGINEER_REPAIRED,
+    };
+    for (id, kind, name) in [
+        (1069, EVENT_GRINDER_REFUND, "GrinderRefund"),
+        (1070, EVENT_SUICIDE_DETONATED, "SuicideDetonated"),
+        (1071, EVENT_BOMB_EXPLODED, "BombExploded"),
+        (1072, EVENT_C4_PLANTED, "C4Planted"),
+        (1073, EVENT_C4_EXPLODED, "C4Exploded"),
+        (1074, EVENT_ENGINEER_REPAIRED, "EngineerRepaired"),
+    ] {
+        assert_eq!(kind, id, "{name}");
+        assert_eq!(crate::event_kind_id(name), Some(id));
+        assert_eq!(crate::event_kind_id(&name.to_ascii_lowercase()), Some(id));
+    }
+}
+
+/// Unit-level decision-only events keep their existing IDs, are registered by
+/// name for INI lookup, and remain decision-only (never delivered as ordinary
+/// events). The 1061 gap and all existing numbers stay untouched.
+#[test]
+fn unit_decision_event_names_are_registered_without_changing_scope() {
+    use crate::decide::{
+        DECISION_ONLY_EVENTS, EVENT_APPROACH_POINT, EVENT_IDLE_MISSION,
+        EVENT_MISSION_STEP, EVENT_MOVE_FRAME, EVENT_PATH_FOUND,
+    };
+    for (id, name) in [
+        (EVENT_IDLE_MISSION, "IdleMission"),
+        (EVENT_MISSION_STEP, "MissionStep"),
+        (EVENT_MOVE_FRAME, "MoveFrame"),
+        (EVENT_PATH_FOUND, "PathFound"),
+        (EVENT_APPROACH_POINT, "ApproachPoint"),
+    ] {
+        assert_eq!(crate::event_kind_id(name), Some(id));
+        assert_eq!(crate::event_kind_id(&name.to_ascii_lowercase()), Some(id));
+        assert!(DECISION_ONLY_EVENTS.contains(&id), "{name}");
+    }
+    // Reserved/preview delivery kinds already have names in DELIVERED_EVENTS;
+    // tests pin 1037/1038 without claiming this host raises them.
+    assert_eq!(crate::event_kind_id("OnBehavior"), Some(1037));
+    assert_eq!(crate::event_kind_id("onbehaviorexpire"), Some(1038));
+    // No event_name is assigned to the deliberate 1061 gap.
+    assert!(!DECISION_ONLY_EVENTS.contains(&1061));
+}

@@ -28,7 +28,7 @@ and never change your original game installation.
 <a id="try-the-trade-center-mod"></a>
 ## Try VERA20k Extended
 
-Open **Options → Mods**, choose **VERA20k Extended** and press **Play Only This**.
+Open **Options → Mods**, choose **VERA20k Extended** and press **Play**.
 Start a local skirmish with any faction. Select a unit to open its command
 panel. Select several types to see the commands they share. Click a portrait to
 select just that type.
@@ -103,7 +103,7 @@ core INI files into a fresh mod folder for you, so you don't need any extra tool
    > only your changed section. To layer a small INI snippet onto every Skirmish and online map
    > without copying `rulesmd.ini`, see [Add to every map](#add-to-every-map).
 
-3. Back in **Options → Mods**, select your mod and press **Play Only This**. VERA20k restarts
+3. Back in **Options → Mods**, select your mod and press **Play**. VERA20k restarts
    with your mod active (its name appears on the main menu), ready to test in Skirmish.
 
 ---
@@ -685,33 +685,39 @@ Phobos=no
 
 ### Pick a mod
 
-1. Open **Options → Mods**. The list shows **No mod** (original game) followed by every folder
-   in `Mods/`.
-2. Select a mod and press **Play Only This**. VERA20k restarts into it and shows its name on the
+1. Open **Options → Mods**. The list shows **No mod** (original game), your [mixes](#mix-mods)
+   and every folder in `Mods/`.
+2. Select a mod and press **Play**. VERA20k restarts into it and shows its name on the
    main menu. Pick **No mod** the same way to return to the original game.
 3. On desktop, **Open Mods Folder** opens `Mods/` in your file manager.
 
-To remove a mod, select it and press **Delete Mod**. VERA20k asks first, then deletes the mod's
-folder for good. On desktop, play something else first if the mod is in use.
+To remove a mod, select it and press **Delete**. VERA20k asks first, then deletes the mod's
+folder for good. On desktop, play something else first if the mod is in use. If a mix uses the
+mod, the question names the mix: it goes on without the mod, or goes too when only one mod is
+left in it or another mix has the same mods in the same order.
 
 <a id="mix-mods"></a>
 ### Mix mods
 
-You can play up to 32 mods together:
+You can put up to 32 mods together in a mix, which you then play like a single mod:
 
-1. In **Options → Mods**, press **Mix Mods**. It lists your installed mods. If you play a mod
-   already, it is in the mix from the start.
+1. In **Options → Mods**, press **Mix Mods**. It lists your installed mods.
+   To change an existing mix, select it and press **Edit Mix**: the same page
+   opens with its mods in order. Make your changes, press **Save Mix**, confirm
+   its name, and the mix is updated in place.
 2. Select each mod you want and press **Add to Mix**. Mods in the mix move to the top of the list
    with their place in the order: `[1]`, `[2]` and so on. For a mod that is in the mix, the same
    button is **Remove from Mix**.
-3. The mods load in the order you add them. Where two mods change the same thing, the later one
-   wins, so add a big mod that changes the whole game first and small ones after it. To move a
-   mod to the end, remove it and add it again.
-4. Press **Play Mix**. VERA20k restarts with the mods in that order and keeps the mix for the
-   next starts.
+3. The mods load in the order they stand in the list. Where two mods change the same thing, the
+   later one wins, so keep a big mod that changes the whole game first and small ones after it.
+   Select a mod in the mix and press **Move Up** or **Move Down** to change its place.
+4. For a new mix, press **Create Mix**, give it a name and press **OK**. It is now in the list
+   on the Mods page, marked with how many mods it has.
+5. Press **Play** there. VERA20k restarts with the mods in that order.
 
-To stop mixing, go **Back** to the Mods page, select one mod or **No mod** and press
-**Play Only This**.
+Make as many mixes as you like and switch between them on the Mods page. To change a saved mix,
+select it, press **Edit Mix** and then **Save Mix**: its name, mods and order are updated in place.
+To remove one, select it and press **Delete**: the mods in it stay installed.
 
 Mixing doesn't change your mod folders. Not every pair of mods works together: the page warns you
 when two of them each replace the whole game's rules. For online and LAN games, everyone needs
@@ -748,7 +754,6 @@ and co-pilots. For a mod, follow these steps.
    **Download**. The button stays dark for a mod that needs a newer VERA20k.
 2. VERA20k checks the file, installs it in its own folder in `Mods/` and asks whether to play
    it now. **Restart** starts it; **Later** keeps it for when you want it.
-   While you have a mix of mods, it only installs the mod: open **Mix Mods** to put it in the mix.
 
 - After a short break in the connection the download continues by itself. When it stops, or
   you press **Cancel**, press **Download** again and it continues where it was. `Mods/` keeps
@@ -798,8 +803,7 @@ folders without copying files by hand. (Its **Make Your Own** starts a new mod i
 3. Parts start sorted by filename (ignoring letter case and `.zip`). Use **Move Up** and
    **Move Down** to match the mod's install order — later parts replace files at the same path.
 4. Click **Install & Play** (creates the mod and restarts into it) or **Install Only** (adds
-   it for later). While you have a mix of mods, there is only **Install Only**, so your mix stays:
-   use **Mix Mods** to put it in the mix. When extending an existing mod, confirm **Append** — existing filenames
+   it for later). When extending an existing mod, confirm **Append** — existing filenames
    match case-insensitively, an existing `mod.ini` and Android shortcut are kept, and you
    should restart if you are currently playing that mod. Your original downloads stay untouched.
 
@@ -975,7 +979,7 @@ packs your mod make it
 ### If a mod doesn't start
 
 - **Missing folder or newer `Needs=` version:** VERA20k starts unmodded and explains why on the
-  main menu. Pick **No mod → Play Only This** to clear the notice.
+  main menu. Pick **No mod → Play** to clear the notice.
 - **Invalid `mod.ini`:** Fix the reported loading key (remember `[Extensions]` rejects unknown
   keys set to `yes`, such as `NPatch=yes`) and restart.
 - **Required Ares, Kratos, or Phobos turned Off:** Open **Options → Extensions**, switch that

@@ -7,7 +7,9 @@
 //! discovery, the source counters or the retained sight radius.
 
 use super::{FLAG_GAP_COVERED, FLAG_REVEALED, FogState, InternedId, SatellitePass};
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::foundation::Foundation;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::ground_pose_state;
 use crate::util::lepton::{CELL_CENTER_LEPTON_I32 as HALF, LEPTONS_PER_CELL_I32 as CELL};
@@ -39,6 +41,41 @@ fn obstruction_step(dx: i32, dy: i32, ares: bool) -> (i32, i32) {
     // Ares and the additional fringe beyond the stock walk step one
     // cell toward the viewer on each nonzero axis.
     (-dx.signum(), -dy.signum())
+}
+
+/// Only a match's current vision is extended. Keep fractional cells exact,
+/// leaving discovery, sensors, weapon ranges and ordinary sight untouched.
+fn mobile_radius(
+    sight: u16,
+    category: EntityCategory,
+    kind: InternedId,
+    types: &crate::sim::intern::StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> i32 {
+    let base = i32::from(sight) * CELL;
+    match category {
+        EntityCategory::Aircraft => base * 7 / 4,
+        EntityCategory::Infantry => {
+            // The two stock dogs omit Doggie, which mods can set on other types.
+            let dog = types
+                .object_type_in_category(kind, category.into(), rules)
+                .is_some_and(|unit| {
+                    unit.doggie
+                        || unit.id.eq_ignore_ascii_case("ADOG")
+                        || unit.id.eq_ignore_ascii_case("DOG")
+                });
+            if dog { base } else { base * 3 / 2 }
+        }
+        EntityCategory::Unit
+            if types
+                .try_resolve(kind)
+                .is_some_and(|id| id.eq_ignore_ascii_case("DRON")) =>
+        {
+            base
+        }
+        EntityCategory::Unit => base * 3 / 2,
+        EntityCategory::Structure => base,
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -84,13 +121,11 @@ impl UnitFog {
         [width, height]: [u16; 2],
         [x, y]: [i32; 2],
         z: i32,
-        sight: u16,
+        radius: i32,
         levels: Option<super::CellLevels<'_>>,
         ares: bool,
     ) {
-        // Work in leptons throughout so e.g. Sight=6 reaches exactly 7.5
-        // cells. The falloff around that boundary is for shading only.
-        let radius = i32::from(sight) * (CELL * 5 / 4);
+        // The falloff around the exact sight boundary is for shading only.
         if radius == 0 {
             return;
         }
@@ -182,20 +217,29 @@ impl super::ObjectSight<'_> {
         terrain: Option<&ResolvedTerrainGrid>,
     ) -> bool {
         let pos = building.position;
-        let mut cells = building
-            .seldom
-            .type_facts
-            .foundation()
+        self.shows_foundation(
+            (pos.rx(), pos.ry()),
+            building.seldom.type_facts.foundation(),
+            current,
+            terrain,
+        )
+    }
+
+    /// Revisit a remembered site without asking whether a live object
+    /// still exists there. The same corner that reveals it can clear it.
+    pub fn shows_foundation(
+        self,
+        (rx, ry): (u16, u16),
+        foundation: &Foundation,
+        current: bool,
+        terrain: Option<&ResolvedTerrainGrid>,
+    ) -> bool {
+        let mut cells = foundation
             .cell_offsets()
-            .filter_map(|(dx, dy)| {
-                Some((
-                    pos.rx().checked_add_signed(dx)?,
-                    pos.ry().checked_add_signed(dy)?,
-                ))
-            })
+            .filter_map(|(dx, dy)| Some((rx.checked_add_signed(dx)?, ry.checked_add_signed(dy)?)))
             .peekable();
         if cells.peek().is_none() {
-            return self.shows_objects_at(pos.rx(), pos.ry(), current, terrain);
+            return self.shows_objects_at(rx, ry, current, terrain);
         }
         cells.any(|(x, y)| self.shows_objects_at(x, y, current, terrain))
     }
@@ -215,6 +259,7 @@ impl FogState {
         map_owners: impl Iterator<Item = InternedId>,
         require_sight: bool,
         entities: &EntityStore,
+        types: &crate::sim::intern::StringInterner,
         terrain: Option<&ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
         satellite: Option<SatellitePass>,
@@ -260,11 +305,12 @@ impl FogState {
             }
             let xy = ground_pose_state::object_center_xy(entity);
             let z = ground_pose_state::object_world_z_leptons(entity, status.on_bridge(), terrain);
+            let sight = super::sight_radius(source.radius, rules.ares());
             fog.add(
                 size,
                 xy,
                 z,
-                super::sight_radius(source.radius, rules.ares()),
+                mobile_radius(sight, entity.category(), entity.type_ref(), types, rules),
                 levels,
                 rules.ares(),
             );
@@ -341,6 +387,37 @@ mod tests {
     }
 
     #[test]
+    fn match_vision_uses_the_units_role_without_rounding_to_whole_cells() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use EntityCategory::{Aircraft, Infantry, Unit};
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=DOG\n1=ADOG\n2=HOUND\n3=GI\n[HOUND]\nDoggie=yes\n\
+             [GI]\nStrength=50\n[DOG]\nStrength=50\n[ADOG]\nStrength=50\n",
+        ))
+        .unwrap();
+        let mut types = crate::sim::intern::StringInterner::new();
+        for (kind, category, quarters) in [
+            ("DOG", Infantry, 4),
+            ("ADOG", Infantry, 4),
+            ("HOUND", Infantry, 4),
+            ("DRON", Unit, 4),
+            ("GI", Infantry, 6),
+            ("HTNK", Unit, 6),
+            ("ROBO", Unit, 6),
+            ("JET", Aircraft, 7),
+        ] {
+            let id = types.intern(kind);
+            assert_eq!(
+                mobile_radius(5, category, id, &types, &rules),
+                5 * CELL * quarters / 4,
+                "{kind}"
+            );
+            assert_eq!(mobile_radius(0, category, id, &types, &rules), 0);
+        }
+    }
+
+    #[test]
     fn the_sight_boundary_is_exact_to_a_lepton_and_the_edge_glides() {
         let mut light = Vec::new();
         for offset in -HALF..=HALF {
@@ -350,7 +427,7 @@ mod tests {
                 [32; 2],
                 [13 * CELL + offset, 16 * CELL + HALF],
                 0,
-                6,
+                15 * HALF,
                 None,
                 false,
             );
@@ -370,14 +447,21 @@ mod tests {
         levels[18 * 32 + 23] = 4;
         let grid = Some(super::super::CellLevels::Plane(&levels));
         let at = [13 * CELL + HALF, 16 * CELL + HALF];
-        fog.add([32; 2], at, 0, 8, grid, false);
+        fog.add([32; 2], at, 0, 10 * CELL, grid, false);
         assert_eq!(fog.strength[16 * 32 + 22], 0);
         assert!(fog.strength[16 * 32 + 23] >= 128);
         // Four levels shift the sight footprint two cells up both axes.
-        fog.add([32; 2], at.map(|v| v + 2 * CELL), 416, 8, grid, false);
+        fog.add(
+            [32; 2],
+            at.map(|v| v + 2 * CELL),
+            416,
+            10 * CELL,
+            grid,
+            false,
+        );
         assert!(fog.strength[16 * 32 + 22] >= 128);
         let combined = fog.strength.clone();
-        fog.add([32; 2], at, 0, 8, grid, false);
+        fog.add([32; 2], at, 0, 10 * CELL, grid, false);
         assert_eq!(fog.strength, combined);
     }
 
@@ -389,9 +473,9 @@ mod tests {
             levels[15 * 32 + blocker_x] = 4;
             let grid = Some(super::super::CellLevels::Plane(&levels));
             let mut fog = field();
-            fog.add([32; 2], at, 0, 8, grid, ares);
+            fog.add([32; 2], at, 0, 10 * CELL, grid, ares);
             assert_eq!(fog.strength[12 * 32 + 21], 0);
-            fog.add([32; 2], at, 0, 8, grid, !ares);
+            fog.add([32; 2], at, 0, 10 * CELL, grid, !ares);
             assert!(fog.strength[12 * 32 + 21] >= 128);
         }
         assert_eq!(obstruction_step(12, -1, false), (-1, 1));

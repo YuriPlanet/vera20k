@@ -1,6 +1,7 @@
 """Unit tests for tools.code_stats."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import subprocess
@@ -180,6 +181,10 @@ pub fn trailing_prod() -> u32 {
         self.assertIn("957", svg)
 
     def test_end_to_end_crlf_parity_first_parent_and_drifted_rollup(self) -> None:
+        # Git evaluates --since against the real clock. Keep all three commits
+        # inside the window so only first-parent traversal excludes the side.
+        today = datetime.now(timezone.utc).date()
+        first, side, merge = [(today - timedelta(days=age)).isoformat() for age in (3, 2, 1)]
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
@@ -200,13 +205,13 @@ pub fn trailing_prod() -> u32 {
                 cwd=repo,
                 env={
                     **subprocess.os.environ,
-                    "GIT_AUTHOR_DATE": "2026-12-01T10:00:00Z",
-                    "GIT_COMMITTER_DATE": "2026-12-01T10:00:00Z",
+                    "GIT_AUTHOR_DATE": f"{first}T10:00:00Z",
+                    "GIT_COMMITTER_DATE": f"{first}T10:00:00Z",
                 },
                 check=True,
             )
 
-            # Create a side branch commit on 2026-12-02 with a different file count, then merge on 2026-12-03.
+            # Change the file count on the side branch, then merge the following day.
             subprocess.run(["git", "checkout", "-q", "-b", "side"], cwd=repo, check=True)
             (repo / "src" / "util" / "side.rs").write_bytes(b"pub fn side() {}\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -215,8 +220,8 @@ pub fn trailing_prod() -> u32 {
                 cwd=repo,
                 env={
                     **subprocess.os.environ,
-                    "GIT_AUTHOR_DATE": "2026-12-02T15:00:00Z",
-                    "GIT_COMMITTER_DATE": "2026-12-02T15:00:00Z",
+                    "GIT_AUTHOR_DATE": f"{side}T15:00:00Z",
+                    "GIT_COMMITTER_DATE": f"{side}T15:00:00Z",
                 },
                 check=True,
             )
@@ -226,17 +231,14 @@ pub fn trailing_prod() -> u32 {
                 cwd=repo,
                 env={
                     **subprocess.os.environ,
-                    "GIT_AUTHOR_DATE": "2026-12-03T12:00:00Z",
-                    "GIT_COMMITTER_DATE": "2026-12-03T12:00:00Z",
+                    "GIT_AUTHOR_DATE": f"{merge}T12:00:00Z",
+                    "GIT_COMMITTER_DATE": f"{merge}T12:00:00Z",
                 },
                 check=True,
             )
 
-            # First-parent daily history on main must NOT pick the unmerged 2026-12-02 side-branch commit.
             days = [d for d, _ in code_stats.daily_commits(repo, 30, "HEAD")]
-            self.assertIn("2026-12-01", days)
-            self.assertIn("2026-12-03", days)
-            self.assertNotIn("2026-12-02", days)
+            self.assertEqual(days, [first, merge])
 
             # Simulate Windows CRLF working-tree checkout bytes while Git stores LF blobs.
             lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(0) }\r\n")

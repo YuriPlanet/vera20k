@@ -5496,11 +5496,15 @@ impl KratosAeWarhead {
             affect_stand: section.read_bool("AffectStand", current.affect_stand),
             ignore_stand_share_damage: section
                 .read_bool("IgnoreStandShareDamage", current.ignore_stand_share_damage),
-            allow_zero_damage: section.read_bool("AllowZeroDamage", current.allow_zero_damage),
-            effects_require_verses: section
-                .read_bool("EffectsRequireVerses", current.effects_require_verses),
-            effects_require_damage: section
-                .read_bool("EffectsRequireDamage", current.effects_require_damage),
+            allow_zero_damage: crate::rules::kratos_switch::kratos_shared_key_read(|| {
+                section.read_bool("AllowZeroDamage", current.allow_zero_damage)
+            }),
+            effects_require_verses: crate::rules::kratos_switch::kratos_shared_key_read(|| {
+                section.read_bool("EffectsRequireVerses", current.effects_require_verses)
+            }),
+            effects_require_damage: crate::rules::kratos_switch::kratos_shared_key_read(|| {
+                section.read_bool("EffectsRequireDamage", current.effects_require_damage)
+            }),
             max_attach_techno: section
                 .read_int("CellSpread.MaxAttachTechno", current.max_attach_techno),
             max_attach_bullet: section

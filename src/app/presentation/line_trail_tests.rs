@@ -136,6 +136,25 @@ fn native_line_trail_registry_emits_reverse_attached_order() {
 }
 
 #[test]
+fn a_trail_entering_sight_can_hide_one_segment_without_losing_the_next() {
+    let mut trails = LineTrails::default();
+    trails.attach(7, [216, 216, 255], 16, 2);
+    let visible = |_, ends: [ProjectileCoord; 2]| ends.iter().all(|p| p.x >= 512);
+    for x in [256, 512] {
+        assert!(
+            trails
+                .composite(|_| Some(ProjectileCoord::new(x, 256, 0)), visible)
+                .is_empty()
+        );
+    }
+    let segments = trails.composite(|_| Some(ProjectileCoord::new(768, 256, 0)), visible);
+    assert_eq!(segments.len(), 1);
+    assert_eq!((segments[0].from.x, segments[0].to.x), (768, 512));
+    trails.detach(7);
+    assert_eq!(trails.composite(|_| None, visible).len(), 1);
+}
+
+#[test]
 fn concealed_trails_keep_sampling_the_owner_and_resume_with_the_same_history() {
     let mut shown = LineTrails::default();
     let mut hidden = LineTrails::default();

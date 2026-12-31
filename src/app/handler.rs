@@ -7,6 +7,8 @@
 mod about_to_wait;
 #[cfg(target_os = "android")]
 mod classic_touch;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) mod discord_presence;
 mod routing;
 mod screen_keys;
 mod screen_wheel;
@@ -1009,7 +1011,7 @@ impl App {
                 &state.saved_games,
                 &state.movies,
             ) == ScreenPage::Mods;
-            super::shell_mods::answer_name_dialog(
+            let _ = super::shell_mods::answer_name_dialog(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -1927,6 +1929,8 @@ impl ApplicationHandler for App {
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        self.discord_presence.disconnect();
         crate::util::observability::set_background_phase(
             crate::util::observability::Phase::ShuttingDown,
         );

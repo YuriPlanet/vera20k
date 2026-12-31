@@ -87,6 +87,11 @@ pub fn init_file_logger(
     // A platform that hands the engine a data directory (Android) keeps its
     // logs there; desktop launches keep the working-directory convention.
     let mut log_dir = match crate::util::platform_dir::get() {
+        // The path Android gives can lead through a system link, which the
+        // checks on log files refuse.
+        Some(dir) if cfg!(target_os = "android") => {
+            std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+        }
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir()?,
     };
@@ -2953,12 +2958,16 @@ mod tests {
         assert!(status.success(), "mklink /J failed");
         std::fs::write(target.join("probe.txt"), b"probe").unwrap();
         assert!(
-            crate::util::file_system::regular_file(&link.join("probe.txt")).is_err(),
+            crate::util::file_system::anchored_regular_file(&link.join("probe.txt")).is_err(),
             "anchored open must reject a junction parent path itself"
+        );
+        assert!(
+            crate::util::file_system::regular_file(&link.join("probe.txt")).is_ok(),
+            "mods, replays and settings can be kept behind a junction"
         );
         let canonical = super::canonical_log_dir(&link).unwrap();
         assert!(!canonical.to_string_lossy().starts_with(r"\\?\"));
-        let file = crate::util::file_system::regular_file(&canonical.join("probe.txt"))
+        let file = crate::util::file_system::anchored_regular_file(&canonical.join("probe.txt"))
             .expect("resolved log directory opens through plain directories");
         assert_eq!(file.metadata().unwrap().len(), 5);
     }
