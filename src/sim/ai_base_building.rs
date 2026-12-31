@@ -2779,9 +2779,13 @@ fn exit_building_placement(
             );
         let retry_shipyard = ty.naval && player_rules
             && node.is_some_and(|i| plan_node(&sim.houses, owner, i).retry_count > 0);
+        let fire = crate::sim::ai_tech_sites::land_fire(
+            &sim.houses, &sim.house_alliances, &sim.interner, rules, owner, ty, sim.session.battle_frame(),
+        );
+        let exposed = |at: (i16, i16)| fire.covers((i32::from(at.0), i32::from(at.1)));
         let needs_open_site = locked_wall_site.is_none()
-            && vera_site.is_none()
-            && (building_site_invalid || touches_tech_wall || retry_shipyard
+            && (vera_site.is_none() || exposed(site))
+            && (exposed(site) || building_site_invalid || touches_tech_wall || retry_shipyard
                 || near_pending_refinery(&sim.houses, owner, sim.session.battle_frame(), rules, ty, site));
         let site = if commander && needs_open_site {
             match open_site(
@@ -2852,6 +2856,10 @@ fn exit_building_placement(
             }
             None => site,
         };
+        if commander && exposed(site) {
+            forget_failed_site(&mut sim.houses, rules, owner, node, site);
+            return None;
+        }
         Some(site)
     }) else {
         return BuildingExit::Failed;
@@ -3090,6 +3098,9 @@ fn open_site(
             .filter(|n| n.type_or_control == ty.base_plan_type_index)
             .map(|n| n.retry_count).max().unwrap_or(0)
     } else { 0 };
+    let fire = crate::sim::ai_tech_sites::land_fire(
+        houses, alliances, interner, rules, owner, ty, session.battle_frame(),
+    );
     let search = |anchor: (u16, u16), max_reach: i32| {
         let mut alternatives = Vec::new();
         if anchor == (0, 0) {
@@ -3104,6 +3115,9 @@ fn open_site(
                         continue;
                     }
                     let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
+                    if fire.covers((x, y)) {
+                        continue;
+                    }
                     if let Some(site) =
                         test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
                     {

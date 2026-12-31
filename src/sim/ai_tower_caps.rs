@@ -304,6 +304,10 @@ fn land_weapon<'a>(
     .then_some(gun)
 }
 
+pub(crate) fn land_fire_reach(rules: &RuleSet, gun: &ObjectType, target: &ObjectType) -> Option<i32> {
+    damaging_land_weapon(rules, gun, target).map(cells)
+}
+
 fn damaging_land_weapon<'a>(
     rules: &'a RuleSet,
     unit: &ObjectType,

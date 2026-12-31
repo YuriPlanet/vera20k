@@ -1266,6 +1266,57 @@ pub(crate) fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -
     boxes
 }
 
+/// A gun far from its base can still reach an edge of this foundation.
+/// Keep known fixed positions and discard stale reports of moving units.
+pub(crate) struct LandFire {
+    guns: Vec<((i32, i32), i32)>,
+    size: (i32, i32),
+}
+
+impl LandFire {
+    pub(crate) fn covers(&self, (left, top): (i32, i32)) -> bool {
+        self.guns.iter().any(|&((x, y), range)| {
+            let nearest = (
+                x.clamp(left, left + self.size.0.max(1) - 1),
+                y.clamp(top, top + self.size.1.max(1) - 1),
+            );
+            distance(nearest, (x, y)) <= range
+        })
+    }
+}
+
+pub(crate) fn land_fire(
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    frame: u32,
+) -> LandFire {
+    let mut result = LandFire { guns: Vec::new(), size: foundation_size(ty) };
+    if ty.wall || ty.gate || ty.naval || ty.building_upgrade().host().is_some()
+        || !tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
+    {
+        return result;
+    }
+    if let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander()) {
+        for e in brain.memory.objects.values() {
+            if e.lost || e.hp <= 0 || e.owner == owner || alliances.is_allied(interner, owner, e.owner)
+                || (!e.building && frame.saturating_sub(e.seen) > 90)
+            {
+                continue;
+            }
+            if let Some(gun) = interner.object_type(e.type_id, rules)
+                && let Some(range) = crate::sim::ai_tower_caps::land_fire_reach(rules, gun, ty)
+            {
+                result.guns.push(((i32::from(e.cell.0), i32::from(e.cell.1)), range));
+            }
+        }
+    }
+    result
+}
+
 /// VERA improvement (`TechSiting=`): the site of tech building `test.ty` a
 /// house VERA AI's commander plays builds ([`read_scene`], [`score`]), the
 /// best legal site across all build areas for next-gen commanders; `None`
@@ -1284,7 +1335,7 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     let service = tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
         && !ty.wall && !ty.gate && !ty.naval && !ty.construction_yard
         && !ty.refinery && ty.building_upgrade().host().is_none()
-        && (ty.unit_repair || ty.unit_reload
+        && (ty.unit_repair || ty.unit_reload || (ty.helipad && ty.number_of_docks > 0)
             || ty.factory_type() == Some(crate::rules::object_type::FactoryType::AircraftType));
     if !is_tech_building(ty) && !strategic && !service {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
@@ -1341,6 +1392,16 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
             break;
         }
     }
+    // A distant provider can lie across water. Keep at least one
+    // approach to a land depot connected to the industrial base.
+    let access = (service && ty.unit_repair && !ty.helipad).then(|| {
+        let zones = test.map.zone_grid.as_ref()?
+            .map_for(crate::rules::locomotor_type::MovementZone::Normal)?;
+        let anchor = scene.industry.unwrap_or((center.0 as u16, center.1 as u16));
+        let home = crate::sim::commander_bridge::income_post_access(zones, anchor)?;
+        Some((zones, home))
+    }).flatten();
+    let guns = land_fire(houses, test.alliances, test.interner, rules, owner, ty, test.session.battle_frame());
     let mut sites = Vec::new();
     for at in candidates {
         let middle = (at.0 + size.0 / 2, at.1 + size.1 / 2);
@@ -1354,7 +1415,9 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
             points += 45 * i64::from(scene.threats.iter().chain(&scene.raids)
                 .map(|&t| distance(middle, t)).min().unwrap_or(0));
         }
-        sites.push((points, order, at));
+        if !guns.covers(at) {
+            sites.push((points, order, at));
+        }
     }
     sites.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     // Every site in reach is tried, best first: the best ones often lie
@@ -1364,6 +1427,13 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         .iter()
         .enumerate()
         .find_map(|(rank, &(points, _, at))| {
+            if let Some((zones, home)) = access
+                && !crate::sim::commander_bridge::factory_exit_reaches(
+                    ty, (at.0 as u16, at.1 as u16), zones, home,
+                )
+            {
+                return None;
+            }
             let level = if tuning.next_gen { test.level(at.0, at.1) } else { center_level };
             test.admits(at.0, at.1, level)
                 .map(|site| (rank, points, site))
@@ -1481,7 +1551,8 @@ pub(crate) fn wall_by_door(
     ty: &ObjectType,
     site: (i16, i16),
 ) -> bool {
-    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
+    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|t| t.tech_walls
+            && !(t.next_gen && ty.helipad && ty.number_of_docks > 0)) {
         return false;
     }
     by_door(
@@ -1516,7 +1587,8 @@ pub(crate) fn fill_by_door(
     ty: &ObjectType,
     site: (i16, i16),
 ) -> bool {
-    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
+    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|t| t.tech_walls
+            && !(t.next_gen && ty.helipad && ty.number_of_docks > 0)) {
         return false;
     }
     let (Some(registry), Ok(x), Ok(y)) = (registry, u16::try_from(site.0), u16::try_from(site.1))
@@ -1677,7 +1749,8 @@ pub(crate) fn plan_tech_walls(
     registry: Option<&OverlayTypeRegistry>,
 ) -> usize {
     if !is_tech_building(ty)
-        || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
+        || !tuning(houses, rules, owner).is_some_and(|t| t.tech_walls
+            && !(t.next_gen && ty.helipad && ty.number_of_docks > 0))
     {
         return 0;
     }

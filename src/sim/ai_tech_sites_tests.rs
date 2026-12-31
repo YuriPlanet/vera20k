@@ -2273,7 +2273,7 @@ fn aircraft_production_and_land_service_use_open_rear_sites() {
     for name in ["STRIP", "PAD", "WORKS", "DEPOT"] {
         let mut ty = rules.object(name).unwrap().clone();
         let at = tech_site(&sim, &rules, owner, &ty).expect(name);
-        assert!(at.0 < 41, "{name} at {at:?}");
+        assert!(at.0 < 31, "{name} at {at:?}");
         assert!(!is_tech_building(&ty));
         ty.naval = true;
         assert!(tech_site(&sim, &rules, owner, &ty).is_none());
@@ -2282,4 +2282,28 @@ fn aircraft_production_and_land_service_use_open_rear_sites() {
     former.unit_repair = false;
     former.power = 200;
     assert!(tech_site(&sim, &rules, owner, &former).is_none());
+}
+
+#[test]
+fn a_rear_provider_across_water_is_only_useful_to_aircraft() {
+    let rules = tech_rules_with_extra(false, "[BuildingTypes]\n16=STRIP\n[STRIP]\nStrength=600\nFactory=AircraftType\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    sim.spawn_object("POWR", "Russians", 7, 31, 0, &rules).unwrap();
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 64, (0..64).map(|y| (16, y)));
+    let at = |name| tech_site(&sim, &rules, owner, rules.object(name).unwrap()).unwrap().0;
+    assert!(at("DEPOT") > 16);
+    assert!(at("STRIP") < 16);
+}
+
+#[test]
+fn a_known_gun_covers_the_nearest_edge_even_behind_the_base() {
+    let fire = LandFire { guns: vec![((10, 31), 12)], size: (3, 3) };
+    assert!(fire.covers((22, 30)));
+    assert!(!fire.covers((23, 30)));
+    let rules = tech_rules_with_extra(false,
+        "[BuildingTypes]\n16=HELIPAD\n[HELIPAD]\nStrength=400\nHelipad=yes\nNumberOfDocks=2\nPower=10\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    assert!(tech_site(&sim, &rules, owner, rules.object("HELIPAD").unwrap()).unwrap().0 < 31);
 }
