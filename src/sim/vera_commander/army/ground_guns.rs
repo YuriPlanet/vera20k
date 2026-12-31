@@ -56,7 +56,7 @@ impl FixedFire {
             return None;
         }
         step(
-            sim.zone_grid()?, sim.occupancy(), sim.entities(), sim.session().binary_frame(),
+            sim.zone_grid(), sim.occupancy(), sim.entities(), sim.session().binary_frame(),
             profiles, orders, u, gun, 0, &self.0, Step::Withdraw,
         )
     }
@@ -117,7 +117,7 @@ enum Step {
     reason = "one local movement decision and its terrain"
 )]
 fn step(
-    grid: &ZoneGrid,
+    grid: Option<&ZoneGrid>,
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entities: &crate::sim::entity_store::EntityStore,
     frame: u32,
@@ -129,6 +129,7 @@ fn step(
     threats: &[Threat],
     movement: Step,
 ) -> Option<Cell> {
+    let grid = grid?;
     let reach = reach_in_grid(grid, profiles, unit)?;
     let map = grid.map_for(reach.zone())?;
     let start = exposure(unit.cell, threats);
@@ -335,7 +336,7 @@ pub(super) fn direct(
     if let Some((_, at)) = incoming
         && shot.is_none_or(|(key, _, err, _)| key.0 || err == FireError::Rearm)
         && let Some(cell) = step(
-            sim.zone_grid()?,
+            sim.zone_grid(),
             sim.occupancy(),
             sim.entities(),
             sim.session().binary_frame(),
@@ -384,7 +385,7 @@ pub(super) fn direct(
         && incoming.is_none()
         && !covered
         && let Some(cell) = step(
-            sim.zone_grid()?,
+            sim.zone_grid(),
             sim.occupancy(),
             sim.entities(),
             sim.session().binary_frame(),
@@ -404,7 +405,7 @@ pub(super) fn direct(
     covered |= blocked.is_some() || incoming.is_some();
     if !covered && let Some((_, at)) = next {
         if let Some(cell) = step(
-            sim.zone_grid()?,
+            sim.zone_grid(),
             sim.occupancy(),
             sim.entities(),
             sim.session().binary_frame(),

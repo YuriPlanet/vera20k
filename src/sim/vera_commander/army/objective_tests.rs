@@ -1483,8 +1483,10 @@ fn a_gun_finishes_a_building_before_stepping_toward_the_nearest_forward_unit() {
         .spawn_object("PLANT", "Russians", 18, 10, 0, &f.rules)
         .unwrap();
     view.seen.push(f.enemy(building, "PLANT", (18, 10), 600));
-    for visible in [true, false] {
-        if !visible {
+    for (visible, grid) in [(true, true), (false, true), (false, false)] {
+        if !grid {
+            *f.sim.zone_grid_mut_for_test() = None;
+        } else if !visible {
             view.seen.pop();
         }
         let group: Vec<_> = view.army().collect();
@@ -1493,7 +1495,7 @@ fn a_gun_finishes_a_building_before_stepping_toward_the_nearest_forward_unit() {
             ..ArmyState::default()
         };
         let mut orders = Orders::new(view.owner, 1, view.frame);
-        tactics::focus_siege_standoff(
+        let action = tactics::focus_siege_standoff(
             &f.sim,
             &f.rules,
             &view,
@@ -1503,7 +1505,11 @@ fn a_gun_finishes_a_building_before_stepping_toward_the_nearest_forward_unit() {
             &mut orders,
             &group,
         );
-        if visible {
+        if !grid {
+            assert_eq!(action.get(&id), Some(&tactics::Siege::Firing));
+            assert!(orders.held(id));
+            assert!(state.orders.get(&id).is_none_or(|o| o.kind != MOVE));
+        } else if visible {
             assert_eq!(state.orders[&id].target, building);
         } else {
             assert_eq!(state.orders[&id].kind, MOVE);
