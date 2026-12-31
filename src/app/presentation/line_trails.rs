@@ -96,7 +96,7 @@ impl LineTrails {
     pub(crate) fn composite(
         &mut self,
         mut coordinate: impl FnMut(u64) -> Option<ProjectileCoord>,
-        mut visible: impl FnMut(Option<u64>, ProjectileCoord) -> bool,
+        mut visible: impl FnMut(Option<u64>, [ProjectileCoord; 2]) -> bool,
     ) -> &[LineTrailSegment] {
         self.segments.clear();
         let mut compact = false;
@@ -136,7 +136,7 @@ impl LineTrails {
                 // LineTrailMgr::UpdateAndDrawAll556D40 updates556B70 before
                 // drawing556C00. Fog conceals output, never owner sampling,
                 // ring advancement or the normal556B30 detach lifecycle.
-                if visible(trail.owner, newer.coord) {
+                if visible(trail.owner, [newer.coord, older.coord]) {
                     self.segments.push(LineTrailSegment {
                         from: newer.coord,
                         to: older.coord,

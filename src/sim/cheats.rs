@@ -983,12 +983,17 @@ impl Simulation {
 
     /// Called only from the master frame. Applying a chat setting immediately
     /// must not grant an extra repair between ticks.
-    pub(crate) fn apply_debug_tools_tick(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+    pub(crate) fn apply_debug_tools_tick(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
         let Some(owner) = self.trainer_auto_repair_owner() else {
             return;
         };
         let mut repaired = Vec::new();
         let mut stopped = false;
+        let mut stopped_repairs = Vec::new();
         let interner = &self.interner;
         self.substrate.entities.for_each_entry_mut(
             |cat| cat.is_structure(),
@@ -1012,12 +1017,15 @@ impl Simulation {
                     return;
                 }
                 let id = entry.id();
+                let owner_at_switch = entity.owner();
+                let type_ref_at_switch = entity.type_ref();
                 let (entity, mut hot) = entry.into_hot_mut();
                 // A paid order from before the toggle could still charge this
                 // tick, including on a building that is already at full health.
                 if entity.building.repairing.is_on() {
                     entity.building.repairing.stop();
                     stopped = true;
+                    stopped_repairs.push((id, owner_at_switch, type_ref_at_switch));
                 }
                 if current < strength {
                     let step = (strength / 100).max(1);
@@ -1027,6 +1035,20 @@ impl Simulation {
                 }
             },
         );
+        // The debug trainer stop is a real repair-byte switch too: record it
+        // in the same queue and raise one exact event per transition.
+        for (id, owner_at_switch, type_ref) in stopped_repairs {
+            self.substrate
+                .repair_toggles
+                .record(crate::sim::production::RepairToggle {
+                    building: id,
+                    owner: owner_at_switch,
+                    type_ref,
+                    on: false,
+                    source: crate::sim::production::RepairToggleSource::DebugTrainer,
+                });
+        }
+        self.drain_repair_toggles(rules, effects);
         if stopped || !repaired.is_empty() {
             self.note_revision();
         }
@@ -1047,6 +1069,17 @@ impl Simulation {
             Self::retire_damage_smoke_after_heal(&self.interner, &mut self.substrate, id, rules);
         }
     }
+}
+
+/// Whether the active offline trainer grants this owner the native
+/// build-anywhere exception. This is a read-only mechanism predicate.
+pub fn placement_build_anywhere(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    owner: InternedId,
+) -> bool {
+    debug_flags_for(session, debug_tools, houses, owner).build_anywhere
 }
 
 pub(crate) fn debug_flags_for(
@@ -2428,7 +2461,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // The immediate apply after a flag change is not a tick.
         sim.apply_debug_tools(&rules);
         assert_eq!((health(&sim, own), health(&sim, enemy)), (500, 500));
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         assert_eq!((health(&sim, own), health(&sim, enemy)), (510, 500));
         let (building, hot) = sim.substrate.entities.get_with_hot(own).unwrap();
         assert!(!building.building_art.damage_state_active());
@@ -2442,7 +2475,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         );
         assert_eq!(health(&sim, own), 510);
         for _ in 0..60 {
-            sim.apply_debug_tools_tick(&rules);
+            sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         }
         assert_eq!((health(&sim, own), health(&sim, enemy)), (1000, 500));
         assert_eq!(
@@ -2452,13 +2485,13 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(sim.houses[&owner].economy().credits(), credits);
         // A destroyed building cannot be revived by the trainer.
         damage(&mut sim, own, 0);
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         assert_eq!(health(&sim, own), 0);
         // Switching the repair off stops the tick heal.
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
         assert_eq!(sim.trainer_auto_repair_owner(), None);
         damage(&mut sim, own, 900);
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         assert_eq!(health(&sim, own), 900);
         // Changing session context revokes a previously enabled repair.
         for context in [DebugSessionContext::Network, DebugSessionContext::Replay] {
@@ -2470,7 +2503,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                 sim.set_cheat_flags(repair),
                 Err(DebugToolsError::Unavailable)
             );
-            sim.apply_debug_tools_tick(&rules);
+            sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
             assert_eq!(health(&sim, own), 900);
         }
     }
@@ -2520,7 +2553,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             ..Default::default()
         })
         .unwrap();
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         paid_step(&mut sim);
         assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 510);
         assert_eq!(sim.houses[&owner].economy().credits(), credits);

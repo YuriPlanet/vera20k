@@ -1502,3 +1502,89 @@ fn npatch_exit_holds_a_constructing_war_factory() {
 fn fix_original_bugs_exit_holds_a_constructing_war_factory() {
     npatch_exit_holds_a_constructing_war_factory_with(false, true);
 }
+
+fn war_factory_rules() -> String {
+    AI_LIMIT_RULES_TAIL
+        .replace("{TAIL}", "")
+        .replace("[WEAP]", "[WEAP]\nWeaponsFactory=yes\nExitCoord=512,0,0")
+}
+
+fn set_mission(f: &mut Fixture, id: u64, mission: crate::sim::mission::MissionType, state: u32) {
+    f.sim
+        .substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
+        .set_current_for_test(crate::sim::mission::MissionId::from_known(mission), state);
+}
+
+/// A finished vehicle at a War Factory that is still going up: Phobos hands
+/// it to an idle one of its type, or holds it until there is one. gamemd puts
+/// it into the unfinished factory.
+#[test]
+fn a_war_factory_going_up_hands_its_vehicle_on_with_phobos_on() {
+    use crate::sim::ai_base_building::BuildingExit;
+    use crate::sim::mission::MissionType::{Construction, Guard, Unload};
+    for (phobos, first, second, result, receiver) in [
+        (true, Construction, Guard, BuildingExit::Placed, Some(1)),
+        (
+            true,
+            Construction,
+            Construction,
+            BuildingExit::TryLater,
+            None,
+        ),
+        (true, Construction, Unload, BuildingExit::TryLater, None),
+        (true, Guard, Guard, BuildingExit::Placed, Some(0)),
+        (false, Construction, Guard, BuildingExit::Placed, Some(0)),
+        (false, Unload, Guard, BuildingExit::Placed, Some(1)),
+    ] {
+        let context = format!("Phobos {phobos}, {first:?}, {second:?}");
+        let (mut f, a, b) = two_war_factories(fixture_with(&war_factory_rules()));
+        f.rules.set_phobos_for_test(phobos);
+        set_mission(&mut f, a, first, 0);
+        set_mission(&mut f, b, second, 0);
+        let tank = f
+            .sim
+            .construct_object_limbo_at_height(
+                "TANK",
+                "AIHouse",
+                0,
+                0,
+                0,
+                0,
+                &f.rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        let exit = super::super::production_queue::exit_produced_object(
+            &mut f.sim,
+            &f.rules,
+            a,
+            tank,
+            (0, 0),
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(exit, result, "{context}");
+        assert_eq!(
+            f.sim.substrate.entities.in_limbo(tank),
+            receiver.is_none(),
+            "{context}"
+        );
+        for (index, factory) in [a, b].into_iter().enumerate() {
+            assert_eq!(
+                f.sim
+                    .substrate
+                    .entities
+                    .get(factory)
+                    .unwrap()
+                    .seldom
+                    .radio_contacts
+                    .contains(tank),
+                receiver == Some(index),
+                "{context}, factory {index}"
+            );
+        }
+    }
+}

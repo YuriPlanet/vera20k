@@ -543,6 +543,10 @@ pub struct WarheadType {
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
     /// Read in every build; applied only while the Phobos switch is on.
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
+    /// Kratos `AttachEffectTypes`/`AttachEffectChances`/`AttachToSource`/
+    /// `GetEffectTypes`/`GetEffectChances`/`AttachFullAirspace` and the
+    /// warhead attachment flags (`WarheadTypeExt::TypeData`).
+    pub kratos_attach_effect: crate::rules::kratos_attach_effect::KratosAeWarhead,
     /// Kratos `DamageText.*` resolved against the global `[AudioVisual]`
     /// settings and this warhead's `InfDeath=` group.
     pub kratos_damage_text: crate::rules::kratos_damage_text::DamageTextData,
@@ -1129,6 +1133,12 @@ impl WarheadType {
             shield: crate::rules::phobos_shields::ShieldWarheadRules::from_section(section),
             crit: crate::rules::phobos_crit::CritRules::from_section(section),
             attach_effect: WarheadAttachEffectRules::from_section(section),
+            kratos_attach_effect: crate::rules::kratos_switch::kratos_read(|| {
+                crate::rules::kratos_attach_effect::KratosAeWarhead::read(
+                    section,
+                    &crate::rules::kratos_attach_effect::KratosAeWarhead::default(),
+                )
+            }),
             affects_ground: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("AffectsGround", true)
             }),
@@ -2648,5 +2658,23 @@ mod tests {
         }
         let neutral = rules("FixtureOnly=1", "AffectsNeutral=no\n");
         assert!(!neutral.warhead("W").unwrap().affects_neutral);
+    }
+
+    /// The Kratos warhead reader also reads Ares' `AllowZeroDamage` and
+    /// `EffectsRequireDamage`; its copies must leave those shared keys to Ares
+    /// and not select Kratos by themselves.
+    #[test]
+    fn shared_ares_warhead_keys_still_select_ares_with_kratos_reader() {
+        use crate::rules::ruleset::RuleSet;
+
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        for warhead in ["AllowZeroDamage=yes\n", "EffectsRequireDamage=yes\n"] {
+            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nFixtureOnly=1\n[Warheads]\n0=W\n[W]\n{warhead}"
+            )))
+            .expect("shared warhead fixture");
+            assert!(rules.ares(), "{warhead} selects Ares in Auto");
+            assert!(!rules.kratos(), "{warhead} must not select Kratos");
+        }
     }
 }

@@ -170,6 +170,7 @@ impl GameEntityFixtures for GameEntity {
             .teleport_instance_for_test_mut()
             .unwrap();
         runtime.install_state_for_test(state);
+
     }
 }
 

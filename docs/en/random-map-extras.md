@@ -149,10 +149,13 @@ ToxicHaze=70,80,120,60
 
 A saved random map (`.SED`) keeps each choice that is not Off as its own key in `[RandomMap]`:
 `VeraOreVariant=`, `VeraTownVariant=`, `VeraMood=`, `VeraRuins=`, `VeraCountryside=`,
-`VeraLandmark=`, `VeraFences=`, `VeraCentreGems=`, `VeraFairTech=`, `VeraRoads=`, `VeraBaseRoom=`
-and `VeraSeaAccess=`, each a number from 1. The six Neutral tab sliders save as `VeraTechBuildings=`,
+`VeraLandmark=`, `VeraFences=`, `VeraCentreGems=`, `VeraFairTech=`, `VeraRoads=`, `VeraBaseRoom=`,
+`VeraSeaAccess=` and `VeraTownStyle=`, each a number from 1. The six Neutral tab sliders save as `VeraTechBuildings=`,
 `VeraDerelicts=`, `VeraDamage=`, `VeraCivilians=`, `VeraAnimals=` and `VeraWild=`, each 0..100 and
 written only when above 0.
+
+`vera20k --generate-map`, the browser's `generate_map()` and random-map rooms accept these `.SED`
+keys and share codes, so every option and Extra the dialog offers can be used without the dialog.
 
 A share code is `VR1-` and then groups of five characters. It holds the VERA20k version that made
 it, every option, the seed and the Extras, and ends in a check, so a mistyped code is refused. It

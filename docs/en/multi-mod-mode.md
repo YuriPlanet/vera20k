@@ -1,26 +1,29 @@
-# Multi-Mod Mode (experimental)
+# Playing several mods together
 
-An experimental VERA20k feature, off by default, that lets a player combine
-several installed mods in a chosen load order without altering any mod folder
-on disk.
+VERA20k can play up to 32 installed mods at once, in the order the player
+chooses, without changing any mod's folder. For the player's side of it, see
+[Mix mods](modding.md#mix-mods).
 
 ```ini
-[VERA]
-ExperimentalMaster=yes
-MultiModMode=yes
+[Paths]
+Mod=VERA20kExtended
 
 [MultiMod]
+FollowsMod=yes
+0=VERA20kExtended
+1=MyUnitPack
+2=StrongerAI
+
+[ModMix1]
+Name=My favourites
 0=VERA20kExtended
 1=MyUnitPack
 2=StrongerAI
 ```
 
-Players turn it on under **Options → General → Experimental** by ticking
-**Enable experimental features (master)** and **Multi-Mod Mode**. When enabled,
-**Options → Mods** switches to an ordered enable/disable list whose choices
-save under `[MultiMod]` in `VERA.INI`. When disabled — or whenever
-`ExperimentalMaster` is off — VERA20k runs the untouched single-mod path using
-`[Paths] Mod`.
+**Options → Mods** saves this in `VERA.INI`: what to play, and the player's
+mixes. One mod plays straight from its own folder, and none is the original
+game; only two or more are combined.
 
 ## Why this architecture exists: limiting blast radius and protecting determinism
 
@@ -36,7 +39,7 @@ create an enormous blast radius and multiply the places where platform
 filesystem ordering, partial failures, or subtle precedence mismatches could
 introduce non-determinism across peers, platforms, or thread counts.
 
-Multi-Mod Mode avoids that entire class of risk by narrowing composition to a
+Mixing avoids that entire class of risk by narrowing composition to a
 single boundary: **a composer behind `app::mods` + `util::mod_package` that
 assembles the selected mods into the exact existing `ActiveMod` contract
 (`ModFolder::Prepared` + merged `ModDefinition`)**.
@@ -53,32 +56,50 @@ assembles the selected mods into the exact existing `ActiveMod` contract
 
 ## Configuration, precedence, and fast paths
 
-Multi-Mod Mode keeps its configuration strictly separate from single-mod mode:
-
-- `[Paths] Mod` is never overwritten by Multi-Mod Mode. Turning Multi-Mod Mode
-  off restores the previous single-mod selection immediately.
-- Until an order is saved, the list starts as the `[Paths] Mod` one, so turning
-  the mode on keeps the mod in use. An emptied list is saved as `0=` and means
-  the original game.
-- The mode and its list are not Play Profile settings. `ExperimentalMaster`
-  above it is one, as for every experimental feature.
+- `[Paths] Mod` names the first mod in the order, so an older version or a
+  launcher that knows only this key still finds a mod it can play. An empty one
+  is the original game.
+- `[MultiMod]` lists the whole order as indexed entries (`0=<folder>`,
+  `1=<folder>`, ... up to 32 mods) when there are two or more mods, and is
+  removed otherwise. Indexed keys avoid delimiter ambiguity for folder names
+  containing commas, semicolons, or spaces.
+- The list counts only while its first entry is the mod in `[Paths] Mod`. A
+  `Mod=` that a player, a launcher or an older version has written since
+  therefore plays that mod alone.
+- Mixing used to be an experimental option with `[VERA] MultiModMode=yes` and
+  `ExperimentalMaster=yes`, which kept `[Paths] Mod` apart from the list. With
+  both still set, the list counts whatever `[Paths] Mod` says, and an emptied
+  one (`0=`) is the original game. The next save of the settings or of an order
+  turns what those settings play into the form above and removes
+  `MultiModMode`, so changing `ExperimentalMaster` later changes no mod.
+- `FollowsMod=yes` marks a list in this form. A version from the experimental
+  days writes `MultiModMode` back whenever it saves its settings, and the mark
+  keeps the mix then, while its switch is off. A list that version saves
+  itself has no mark.
+- `[ModMix1]`, `[ModMix2]` and so on are the player's mixes, each with its mods
+  as `[MultiMod]` lists them. They say nothing about what is played. `Name` is
+  empty where the player kept the name on offer, and the mix is then called
+  after its first two mods. A mix that only `[MultiMod]` lists is one of them
+  too, also when `[Paths] Mod` names another mod by now; the next change to the
+  mixes or to what is played gives it a section of its own. Each change is made
+  to the file as it is then, so two open games keep each other's mixes, and
+  `[ModMixN]` sections that cannot be read as a mix are left alone.
+- Two mixes never have the same mods in the same order. A `[MultiMod]` order
+  that counts and is no mix yet, saved before mixes had names or by an older
+  version, is listed as one too, and written as one with the next change.
+- The order and the mixes are not Play Profile settings.
 - An ordinary mod that ships a `vera-multimod` folder of its own is refused.
-- `[MultiMod]` stores the ordered load list as indexed entries (`0=<folder>`,
-  `1=<folder>`, ... up to 32 mods), written atomically via
-  `util::ini_writer::replace_ini_section`. Indexed keys avoid delimiter
-  ambiguity for folder names containing commas, semicolons, or spaces.
-- `PathsConfig` reads `ExperimentalMaster`, `MultiModMode`, and `[MultiMod]`
-  at startup so the desktop game, `--probe`, `desktop_options`, random-map
-  generation, and browser builds all resolve the exact same mod stack without
-  plumbing drift.
+- `PathsConfig` reads both at startup so the desktop game, `--probe`,
+  `desktop_options`, random-map generation, and browser builds all resolve the
+  exact same mod stack without plumbing drift.
 - **CLI switches still win for one launch:** `--mod <folder>` and `--no-mod`
   override both `[Paths] Mod` and `[MultiMod]`, preserving external launcher
   and shortcut behavior.
-- **Zero-overhead fast paths inside Multi-Mod Mode:**
-  - **0 enabled mods** → `Mods.active = None` (the original unmodded game).
-  - **1 enabled mod** → bypasses composition and resolves straight through the
+- **Zero-overhead fast paths:**
+  - **No mods** → `Mods.active = None` (the original unmodded game).
+  - **1 mod** → bypasses composition and resolves straight through the
     existing single-mod `ModFolder::open` path.
-  - **2+ enabled mods (`[M_0, M_1, ..., M_{n-1}]`)** → enters the composer,
+  - **2+ mods (`[M_0, M_1, ..., M_{n-1}]`)** → enters the composer,
     where earlier indices are the base and later indices override earlier ones.
 
 ## How the composite `ModFolder::Prepared` is built
@@ -87,7 +108,7 @@ On desktop and Android, VERA20k's file access (`util::file_system`) delegates
 to native `std::fs` so large MIX archives and HD art pictures can be
 memory-mapped without copying gigabytes into RAM. The engine already solves
 ephemeral multi-layer assembly with `ModFolder::Prepared(Arc<tempfile::TempDir>)`
-in `util::mod_package`. Multi-Mod Mode reuses that exact primitive (and stages
+in `util::mod_package`. Mixing reuses that exact primitive (and stages
 into `/mods/<composite_key>` inside `file_system::memory` on Web):
 
 1. **Per-mod validation before staging:** Each selected folder is opened
@@ -147,7 +168,7 @@ decision dispatch, fault retirement (`retire_ext_module_source`), and UI tree
 cleanup (`remove_source`) all key on module identity.
 
 VERA20k's Wasm hosts (`ExtRuntime.slots` and `UiModules.slots`) already store
-a `Vec<Slot>` and execute slots sequentially. Multi-Mod Mode extends only that
+a `Vec<Slot>` and execute slots sequentially. Mixing extends only that
 narrow host boundary while keeping single-mod launches and the guest Wasm ABI
 untouched:
 
@@ -232,48 +253,50 @@ untouched:
 
 ## Mods screen UX
 
-When Multi-Mod Mode is active, **Options → Mods** presents every installed mod
-in `Mods/` in one ordered list:
+**Options → Mods** lists the original game as **No mod**, then the player's
+mixes, oldest first, and every installed mod in `Mods/` by title. It plays one
+row, and leads to two more pages. Highlighting a row shows the mod's metadata
+(`Author`, `About`, `Terms`, `Needs`), or the mods of a mix in load order.
 
-- **Enabled mods** appear at the top in execution/load order, marked
-  `[1] <Title>`, `[2] <Title>`, ...
-- **Disabled mods** appear immediately below them in alphabetical order.
-- Enabled and disabled mods remain identical, untouched folders on disk;
-  highlighting any row shows the same metadata (`Author`, `About`, `Terms`,
-  `Needs`).
-- **Controls:**
-  - **Enable Mod / Disable Mod:** updates dynamically for the selected mod; one
-    click adds a disabled mod to the end of the active order or removes an
-    enabled mod from the order without deleting anything on disk.
-  - **Move Up / Move Down:** reorders the selected enabled mod within the
-    active stack.
-  - **Apply Order:** enabled whenever the edited order differs from the
-    running stack or saved `[MultiMod]` list; confirms, saves `[MultiMod]`,
-    and restarts cleanly via `Restart::Mod`.
-  - **Get Mods** (desktop; downloaded mods show an installed notice and are
-    highlighted when returning to the Multi-Mod list without modifying
-    `[Paths] Mod`), **Open Mods Folder** (or **Export Mod** on Android), and
-    **Back** stay available.
-- **Conflicting full-conversion warning banner:** Multi-Mod Mode still allows
-  enabling multiple full-conversion mods (e.g. an external `ClientInstall` mod
-  plus a standalone `rulesmd.ini`/`aimd.ini` overhaul), but whenever two or
-  more enabled slots contain full-conversion rulesets the Mods page displays a
-  non-blocking warning banner above the list prompt identifying the conflicting
-  `[n]` slots and advising the player to pick only one.
-- **No on-disk "Add Mod" combinator:** The traditional **Add Mod** button
-  (`mods_shell::ADD`, which offers to append ZIPs/folders permanently onto an
-  existing mod folder on disk via `ModImport::prepare_append`) is omitted in
-  Multi-Mod Mode — and combinator drag-and-drop import stays inactive because
-  the Add Mod dialog cannot be opened — so players never confuse destructive
-  on-disk part merging with non-destructive multi-mod composition. Turn off
-  Multi-Mod Mode (or drop folders into **Open Mods Folder**) when importing a
-  multi-part archive to disk. **Make Your Own** is part of Add Mod, so turn the
-  mode off to start a new mod, too.
+- **The Mods page:**
+  - **Play:** asks, then restarts with the selected row alone. It is dark for
+    what this run and the next start already play, and for a mix that lacks one
+    of its mods. The box under the list then names the mods it lacks.
+  - **Mix Mods:** opens the page below. It is dark until two mods are
+    installed.
+  - **Delete:** asks, then deletes the selected mod's folder and takes the mod
+    out of the saved order and out of every mix, which the question names. A mix
+    with one mod left, or that then equals another, is dropped. For a mix it only
+    drops the mix, and refuses
+    that for the one this run plays. On desktop, a mod this run plays is refused,
+    because the game still reads its files. The folder is renamed to
+    `.vera20k-deleted-<number>` first, so one that another program holds open
+    is refused whole rather than half deleted. The next deletion or library
+    download clears what could not be removed.
+  - **Get Mods** (desktop) selects a mod it has added when the player comes
+    back.
+  - **Add Mod** adds a new mod, or parts to the selected one, on disk.
+- **The Mix Mods page** lists the mods without the original game: first those in
+  the mix, in load order, marked `[1] <Title>`, `[2] <Title>`, ..., then the
+  others by title. It starts with an empty mix, and one the player has not
+  created yet is kept until the Mods page closes.
+  - **Add to Mix / Remove from Mix:** adds the selected mod to the end of the
+    mix or takes it out, without deleting anything on disk. Out and in again
+    moves a mod to the end, so the page has no buttons to move one.
+  - **Create Mix:** asks for a name over the page, saves the mix and goes back
+    to the Mods page with it selected. It is dark with fewer than two mods in
+    the mix. Mods that already are a mix in that order give that mix the new
+    name.
+  - **Conflicting full-conversion warning banner:** the page allows several
+    full-conversion mods (e.g. an external `ClientInstall` mod plus a
+    standalone `rulesmd.ini`/`aimd.ini` overhaul). With two or more in the mix
+    it shows a non-blocking warning above the list prompt that names their
+    `[n]` slots and advises the player to pick only one.
 
 ## Where VERA20k owns it
 
-- `util/config.rs`, `util/config/profile.rs` — `[VERA] MultiModMode=`,
-  `[MultiMod]` ordered list, and `ExperimentalMaster` gating.
+- `util/config.rs`, `util/config/profile.rs` — `[Paths] Mod`, the `[MultiMod]`
+  list and when it counts, and the `[ModMix1]` mixes.
 - `util/multi_mod_manifest.rs`, `util/mod_package.rs` — shared
   `vera-multimod/` manifest parser (`WasmOrderManifest`,
   `MapAdditionsManifest`), `composite_folder_key`, and `ModFolder` staging
@@ -281,9 +304,9 @@ in `Mods/` in one ordered list:
 - `app/multi_mod.rs` — the composite `ModFolder` (in a `StackFolder`) +
   merged `ModDefinition` builder; `app/multi_mod/includes.rs` tells apart
   included files of one name.
-- `app/mods.rs` — Multi-Mod branch in `begin` / `launch_mod` / `resolve`,
-  `keep_multi_choice`, `ModSwitch::Picture` prepared-path handling, and the
-  Mods page draft state machine.
+- `app/mods.rs` — `begin` / `launch_mod` / `resolve`, `keep_order`,
+  `delete_folder`, `ModSwitch::Picture` prepared-path handling, the player's
+  mixes, and the one being put together on Mix Mods.
 - `app/process_assets.rs`, `app/mod_additions.rs` — explicit manifest reader
   for pure map-addition mods stacked with full mods.
 - `sim/ext_state/`, `sim/ext_modules/`, `sim/command.rs`,
@@ -292,9 +315,9 @@ in `Mods/` in one ordered list:
   `ModuleMessageRecord` wire band `128..160`.
 - `app/ui_modules/` — host-side `SlotOrigin`, `Origin::External(100 + k)` GUI
   isolation, and per-layer persistent `Storage`.
-- `ui/mods_shell.rs`, `app/shell_mods.rs`, `app/frontend/mods_render.rs`,
-  `ui/main_menu_dialogs/options*`, `app/persistence/options_profile.rs` —
-  Options toggle and Multi-Mod Mods screen UI.
+- `ui/mods_shell.rs`, `app/shell_mods.rs`, `ui/mix_mods_shell.rs`,
+  `app/shell_mix_mods.rs`, `app/frontend/mods_render.rs` — the Mods page and
+  Mix Mods.
 - **Untouched by design:** `assets/asset_manager/*`, `rules/*`, `map/*`,
   `render/*`, `audio/*`, `i18n/*`, `net/*`, `app/mod_files.rs`,
   `app/restart.rs`.
@@ -336,12 +359,7 @@ in `Mods/` in one ordered list:
   is the first mod's, so mods should use names of their own.
 - A stack loads under `[$Include]`, where a listed file that does not exist
   stops the load; Ares alone skips it.
-- More than 32 simultaneously enabled mods or more than 100 combined expansion
+- More than 32 mods in a mix or more than 100 combined expansion
   `expandmdNN.mix` archives across the stack is refused at startup.
-- Public UI entry points preserve their single-mod signatures via additive
-  `*_for` variants (`nodes_for`, `compute_layout_for`, `mods_layout_for`,
-  `open_mods_page_for`) with zero removed or altered public APIs.
 - `policy.controller` `mod_ai_seats` are granted to slot 0 only; place
   controller mods first in the load order.
-- Multi-Mod Mode is experimental and off by default; single-mod play remains
-  the default path.

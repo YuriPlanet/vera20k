@@ -1031,11 +1031,16 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // The Kratos AttachEffect fields default to an empty per-entity
+            // state and an empty rules catalog (`Some(catalog)`).
+            let ae_state_default = crate::sim::snapshot::migration::KRATOS_AE_STATE_DEFAULT;
+            let ae_catalog_default = crate::sim::snapshot::migration::KRATOS_AE_CATALOG_DEFAULT;
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
-            // the stock `MissingCameo=XXICON.SHP` name or the third `[Colors]`
-            // entry `TimerBlinkColorScheme=5`.
+            // the stock `MissingCameo=XXICON.SHP` name, the third `[Colors]`
+            // entry `TimerBlinkColorScheme=5`, or the Kratos AttachEffect
+            // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`).
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
@@ -1047,6 +1052,8 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == ae_state_default
+                        || fill == ae_catalog_default
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

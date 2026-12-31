@@ -126,6 +126,7 @@ impl AegisScene {
         let target = self.world.substrate.entities.get(self.target).unwrap();
         let shot = world_fire::AdmittedFire {
             prepared: None,
+            attacker_override: None,
             snap: build_attacker_snapshot(
                 actor,
                 self.world
@@ -161,6 +162,7 @@ impl AegisScene {
             &mut emitted,
             None,
             &mut FrameEffects::default(),
+            true,
         )
         .expect("admitted retail Medusa creates a Bullet");
         assert_eq!(emitted.fire_events.len(), 1);
@@ -554,6 +556,7 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
             let target_entity = world.substrate.entities.get(target).unwrap();
             let shot = world_fire::AdmittedFire {
                 prepared: None,
+                attacker_override: None,
                 snap: build_attacker_snapshot(
                     actor,
                     world.substrate.entities.body_facing(shooter).unwrap(),
@@ -581,6 +584,7 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
                 &mut emitted,
                 None,
                 &mut FrameEffects::default(),
+                true,
             )
             .expect("non-inviso projectile created");
             positions.push(world.projectiles.get(id).unwrap().position());

@@ -509,6 +509,13 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         }
+        super::cloak_generator::cloak_field_operational_edge(
+            &mut self.substrate.entities,
+            &self.interner,
+            id,
+            operational,
+            rules,
+        );
         if let Some((_, radius)) = gap_operational_state(
             &self.substrate.entities,
             &self.interner,

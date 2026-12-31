@@ -146,11 +146,7 @@ impl<'a> CrateSlotUpdates<'a> {
 /// [`minutes_timer_frames`] draws from `CrateRegen=`, then
 /// `0x004A18BA..0x004A18C5` store the start frame, the high dword of the
 /// stored upper bound and that duration.
-pub fn crate_timer_words(
-    regen: NativeF64Bits,
-    draw: u32,
-    current_frame: i32,
-) -> (i32, u32, i32) {
+pub fn crate_timer_words(regen: NativeF64Bits, draw: u32, current_frame: i32) -> (i32, u32, i32) {
     debug_assert!(draw <= 0x7fff_fffe);
     let (duration, upper) = minutes_timer_frames(regen, draw);
     (current_frame, (upper.bits() >> 32) as u32, duration)

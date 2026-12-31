@@ -17,6 +17,7 @@
 use std::sync::OnceLock;
 
 use super::save_codec::PreviousLayout;
+use super::{KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT};
 
 /// A layout that some writer gave its saves.
 struct Writer {
@@ -1225,6 +1226,12 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // Older generators start with an empty field.
+    Writer {
+        layout: 0xEA5B_103E,
+        after: &[0xE780_DEA0],
+        adds: &[Fields("GapGeneratorRuntime", &["cloak_field"])],
+    },
     // The dropship loadout: its settings, each player's picks and what still
     // has to arrive. Older games had none.
     Writer {
@@ -1266,6 +1273,23 @@ const HISTORY: &[Writer] = &[
                 ],
             ),
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
+        ],
+    },
+    // Kratos AttachEffect state: per-object instances and folded status,
+    // animation visibility/translucency, and the processed AE type catalog.
+    // Older saves lack all four fields and convert with empty identity state.
+    Writer {
+        layout: 0x8702_DB0C,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Filled("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+            Filled("AnimObject", "kratos_visibility", &[0]),
+            Filled("AnimDrawRuntime", "kratos_translucent", &[0]),
+            Filled(
+                "NativeRulesRegistryState",
+                "kratos_attach_effect_types",
+                KRATOS_AE_CATALOG_DEFAULT,
+            ),
         ],
     },
     // Coordinated assaults. Older armies have no groups in assembly and
@@ -1334,7 +1358,10 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xC301_EB3F,
         after: &[0x8C1D_CCA7],
-        adds: &[Fields("ArmyState", &["insertions", "spy_goals", "insertion_retry"])],
+        adds: &[Fields(
+            "ArmyState",
+            &["insertions", "spy_goals", "insertion_retry"],
+        )],
     },
     // Older commanders have no pending sales.
     Writer {
@@ -1376,6 +1403,19 @@ const HISTORY: &[Writer] = &[
         layout: 0x9645_885F,
         after: &[0x9AF0_7497],
         adds: &[Fields("DropshipLoadouts", &["choosing"])],
+    },
+    // Kratos AttachEffect state and the current main branch were added on
+    // separate branches.
+    Writer {
+        layout: 0xAF2F_5E5F,
+        after: &[0x9645_885F, 0x8702_DB0C],
+        adds: &[],
+    },
+    // The cloak field and the later changes on main were saved separately.
+    Writer {
+        layout: 0xC0F5_D3D6,
+        after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
     },
 ];
 

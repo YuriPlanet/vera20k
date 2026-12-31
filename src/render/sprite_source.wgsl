@@ -18,8 +18,9 @@
 // premultiplied encoded colour with mipmaps at 0 and a linear sampler at 1,
 // its level-0 index plane at 3, its house layer at 4 and the house ramps
 // (`picture_house.wgsl`) at 5. An indexed SHP page's HD page
-// (`hd_art::ShpHd`) keeps the palette rows at 0 and its 1x indices at 3,
-// and binds its 2x twin at 4 (`shp_hd_color`) with a linear sampler at 1.
+// (`hd_art::ShpHd`) keeps the palette rows at 0 and binds two planes of twice
+// its frames' size: their indices at 3 and their colours at 4 (`shp_hd_texel`);
+// one of shadows has the 1x1 placeholder at 3 and only their covers at 4.
 // Every other page, the model page among them, binds 1x1 placeholders at 4
 // and 5.
 @group(1) @binding(4) var source_house: texture_2d<f32>;
@@ -35,13 +36,26 @@ fn source_hd() -> bool {
     return textureDimensions(source_ramps).x > 1u;
 }
 
+// Whether VERA's HD art draws (`BatchRenderer::set_hd_edges`).
+fn hd_edges() -> bool {
+    return camera.pad1 > 0.1 && camera.pad1 < 0.5;
+}
+
 // Whether the page bound is an RGBA atlas's HD art twin with pictures that
-// bring their own outline (`hd_terrain::RgbaTwin::own_cover`): they cut
-// themselves out by their own coverage, with soft edges, and the 1x indices
+// bring their own outline (`hd_terrain::RgbaTwin::own_cover`): the 1x indices
 // only say how the pixels under them are lit. Only such a page binds a house
 // layer of two texels (`BatchRenderer::create_twin_binding`).
-fn source_cover() -> bool {
+fn source_twin() -> bool {
     return source_hd() && textureDimensions(source_house).x == 2u;
+}
+
+// Whether the pictures of the RGBA HD page bound cut themselves out by their
+// own coverage, with soft edges: such a twin's, and while HD art draws a
+// picture page's, its vehicles among them. Any other twin is larger than its
+// index plane, whose holes its pictures keep.
+fn source_cover() -> bool {
+    return source_twin() || (source_hd() && hd_edges()
+        && textureDimensions(t_sprite).x == textureDimensions(source_indices).x);
 }
 
 // A twin's texel under `uv` at the level of the camera's zoom, for blitters
@@ -52,14 +66,21 @@ fn cover_texel(uv: vec2f, shadow: bool) -> vec4f {
     return textureSampleLevel(t_sprite, s_sprite, uv, select(level, min(level, 1.0), shadow));
 }
 
-// Whether the page bound is an indexed SHP page with VERA's HD art twin at
-// binding 4: an indexed draw (`source_palette` nonzero and not a picture house)
-// with the 1x1 ramps placeholder beside a twin bigger than 1x1.
+// Whether the page bound is an indexed SHP page's HD page (`hd_art::ShpHd`),
+// with its colours at binding 4: an indexed draw (`source_palette` nonzero and
+// not a picture house) with the 1x1 ramps placeholder beside colours bigger
+// than 1x1.
 fn source_shp_hd_for(source_palette: u32) -> bool {
     return source_palette != 0u
         && !picture_house(source_palette)
         && textureDimensions(source_ramps).x <= 1u
         && textureDimensions(source_house).x > 1u;
+}
+
+// Whether the page bound cuts its sprites out by their own cover, with soft
+// edges, instead of by the holes of its index plane.
+fn soft_cover(source_palette: u32) -> bool {
+    return source_cover() || source_shp_hd_for(source_palette);
 }
 
 // Whether the page bound is an RGBA atlas page (`OverlayAtlas`, `BridgeAtlas`)
@@ -133,28 +154,122 @@ fn rgba_mip_sample(uv: vec2f, source_rect: vec4f, span: f32) -> vec4f {
     return rgba_source_color(base);
 }
 
-// An SHP HD twin texel `twin` (premultiplied by its coverage) at a pixel
-// whose 1x index is `index`, in `source_palette`'s row, as `indexed_color`
-// returns a 1x pixel: encoded colour. The twin holds the HD art as it
-// differs from the pack's reference palette at each texel's 1x index
-// (`hd_art::compose_shp_twin`): for house colours (16..31) the ratio of its
+// One texel of an SHP HD page in `source_palette`'s row: its encoded colour
+// times its cover, which is its alpha. The page holds the HD art as it differs
+// from the pack's reference palette at each texel's own index
+// (`hd_outline::compose`): for house colours (16..31) the ratio of its
 // brightest channel to the reference's, over 2.5; otherwise the difference,
 // halved around 128/255. So the row's own colours (theater, house) come
-// through, and a texel with no HD art is the 1x colour exactly. A pixel less
-// than half covered is a hole.
-fn shp_hd_color(twin: vec4f, index: u32, source_palette: u32) -> vec4f {
-    if twin.a < 0.5 || index == 0u {
+// through, and a texel with no HD art is the 1x colour exactly. A shadow drawn
+// as a body has its index's colour, which is 1.
+fn shp_hd_texel(texel: vec2i, source_palette: u32) -> vec4f {
+    var stored = textureLoad(source_house, texel, 0);
+    var index = 1u;
+    if shp_hd_covers() {
+        stored = vec4f(vec3f(128.0 / 255.0), stored.r);
+    } else {
+        index = textureLoad(source_indices, texel, 0).r;
+    }
+    if stored.a <= 0.0 {
         return vec4f(0.0);
     }
     let own = indexed_color(index, source_palette);
-    let stored = twin.rgb / twin.a;
     var rgb: vec3f;
     if index >= 16u && index < 32u {
         rgb = own.rgb * (stored.r * 2.5);
     } else {
-        rgb = own.rgb + (stored - 128.0 / 255.0) * 2.0;
+        rgb = own.rgb + (stored.rgb - 128.0 / 255.0) * 2.0;
     }
-    return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), own.a);
+    return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), 1.0) * (own.a * stored.a);
+}
+
+// Whether the SHP HD page bound is one of shadows, which holds covers alone.
+fn shp_hd_covers() -> bool {
+    return textureDimensions(source_indices).x <= 1u;
+}
+
+// The texels of an SHP HD page a target pixel at `uv` covers: `low` the first
+// corner of its square and `width` its sides, one to two texels long (`span`
+// texels a target pixel; past 200% zoom one, which blends neighbours
+// linearly). At 100% and 200% the square is whole texels.
+struct HdFootprint { low: vec2f, width: vec2f };
+fn shp_hd_footprint(uv: vec2f, span: vec2f) -> HdFootprint {
+    let width = clamp(span, vec2f(1.0), vec2f(2.0));
+    let corner = uv * vec2f(textureDimensions(source_house)) - 0.5 * width;
+    let whole = round(corner);
+    return HdFootprint(select(corner, whole, abs(corner - whole) < vec2f(0.02)), width);
+}
+
+// The texels a target pixel of an unscaled quad spans, for blitters that take
+// no derivatives.
+fn shp_hd_zoom_span() -> vec2f {
+    return vec2f(2.0 / max(camera.zoom, 1e-6));
+}
+
+// How much of the target pixel at `uv` an SHP HD page's sprite covers.
+fn shp_hd_cover(uv: vec2f) -> f32 {
+    let print = shp_hd_footprint(uv, shp_hd_zoom_span());
+    let high = print.low + print.width;
+    let first = vec2i(floor(print.low));
+    let alone = shp_hd_covers();
+    var cover = 0.0;
+    var area = 0.0;
+    for (var y = first.y; y < first.y + 3; y++) {
+        let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
+        for (var x = first.x; x < first.x + 3; x++) {
+            let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
+            if wx > 0.001 && wy > 0.001 {
+                let stored = textureLoad(source_house, vec2i(x, y), 0);
+                cover += select(stored.a, stored.r, alone) * wx * wy;
+                area += wx * wy;
+            }
+        }
+    }
+    return cover / max(area, 1e-6);
+}
+
+// The colour an SHP HD page's sprite gives the target pixel at `uv`, which
+// spans `span` texels: encoded, with its cover for alpha.
+fn shp_hd_color(uv: vec2f, span: vec2f, source_palette: u32) -> vec4f {
+    let print = shp_hd_footprint(uv, span);
+    let high = print.low + print.width;
+    let first = vec2i(floor(print.low));
+    var sum = vec4f(0.0);
+    var area = 0.0;
+    for (var y = first.y; y < first.y + 3; y++) {
+        let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
+        for (var x = first.x; x < first.x + 3; x++) {
+            let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
+            if wx > 0.001 && wy > 0.001 {
+                sum += shp_hd_texel(vec2i(x, y), source_palette) * (wx * wy);
+                area += wx * wy;
+            }
+        }
+    }
+    return shp_hd_straight(sum / max(area, 1e-6));
+}
+
+// `shp_hd_color` in four texels at most, for windowed replays
+// (`source_color_rect_fast`): exact at 100% and at 200% and in.
+fn shp_hd_color_fast(uv: vec2f, source_palette: u32) -> vec4f {
+    let print = shp_hd_footprint(uv, shp_hd_zoom_span());
+    if print.width.x < 1.02 {
+        return shp_hd_straight(shp_hd_texel(vec2i(floor(print.low + 0.5)), source_palette));
+    }
+    let near = vec2i(floor(print.low + 0.25 * print.width));
+    let far = vec2i(floor(print.low + 0.75 * print.width));
+    return shp_hd_straight(0.25 * (shp_hd_texel(near, source_palette)
+        + shp_hd_texel(vec2i(far.x, near.y), source_palette)
+        + shp_hd_texel(vec2i(near.x, far.y), source_palette)
+        + shp_hd_texel(far, source_palette)));
+}
+
+// A premultiplied colour with its cover for alpha, clear below a faint one.
+fn shp_hd_straight(premultiplied: vec4f) -> vec4f {
+    if premultiplied.a < 0.03 {
+        return vec4f(0.0);
+    }
+    return vec4f(min(premultiplied.rgb / premultiplied.a, vec3f(1.0)), min(premultiplied.a, 1.0));
 }
 
 // The level of an HD page of `size` texels to sample for UV derivatives
@@ -172,18 +287,14 @@ fn twin_lod(size: vec2u, uv_dx: vec2f, uv_dy: vec2f) -> f32 {
 // An HD page's `premultiplied` colour and `house` layer at a pixel whose
 // nearest level-0 index is `index`, as `source_color` returns a 1x pixel:
 // encoded colour, opaque. A pixel less than half covered at the level
-// sampled, or whose nearest level-0 texel is a hole, is a hole.
+// sampled, or whose nearest level-0 texel is a hole, is a hole, except on a
+// page with soft edges (`source_cover`), where its cover is its alpha.
 // House-colour texels are black on the page; their owner's ramp colour,
 // from the house ramps, comes in by their coverage at the step their
 // filtered layer gives.
 fn hd_source_color(premultiplied: vec4f, house: vec4f, index: u32, source_palette: u32) -> vec4f {
-    if source_cover() {
-        if premultiplied.a < 0.03 {
-            return vec4f(0.0);
-        }
-        return vec4f(min(premultiplied.rgb / premultiplied.a, vec3f(1.0)), premultiplied.a);
-    }
-    if premultiplied.a < 0.5 || index == 0u {
+    let soft = source_cover();
+    if select(premultiplied.a < 0.5 || index == 0u, premultiplied.a < 0.03, soft) {
         return vec4f(0.0);
     }
     var colour = premultiplied.rgb;
@@ -192,7 +303,7 @@ fn hd_source_color(premultiplied: vec4f, house: vec4f, index: u32, source_palett
         let ramp = textureLoad(source_ramps, picture_ramp_texel(source_palette, step), 0).rgb;
         colour = colour + srgb_encode(ramp) * house.g;
     }
-    return vec4f(min(colour / premultiplied.a, vec3f(1.0)), 1.0);
+    return vec4f(min(colour / premultiplied.a, vec3f(1.0)), select(1.0, premultiplied.a, soft));
 }
 
 // The index-plane texel `uv` addresses.
@@ -208,6 +319,28 @@ fn indexed_color(index: u32, source_palette: u32) -> vec4f {
     return vec4f(color.rgb, select(color.a, 0.0, index == 0u));
 }
 
+// How much of the pixel at `uv` the sprite covers: all of it on a page without
+// soft edges, whose index plane has the holes.
+fn sprite_cover(uv: vec2f, source_palette: u32, shadow: bool) -> f32 {
+    if source_twin() {
+        return cover_texel(uv, shadow).a;
+    }
+    if source_shp_hd_for(source_palette) {
+        return shp_hd_cover(uv);
+    }
+    return 1.0;
+}
+
+// The palette index of the pixel under `uv`, 0 where the sprite has none, for
+// blitters without soft edges: a page with them is cut at half a cover.
+fn stencil_index(uv: vec2f, source_palette: u32, shadow: bool) -> u32 {
+    let index = textureLoad(source_indices, source_texel(uv), 0).r;
+    if source_twin() || source_shp_hd_for(source_palette) {
+        return select(0u, max(index, 1u), sprite_cover(uv, source_palette, shadow) >= 0.5);
+    }
+    return index;
+}
+
 // The index the pixel under `uv` is lit by. A twin's own picture also covers
 // places the 1x one leaves clear: they are lit as any body pixel, where the
 // clear index 0 would leave them black.
@@ -218,24 +351,19 @@ fn lit_index(uv: vec2f) -> u32 {
 
 // The encoded colour of the source texel at `texel` (of the index plane),
 // whose palette index is `index`, for blitters that load texels instead of
-// sampling them. An HD twin larger than the index plane gives the twin texel
-// at the index texel's top-left; `source_color_at` takes the one under a UV.
+// sampling them. An RGBA HD twin larger than the index plane gives the twin
+// texel at the index texel's top-left; `source_color_at` takes the one under
+// a UV.
 fn source_color(texel: vec2i, index: u32, source_palette: u32) -> vec4f {
     let planes = vec2i(textureDimensions(source_indices));
-    var twin = vec2i(textureDimensions(t_sprite));
-    if source_shp_hd_for(source_palette) {
-        twin = vec2i(textureDimensions(source_house));
-    }
+    let twin = vec2i(textureDimensions(t_sprite));
     return loaded_source_color(texel, texel * twin / planes, index, source_palette);
 }
 
-// `source_color` for the texels under `uv`: the index plane's and, on an HD
-// twin, the twin's own.
+// `source_color` for the texels under `uv`: the index plane's and, on an RGBA
+// HD twin, the twin's own.
 fn source_color_at(uv: vec2f, index: u32, source_palette: u32) -> vec4f {
-    var twin = vec2f(textureDimensions(t_sprite));
-    if source_shp_hd_for(source_palette) {
-        twin = vec2f(textureDimensions(source_house));
-    }
+    let twin = vec2f(textureDimensions(t_sprite));
     let twin_texel = vec2i(clamp(uv * twin, vec2f(0.0), twin - 1.0));
     return loaded_source_color(source_texel(uv), twin_texel, index, source_palette);
 }
@@ -267,10 +395,13 @@ fn source_lit_rect(
         let span = 1.0 / max(camera.zoom, 1e-6);
         return indexed_mip_lit(uv, source_rect, index, source_palette, vec2f(span, span), split_emissive);
     }
+    if source_shp_hd_for(source_palette) {
+        return plain_filtered_source(shp_hd_color(uv, shp_hd_zoom_span(), source_palette));
+    }
     if source_rgba_mip(source_palette) {
         return plain_filtered_source(rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6)));
     }
-    if source_cover() {
+    if source_twin() {
         return plain_filtered_source(hd_source_color(cover_texel(uv, false), vec4f(0.0), index, source_palette));
     }
     return plain_filtered_source(source_color_at(uv, index, source_palette));
@@ -288,6 +419,9 @@ fn source_color_rect_fast(uv: vec2f, source_rect: vec4f, index: u32, source_pale
     if source_palette != 0u && !picture_house(source_palette) && !source_shp_hd_for(source_palette) {
         let span = 1.0 / max(camera.zoom, 1e-6);
         return indexed_mip_sample_4tap(uv, source_rect, index, source_palette, vec2f(span, span));
+    }
+    if source_shp_hd_for(source_palette) {
+        return shp_hd_color_fast(uv, source_palette);
     }
     if source_rgba_mip(source_palette) {
         return rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6));
@@ -638,11 +772,12 @@ fn indexed_mip_lit(
     return FilteredSource(vec4f(norm_enc, center.a), fb_enc, fb_weight_sum / total_weight);
 }
 
-// `source_color` with the index plane's `texel` and an HD twin's `twin_texel`.
+// `source_color` with the index plane's `texel` and an RGBA HD twin's
+// `twin_texel`.
 fn loaded_source_color(texel: vec2i, twin_texel: vec2i, index: u32, source_palette: u32) -> vec4f {
     if source_palette != 0u && !picture_house(source_palette) {
         if source_shp_hd_for(source_palette) {
-            return shp_hd_color(textureLoad(source_house, twin_texel, 0), index, source_palette);
+            return shp_hd_straight(shp_hd_texel(texel, source_palette));
         }
         return indexed_color(index, source_palette);
     }
@@ -669,8 +804,9 @@ fn rgba_source_color(color: vec4f) -> vec4f {
 // SHP pages (`SpriteAtlas`) filter in linear light across their footprint
 // below 100% zoom while staying pixel-exact at >= 100%; mipmapped RGBA atlas
 // pages (`OverlayAtlas`, `BridgeAtlas`) sample their linear-light mip chain
-// below 100%; HD pages (`source_hd`, `source_shp_hd_for`) sample at
-// `twin_lod`. Derivatives are taken first in uniform control flow.
+// below 100%; RGBA HD pages (`source_hd`) sample at `twin_lod`, SHP ones
+// average the texels under the pixel. Derivatives are taken first in uniform
+// control flow.
 fn sampled_source_lit_rect(
     uv: vec2f,
     source_rect: vec4f,
@@ -681,20 +817,15 @@ fn sampled_source_lit_rect(
     let uv_dx = dpdx(uv);
     let uv_dy = dpdy(uv);
     if source_palette != 0u && !picture_house(source_palette) {
-        if source_shp_hd_for(source_palette) {
-            let lod = twin_lod(textureDimensions(source_house), uv_dx, uv_dy);
-            return plain_filtered_source(shp_hd_color(
-                textureSampleLevel(source_house, s_sprite, uv, lod),
-                index,
-                source_palette,
-            ));
-        }
         let dims = vec2f(textureDimensions(source_indices));
-        let inv_zoom = 1.0 / max(camera.zoom, 1e-6);
         let raw_span = vec2f(
             length(vec2f(uv_dx.x, uv_dy.x)),
             length(vec2f(uv_dx.y, uv_dy.y)),
         ) * dims;
+        if source_shp_hd_for(source_palette) {
+            return plain_filtered_source(shp_hd_color(uv, raw_span, source_palette));
+        }
+        let inv_zoom = 1.0 / max(camera.zoom, 1e-6);
         // Snap 1:1 world quads back to `1 / camera.zoom` when subpixel vertex
         // snapping nudges non-dyadic derivatives slightly past 2.0 or 4.0.
         let tol = vec2f(max(0.05 * inv_zoom, 0.05));

@@ -231,7 +231,7 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
             kratos_aircraft_attitude,
         }
     }
@@ -430,7 +430,9 @@ impl GameEntityWire {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
-            locomotor.as_mut().and_then(|loco| loco.warp_teleport_mut())
+            locomotor
+                .as_mut()
+                .and_then(|loco| loco.warp_teleport_mut())
                 .and_then(|teleport| teleport.chrono_mut())
                 .is_some_and(|warp| warp.take_legacy_warp_out())
                 || self.temporal.chain_head().is_some()
@@ -543,7 +545,7 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
-_kratos_aircraft_attitude: Default::default(),
+            _kratos_aircraft_attitude: Default::default(),
             seldom: self.seldom.0,
             door: self.door,
             module_modifiers: None,
@@ -614,7 +616,10 @@ mod tests {
         assert!(loaded.parasite().class().is_some());
         assert_eq!(loaded.parasite().eater(), Some(0));
         assert!(loaded.parasite().is_paralyzed(9));
-        assert_eq!(loaded.parasite().launch_lock(), entity.parasite().launch_lock());
+        assert_eq!(
+            loaded.parasite().launch_lock(),
+            entity.parasite().launch_lock()
+        );
         assert!(loaded.parasite().limbo_reselect());
         assert_eq!(loaded.emp_remaining(), 23);
         loaded.expire_pending_entry(1);
@@ -715,7 +720,9 @@ mod tests {
             }),
             ("fall", |e| e.begin_bomb_fall()),
             ("lift", |e| e.lift_mut().set_swap_active_for_test(true)),
-            ("temporal", |e| e.set_temporal(TemporalState::warped_by_for_test(5))),
+            ("temporal", |e| {
+                e.set_temporal(TemporalState::warped_by_for_test(5))
+            }),
         ];
         for (name, write) in cases {
             let mut entity = plain.clone();
@@ -723,11 +730,15 @@ mod tests {
             assert!(entity.attachments.is_some(), "{name} is stored");
             let (bytes, loaded) = round_trip_bytes(&entity);
             assert_ne!(bytes, plain_bytes, "{name} reaches the wire");
-            assert!(loaded.attachments.is_some(), "{name} is stored after a load");
+            assert!(
+                loaded.attachments.is_some(),
+                "{name} is stored after a load"
+            );
         }
     }
 
     #[test]
+
     fn threat_avoidance_coefficient_round_trips_through_nav_overflow() {
         use crate::sim::components::NavigationState;
         use crate::util::native_x87::NativeF64Bits;
