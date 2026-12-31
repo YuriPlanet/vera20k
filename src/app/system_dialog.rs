@@ -221,19 +221,11 @@ fn native_crash_message(info: &crate::util::crash::CrashDialogInfo) -> (String, 
 /// Everything the native crash window draws in its initial state, read before
 /// the window exists so the window procedure never touches the language table.
 #[cfg(target_os = "windows")]
-struct NativeCrashText {
+struct NativeDialogText {
+    crash_dir: std::path::PathBuf,
     heading: String,
     subtitle: String,
-    error_type_label: String,
-    address_label: String,
-    thread_label: String,
-    dump_label: String,
     dir_label: String,
-    error_type: String,
-    address: String,
-    thread_id: String,
-    dump_name: String,
-    dump_size: Option<String>,
     crash_dir_parent: String,
     crash_dir_leaf: String,
     copy: String,
@@ -242,25 +234,36 @@ struct NativeCrashText {
     privacy: String,
     export_action: String,
     close: String,
+    content: NativeDialogContent,
 }
 
 #[cfg(target_os = "windows")]
-fn native_crash_text(info: &crate::util::crash::CrashDialogInfo) -> NativeCrashText {
+enum NativeDialogContent {
+    Crash {
+        error_type_label: String,
+        address_label: String,
+        thread_label: String,
+        dump_label: String,
+        error_type: String,
+        address: String,
+        thread_id: String,
+        dump_name: String,
+        dump_size: Option<String>,
+    },
+    Fatal {
+        body: String,
+    },
+}
+
+#[cfg(target_os = "windows")]
+fn native_crash_text(info: &crate::util::crash::CrashDialogInfo) -> NativeDialogText {
     let (dump_name, dump_size) = native_dump_display(info);
     let (crash_dir_parent, crash_dir_leaf) = split_path_lines(&info.crash_dir);
-    NativeCrashText {
+    NativeDialogText {
+        crash_dir: info.crash_dir.clone(),
         heading: crate::i18n::tr("VERA:CrashDialogHeading"),
         subtitle: crate::i18n::tr("VERA:CrashDialogSubtitle"),
-        error_type_label: crate::i18n::tr("VERA:CrashDialogErrorType"),
-        address_label: crate::i18n::tr("VERA:CrashDialogCrashAddress"),
-        thread_label: crate::i18n::tr("VERA:CrashDialogThreadId"),
-        dump_label: crate::i18n::tr("VERA:CrashDialogDumpFile"),
         dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
-        error_type: native_error_type(info.exception_code),
-        address: format!("0x{:X}", info.exception_address),
-        thread_id: info.thread_id.to_string(),
-        dump_name,
-        dump_size,
         crash_dir_parent,
         crash_dir_leaf,
         copy: crate::i18n::tr("VERA:CrashDialogCopy"),
@@ -269,11 +272,22 @@ fn native_crash_text(info: &crate::util::crash::CrashDialogInfo) -> NativeCrashT
         privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
         export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
         close: crate::i18n::tr("VERA:DiagnosticsExportClose"),
+        content: NativeDialogContent::Crash {
+            error_type_label: crate::i18n::tr("VERA:CrashDialogErrorType"),
+            address_label: crate::i18n::tr("VERA:CrashDialogCrashAddress"),
+            thread_label: crate::i18n::tr("VERA:CrashDialogThreadId"),
+            dump_label: crate::i18n::tr("VERA:CrashDialogDumpFile"),
+            error_type: native_error_type(info.exception_code),
+            address: format!("0x{:X}", info.exception_address),
+            thread_id: info.thread_id.to_string(),
+            dump_name,
+            dump_size,
+        },
     }
 }
 
 #[cfg(target_os = "windows")]
-fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeCrashText {
+fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeDialogText {
     let (dump_name, dump_size) = match info.dump_status {
         1 | 2 => (
             format!("hang-{}.dmp", info.sequence),
@@ -283,19 +297,11 @@ fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeCrashTex
         _ => (crate::i18n::tr("VERA:CrashDialogDumpMissing"), None),
     };
     let (crash_dir_parent, crash_dir_leaf) = split_path_lines(&info.crash_dir);
-    NativeCrashText {
+    NativeDialogText {
+        crash_dir: info.crash_dir.clone(),
         heading: crate::i18n::tr("VERA:HangDialogHeading"),
         subtitle: crate::i18n::tr("VERA:HangDialogSubtitle"),
-        error_type_label: crate::i18n::tr("VERA:HangDialogKind"),
-        address_label: crate::i18n::tr("VERA:HangDialogDuration"),
-        thread_label: crate::i18n::tr("VERA:HangDialogSequence"),
-        dump_label: crate::i18n::tr("VERA:HangDialogDumpFile"),
         dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
-        error_type: native_hang_kind(&info.kind),
-        address: format!("{:.1} s", info.stalled_s),
-        thread_id: format!("hang-{}.txt", info.sequence),
-        dump_name,
-        dump_size,
         crash_dir_parent,
         crash_dir_leaf,
         copy: crate::i18n::tr("VERA:CrashDialogCopy"),
@@ -304,7 +310,61 @@ fn native_hang_text(info: &crate::util::crash::HangDialogInfo) -> NativeCrashTex
         privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
         export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
         close: crate::i18n::tr("VERA:HangDialogWait"),
+        content: NativeDialogContent::Crash {
+            error_type_label: crate::i18n::tr("VERA:HangDialogKind"),
+            address_label: crate::i18n::tr("VERA:HangDialogDuration"),
+            thread_label: crate::i18n::tr("VERA:HangDialogSequence"),
+            dump_label: crate::i18n::tr("VERA:HangDialogDumpFile"),
+            error_type: native_hang_kind(&info.kind),
+            address: format!("{:.1} s", info.stalled_s),
+            thread_id: format!("hang-{}.txt", info.sequence),
+            dump_name,
+            dump_size,
+        },
     }
+}
+
+#[cfg(target_os = "windows")]
+fn native_fatal_text(
+    title: &str,
+    message: &str,
+    crash_dir: Option<std::path::PathBuf>,
+) -> NativeDialogText {
+    let crash_dir = crash_dir.unwrap_or_default();
+    let (crash_dir_parent, crash_dir_leaf) = if crash_dir.as_os_str().is_empty() {
+        (String::new(), String::new())
+    } else {
+        split_path_lines(&crash_dir)
+    };
+    let (subtitle, body) = split_fatal_message(message);
+    NativeDialogText {
+        crash_dir,
+        heading: title.to_owned(),
+        subtitle,
+        dir_label: crate::i18n::tr("VERA:CrashDialogCrashDir"),
+        crash_dir_parent,
+        crash_dir_leaf,
+        copy: crate::i18n::tr("VERA:CrashDialogCopy"),
+        copied: crate::i18n::tr("VERA:CrashDialogCopied"),
+        open_crash_dir: crate::i18n::tr("VERA:CrashDialogOpenCrashDir"),
+        privacy: crate::i18n::tr("VERA:CrashDialogPrivacy"),
+        export_action: crate::i18n::tr("VERA:DiagnosticsExportAction"),
+        close: crate::i18n::tr("VERA:DiagnosticsExportClose"),
+        content: NativeDialogContent::Fatal { body },
+    }
+}
+
+/// Split a fatal message into the short first paragraph the window draws as
+/// its subtitle and the details its panel wraps below it. A message without
+/// a paragraph break goes in the panel so no text is lost.
+#[cfg(target_os = "windows")]
+fn split_fatal_message(message: &str) -> (String, String) {
+    if let Some((first, rest)) = message.split_once("\n\n")
+        && !rest.trim().is_empty()
+    {
+        return (first.replace('\n', " "), rest.to_owned());
+    }
+    (String::new(), message.to_owned())
 }
 
 #[cfg(target_os = "windows")]
@@ -578,6 +638,14 @@ fn show_fatal(title: &str, message: &str) -> bool {
         return false;
     }
     crate::util::observability::with_user_modal(|| {
+        #[cfg(target_os = "windows")]
+        if native_crash::show_fatal(native_fatal_text(
+            title,
+            message,
+            crate::util::crash::crash_directory(),
+        )) {
+            return;
+        }
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
             show_error(title, message);
@@ -1074,22 +1142,31 @@ mod tests {
             "{}",
             text.subtitle
         );
+        let NativeDialogContent::Crash {
+            error_type_label,
+            address_label,
+            thread_label,
+            dump_label,
+            error_type,
+            address,
+            thread_id,
+            dump_name,
+            dump_size,
+        } = &text.content
+        else {
+            panic!("native crash text must use the crash details layout");
+        };
         let access = crate::i18n::tr("VERA:CrashErrorAccessViolation");
-        assert!(text.error_type.contains(&access), "{}", text.error_type);
+        assert!(error_type.contains(&access), "{error_type}");
+        assert!(error_type.contains("0xC0000005"), "{error_type}");
         assert!(
-            text.error_type.contains("0xC0000005"),
-            "{}",
-            text.error_type
+            !error_type.contains('{'),
+            "unfilled placeholder: {error_type}"
         );
-        assert!(
-            !text.error_type.contains('{'),
-            "unfilled placeholder: {}",
-            text.error_type
-        );
-        assert_eq!(text.address, "0x1CC2C4000002");
-        assert_eq!(text.thread_id, "22856");
-        assert_eq!(text.dump_name, "minidump.dmp");
-        assert_eq!(text.dump_size.as_deref(), Some("1.01 MB"));
+        assert_eq!(address, "0x1CC2C4000002");
+        assert_eq!(thread_id, "22856");
+        assert_eq!(dump_name, "minidump.dmp");
+        assert_eq!(dump_size.as_deref(), Some("1.01 MB"));
         assert_eq!(text.crash_dir_leaf, "ra2-test");
         assert!(
             text.crash_dir_parent.ends_with('\\'),
@@ -1098,10 +1175,10 @@ mod tests {
         );
         assert!(!text.crash_dir_leaf.is_empty());
         for value in [
-            &text.error_type_label,
-            &text.address_label,
-            &text.thread_label,
-            &text.dump_label,
+            error_type_label,
+            address_label,
+            thread_label,
+            dump_label,
             &text.dir_label,
             &text.copy,
             &text.copied,
@@ -1112,6 +1189,59 @@ mod tests {
         ] {
             assert!(!value.is_empty() && !value.contains('{'), "{value}");
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn native_fatal_text_splits_the_heading_and_keeps_the_crash_folder() {
+        let crash_dir = std::path::PathBuf::from(r"logs\crashes\ra2-test");
+        let message = "VERA20k ran into an internal error and has to close.\n\npanicked at \
+                       src\\render\\gpu.rs:1390:13:\nwgpu error\n\nThe log file has the \
+                       details:\nlogs\\ra2.log";
+        let text = native_fatal_text("VERA20k has stopped", message, Some(crash_dir.clone()));
+        assert_eq!(text.heading, "VERA20k has stopped");
+        assert_eq!(
+            text.subtitle,
+            "VERA20k ran into an internal error and has to close."
+        );
+        let NativeDialogContent::Fatal { body } = &text.content else {
+            panic!("fatal text must use the wrapped message layout");
+        };
+        assert!(body.contains("panic"), "{body}");
+        assert!(body.contains("wgpu error"), "{body}");
+        assert!(body.contains("ra2.log"), "{body}");
+        assert_eq!(text.crash_dir, crash_dir);
+        assert_eq!(text.crash_dir_leaf, "ra2-test");
+        assert!(!text.crash_dir_parent.is_empty());
+        for value in [
+            &text.dir_label,
+            &text.copy,
+            &text.copied,
+            &text.open_crash_dir,
+            &text.privacy,
+            &text.export_action,
+            &text.close,
+        ] {
+            assert!(!value.is_empty() && !value.contains('{'), "{value}");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn native_fatal_text_without_a_crash_folder_or_paragraph_break_still_fits() {
+        let text = native_fatal_text("VERA20k could not start", "startup failed", None);
+        assert_eq!(text.subtitle, "");
+        let NativeDialogContent::Fatal { body } = &text.content else {
+            panic!("fatal text must use the wrapped message layout");
+        };
+        assert_eq!(body, "startup failed");
+        assert!(text.crash_dir.as_os_str().is_empty());
+        assert!(text.crash_dir_parent.is_empty());
+        assert!(text.crash_dir_leaf.is_empty());
+        assert_eq!(
+            split_fatal_message("first\n\nsecond\n\nthird"),
+            ("first".to_owned(), "second\n\nthird".to_owned())
+        );
     }
 
     #[test]
