@@ -1226,6 +1226,12 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // Older generators start with an empty field.
+    Writer {
+        layout: 0xEA5B_103E,
+        after: &[0xE780_DEA0],
+        adds: &[Fields("GapGeneratorRuntime", &["cloak_field"])],
+    },
     // The dropship loadout: its settings, each player's picks and what still
     // has to arrive. Older games had none.
     Writer {
@@ -1423,6 +1429,18 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xB042_65EC,
         after: &[0x95EA_F39C, 0xAF2F_5E5F],
+        adds: &[],
+    },
+    // The cloak field and the later changes on main were saved separately.
+    Writer {
+        layout: 0xC0F5_D3D6,
+        after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
+    },
+    // Preserve bomber flight plans alongside current cloak and extension state.
+    Writer {
+        layout: 0xAC91_7B24,
+        after: &[0xB042_65EC, 0xC0F5_D3D6],
         adds: &[],
     },
 ];

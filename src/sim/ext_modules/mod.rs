@@ -103,6 +103,7 @@ pub mod claims;
 pub mod client_outbox;
 pub mod client_reads;
 mod standard_reads;
+pub use standard_reads::BatchReadIndex;
 pub mod snapshot_view;
 pub mod ingress;
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
@@ -689,6 +690,9 @@ pub struct Host<'a, 'f> {
     pub orders: &'a mut Vec<orders::PendingOrder>,
     /// The merged rules text (`rules_get`).
     pub rules_ini: Option<&'a IniFile>,
+    /// Lazy read index for a real module call only. Direct/native harness
+    /// hosts may mutate Simulation between reads and leave this disabled.
+    pub read_batch: Option<BatchReadIndex>,
 }
 
 impl Host<'_, '_> {
@@ -816,6 +820,16 @@ impl Host<'_, '_> {
         }
         let index = self.seat_house()?;
         standard_reads::StandardSeatView::new(self.sim, self.rules, index)
+            .map(|view| view.with_callback_batch(self.read_batch.as_ref()))
+    }
+
+    /// Conservatively drop callback facts before a mutation that can enter
+    /// trigger machinery. StandardPlayer otherwise cannot write world/rules;
+    /// accepted orders are queued, not applied during this guest callback.
+    fn invalidate_read_batch(&mut self) {
+        if let Some(batch) = self.read_batch.as_mut() {
+            *batch = standard_reads::BatchReadIndex::default();
+        }
     }
 
     /// Counts a call with which the calling bot helped its own house
@@ -921,6 +935,7 @@ impl Host<'_, '_> {
             houses: self.sim.houses(),
             resolved_terrain: self.sim.resolved_terrain(),
             overlay_grid: self.sim.overlay_grid(),
+            path_grid: self.sim.path_grid(),
             zone_grid: self.sim.zone_grid(),
             power_states: self.sim.power_states(),
             super_weapons: self.sim.super_weapons(),
@@ -965,6 +980,8 @@ pub struct Reader<'a> {
     pub(crate) houses: &'a Houses,
     pub(crate) resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     pub(crate) overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
+    /// Current canonical ground path grid for safe placement previews.
+    pub(crate) path_grid: Option<&'a crate::sim::pathfinding::PathGrid>,
     pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone_map::ZoneGrid>,
     pub(crate) power_states: &'a PowerStates,
     pub(crate) super_weapons: &'a std::collections::BTreeMap<
@@ -1244,7 +1261,19 @@ impl SimHost for Host<'_, '_> {
             return self.is_standard_player();
         }
         if table == vera20k_wasm_ext::triggers::TABLE_EVENT
-            && id == vera20k_wasm_ext::triggers::EVENT_ORDER_SUCCEEDED
+            && matches!(id, vera20k_wasm_ext::triggers::EVENT_ORDER_SUCCEEDED
+                | vera20k_wasm_ext::triggers::EVENT_ORDER_DISPATCHED
+                | vera20k_wasm_ext::triggers::EVENT_FACTORY_PRODUCT_ABANDONED
+                | vera20k_wasm_ext::triggers::EVENT_PRODUCTION_CANCELLED
+                | vera20k_wasm_ext::triggers::EVENT_SOLD
+                | vera20k_wasm_ext::triggers::EVENT_SALE_REFUND
+                | vera20k_wasm_ext::triggers::EVENT_REPAIR_TOGGLED
+                | vera20k_wasm_ext::triggers::EVENT_GRINDER_REFUND
+                | vera20k_wasm_ext::triggers::EVENT_SUICIDE_DETONATED
+                | vera20k_wasm_ext::triggers::EVENT_BOMB_EXPLODED
+                | vera20k_wasm_ext::triggers::EVENT_C4_PLANTED
+                | vera20k_wasm_ext::triggers::EVENT_C4_EXPLODED
+                | vera20k_wasm_ext::triggers::EVENT_ENGINEER_REPAIRED)
         {
             return self.is_standard_player();
         }
@@ -1324,7 +1353,8 @@ impl SimHost for Host<'_, '_> {
             let public_text = if matches!(
                 decoded,
                 Some(Ref::Type { .. }) | Some(Ref::Global)
-            ) {
+            ) || (matches!(decoded, Some(Ref::House(_))) && name == "Name")
+            {
                 self.reader().property_text(decoded.expect("matched Some above"), name)?
             } else {
                 None
@@ -1338,11 +1368,7 @@ impl SimHost for Host<'_, '_> {
                     Err(status) => (0, status),
                 });
             }
-            let Some(index) = self.seat_house() else {
-                return Ok((0, Status::Gone));
-            };
-            let Some(view) = standard_reads::StandardSeatView::new(self.sim, self.rules, index)
-            else {
+            let Some(view) = self.standard_view() else {
                 return Ok((0, Status::Gone));
             };
             return view.get(reference, prop);
@@ -1601,6 +1627,7 @@ impl SimHost for Host<'_, '_> {
         &mut self,
         def: &vera20k_wasm_ext::TriggerDef,
     ) -> Result<(i64, Status), Invalid> {
+        self.invalidate_read_batch();
         self.create_trigger(def)
     }
 
@@ -1611,6 +1638,7 @@ impl SimHost for Host<'_, '_> {
         if self.source.is_bot() && self.others_trigger(trigger) {
             return Ok(Status::Refused);
         }
+        self.invalidate_read_batch();
         self.remove_trigger(trigger)
     }
 
@@ -1624,6 +1652,7 @@ impl SimHost for Host<'_, '_> {
         if self.source.is_bot() && self.others_trigger(trigger) {
             return Ok(Status::Refused);
         }
+        self.invalidate_read_batch();
         self.bind_trigger(trigger, reference, true)
     }
 
@@ -1637,6 +1666,7 @@ impl SimHost for Host<'_, '_> {
         if self.source.is_bot() && self.others_trigger(trigger) {
             return Ok(Status::Refused);
         }
+        self.invalidate_read_batch();
         self.bind_trigger(trigger, reference, false)
     }
 
@@ -1768,6 +1798,10 @@ const READABLE: &[&str] = &[
     "LowPower",
     "IsDefeated",
     "IsHuman",
+    "Side",
+    "IsCivilian",
+    "Kills",
+    "Losses",
     "Rank",
     "Mission",
     "Ammo",
@@ -1816,6 +1850,11 @@ const READABLE: &[&str] = &[
     "DoorOpen",
     "Animating",
     "ImageOverride",
+    // StandardPlayer public object observations: the live weapon a slot
+    // currently selects (dynamic gunner / occupant included) and an
+    // occupied building's garrison firing reach.
+    "ActiveWeapon",
+    "OccupiedReach",
     // Projectiles (projectiles.rs, appendix 7.4).
     "VX",
     "VY",
@@ -1867,6 +1906,7 @@ const READABLE: &[&str] = &[
     // Superweapons (supers.rs).
     "Ready",
     "ChargePercent",
+    "RechargeTime",
     // Types and rules (props.rs).
     "Soylent",
     "Speed",
@@ -1894,6 +1934,9 @@ const READABLE: &[&str] = &[
     "Conventional",
     "Rocker",
     "InfDeath",
+    "Inaccurate",
+    "Arcing",
+    "Shadow",
     // Globals (cells.rs).
     "Difficulty",
     "MissionTimer",
@@ -1933,10 +1976,36 @@ const READABLE: &[&str] = &[
     "Passable.Float",
     "Passable.Amphibious",
     "Passable.FloatBeach",
+    // Provisional Fast Track 470..488 (candidate; upstream may renumber),
+    // without the reserved 474 and 475.
+    "SuperNukeTarget",
+    "SuperEmpTarget",
+    "SuperPreferredTarget",
+    "SuperPreferredKind",
+    "SuperSuspended",
+    "SuperChargeDrainState",
+    "SuperOneTime",
+    "SuperCanLose",
+    "SuperChargeOwner",
+    "SuperBuildingChargeCount",
+    "HouseHasWon",
+    "HouseHasLost",
+    "HouseOutcome",
+    "HouseOutcomeTimerLeft",
+    "HouseLeftGame",
+    "HouseToDie",
+    "HouseCiviliansEvacuated",
 ];
 
 /// Appendix 7.2's modifiable properties: `PROPERTIES` from the first to the
 /// last name.
+// All appendix 7.2 names in this range are recognized for `modify`, but only
+// `Stat::wired_property` entries have a Host handler. Seven legacy names are
+// intentionally unwired and return Unsupported for both get and modify until
+// their native owners exist: TargetPriorityMultiplier (44),
+// DamageReceivedExtra (47), ReflectDamagePercent (48), RevengeWeapon (49),
+// PenetratesForceShield (60), LaserTrailType (64), PowerOutage (65). They are
+// not in READABLE and `has_kind(TABLE_PROPERTY)` is false for them.
 const MODIFIABLE: (&str, &str) = ("ArmorMultiplier", "PowerOutage");
 
 fn property_id_range((first, last): (&str, &str)) -> std::ops::RangeInclusive<i32> {
@@ -2157,6 +2226,20 @@ impl Reader<'_> {
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
             "Index" => index as i64,
+            "Side" => i64::from(house.side_index()),
+            // Native `HouseTypeClass` side equals the `Civilian` side:
+            // `house_type_is_civilian` keeps the country lookup separate
+            // from `HouseState::side_index` (which has display fallbacks).
+            "IsCivilian" => i64::from(crate::sim::world::house_type_is_civilian(
+                self.interner,
+                self.houses,
+                id,
+                self.rules,
+            )),
+            // Score-screen totals: units + buildings killed/lost. Own-only
+            // through the seat/client gates; never a foreign house read.
+            "Kills" => i64::from(house.stats().kills()),
+            "Losses" => i64::from(house.stats().losses()),
             "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),
             "PowerDrain" => i64::from(drain),
@@ -2235,8 +2318,19 @@ impl Reader<'_> {
     /// from the store's owner and category index; with a type, only from the
     /// categories that have a type of that name.
     fn find_objects(&self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
+        let mut super_weapon_query = false;
         let wanted = match decode_ref(query.type_ref)? {
             None => None,
+            Some(Ref::Type {
+                kind: NAME_SUPER_WEAPON,
+                ..
+            }) => {
+                // SuperWeapon TypeRef on an Objects query is a typed parameter
+                // for the append-only SuperAffected/SuperCaptureEligible
+                // properties, not an object type filter.
+                super_weapon_query = true;
+                None
+            }
             Some(reference) => {
                 let found = match reference {
                     Ref::Type {
@@ -2256,6 +2350,23 @@ impl Reader<'_> {
                 })?)
             }
         };
+        if super_weapon_query {
+            for clause in &query.clauses {
+                let allowed = match clause.subject {
+                    vera20k_wasm_ext::ClauseSubject::Property(prop) => matches!(
+                        property_name(prop),
+                        Some("SuperAffected" | "SuperCaptureEligible" | "Owner")
+                    ),
+                    _ => false,
+                };
+                if !allowed {
+                    return Err(Invalid(
+                        "SuperWeapon Objects query only supports SuperAffected/SuperCaptureEligible/Owner property clauses"
+                            .to_owned(),
+                    ));
+                }
+            }
+        }
         let owner = match query.owner {
             0 => None,
             owner => match self.house(owner)? {
@@ -2984,6 +3095,7 @@ impl SimExtRuntime for Simulation {
             name: slot.name.as_deref(),
             orders: &mut slot.orders,
             rules_ini: rules_ini.as_ref(),
+            read_batch: source.is_bot().then(standard_reads::BatchReadIndex::default),
         };
         let result = f(&mut slot.module, &mut host);
         // Nested calls put their slots back before returning, and no call

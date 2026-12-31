@@ -60,6 +60,7 @@ pub mod sidebar_render;
 pub use vera20k_app_leaf::app::presentation::sidebar_surface;
 pub(crate) mod sidebar_text;
 pub mod state;
+pub mod teammate_cursor_marks;
 pub mod state_owners;
 pub mod sw_sidebar;
 pub(crate) mod sw_sidebar_build;

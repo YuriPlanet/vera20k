@@ -45,11 +45,10 @@
 //! It marks plain buildings (no weapon, factory, super weapon or sound of
 //! their own, empty, at full health, on Guard) and standing infantry (on
 //! Guard or Area Guard, at full health, standing ready with no target,
-//! order or fear). Everything else stays awake. A game where an extension
-//! plays marks nothing ([`Simulation::extension_steps_unsorted`]): its
-//! per-visit steps are not sorted yet.
-//! A campaign marks nothing either (`TechnoClass` vt+0x4A0's shroud prelude
-//! runs every visit there).
+//! order or fear). Everything else stays awake, and so does every object an
+//! extension's per-visit step can act on ([`extension_ai_acts`]). A campaign
+//! marks nothing (`TechnoClass` vt+0x4A0's shroud prelude runs every visit
+//! there).
 //!
 //! [`Simulation::check_idle_sleep`] runs every turn the pass would skip and
 //! panics if it changed anything but the visit counters: the object, the
@@ -656,7 +655,13 @@ pub(super) fn extension_ai_acts(
     if entity.seldom.ares.bounty_display.has_pending() {
         return true;
     }
-    if rules.kratos() && (object.kratos_freeze().frozen() || entity.kratos_ae_frozen()) {
+    // Kratos `AttachEffect::OnUpdate` counts its object's visits: an effect
+    // that runs, or one its type still has to give it.
+    if rules.kratos()
+        && (object.kratos_freeze().frozen()
+            || !object.kratos_attach_effect().is_empty()
+            || !entity.kratos_attach_effects().is_empty())
+    {
         return true;
     }
     if rules.phobos()
@@ -732,6 +737,7 @@ fn building_sleep(
         && !object.infantry_absorb
         && !object.overpowerable
         && !object.gap_generator
+        && !object.cloak_generator
         && !object.gate
         && !object.cloakable
         && object.powers_unit.is_none()

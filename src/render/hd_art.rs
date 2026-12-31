@@ -403,6 +403,12 @@ fn shared_colours(palette: &[u8]) -> Vec<[u8; 3]> {
         .collect()
 }
 
+/// The dump folder for a palette the pack lacks, shared across house colours.
+fn dump_palette_id(palette: &[u8]) -> u64 {
+    let colours = shared_colours(palette).concat();
+    frame_hash(colours.len() as u32, 1, &colours)
+}
+
 /// The mean distance between the [`shared_colours`] of two palettes.
 fn palette_distance(a: &[u8], b: &[u8]) -> f32 {
     let (a, b) = (shared_colours(a), shared_colours(b));
@@ -578,9 +584,14 @@ impl ShpHd {
 
     /// The key of the frame `hash` ([`frame_hash`]) with its picture from the
     /// [`Reference`] `reference`: one frame may be drawn in two palettes and
-    /// have a picture for each.
-    fn frame_id(&self, hash: u64, reference: Option<usize>) -> u64 {
-        let which = reference.unwrap_or(self.references.len()) as u64;
+    /// have a picture for each. While dumping, each missing palette folder
+    /// needs its own request even when the indices are identical.
+    fn frame_id(&self, hash: u64, reference: Option<usize>, palette: &[u8]) -> u64 {
+        let which = match reference {
+            Some(at) => at as u64,
+            None if self.dump.is_some() => dump_palette_id(palette),
+            None => self.references.len() as u64,
+        };
         hash ^ which.wrapping_mul(0x9e37_79b9_7f4a_7c15)
     }
 
@@ -724,7 +735,7 @@ impl ShpHd {
             .rows
             .entry(entry.source_palette)
             .or_insert_with(|| Reference::for_row(references, palette));
-        let frame = self.frame_id(hash, reference);
+        let frame = self.frame_id(hash, reference, palette);
         if let Some(waiting) = self.waiting.get_mut(&frame) {
             waiting.keys.push((key.clone(), entry));
         } else if let Some(spot) = self.frames.get(&frame) {
@@ -886,8 +897,7 @@ impl ShpHd {
         };
         let mut dir = dump.clone();
         if let Some(palette) = &frame.palette {
-            let colours = shared_colours(palette).concat();
-            let name = frame_hash(colours.len() as u32, 1, &colours);
+            let name = dump_palette_id(palette);
             dir = dir.join(PALETTES).join(format!("{name:016x}"));
         } else if let Some(at) = frame.reference
             && let Ok(within) = self.references[at]
@@ -1172,9 +1182,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// One frame drawn in two palettes has a picture for each, from the pack's
-    /// folder and from the folder of that palette; drawn in one the pack has
-    /// nothing for it draws 1x, and a dump names all it lacks.
+    #[test]
+    fn identical_frames_need_one_dump_request_per_missing_palette_folder() {
+        let mut hd = ShpHd::new(Vec::new(), 64);
+        let hash = frame_hash(2, 1, &[5, 6]);
+        let blue = palette(|_| [0, 0, 255]);
+        let green = palette(|_| [0, 255, 0]);
+        let mut other_house = blue.clone();
+        other_house[16 * 4] = 255;
+        hd.dump = None;
+        assert_eq!(
+            hd.frame_id(hash, None, &blue),
+            hd.frame_id(hash, None, &green)
+        );
+        hd.dump = Some(PathBuf::from("dump"));
+        let first = hd.frame_id(hash, None, &blue);
+        assert_ne!(first, hd.frame_id(hash, None, &green));
+        assert_eq!(first, hd.frame_id(hash, None, &other_house));
+    }
+
+    /// The first two palettes have pictures. The other two draw 1x and
+    /// each get both frames in their own dump folder.
     #[test]
     #[ignore = "requires a GPU; pictures by palette on the HD pages"]
     fn each_palette_has_its_own_pictures() {
@@ -1187,8 +1215,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("vera-hd-palettes-{}", std::process::id()));
         let effects = root.join(PALETTES).join("effects");
         std::fs::create_dir_all(&effects).unwrap();
-        // Rows 1 to 3: the units', the effects', and one without pictures.
-        let rows = [[80, 80, 80], [255, 200, 90], [0, 0, 255]].map(|colour| palette(|_| colour));
+        let rows = [[80, 80, 80], [255, 200, 90], [0, 0, 255], [0, 255, 0]]
+            .map(|colour| palette(|_| colour));
         let indices = |frame: u16| vec![7 + frame as u8; (SIDE * SIDE) as usize];
         for (dir, row, rgba) in [
             (&root, &rows[0], [90, 70, 60, 255]),
@@ -1205,7 +1233,7 @@ mod tests {
         hd.set_active(true);
         let mut pages = Vec::new();
         // The type's name says the row, its frame which picture.
-        let keys: Vec<ShpSpriteKey> = ["1", "2", "3"]
+        let keys: Vec<ShpSpriteKey> = ["1", "2", "3", "4"]
             .into_iter()
             .flat_map(|row| [key(row, 0), key(row, 1)])
             .collect();
@@ -1251,6 +1279,8 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         ];
         for (shown, expected) in shown.iter().zip(expected) {
             let near = shown.zip(expected).is_none_or(|(shown, expected)| {
@@ -1264,11 +1294,13 @@ mod tests {
         };
         assert!(!missing("", 0) && missing("", 1));
         assert!(!missing("palettes/effects", 0) && missing("palettes/effects", 1));
-        let colours = shared_colours(&rows[2]).concat();
-        let new = format!("palettes/{:016x}", frame_hash(717, 1, &colours));
-        assert!(missing(&new, 0) && missing(&new, 1));
-        let palette = std::fs::read(root.join("dump").join(new).join("reference.pal")).unwrap();
-        assert_eq!(palette, palette_file(&rows[2]));
+        for row in &rows[2..] {
+            let colours = shared_colours(row).concat();
+            let new = format!("palettes/{:016x}", frame_hash(717, 1, &colours));
+            assert!(missing(&new, 0) && missing(&new, 1));
+            let palette = std::fs::read(root.join("dump").join(new).join("reference.pal")).unwrap();
+            assert_eq!(palette, palette_file(row));
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

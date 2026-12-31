@@ -468,7 +468,7 @@ impl Simulation {
                 DOMAIN_FORCES | DOMAIN_PRODUCTION
             }
             MegaMission {
-                mission: MissionType::Enter,
+                mission: MissionType::Enter | MissionType::Eaten,
                 target: None,
                 destination: Some(Entity(_)),
                 ..
@@ -1270,6 +1270,12 @@ mod tests {
             target_rx: u16::MAX,
             target_ry: 42,
         };
+        assert!(!sim.admits_order(&command));
+        use crate::rules::mission_data::MissionType;
+        use crate::sim::combat::TargetKind;
+        command.payload = Command::clicked_mission(1, MissionType::Eaten, TargetKind::Entity(2));
+        assert!(sim.admits_order(&command));
+        command.payload = Command::clicked_mission(1, MissionType::Eaten, TargetKind::Cell(3, 4));
         assert!(!sim.admits_order(&command));
         command.payload = Command::Destruct;
         assert!(!sim.admits_order(&command));

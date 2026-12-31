@@ -754,7 +754,7 @@ pub(super) fn resolve_defenses(
         let (after, reflections, shots) = crate::sim::kratos_attach_effect::apply_revenge_on_damage(
             &mut ctx.substrate.entities,
             &mut ctx.interner,
-            &mut ctx.main_rng,
+            ctx.scenario_rng,
             rules,
             target_id,
             before,
@@ -832,7 +832,7 @@ pub(super) fn resolve_defenses(
             event.attacker_id,
             target_id,
             real_damage,
-            &mut ctx.main_rng,
+            ctx.scenario_rng,
             ctx.houses,
             ctx.house_alliances,
             ctx.map.resolved_terrain.as_ref(),

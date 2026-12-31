@@ -689,11 +689,12 @@ fn engine_platform_and_process_reads_have_pinned_files() {
 /// Engine reads of what differs per client: PlayerPtr (`current_house`), the
 /// observer Houses, IsHumanPlayer (`0x0050B6F0`, `is_human_player` and its
 /// `house_is_human_player` wrapper), Techno+0x41A and +0x41B
-/// (`owned_by_current_house`, `discovered_by_current_house`) and the local
-/// player's name and defeat. In a network game no decision every peer shares
-/// may depend on them; `shared_owned_by_current_house` and HasOccurred53 show
-/// the adaptation. Each read pinned here, by file and count, was reviewed: it
-/// feeds drawing, sound, EVA or input, runs in campaigns only, is
+/// (`owned_by_current_house`, `discovered_by_current_house`), the local
+/// player's name and defeat, and what that player has selected. In a network
+/// game no decision every peer shares may depend on them;
+/// `shared_owned_by_current_house` and HasOccurred53 show the adaptation.
+/// Each read pinned here, by file and count, was reviewed: it feeds drawing,
+/// sound, EVA, input or the selection itself, runs in campaigns only, is
 /// network-adapted, or is unreachable.
 #[test]
 fn engine_per_client_reads_have_pinned_callers() {
@@ -922,6 +923,67 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/world_commands/selection.rs", 1),
                 ("sim/world/world_hash.rs", 1),
+            ],
+        ),
+        // What this player has selected. Every other machine has nothing
+        // selected for that player, so an order that depends on it is made
+        // where the player gives it (the key handlers in `app/input`), never
+        // while the simulation carries one out.
+        (
+            "is_selected",
+            &[
+                // Units a collapsing building throws out stay selected.
+                ("sim/ares_rubble.rs", 2),
+                // Mind-control lines, drawn only.
+                ("sim/capture_manager.rs", 2),
+                // Whether to select a parasite again when it comes out; the
+                // hash leaves that memo out.
+                ("sim/combat/parasite.rs", 1),
+                // Survivors of a selected unit are selected in its place.
+                ("sim/combat/receiver_death.rs", 1),
+                ("sim/combat/world_receiver/entity_phases.rs", 1),
+                // The column's own readers and its save record.
+                ("sim/entity_store/components.rs", 2),
+                ("sim/game_entity/wire.rs", 1),
+                // The idle comment (sound, on the unhashed Main RNG).
+                ("sim/infantry.rs", 1),
+                // A selected host's Kratos gifts are selected too.
+                ("sim/kratos_attach_effect.rs", 1),
+                // Losing power or an EMP doesn't deselect its victim.
+                ("sim/powered_unit.rs", 1),
+                // Planning mode: partners are selected together, routes drawn.
+                ("sim/world/follow_ups.rs", 1),
+                ("sim/world/planning.rs", 2),
+                // Deselects what the player's shroud covers.
+                ("sim/world/shroud_refresh.rs", 1),
+                ("sim/world/world_commands/selection.rs", 5),
+                // A unit stays selected when it deploys or packs up.
+                ("sim/world/world_spawn.rs", 2),
+            ],
+        ),
+        (
+            "selected_ids",
+            &[
+                // The offline trainer's promotion, and the debug event log.
+                ("sim/cheats.rs", 2),
+                ("sim/entity_store/components.rs", 1),
+                // A path search's own list of peers, not the player's.
+                ("sim/movement/path_markers.rs", 2),
+            ],
+        ),
+        (
+            "first_selected_id",
+            &[
+                ("sim/entity_store/components.rs", 1),
+                ("sim/world/world_commands/selection.rs", 3),
+            ],
+        ),
+        (
+            "selected_or_on_mission_ids",
+            &[
+                ("sim/entity_store/components.rs", 1),
+                // Which planned routes to draw.
+                ("sim/world/planning.rs", 1),
             ],
         ),
         (
@@ -5365,3 +5427,43 @@ mod ecs_ownership;
 
 // A ratchet that keeps combat and damage code on the owners it uses.
 mod combat_world;
+
+/// Production readers call these two world re-exports directly. A test-only
+/// cfg on the re-export makes non-test builds unresolved; keep the guard
+/// alongside the other source-level ownership invariants.
+#[test]
+fn world_reexports_used_by_production_are_not_cfg_test_gated() {
+    let path = src_root().join("sim/world/mod.rs");
+    let source = fs::read_to_string(&path).expect("read src/sim/world/mod.rs");
+    let lines: Vec<&str> = source.lines().collect();
+    for needle in [
+        "pub fn order_actor_admits(",
+        "use world_spawn::can_undeploy_building_runtime;",
+    ] {
+        let idx = lines
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing world re-export {needle}"));
+        assert!(
+            idx > 0,
+            "world re-export must stay in the production module"
+        );
+        let mut at = idx;
+        while at > 0 {
+            at -= 1;
+            let line = lines[at].trim();
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            if line.starts_with("#[") {
+                assert!(
+                    !(line.starts_with("#[cfg") && line.contains("test")),
+                    "{needle} is production-used and must not be cfg(test)-gated (line {})",
+                    at + 1
+                );
+                continue;
+            }
+            break;
+        }
+    }
+}

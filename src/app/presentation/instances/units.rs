@@ -1285,7 +1285,7 @@ pub(crate) fn unit_visitor<'a>(
                 let model = models.get(type_str, turret_index, || {
                     let turret_offset =
                         art_reg
-                            .and_then(|art| art.get(type_str))
+                            .and_then(|art| drawn_model_art_entry(art, type_str, model_object))
                             .map_or([0; 3], |entry| {
                                 entry.effective_turret_offset(
                                     rules.is_some_and(|rules| rules.phobos()),
@@ -2400,6 +2400,21 @@ pub(super) fn drawn_model_object<'r>(
         interner.object_type(entity.type_ref(), rules)
     } else {
         rules.object(model)
+    }
+}
+
+/// The ART section a drawn voxel unit reads its `TurretOffset` from: the
+/// drawn type's rules `Image=` section, falling back to its own ID when the
+/// selected model has no rules record. This is the same section `firer_art`
+/// reads for FLH, so the drawn turret and its firing offset stay in step.
+pub(super) fn drawn_model_art_entry<'r>(
+    art: &'r crate::rules::art_data::ArtRegistry,
+    type_id: &str,
+    object: Option<&crate::rules::object_type::ObjectType>,
+) -> Option<&'r crate::rules::art_data::ArtEntry> {
+    match object {
+        Some(object) => art.resolve_metadata_entry(type_id, &object.image),
+        None => art.get(type_id),
     }
 }
 

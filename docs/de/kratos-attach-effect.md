@@ -121,7 +121,7 @@ startet dessen Nachladeuhr neu, verweigert die Auswahl eines `VirtualUnit`-Stand
 die Auswahl mit `SelectToMaster` an den Master um, leitet die Kill-Erfahrung eines Stands mit
 `ExperienceToMaster` anteilig an den trainierbaren Master um (und überspringt dessen native
 Eigenauszeichnung) und bei gespawntem Master mit `ExperienceToSpawnOwner` diese Erfahrung sowie
-den Kugelbesitz der Todeswaffe an den lebenden Spawn-Owner; die `Guard`/`Stop`-Befehle des Masters werden an lebende, nicht ausgewählte Stände derselben Haustruppe weitergeleitet (`Guard` erteilt AreaGuard auf der eigenen aktuellen Zelle des Stands, `Stop` erteilt IDLE); hängt `AttachEffects`/
+den Kugelbesitz der Todeswaffe an den lebenden Spawn-Owner; die Tasten `Guard` und `Stop` gelten außer für den ausgewählten Master auch für dessen lebende, nicht ausgewählte Stände derselben Haustruppe und deren eigene Stände (`Guard` erteilt AreaGuard auf der eigenen aktuellen Zelle des Stands, `Stop` erteilt IDLE); hängt `AttachEffects`/
 `AttachEffectsFromMaster`/`AttachEffectsFromSource`/`AttachEffectsFromSpawnOwner` an,
 entfernt den Stand bei Effektende oder Pause, explodiert oder verschwindet beim Host-Tod
 gemäß `ExplodesWithMaster` und lässt ihn beim Detonieren eines `MissileSpawn=yes`-Raketenmasters

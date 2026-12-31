@@ -1437,14 +1437,19 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, and the absent kratos_aircraft_attitude option add their wire bytes"
+        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 2,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option and the cloak generator field add their wire bytes"
     );
 
     let mut missing = Vec::new();
     let (restored, rest) =
         save_codec::deserialize_previous::<GameEntity>(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
+    assert_eq!(
+        restored.building.gap_generator.cloak_field(),
+        Default::default(),
+        "older entities start without a field"
+    );
     assert_eq!(
         restored.charge_turret_state_for_test(),
         (42, CdTimer::default()),
@@ -2020,4 +2025,27 @@ fn older_armies_keep_their_transports_without_new_passenger_raids() {
     assert_eq!(army.pending_sales.get(&37), Some(&790));
     let active = save_codec::serialize(&army).unwrap();
     assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+/// Both branches froze the same empty map. Their player saves should
+/// become identical after conversion, including the merged writer's save.
+#[test]
+fn the_cloak_generator_and_main_saves_converge() {
+    use crate::sim::snapshot::frozen_saves;
+
+    crate::test_fixture::on_game_stack(|| {
+        let merged = "C0F5D3D6";
+        let convert = |name: &str| {
+            let bytes = frozen_saves::decoded(name);
+            if GameSnapshot::read_preamble(&bytes).unwrap().layout == CURRENT {
+                bytes
+            } else {
+                migrate_named(bytes, merged).unwrap()
+            }
+        };
+        let expected = convert(merged);
+        for source in ["EA5B103E", "AF2F5E5F"] {
+            assert!(convert(source) == expected, "conversion from {source}");
+        }
+    });
 }

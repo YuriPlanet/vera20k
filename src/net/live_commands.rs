@@ -795,6 +795,11 @@ impl LiveCommandSession {
         )
     }
 
+    /// Global messages still held for sending or for their acknowledgement.
+    pub fn queued_global_sends(&self) -> usize {
+        self.transport.global().queued_send_count()
+    }
+
     pub fn send_terminal_global(
         &mut self,
         payload: &[u8],
