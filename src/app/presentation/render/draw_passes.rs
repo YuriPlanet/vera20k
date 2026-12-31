@@ -1135,10 +1135,21 @@ pub(super) fn dispatch_draw_passes<S>(
         .atlases()
         .selection_overlay()
         .map(|overlay| overlay.white_texture());
+    let teammate_arrow = match_state
+        .match_presentation
+        .atlases()
+        .software_cursor()
+        .and_then(crate::app::presentation::teammate_cursor_marks::arrow)
+        .map(|(frame, _)| &frame.texture);
     for (texture, key) in [
         (beacon_label_solid, "beacon_label_fill"),
         (beacon_label_solid, "beacon_label_outline"),
         (Some(renderer.bit_font.atlas()), "beacon_label_text"),
+        // VERA's teammate cursors (`teammate_cursor_marks`).
+        (teammate_arrow, "teammate_cursor_arrows"),
+        (beacon_label_solid, "teammate_cursor_fill"),
+        (beacon_label_solid, "teammate_cursor_border"),
+        (Some(renderer.bit_font.atlas()), "teammate_cursor_names"),
     ] {
         draw_pooled_passthrough(
             &mut pass,

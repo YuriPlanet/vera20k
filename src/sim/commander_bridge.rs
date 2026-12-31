@@ -1747,6 +1747,235 @@ pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     })
 }
 
+/// Expected income for an eligible neutral after the controller takes ownership.
+pub fn neutral_salvage(
+    sim: &Simulation,
+    rules: &RuleSet,
+    controller: u64,
+    target: u64,
+    building: u64,
+) -> Option<i32> {
+    let owner = sim.entities().get(controller)?.owner();
+    let house = sim.houses().get(&owner)?;
+    let b = sim.entities().get(building)?;
+    let plant = sim.interner().object_type(b.type_ref(), rules)?;
+    let unit = sim.entities().get(target)?;
+    let ty = sim.interner().object_type(unit.type_ref(), rules)?;
+    let infantry = unit.category() == crate::map::entities::EntityCategory::Infantry;
+    if b.owner() != owner
+        || !crate::sim::capture_manager::can_capture(
+            sim.entities(),
+            sim.interner(),
+            sim.session().binary_frame(),
+            controller,
+            target,
+            rules,
+        )
+    {
+        return None;
+    }
+    if plant.grinding {
+        if !crate::sim::building_entry::accepts_grind_type(plant, ty, infantry, true, rules) {
+            return None;
+        }
+    } else if !rules.ra2() || !plant.cloning || !infantry {
+        return None;
+    }
+    let refund = crate::sim::production::type_refund(
+        rules,
+        ty,
+        house,
+        &house.cost_factors_for(ty),
+        sim.session().rule_policy(),
+        false,
+    );
+    (refund > 0).then_some(refund)
+}
+
+/// A positive limit frees distant victims when Phobos is active.
+pub fn control_limit(_ty: &ObjectType) -> i32 {
+    #[cfg(feature = "phobos")]
+    {
+        _ty.mind_control_range_limit
+    }
+    #[cfg(not(feature = "phobos"))]
+    {
+        0
+    }
+}
+
+pub fn can_pay_for_repair(
+    sim: &Simulation,
+    rules: &RuleSet,
+    unit: u64,
+    bay: &crate::rules::object_type::ObjectType,
+) -> bool {
+    let Some(entity) = sim.entities().get(unit) else {
+        return false;
+    };
+    let Some(ty) = sim.interner().object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    crate::sim::radio::receive::vehicle_repair_cost(rules, bay, ty).is_some_and(|cost| {
+        crate::sim::credit_income::available_money(sim.houses(), entity.owner()) >= cost
+    })
+}
+
+pub struct FriendlyShot<'a> {
+    pub sonic: bool,
+    pub raw: i32,
+    pub spread_sq: i32,
+    warhead: &'a crate::rules::warhead_type::WarheadType,
+    pub min_range: i32,
+    pub range: i32,
+}
+
+impl FriendlyShot<'_> {
+    /// Forced fire aims at the cell, not the object. Use the same impact
+    /// coordinates and distance cutoff as the ground damage receiver.
+    pub fn ground_damage(&self, sim: &Simulation, rules: &RuleSet, source: u64, id: u64) -> Option<i32> {
+        let (unit, status) = sim.entities().get_with_status(id)?;
+        let terrain = sim.map.resolved_terrain.as_ref();
+        let aim = crate::sim::projectile::cell_target_coord(
+            terrain, unit.position.rx(), unit.position.ry(),
+        );
+        let at = crate::sim::movement::ground_pose::object_location(unit, status.on_bridge(), terrain);
+        let distance = crate::util::native_x87::distance_3d_leptons(
+            [aim.x, aim.y, aim.z], [at.x, at.y, at.z],
+        );
+        let wh = self.warhead;
+        let target = sim.interner().object_type(unit.type_ref(), rules)?;
+        let shooter = sim.entities().get(source)?;
+        if target.immune || unit.effect_unkillable()
+            || (target.type_immune && unit.owner() == shooter.owner()
+                && unit.type_ref() == shooter.type_ref())
+            || i64::from(distance) > crate::sim::combat::cell_spread::splash_threshold_leptons(wh.cell_spread_f64)
+        {
+            return None;
+        }
+        // A never-fired weapon need not have an interned warhead yet.
+        let amount = crate::sim::combat::damage::kernel::apply_warhead_damage(
+            self.raw, wh.cell_spread_f64, wh.percent_at_max_f64,
+            wh.interaction(target.armor_id()).multiplier(), distance,
+            sim.session().no_damage(), rules.combat_damage.max_damage,
+        );
+        (amount > 0).then_some(amount)
+    }
+}
+
+/// Use the actual weapon selected for the ground cell. A secondary
+/// weapon that can damage the captive might not fire on a cell order.
+pub fn friendly_shot<'a>(
+    sim: &Simulation,
+    rules: &'a RuleSet,
+    id: u64,
+    cell: (u16, u16),
+    armor: usize,
+) -> Option<FriendlyShot<'a>> {
+    use crate::sim::combat::{TargetKind, combat_weapon};
+    let entities = sim.entities();
+    let Some(actor) = entities.get(id) else {
+        return None;
+    };
+    let Some(ty) = sim.interner().object_type(actor.type_ref(), rules) else {
+        return None;
+    };
+    let stage = if ty.is_gattling {
+        entities.gattling(id).stage()
+    } else {
+        0
+    };
+    let facts = combat_weapon::attacker_facts_with_gattling_stage(
+        actor,
+        entities.mission(id).unwrap_or_default(),
+        ty,
+        stage,
+    );
+    let Some((_, Some(selected))) = combat_weapon::select_weapon_against(
+        rules,
+        actor,
+        ty,
+        &facts,
+        Some(&TargetKind::Cell(cell.0, cell.1)),
+        entities,
+        &sim.terrain_objects,
+        sim.map.overlay_grid.as_ref(),
+        sim.session().binary_frame(),
+        sim.interner(),
+        sim.map.resolved_terrain.as_ref(),
+        Some(&sim.house_alliances),
+    ) else {
+        return None;
+    };
+    let wh = selected.warhead;
+    let w = selected.weapon;
+    (w.damage > 0
+        && !w.suicide
+        && !wh.parasite
+        && (ty.ammo <= 0 || actor.ammo_current() > 0)
+        && !wh.mind_control
+        && wh.affects_owner.unwrap_or(wh.affects_allies)
+        && wh.verses_f64.get(armor).is_some_and(|&v| v > 0.0)
+        && w.projectile
+            .as_deref()
+            .and_then(|id| rules.projectile(id))
+            .is_none_or(|shot| shot.ag))
+    .then(|| FriendlyShot {
+        sonic: wh.sonic,
+        raw: w.damage,
+        warhead: wh,
+        spread_sq: { let radius=wh.cell_spread_f64.max(0.0); (radius*radius).floor() as i32 },
+        min_range: w.minimum_range_leptons,
+        range: w.range_leptons,
+    })
+}
+
+/// Approximate remaining life in frames after a parasite attaches. Use the
+/// same elite weapon slot as the bite, excluding naval grapples.
+pub fn bite_budget(
+    sim: &Simulation,
+    rules: &RuleSet,
+    host: u64,
+    hp: i32,
+    armor: usize,
+) -> Option<(i32, i32)> {
+    let id = sim.entities().get(host)?.parasite().eater()?;
+    let eater = sim.entities().get(id)?;
+    let ty = sim.interner().object_type(eater.type_ref(), rules)?;
+    if crate::sim::combat::parasite::owner_uses_grapple(ty) {
+        return None;
+    }
+    let gun = crate::sim::combat::combat_weapon::weapon_for_index(ty, eater.veterancy.rank(), 0)?
+        .weapon(rules)?;
+    let wh = rules.weapon_warhead(gun)?;
+    let bite = (f64::from(gun.damage) * wh.verses_f64.get(armor)?).round() as i32;
+    let next = eater
+        .parasite()
+        .class()?
+        .frames_until_bite(sim.session().binary_frame());
+    (wh.parasite && bite > 0).then(|| {
+        (
+            next.saturating_add(((hp - 1).max(0) / bite).saturating_mul(gun.rof.max(1))),
+            ty.suppression_threshold,
+        )
+    })
+}
+
+/// The engine's preferred adjacent exit before a ground transport turns.
+pub fn passenger_exit(sim: &Simulation, id: u64) -> Option<(u16, u16)> {
+    crate::sim::transport_unload::pick_exit_octant(
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        sim.entities(),
+        sim.interner(),
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session().binary_frame(),
+        sim.entities().get(id)?,
+    )
+    .map(|(exit, _)| exit)
+}
+
 pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
     !crate::sim::ai_tech_sites::explodes(ty)
         && rules
@@ -2029,6 +2258,11 @@ impl IncomingImpact<'_> {
                 )?))
             })
     }
+}
+
+/// The same owner and type checks used by the Eaten mission.
+pub fn accepts_salvage(sim: &Simulation, rules: &RuleSet, building: u64, unit: u64) -> bool {
+    sim.can_grind_techno(building, unit, rules)
 }
 
 /// Resolve a radiation pulse with the normal receiver, including its minimum

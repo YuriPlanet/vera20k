@@ -6,7 +6,8 @@
 //!
 //! Parts: `records` (native record encode/decode), `wall_sale` (selling a wall
 //! at a cell), `selection` (rally points and selection), `admission` (ownership
-//! checks and command subjects), `stop` (Phobos's Stop).
+//! checks and command subjects), `stand_orders` (the companions a key also
+//! orders), `stop` (Phobos's Stop).
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
@@ -127,6 +128,7 @@ pub(crate) use wall_sale::begin_wall_sale;
 mod admission;
 mod records;
 mod selection;
+mod stand_orders;
 mod stop;
 mod wall_sale;
 
@@ -142,18 +144,6 @@ struct CommandExecContext<'k> {
     granted_source: Option<(i8, InternedId)>,
     planned: bool,
     auxiliary: MegaMissionTarget,
-}
-
-impl CommandExecContext<'_> {
-    fn command_sender(&self) -> CommandSender {
-        if self.module_order {
-            CommandSender::ModuleOrder
-        } else if self.house_order {
-            CommandSender::HouseOrder
-        } else {
-            CommandSender::Player(self.sender)
-        }
-    }
 }
 
 /// Output of [`Simulation::admit_and_decode_command`]: the admitted command
@@ -314,7 +304,10 @@ impl Simulation {
             && self
                 .interner
                 .key_id(owner.into())
-                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+                .is_some_and(|owner| {
+                    super::owner_is_human(&self.session, &self.houses, owner)
+                        && self.houses.get(&owner).is_some_and(|house| !house.bot_seat())
+                })
     }
 
     fn cameo_at_factory<'k>(
@@ -623,7 +616,6 @@ impl Simulation {
         rules: &RuleSet,
     ) -> Result<AdmittedCommand<'a, 'k>, CommandRefusal> {
         let module_order = sender == CommandSender::ModuleOrder;
-
         let (sender, house_order) = match sender {
             CommandSender::Player(source) => (source, false),
             CommandSender::HouseOrder | CommandSender::ModuleOrder => (None, true),
@@ -1082,9 +1074,8 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         skip_postlude: &mut bool,
     ) -> Result<(), CommandRefusal> {
-        let forwarded_sender = ctx.command_sender();
         let CommandExecContext {
-            command_owner,
+            command_owner: _,
             sender: _,
             house_order: _,
             module_order: _,
@@ -1184,24 +1175,6 @@ impl Simulation {
                     .is_some_and(|status| status.is_active() && !status.in_limbo())
                 {
                     return Err(CommandRefusal::Other);
-                }
-                // Kratos `StandEffect::RaiseStopCommand` (`StandEffect.cpp:987`):
-                // the master's Stop hotkey also sends IDLE to its living,
-                // unselected, same-owner Stands. The engine's Stop task itself
-                // keeps the native checks below; the forward happens first as
-                // the UI hook raises it independently of this actor's IDLE path.
-                for stand_id in self.kratos_stand_order_targets(*entity_id, rules) {
-                    let stand_command = Command::Stop {
-                        entity_id: stand_id,
-                    };
-                    let _ = self.apply_command_with_overlays(
-                        forwarded_sender,
-                        command_owner,
-                        &stand_command,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
                 }
                 // The IDLE arm returns at `0x004C7504..0x004C750C` when the
                 // object's tether byte (`+0x418`) is set: a miner that has
@@ -1456,46 +1429,17 @@ impl Simulation {
                     frame_effects,
                 )
                 .result(),
-            Command::Guard { entity_id, target } => {
-                let result = self
-                    .apply_megamission_command(
-                        *entity_id,
-                        MissionType::AreaGuard,
-                        *target,
-                        None,
-                        auxiliary,
-                        rules,
-                        frame_effects,
-                    )
-                    .result();
-                // Kratos `StandEffect::RaiseGuardCommand` (`StandEffect.cpp:972`):
-                // the master's Guard hotkey also reaches its living, unselected,
-                // same-owner Stands. `OnGuardCommand_Stand` (`Stand.cpp:191`)
-                // clicks Area Guard on each Stand's own `GetCellAgain()` cell.
-                for stand_id in self.kratos_stand_order_targets(*entity_id, rules) {
-                    let Some((rx, ry)) = self
-                        .substrate
-                        .entities
-                        .get(stand_id)
-                        .map(|stand| (stand.position.rx(), stand.position.ry()))
-                    else {
-                        continue;
-                    };
-                    let stand_command = Command::Guard {
-                        entity_id: stand_id,
-                        target: Some(combat::TargetKind::Cell(rx, ry)),
-                    };
-                    let _ = self.apply_command_with_overlays(
-                        forwarded_sender,
-                        command_owner,
-                        &stand_command,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
-                }
-                result
-            }
+            Command::Guard { entity_id, target } => self
+                .apply_megamission_command(
+                    *entity_id,
+                    MissionType::AreaGuard,
+                    *target,
+                    None,
+                    auxiliary,
+                    rules,
+                    frame_effects,
+                )
+                .result(),
             _ => unreachable!("dispatched by apply_command_with_overlays"),
         }
     }
@@ -2535,7 +2479,7 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                CommandRefusal::Other.unless(production::toggle_repair(
+                let toggled = production::toggle_repair(
                     &mut self.substrate,
                     &self.interner,
                     &self.session,
@@ -2544,7 +2488,13 @@ impl Simulation {
                     rules,
                     *entity_id,
                     production::RepairControl::Toggle,
-                ))
+                    production::RepairToggleSource::Command,
+                );
+                // Unify with every automatic/engineer/capture/selling switch:
+                // the low-level writer records only real 0<->1 transitions;
+                // drain them here into the exact `RepairToggled` event.
+                self.drain_repair_toggles(rules, frame_effects);
+                CommandRefusal::Other.unless(toggled)
             }
             Command::UnloadPassengers { transport_id } => {
                 if !command_entity_allowed(
@@ -3384,54 +3334,6 @@ impl Simulation {
                 7,
             );
         }
-    }
-
-    /// Kratos `StandEffect::RaiseGuardCommand`/`RaiseStopCommand`
-    /// (`StandEffect.cpp:972..998`): living, unselected Stands of `master_id`
-    /// owned by the same house receive the master's Guard or Stop order.
-    /// Stands no longer linked to this master are skipped. Results keep the
-    /// master's instance order.
-    fn kratos_stand_order_targets(&self, master_id: u64, rules: &RuleSet) -> Vec<u64> {
-        if !rules.kratos() {
-            return Vec::new();
-        }
-        let Some(master) = self.substrate.entities.get(master_id) else {
-            return Vec::new();
-        };
-        let owner = master.owner();
-        let mut targets = Vec::new();
-        for instance in &master.kratos_attach_effects().instances {
-            let Some(stand_id) = instance.stand_id else {
-                continue;
-            };
-            if stand_id == master_id || targets.contains(&stand_id) {
-                continue;
-            }
-            let Some(stand) = self.substrate.entities.get(stand_id) else {
-                continue;
-            };
-            if stand.owner() != owner || self.substrate.entities.is_selected(stand_id) {
-                continue;
-            }
-            if !stand
-                .kratos_attach_effects()
-                .stand_link
-                .as_ref()
-                .is_some_and(|link| link.master == master_id)
-            {
-                continue;
-            }
-            if !crate::sim::kratos_attach_effect::kratos_stand_hook_techno_alive(
-                &self.substrate.entities,
-                &self.interner,
-                rules,
-                stand_id,
-            ) {
-                continue;
-            }
-            targets.push(stand_id);
-        }
-        targets
     }
 
     /// The MEGAMISSION event's arm (`EventClass::Execute`,

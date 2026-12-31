@@ -9,6 +9,11 @@ impl GameEntity {
         self.building.building_online.online() == OnlineLatch::Online
     }
 
+    /// Whether the building online latch is the irreversible `Derelict` state.
+    pub fn building_derelict(&self) -> bool {
+        self.building.building_online.is_derelict()
+    }
+
     /// Ares BuildingExt `TogglePower_HasPower` (`+0x51`) clear: the last
     /// GoOffline is still in force. TechnoClass_DrawExtras_PowerOff
     /// (10049FE0, hook `0x6F526C`) draws the power-off marker from it.

@@ -13,9 +13,9 @@ use grouped::{GroupKey, GroupShape};
 
 use harvest::{emit_harvest_overlay, harvest_arm_screen_position, harvest_overlay};
 use shadows::{
-    GroundShadowDraw, LiftedShadowParts, TurretShadowKeys, aircraft_draw_shadow,
-    emit_aircraft_shadow_sprite, emit_lifted_unit_shadow, locomotor_shadow_uncached,
-    model_shadow_draw, prepare_ground_unit_shadow,
+    GroundShadowDraw, TurretShadowKeys, aircraft_draw_shadow, emit_aircraft_shadow_sprite,
+    emit_lifted_unit_shadow, locomotor_shadow_uncached, model_shadow_draw,
+    prepare_ground_unit_shadow,
 };
 #[cfg(all(test, tests_app_presentation_instances))]
 use shadows::{has_lifted_unit_shadow, lifted_unit_shadow_pose};
@@ -1285,7 +1285,7 @@ pub(crate) fn unit_visitor<'a>(
                 let model = models.get(type_str, turret_index, || {
                     let turret_offset =
                         art_reg
-                            .and_then(|art| art.get(type_str))
+                            .and_then(|art| drawn_model_art_entry(art, type_str, model_object))
                             .map_or([0; 3], |entry| {
                                 entry.effective_turret_offset(
                                     rules.is_some_and(|rules| rules.phobos()),
@@ -1637,7 +1637,8 @@ pub(crate) fn unit_visitor<'a>(
                     None
                 };
                 let mut ground_stencil = None;
-                let mut picture_shadow_parts = LiftedShadowParts::default();
+                // Whether HD art's picture stands in for the voxel body.
+                let mut pictured = false;
                 if let Some(declared) = declared_model {
                     let (turret_facing, barrel_elevation) = match body {
                         BodyDraw::Turret { .. } => (render_pose.turret, render_pose.barrel),
@@ -1761,6 +1762,7 @@ pub(crate) fn unit_visitor<'a>(
                         .map_or((None, [0.0; 4]), |(pictures, tilt)| {
                             (Some(pictures), lean(tilt))
                         });
+                    pictured = pictures.is_some();
                     ground_stencil = emit_turret_unit_sprites(
                         scene,
                         &mut parts,
@@ -1793,7 +1795,6 @@ pub(crate) fn unit_visitor<'a>(
                         band,
                         ground_pose,
                         pieces,
-                        &mut picture_shadow_parts,
                         picture_affine,
                     );
                 } else {
@@ -1849,6 +1850,7 @@ pub(crate) fn unit_visitor<'a>(
                             no_shadow,
                             slope_state,
                             band,
+                            body_ready.is_some(),
                             [(
                                 entry,
                                 texture_source,
@@ -1923,12 +1925,7 @@ pub(crate) fn unit_visitor<'a>(
                                     body_center,
                                     pieces,
                                 );
-                                picture_shadow_parts.push(
-                                    texture_source,
-                                    entry,
-                                    sprite.position,
-                                    [center_x, center_y],
-                                );
+                                pictured = true;
                             }
                             None => push_unit_sprite(texture_source, sprite, pieces),
                         }
@@ -1941,6 +1938,7 @@ pub(crate) fn unit_visitor<'a>(
                     && pieces.len() > body_pieces_start
                 {
                     let (poses, images) = caches.voxels();
+                    let body_pieces_end = pieces.len();
                     emit_lifted_unit_shadow(
                         scene,
                         &mut parts,
@@ -1956,8 +1954,13 @@ pub(crate) fn unit_visitor<'a>(
                         shadow,
                         draw_state,
                         pieces,
-                        picture_shadow_parts,
+                        pictured,
                     );
+                    // Under HD art's picture of the body, not round a mask of it.
+                    if pictured {
+                        let shadows = pieces.len() - body_pieces_end;
+                        pieces[body_pieces_start..].rotate_right(shadows);
+                    }
                 }
 
                 if unit_depth.terrain_bits != 0 {
@@ -2397,6 +2400,21 @@ pub(super) fn drawn_model_object<'r>(
         interner.object_type(entity.type_ref(), rules)
     } else {
         rules.object(model)
+    }
+}
+
+/// The ART section a drawn voxel unit reads its `TurretOffset` from: the
+/// drawn type's rules `Image=` section, falling back to its own ID when the
+/// selected model has no rules record. This is the same section `firer_art`
+/// reads for FLH, so the drawn turret and its firing offset stay in step.
+pub(super) fn drawn_model_art_entry<'r>(
+    art: &'r crate::rules::art_data::ArtRegistry,
+    type_id: &str,
+    object: Option<&crate::rules::object_type::ObjectType>,
+) -> Option<&'r crate::rules::art_data::ArtEntry> {
+    match object {
+        Some(object) => art.resolve_metadata_entry(type_id, &object.image),
+        None => art.get(type_id),
     }
 }
 
@@ -3103,7 +3121,6 @@ fn emit_turret_unit_sprites(
     band: EntityDrawBand,
     mut ground_pose: Option<crate::render::vxl_raster::GroundPose>,
     pieces: &mut Vec<ObjectPieceInstance>,
-    picture_shadow_parts: &mut LiftedShadowParts,
     picture_affine: [f32; 4],
 ) -> Option<UnitSpriteEntry> {
     let rules = scene.rules;
@@ -3243,6 +3260,7 @@ fn emit_turret_unit_sprites(
         no_shadow,
         slope_state,
         band,
+        pictures.is_some(),
         body_entry_opt
             .into_iter()
             .map(|(entry, source)| (entry, source, [0.0, 0.0]))
@@ -3303,18 +3321,6 @@ fn emit_turret_unit_sprites(
             let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
             let turret_center = [center_x + ox, center_y + oy];
             super::hd_units::push_picture(gun, part, turret_center, pieces);
-        }
-        let voxel_body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));
-        for (entry, source, [ox, oy]) in voxel_body.into_iter().chain(turret_layers()) {
-            picture_shadow_parts.push(
-                source,
-                entry,
-                [
-                    center_x + entry.offset_x + ox,
-                    center_y + entry.offset_y + oy,
-                ],
-                [center_x, center_y],
-            );
         }
     } else {
         let body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));

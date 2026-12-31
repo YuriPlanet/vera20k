@@ -1,7 +1,7 @@
 //! VERA's Mods page, opened by the Mods button of Options; gamemd has none.
-//! A family page shaped like the movie list `0x129`: the mods in the `Mods`
-//! folder after the original game, what the selected one says of itself, and
-//! Play Only This, Mix Mods, Delete Mod, Get Mods, Add Mod, Open Mods Folder
+//! A family page shaped like the movie list `0x129`: the original game, the
+//! player's mixes and the mods in the `Mods` folder, what the selected one says
+//! of itself, and Play, Mix Mods, Delete, Get Mods, Add Mod, Open Mods Folder
 //! and Back (docs/en/modding.md). Only what a player needs stands here: making
 //! a mod starts in Add Mod's box (`app::shell_mod_import`).
 //!
@@ -17,7 +17,7 @@ use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
 /// Not a retail dialog: their ids stop near `0xBC7`.
 pub const DIALOG: DialogResourceId = DialogResourceId(0x7E02);
-/// Play Only This: the selected mod, or the original game.
+/// Play the selected mod or mix, or the original game.
 pub const USE: u16 = 0x7E31;
 pub const OPEN_FOLDER: u16 = 0x7E32;
 pub const BACK: u16 = 0x7E33;
@@ -58,14 +58,11 @@ pub const PROMPT_TEXT: u16 = 0x7E46;
 // Get Mods shares this layout and uses 0x7E48 for Download.
 pub const WARNING_TEXT: u16 = 0x7E4A;
 
-/// Android: the name dialog of a new mod and of Rename Mod, a page dialog
-/// rather than a message box so the edit keeps its text and focus across
-/// frames. Hidden until one of them opens it (`app::shell_mods`).
-#[cfg(target_os = "android")]
+/// The name dialog of a new mix, and on Android of a new mod and of Rename
+/// Mod: a page dialog rather than a message box so the edit keeps its text and
+/// focus across frames. Hidden until one of them opens it (`app::shell_mods`).
 pub const NAME_EDIT: u16 = 0x7E62;
-#[cfg(target_os = "android")]
 pub const NAME_OK: u16 = 0x7E63;
-#[cfg(target_os = "android")]
 pub const NAME_CLOSE: u16 = 0x7E64;
 
 /// The page's buttons, then its statics in the order they paint.
@@ -97,30 +94,31 @@ pub(super) fn nodes_of(page: &MenuPageSpec, prompt: &'static str) -> NodeSpec {
         .child(text(PROMPT_TEXT, ShellAlign::H_CENTER).label(prompt))
 }
 
-/// Android: the name dialog in window pixels, on the message box template's
-/// dialog, text body and two buttons, so it sits where the Mods page's boxes
-/// do (`App::name_dialog_parts`).
-#[cfg(target_os = "android")]
+/// The name dialog in window pixels, on the message box template's dialog,
+/// text body and two buttons, so it sits where the Mods page's boxes do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NameDialogRects {
     /// The panel: the template's dialog in `PUDLGBGN.SHP`'s shape.
     pub panel: RectPx,
-    /// Where the hint and the name field start, as a box's text does.
+    /// Where the hint starts, as a box's text does.
     pub body: RectPx,
+    /// The name's field, under the hint.
+    pub field: RectPx,
     pub ok: RectPx,
     pub close: RectPx,
 }
 
-#[cfg(target_os = "android")]
 impl NameDialogRects {
     /// `aspect`: the panel art's height over its width, when it is loaded;
-    /// the panel keeps that shape, centred on the template's dialog.
+    /// the panel keeps that shape, centred on the template's dialog. `line`: a
+    /// text line's height, and `inset` the field's space above and below one.
     pub fn new(
         dialog: RectPx,
         body: RectPx,
         ok: RectPx,
         close: RectPx,
         aspect: Option<f32>,
+        (line, inset): (i32, i32),
     ) -> Self {
         let h = aspect
             .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
@@ -131,14 +129,21 @@ impl NameDialogRects {
         Self {
             panel: RectPx::new(dialog.x, y.max(0), dialog.w, h),
             body,
+            field: RectPx::new(
+                body.x,
+                body.y + line + (line / 2).max(4),
+                body.w,
+                line + 2 * inset,
+            ),
             ok,
             close,
         }
     }
 
-    /// OK's or Close's window.
+    /// The field's, OK's or Close's window.
     pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         match id {
+            NAME_EDIT => Some(self.field),
             NAME_OK => Some(self.ok),
             NAME_CLOSE => Some(self.close),
             _ => None,
@@ -146,11 +151,10 @@ impl NameDialogRects {
     }
 }
 
-/// Android: the name dialog's widgets, flat under the page's dialog: the edit,
-/// which only takes keys (the overlay paints its field and the hint), OK and
-/// Close. `app::shell_mods` shows them and places them.
-#[cfg(target_os = "android")]
-fn name_dialog_nodes() -> [NodeSpec; 3] {
+/// The name dialog's widgets, flat under the page's dialog: the edit, whose
+/// field the overlay paints with the hint, OK and Close. `app::shell_mods`
+/// shows them and places them.
+pub(super) fn name_dialog_nodes() -> [NodeSpec; 3] {
     let hidden = |spec: NodeSpec| spec.with(Prop::Visible, Value::Bool(false));
     let button =
         |id: u16, key: &str| hidden(NodeSpec::new(NodeKind::Button).id(id.into()).label(key));
@@ -182,7 +186,6 @@ pub const ACTIONS: &[MenuPageButtonSpec] = &[
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
     MenuPageButtonSpec::new(MIX, 149, "VERA:MixMods", "VERA:MixModsHelp"),
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     MenuPageButtonSpec::new(DELETE, 176, "VERA:ModDelete", "VERA:ModDeleteHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     MenuPageButtonSpec::new(GET, 203, "VERA:GetMods", "VERA:GetModsHelp"),
