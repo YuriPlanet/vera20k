@@ -37,7 +37,7 @@ fn site<'a>(
     ps: &'a Profiles,
     ty: InternedId,
     unit: Option<u64>,
-) -> Option<(i32, impl Fn(InternedId) -> bool + 'a)> {
+) -> Option<(i32, impl Fn(InternedId) -> i32 + 'a)> {
     use super::super::model::{FIELD_SLOT, field_radius};
     let object = sim.interner().object_type(ty, rules)?;
     let gun = match unit {
@@ -63,13 +63,11 @@ fn site<'a>(
     let buildings = rules.phobos()
         && (rules.radiation.use_global_rad_application_delay || rad.application_delay_building > 0);
     Some((radius, move |id| {
-        ps.get(id).is_some_and(|t| {
-            (buildings || !t.kind.building())
-                && wh.verses_f64.get(t.armor).is_some_and(|&v| v > 0.0)
-        }) && sim
-            .interner()
-            .object_type(id, rules)
-            .is_some_and(|t| !t.immune_to_radiation && !t.immune)
+        let Some(p) = ps.get(id) else { return 0 };
+        if (!buildings && p.kind.building()) || !sim.interner().object_type(id, rules)
+            .is_some_and(|t| !t.immune_to_radiation && !t.immune) { return 0; }
+        let verses = wh.verses_f64.get(p.armor).copied().unwrap_or(0.0);
+        (f64::from(gun.rad_level.min(rad.level_max)) * rad.level_factor * verses).ceil() as i32
     }))
 }
 
@@ -85,7 +83,7 @@ pub(in super::super) fn needed(
     };
     let mut troops = 0;
     let mut ships = 0;
-    for e in view.contacts().filter(|e| target(e) && hurts(e.type_id)) {
+    for e in view.contacts().filter(|e| target(e) && hurts(e.type_id) > 0) {
         if e.kind == Kind::Naval {
             if view
                 .own
@@ -106,6 +104,26 @@ pub(in super::super) fn needed(
         .filter(|&id| ps.get(id).is_some_and(|p| p.field_radius > 0))
         .count()
         < wanted
+}
+
+// Estimate two pulses, discount distant cells and cap the gain at
+// remaining health. A destroyed unit costs more than a recoverable hit.
+fn exposure(center: Tile, radius: i32, cell: Tile, peak: i32, hp: i32) -> i64 {
+    let d = distance_sq(center, cell);
+    if hp <= 0 || peak <= 0 || d > radius * radius { return 0; }
+    let depth = (radius - isqrt(d)).max(1);
+    let harm = i64::from(peak) * 2 * i64::from(depth) / i64::from(radius.max(1));
+    let hp = i64::from(hp);
+    harm.min(hp) + if harm >= hp { hp } else { 0 }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn field_exposure_distinguishes_an_edge_graze_from_a_kill() {
+    assert_eq!(exposure((10,10),10,(11,10),100,100),200);
+    assert_eq!(exposure((10,10),10,(19,10),100,500),20);
+    assert_eq!(exposure((10,10),10,(21,10),100,50),0);
+    assert_eq!(exposure((10,10),10,(11,10),0,100),0);
 }
 
 pub(super) fn guard(
@@ -156,7 +174,7 @@ pub(super) fn guard(
         let enemies: Vec<_> = view
             .contacts()
             .filter(|e| {
-                target(e) && distance_sq(e.cell, u.cell) <= (radius + 18).pow(2) && hurts(e.type_id)
+                target(e) && distance_sq(e.cell, u.cell) <= (radius + 18).pow(2) && hurts(e.type_id) > 0
             })
             .map(|e| (e.cell, e.kind == Kind::Naval))
             .collect();
@@ -170,7 +188,7 @@ pub(super) fn guard(
             .filter(|a| !a.airborne && a.id != u.id)
             .map(|a| (a.cell, a.type_id))
             .chain(view.allies.iter().map(|a| (a.cell, a.type_id)))
-            .filter(|&(_, id)| hurts(id))
+            .filter(|&(_, id)| hurts(id) > 0)
         {
             if ps.get(id).is_some_and(|t| t.kind.building())
                 && let Some(ty) = sim.interner().object_type(id, rules)
@@ -193,7 +211,7 @@ pub(super) fn guard(
         let traffic: Vec<_> = view
             .own
             .iter()
-            .filter(|a| !a.airborne && !a.kind.building() && a.id != u.id && hurts(a.type_id))
+            .filter(|a| !a.airborne && !a.kind.building() && a.id != u.id && hurts(a.type_id) > 0)
             .filter_map(|a| {
                 let crate::sim::components::NavTargetRef::Cell { rx, ry } =
                     sim.entities().get(a.id)?.navigation.nav_com()?
@@ -231,8 +249,52 @@ pub(super) fn guard(
             orders.hold(u.id);
             continue;
         }
-        if u.deployed || (safe(u.cell) && hit(u.cell)) {
-            if u.deployed && (!safe(u.cell) || (!hit(u.cell) && !recent)) {
+        // A blanket exclusion around every passing tank used to lose
+        // entire infantry waves at the edge of a defended base. Only
+        // trade incidental damage to our own combatants for a clear win.
+        // Never move towards a speculative trade or irradiate allies.
+        let swarmed = || {
+            let mut count = 0;
+            let mut gain = 0;
+            for e in view.contacts().filter(|e| target(e) && e.kind == Kind::Infantry) {
+                let hit = exposure(u.cell, radius, e.cell, hurts(e.type_id), e.hp);
+                if hit > 0 { count += 1; gain += hit; }
+            }
+            if count < 4 || gain == 0 || view.allies.iter().any(|a|
+                distance_sq(a.cell,u.cell) <= (radius+1).pow(2) && hurts(a.type_id)>0)
+            { return false; }
+            let mut loss = 0;
+            for a in view.own.iter().filter(|a| a.id != u.id && !a.airborne && a.hp > 0) {
+                if a.invulnerable { continue; }
+                let peak = hurts(a.type_id);
+                if peak <= 0 { continue; }
+                let inside = distance_sq(a.cell, u.cell) <= (radius+1).pow(2);
+                let crosses_field = sim.entities().get(a.id).and_then(|e| e.navigation.nav_com())
+                    .is_some_and(|goal| matches!(goal, crate::sim::components::NavTargetRef::Cell {rx,ry}
+                        if crosses(a.cell, (rx,ry), u.cell, radius+1)));
+                if !inside && !crosses_field { continue; }
+                if a.kind.building() || a.passengers > 0 {
+                    return false;
+                }
+                // An exposed specialist counts more than ordinary infantry.
+                // Count its actual risk instead of vetoing a whole defense
+                // for one passer-by. Protect economic assets and passengers.
+                let weight = match a.kind {
+                    Kind::Vehicle | Kind::Infantry | Kind::Naval => 1,
+                    Kind::Harvester => return false,
+                    _ => 3,
+                };
+                let here = exposure(u.cell, radius, a.cell, peak, a.hp);
+                let moving = if crosses_field && !inside {
+                    i64::from(peak.min(a.hp))
+                } else { 0 };
+                loss += weight * here.max(moving);
+            }
+            gain > if count >= 8 { 2 * loss } else { 3 * loss }
+        };
+        let clear = safe(u.cell) || (hit(u.cell) && swarmed());
+        if u.deployed || (clear && hit(u.cell)) {
+            if u.deployed && (!clear || (!hit(u.cell) && !recent)) {
                 orders.deploy(state, u);
             } else {
                 if !u.deployed {
@@ -370,6 +432,13 @@ mod tests {
                 .any(|e| matches!(e.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id==guard_id))
         };
         assert!(deploy(&view, ArmyState::default()));
+        let (_, harm) = site(&sim, rules, &ps, key("DESO"), Some(guard_id)).unwrap();
+        for name in ["HARV", "CMIN", "SMIN", "DRON"] {
+            assert_eq!(harm(key(name)), 0, "{name}");
+        }
+        assert!(harm(key("SLAV")) > harm(key("HTNK")));
+        assert_eq!(harm(key("APOC")), harm(key("HTNK")));
+        assert!(harm(key("HTNK")) > 0);
         view.seen[0].type_id = key("SUB");
         assert!(deploy(&view, ArmyState::default()));
         let mut leaving = ArmyState::default();
