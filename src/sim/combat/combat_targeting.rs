@@ -74,11 +74,7 @@ pub(crate) fn skip_hard_auto_target(
 ) -> bool {
     !human
         && (obj.category == crate::rules::object_type::ObjectCategory::Infantry || obj.gunner)
-        && matches!(
-            target.category,
-            crate::rules::object_type::ObjectCategory::Vehicle
-                | crate::rules::object_type::ObjectCategory::Building
-        )
+        && target.category != crate::rules::object_type::ObjectCategory::Infantry
         && house.is_some_and(|h| {
             h.commander_controls_units(rules)
                 && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)

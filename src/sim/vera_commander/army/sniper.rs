@@ -11,11 +11,18 @@ fn sniper_weapon(gun: &Profile) -> bool {
     i64::from(inf_rate) > 2 * i64::from(hard_rate)
 }
 
-pub(in super::super) fn assign(view: &View, profiles: &Profiles, orders: &mut Orders<'_>) {
+pub(in super::super) fn assign(live: Option<(&Simulation, &RuleSet)>, view: &View, profiles: &Profiles, orders: &mut Orders<'_>) {
     for u in view.army().filter(|u| matches!(u.kind, Kind::Infantry | Kind::Vehicle)) {
         if (u.kind == Kind::Infantry
             || profiles.get(u.type_id).is_some_and(|p| p.gunner && !u.cargo.is_empty()))
-            && fighting_profile(profiles, u).is_some_and(|p| p.personnel_only || sniper_weapon(p))
+            && live.and_then(|(sim, rules)| {
+                let unit = sim.entities().get(u.id)?;
+                let rank = unit.veterancy.rank();
+                let obj = sim.interner().object_type(u.type_id, rules)?;
+                Some(crate::sim::combat::combat_weapon::personnel_fire_only(
+                    obj, rank, unit.current_weapon_number(), rules,
+                ))
+            }).unwrap_or_else(|| fighting_profile(profiles, u).is_some_and(|p| p.personnel_only || sniper_weapon(p)))
         {
             orders.marksmen.insert(u.id);
         }
@@ -38,8 +45,9 @@ pub(super) fn kite(
 ) {
     let mut targeted = BTreeSet::new();
     let mut contacts = None;
+    #[cfg(all(test, tests_sim_commander))]
     if orders.marksmen.is_empty() {
-        assign(view, profiles, orders);
+        assign(None, view, profiles, orders);
     }
     for u in view.army().filter(|u| !u.docked && !u.deployed) {
         if orders.held(u.id) || !orders.marksmen.contains(&u.id) {
@@ -195,7 +203,7 @@ fn loaded_sniper_backs_off_then_resumes_fire() {
         invulnerable: false,
     });
     let mut checked = Orders::new(view.owner, 1, 0);
-    assign(&view, &profiles, &mut checked);
+    assign(None, &view, &profiles, &mut checked);
     let mut state = ArmyState::default();
     checked.issue_attack(&mut state, &[&view.own[0]], 999);
     assert!(state.orders.is_empty(), "do not inherit the column's hard target");
@@ -377,7 +385,7 @@ fn demolition_and_rifle_fire_use_different_targets_on_foot_and_in_a_car() {
     let view = huts_view(90, crew, vec![]);
     let mut o = Orders::new(view.owner, 1, 90);
     let mut s = ArmyState::default();
-    assign(&view, &p, &mut o);
+    assign(None, &view, &p, &mut o);
     assert!(p.get(id("DTRUCK")).unwrap().expendable);
     assert!(p.get(id("DRON")).unwrap().parasite);
     for u in &view.own {

@@ -71,7 +71,14 @@ impl super::Orders<'_> {
             }
             let committed =
                 super::fighting_profile(profiles, u).is_some_and(|gun| gun.parasite || gun.expendable);
-            let cargo = u.cargo.iter().any(|&id| profiles.get(id).is_some_and(|p| p.expendable));
+            // The combat snapshot omits passengers in closed transports.
+            let cargo = u.passengers > 0 && sim.entities().get(u.id)
+                .and_then(|e| e.passenger_role().cargo())
+                .is_some_and(|hold| hold.passengers().iter().any(|&id| {
+                    sim.entities().get(id).and_then(|e| profiles.get(e.type_ref()))
+                        .is_some_and(|p| p.expendable)
+                        || crate::sim::commander_bridge::friendly_charge(sim, view.owner, id)
+                }));
             if committed
                 || cargo
                 || crate::sim::commander_bridge::friendly_charge(sim, view.owner, u.id)
@@ -119,7 +126,7 @@ fn service_is_incompatible_with_a_delivery_only_until_release() {
     use crate::sim::commander_state::{Insertion, TechRide};
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=Bus\n1=Fuse\n2=Latch\n3=Spent\n\
-         [Bus]\nStrength=200\nPassengers=1\nSpeed=7\n\
+         [Bus]\nStrength=200\nPassengers=1\nSpeed=7\nPrimary=Rifle\n\
          [Fuse]\nStrength=99\nSpeed=8\nPrimary=Blast\n\
          [Latch]\nStrength=99\nSpeed=8\nPrimary=Jump\n\
          [Spent]\nStrength=99\nSpeed=8\nPrimary=Rifle\n\
@@ -135,6 +142,19 @@ fn service_is_incompatible_with_a_delivery_only_until_release() {
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let bus = sim.spawn_object("Bus", "Americans", 18, 20, 0, &rules).unwrap();
+    let bomb = sim.spawn_object("Fuse", "Americans", 19, 20, 0, &rules).unwrap();
+    for loaded in [true, false] {
+        sim.entities_mut_for_test().get_mut(bus).unwrap().passenger_role_mut_for_test()
+            .cargo_mut().unwrap().set_passengers_for_test(if loaded { vec![bomb] } else { vec![] });
+        let view = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+        assert!(view.unit(bus).unwrap().cargo.is_empty());
+        let mut o = Orders::new(owner, 1, 1);
+        o.service_policy(&sim, &ArmyState::default(), &view, &profiles);
+        o.start_tasks(&mut ArmyState::default(), &view, false);
+        assert_eq!(o.available_for(bus, Duty::Service), !loaded);
+    }
     let cars = ["Bus", "Fuse", "Latch", "Spent", "Bus"]
         .into_iter()
         .enumerate()

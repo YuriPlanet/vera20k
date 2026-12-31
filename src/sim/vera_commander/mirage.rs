@@ -184,6 +184,11 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
             let Some(ty) = sim.interner().object_type(actor.type_ref(), rules) else {
                 continue;
             };
+            if crate::sim::combat::combat_weapon::personnel_fire_only(
+                ty, actor.veterancy.rank(), actor.current_weapon_number(), rules,
+            ) {
+                continue;
+            }
             if crate::sim::combat::combat_weapon::weapon_damage_value(
                 actor,
                 ty,

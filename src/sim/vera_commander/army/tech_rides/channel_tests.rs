@@ -7,7 +7,7 @@ fn channel() -> (Simulation, RuleSet, InternedId, u64) {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Water]\nFloat=100%\n[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [InfantryTypes]\n0=WORKER\n[VehicleTypes]\n0=FERRY\n1=VAN\n\
+         [InfantryTypes]\n0=WORKER\n[VehicleTypes]\n0=FERRY\n1=VAN\n2=PATROL\n[PATROL]\nStrength=80\nSpeed=6\nPrimary=Gun\n[Gun]\nRange=6\nDamage=20\nROF=20\nWarhead=AP\nProjectile=Slug\n[Slug]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [BuildingTypes]\n0=HALL\n1=PUMP\n\
          [HALL]\nFactory=InfantryType\nStrength=600\nCost=500\nOwner=Americans,Russians\nSight=20\nTechLevel=1\n\
          [PUMP]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nProduceCashDelay=30\n\
@@ -404,6 +404,15 @@ fn a_short_ground_drop_survives_one_passing_patrol_but_not_crossfire_or_a_channe
     let car = view.unit(van).unwrap();
     assert!(finish_delivery(&sim, &view, &ps, car, target).is_some());
     assert_eq!(finish_delivery(&sim, &view, &ps, car, (12, 11)), None);
+    let mut guarded = View::read(&sim, &rules, &ps, view.owner, false, false).unwrap();
+    guarded.seen.push(other.clone());
+    let gun = guarded.seen.last_mut().unwrap();
+    gun.type_id = sim.interner().get("PATROL").unwrap();
+    gun.cell = (18, 15);
+    gun.cargo.clear();
+    assert!(finish_delivery(&sim, &guarded, &ps, car, target).is_none());
+    let healthy = Own { hp: 200, ..car.clone() };
+    assert!(finish_delivery(&sim, &guarded, &ps, &healthy, target).is_some());
     let mut more = state.clone();
     let sent = ride(&sim, &rules, &ps, &view, &mut state);
     assert!(!sent.is_empty());

@@ -404,9 +404,9 @@ pub(super) fn blow_bridges(
             .copied()
             .filter(|unit| !(unit.on_bridge && deck.contains(&unit.cell)))
             .filter(|unit| {
-                profiles.get(unit.type_id).is_some_and(|profile| {
+                fighting_profile(profiles, unit).is_some_and(|profile| {
                     let reach = profile.ground_range + 2;
-                    profile.bridge_blow > 0
+                    !profile.personnel_only && profile.bridge_blow > 0
                         && !profile.airport_bound
                         && distance_sq(unit.cell, target) <= reach * reach
                 })

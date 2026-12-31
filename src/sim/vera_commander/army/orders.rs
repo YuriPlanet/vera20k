@@ -171,10 +171,12 @@ impl<'a> Orders<'a> {
     }
 
     fn admit(&mut self, id:u64, duty:Duty, command:&Command)->bool {
-        if let Command::Attack { target_id, .. } = command
-            && self.marksmen.contains(&id) && !self.soft_targets.contains(target_id)
-        {
-            return false;
+        if self.marksmen.contains(&id) {
+            match command {
+                Command::Attack { target_id, .. } if !self.soft_targets.contains(target_id) => return false,
+                Command::ForceAttackCell { .. } => return false,
+                _ => {}
+            }
         }
         self.schedule.as_mut().is_none_or(|s|s.admit(id,duty,command))
     }

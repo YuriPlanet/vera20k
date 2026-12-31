@@ -209,6 +209,14 @@ fn mirage_flash_orders_between_thinks() {
                     rules.ares(),
                 );
                 assert_eq!(orders(&repair, rules)[0].len(), 2);
+                for crew in ["GHOST", "SNIPE"] {
+                    repair.entity_mut_for_test(ifv).unwrap().set_gunner_weapon(
+                        rules.object(crew).unwrap().ifv_mode,
+                        rules.object("FV").unwrap(),
+                        rules.ares(),
+                    );
+                    assert_eq!(orders(&repair, rules)[0].len(), 2);
+                }
                 let mut allied = sim.clone();
                 allied
                     .house_alliances_mut_for_test()
