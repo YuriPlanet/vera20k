@@ -493,7 +493,7 @@ pub(super) fn coordinate(
         state.barrage = None;
         if let Some(base) = last_base {
             for &u in units.iter().filter(|u| bomber(u)) {
-                orders.move_to_exact(state, u, base);
+                bomb_leg(sim, rules, view, profiles, state, orders, u, None, Some(base));
                 orders.hold(u.id);
             }
             main.retain(|u| !orders.held(u.id));
@@ -694,7 +694,11 @@ pub(super) fn coordinate(
                 {
                     state.orders.remove(&u.id);
                 }
-                orders.move_to_exact(state, u, pos);
+                if fly {
+                    bomb_leg(sim, rules, view, profiles, state, orders, u, None, Some(pos));
+                } else {
+                    orders.move_to_exact(state, u, pos);
+                }
             } else if matches!(u.mission, Some(MissionType::Attack | MissionType::Move)) {
                 orders.push([Command::Stop { entity_id: u.id }]);
                 state.orders.remove(&u.id);
@@ -802,20 +806,35 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
         orders.attack(state, &[u], goal);
         return;
     }
-    let Some(gun) = profiles.get(u.type_id) else { return };
     let (goal, turn) = bombing::navigate(sim, view, profiles, dangers, state, u, goal);
+    bomb_leg(sim, rules, view, profiles, state, orders, u, Some(goal), turn);
+}
+
+// A waypoint is still part of the flight. A shot may interrupt that leg,
+// but it must never turn an incidental contact into a pursuit.
+#[allow(clippy::too_many_arguments)]
+fn bomb_leg(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, u: &Own, objective: Option<&Seen>, turn: Option<Cell>) {
+    let Some(gun) = profiles.get(u.type_id) else { return };
     let radius = gun.ground_range.clamp(1, 3);
     let actual = sim.entities().attack_target_of(u.id).and_then(|t| t.object_id());
     let in_range = |at| distance_sq(u.cell, at) <= radius * radius;
     let weapon = sim.interner().object_type(u.type_id, rules).and_then(|ty|
         crate::sim::combat::combat_weapon::weapon_for_index(ty,sim.entities().get(u.id)?.veterancy.rank(),0)?.weapon(rules));
     let warhead = weapon.and_then(|w|rules.warhead(w.warhead.as_deref()?));
+    // Seen.cell is the foundation origin. Aim at the covered tile,
+    // counting each structure only once in the collateral estimate.
+    let nearest = |at: Cell, origin: Cell, p: &Profile| {
+        let (w, h) = p.foundation;
+        (at.0.clamp(origin.0, origin.0.saturating_add(w.saturating_sub(1))),
+         at.1.clamp(origin.1, origin.1.saturating_add(h.saturating_sub(1))))
+    };
     let safe = |at: Cell| {
         let splash = gun.splash.clamp(0,10);
         let impact = |cell, ty, hp: i32| {
-            let d=distance_sq(at,cell);
-            if d > splash*splash { return 0; }
             let Some(p)=profiles.get(ty) else {return 0};
+            let d=distance_sq(at,nearest(at,cell,p));
+            if d > splash*splash { return 0; }
             if p.flies {return 0;}
             let cap = i64::from(hp.max(0)) * 1000;
             if let (Some(w),Some(wh))=(weapon,warhead)
@@ -841,7 +860,6 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
                 !w.affects_owner.unwrap_or(w.affects_allies)
             } else { !w.affects_allies }) { continue; }
             let cell=(entity.position.rx(),entity.position.ry());
-            if distance_sq(at,cell)>splash*splash {continue;}
             if let Some(h)=sim.entities().health(entity.stable_id()) {
                 friendly+=impact(cell,entity.type_ref(),h.current());
             }
@@ -861,45 +879,49 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
     };
     let ready = sim.entities().rearm_timer(u.id).is_none_or(|timer|
         timer.remaining(sim.session().binary_frame() as i32) == 0);
-    let candidates = || view.contacts().filter(|e| e.id != goal.id && !e.invulnerable && e.hp > 0
-        && overhead(e.cell) && profiles.get(e.type_id).is_some_and(|p|
-            !p.flies && gun.rate_vs(p) > 0 && (p.rate_vs(gun) > 0 || (!e.kind.building() && e.cell == u.cell))));
-    let last = state.orders.get(&u.id).filter(|o| o.target == goal.id);
-    let spent = last.is_some_and(|o| matches!(o.kind, PASSING_SHOT | RESUMING_RUN));
-    let cell_target = sim.entities().attack_target_of(u.id);
-    if ready && !in_range(goal.cell)
-        && last.is_some_and(|o| o.kind == PASSING_SHOT && view.frame.saturating_sub(o.frame) < 90)
-        && let Some(crate::sim::combat::TargetKind::Cell(x, y)) = cell_target
-        && candidates().any(|e| e.cell == (x, y)) && safe((x, y))
+    let target = objective.map_or(0, |e| e.id);
+    let last = state.orders.get(&u.id).filter(|o| o.target == target);
+    let recent = |kind| last.is_some_and(|o| o.kind == kind && view.frame.saturating_sub(o.frame) < 90);
+    let spent = recent(PASSING_SHOT) || recent(RESUMING_RUN);
+    let at_goal = objective.is_some_and(|e| in_range(e.cell));
+    if ready && !at_goal && recent(PASSING_SHOT)
+        && let Some(crate::sim::combat::TargetKind::Cell(x, y)) = sim.entities().attack_target_of(u.id)
+        && overhead((x, y)) && safe((x, y))
     {
-        // Turning to fire can take longer than one commander decision.
         return;
     }
-    let passing = if !in_range(goal.cell) && (spent || ready) {
-        candidates().filter(|e| safe(e.cell)).max_by_key(|e| (
-            profiles.get(e.type_id).is_some_and(|p| p.rate_vs(gun) > 0),
-            std::cmp::Reverse(distance_sq(u.cell, e.cell)), std::cmp::Reverse(e.id)))
-    } else { None };
-    if !spent && ready && let Some(e) = passing {
-        orders.fire_at_cell(state, &[u], e.cell);
-        state.orders.insert(u.id, LastOrder{kind:PASSING_SHOT, target:goal.id, frame:view.frame});
-    } else if !in_range(goal.cell) && let Some(at) = turn {
-        if at==u.cell {
-            if actual.is_some() || matches!(u.mission,Some(MissionType::Move | MissionType::Attack)) {
-                orders.push([Command::Stop{entity_id:u.id}]);
+    if ready && !at_goal && !spent {
+        let passing = view.contacts().filter_map(|e| {
+            if e.id == target || e.invulnerable || e.hp <= 0 { return None; }
+            let p = profiles.get(e.type_id)?;
+            if p.flies || gun.rate_vs(p) <= 0 { return None; }
+            let at = if e.kind.building() {
+                if !bombing::legal(profiles, u, e) { return None; }
+                nearest(u.cell, e.cell, p)
+            } else { e.cell };
+            if (at != u.cell && p.rate_vs(gun) <= 0) || !overhead(at) || !safe(at) { return None; }
+            Some(((p.rate_vs(gun) > 0, std::cmp::Reverse(distance_sq(u.cell, at)), std::cmp::Reverse(e.id)), at))
+        }).max();
+        if let Some((_, at)) = passing && orders.issue(state, &[u], FIRE_CELL, cell_key(at), None,
+            |attacker_id| Command::ForceAttackCell { attacker_id, target_rx: at.0, target_ry: at.1 }) {
+            state.orders.insert(u.id, LastOrder { kind: PASSING_SHOT, target, frame: view.frame });
+            return;
+        }
+    }
+    if !at_goal && let Some(at) = turn {
+        if at == u.cell {
+            if actual.is_some() || matches!(u.mission, Some(MissionType::Move | MissionType::Attack)) {
+                orders.push([Command::Stop {entity_id: u.id}]);
                 state.orders.remove(&u.id);
             }
-        } else {
-            let resuming = spent && passing.is_some();
-            if !resuming || sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
-                != Some(crate::sim::components::NavTargetRef::cell(at.0, at.1)) {
-                orders.move_to_exact(state, u, at);
-            }
-            if resuming {
-                state.orders.insert(u.id, LastOrder{kind:RESUMING_RUN, target:goal.id, frame:view.frame});
-            }
+        } else if sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+            != Some(crate::sim::components::NavTargetRef::cell(at.0, at.1)) {
+            orders.move_to_exact(state, u, at);
         }
-    } else if in_range(goal.cell) && !safe(goal.cell) {
+        return;
+    }
+    let Some(goal) = objective else {return};
+    if in_range(goal.cell) && !safe(goal.cell) {
         if sim.entities().attack_target_of(u.id).is_some() || u.mission == Some(MissionType::Attack) {
             orders.push([Command::Stop {entity_id:u.id}]);
         }
@@ -911,15 +933,13 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
         }
         if spent {
             if actual == Some(goal.id) {
-                if passing.is_none() {
-                    state.orders.get_mut(&u.id).unwrap().kind = ATTACK;
-                }
+                state.orders.get_mut(&u.id).unwrap().kind = ATTACK;
                 return;
             }
             state.orders.remove(&u.id);
         }
         orders.attack(state, &[u], goal);
-        if spent && passing.is_some() && let Some(order) = state.orders.get_mut(&u.id) {
+        if spent && ready && let Some(order) = state.orders.get_mut(&u.id) {
             order.kind = RESUMING_RUN;
         }
     }
@@ -940,8 +960,8 @@ fn a_passing_shot_keeps_the_building_and_never_chases_a_tank() {
     let mut view=huts_view(1000,vec![u.clone()],vec![]);
     let goal=Seen{id:20,type_id:key("GACNST"),kind:Kind::Building,owner:key("Americans"),
         hp:1000,cell:(60,60),cargo:vec![],invulnerable:false,on_bridge:false};
-    for (name,cell,shot) in [("MTNK",(40,41),false),("MTNK",u.cell,true),("FV",u.cell,true)] {
-        view.seen=vec![Seen{id:21,kind:Kind::Vehicle,type_id:key(name),cell,..goal.clone()}];
+    for (name,cell,shot) in [("MTNK",(40,41),false),("MTNK",u.cell,true),("FV",u.cell,true),("GAPOWR",(39,39),true)] {
+        view.seen=vec![Seen{id:21,kind:if name=="GAPOWR" {Kind::Building} else {Kind::Vehicle},type_id:key(name),cell,..goal.clone()}];
         let mut orders=Orders::new(view.owner,0,view.frame);
         let mut state=ArmyState::default();
         run(&sim,r,&view,&ps,None,&mut state,&mut orders,&u,&goal);
@@ -957,6 +977,10 @@ fn a_passing_shot_keeps_the_building_and_never_chases_a_tank() {
             view.frame += 30;
             run(&sim,r,&view,&ps,None,&mut state,&mut retry,&u,&goal);
             assert!(retry.groups().is_empty());
+            view.frame += 120;
+            let mut reloaded=Orders::new(view.owner,0,view.frame);
+            run(&sim,r,&view,&ps,None,&mut state,&mut reloaded,&u,&goal);
+            assert!(reloaded.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{target_rx:40,target_ry:40,..})));
             assert!(!next.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})));
         }
     }
