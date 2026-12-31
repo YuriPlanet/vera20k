@@ -29,6 +29,16 @@ how many slots are read. VERA fills the remaining places from the lobby list,
 skipping duplicates. The observer keeps number 8, so the ninth player colour has
 number 9. Turning Ares off restores the normal list.
 
+For an offline client export with `UIGameMode` and `UIMapName`, VERA checks
+the active theme's `GameOptions.ini` under the launch directory. If the fourth
+field of each `[MPColors]` row gives a complete set of 9 to 30 player indices
+starting at zero, player and computer indices from 8 up skip the observer
+number on import. For example, client index 8 selects `Slot9`. Ordinary VERA
+launch files and network games continue to use priorities directly.
+
+Offline skirmishes also accept the default `SpecialHouseIsAlly=Yes` when the
+key is omitted. Network launches still require an explicit `No`.
+
 ## The list
 
 The colours after the eight are a list in the rules INI, in the order the lobby shows
