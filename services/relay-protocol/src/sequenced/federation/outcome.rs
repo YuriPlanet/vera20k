@@ -117,7 +117,7 @@ impl OrderingRoom {
 
 impl Federation {
     pub(super) fn settle(
-        &self,
+        &mut self,
         ordering: &mut OrderingRoom,
         key: &SecretKey,
         now_ms: u64,
@@ -129,14 +129,19 @@ impl Federation {
         let Some(start) = ordering.starts_at.filter(|start| *start <= now_ms) else {
             return;
         };
+        // One never heard counts from the start the match had then: a resume
+        // moves it.
+        for link in &mut self.links {
+            link.heard_started.get_or_insert(start);
+        }
         // A room already through every departure (or the game's final frame)
         // keeps its ordinary result even after the other relays go away.
         let closed = ordering.finished_at.is_some();
         let failed = !closed
             && (self.peer_failed
                 || self.links.iter().any(|link| {
-                    let heard = link.heard_started.unwrap_or(start).max(start);
-                    now_ms.saturating_sub(heard) >= ABSENT_MS
+                    link.heard_started
+                        .is_some_and(|heard| now_ms.saturating_sub(heard) >= ABSENT_MS)
                 }));
         if !closed && !failed {
             return;
@@ -301,6 +306,36 @@ mod tests {
                     Some(OrderEvent::Status(_))
                 ));
             }
+        }
+    }
+
+    /// A resume moves the start later. The match still ends as void ten
+    /// minutes after the lost relay was last heard, or after the first start
+    /// where it never was.
+    #[test]
+    fn a_resume_does_not_lengthen_a_lost_links_grace() {
+        for heard in [true, false] {
+            let mut game = Match::new();
+            let cut = Some((0, 1));
+            let room = game.servers[1].rooms.get_mut(&[5; 16]).unwrap();
+            let first = room.ordering.as_ref().unwrap().starts_at.unwrap();
+            let link = &mut room.federation.as_mut().unwrap().links[0];
+            assert_eq!(link.index, 0);
+            if !heard {
+                link.heard_started = None;
+            }
+            let from = if heard { game.now } else { first };
+            for _ in 0..5 {
+                game.step(100_000, cut);
+                game.keep_players();
+            }
+            let room = game.servers[1].rooms.get_mut(&[5; 16]).unwrap();
+            let start = room.ordering.as_mut().unwrap().starts_at.as_mut().unwrap();
+            *start += 400_000;
+            game.step(from + ABSENT_MS - 1 - game.now, cut);
+            assert!(game.servers[1].pending_federation_outcomes().is_empty());
+            game.step(1, cut);
+            assert_eq!(game.servers[1].pending_federation_outcomes().len(), 1);
         }
     }
 

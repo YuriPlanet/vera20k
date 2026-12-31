@@ -230,7 +230,7 @@ pub(crate) fn team_type_can_recruit(
     {
         return false;
     }
-    if entity.category() == EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -293,7 +293,7 @@ pub(crate) fn team_can_add(
     {
         return None;
     }
-    let aircraft = entity.category() == EntityCategory::Aircraft;
+    let aircraft = entity.category().is_aircraft();
     let object = interner.object_type(entity.type_ref(), rules)?;
     if !entity.seldom.radio_contacts.is_empty() && !(aircraft && object.airport_bound) {
         return None;
@@ -659,7 +659,7 @@ impl SimTeamMembership for Simulation {
             .and_then(|id| vm.definitions.team_type_ini(id))
             .is_some_and(|metadata| metadata.recruiter());
         let class = EntityCategory::from(entry.member_type.category);
-        if class == EntityCategory::Structure {
+        if class.is_structure() {
             return None;
         }
         // VERA walks only the team's house's objects of the class, in the
@@ -690,7 +690,7 @@ impl SimTeamMembership for Simulation {
         };
         let weigh = |id: u64, entity: &GameEntity| {
             let member_type = member_type_identity(entity);
-            let weighed = if class == EntityCategory::Unit {
+            let weighed = if class.is_unit() {
                 definitions.accepts(member_type, entry.member_type)
             } else {
                 of_task_force_type(entity)

@@ -734,7 +734,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
         .entities()
         .values()
         .filter(|entity| {
-            entity.type_ref() == type_id && entity.category() == EntityCategory::Infantry
+            entity.type_ref() == type_id && entity.category().is_infantry()
         })
         .map(|entity| entity.stable_id())
         .collect();
@@ -794,7 +794,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
         .entities()
         .values()
         .filter(|entity| {
-            entity.type_ref() == type_id && entity.category() == EntityCategory::Infantry
+            entity.type_ref() == type_id && entity.category().is_infantry()
         })
         .map(|entity| entity.stable_id())
         .collect();

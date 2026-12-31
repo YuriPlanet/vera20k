@@ -493,18 +493,14 @@ pub(super) fn launch(
     }
     // 6CDD44 jumps here even when the last silo is already in limbo. The
     // PlayerPtr tails (6CDCB3, 6CDE06) clear targeting and remove Ready.
-    if strike.is_some() || !one_time {
+    if (strike.is_some() || !one_time) && !super_weapons.trigger_launches(owner, sw_type_id) {
         sounds.emit(SimSoundEvent::NuclearLaunchFinished {
             owner,
             sw_type: sw_type_id,
         });
     }
     if let Some(coordinate) = strike {
-        sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-            owner,
-            sw_type: sw_type_id,
-            world: coordinate.into(),
-        });
+        sounds.emit(super_weapons.launched_event(owner, sw_type_id, coordinate.into()));
     }
     houses.request_house_tech_tree_recheck(owner); // 6CDCDC / 6CDE2F
     strike.is_some()

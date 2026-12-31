@@ -19,9 +19,8 @@
 //! fight, [`super::model::Profile::rate_vs`]) and splashed, which aboard it
 //! is not; this share holds for a Battle Fortress (`OpenTopped=`) too.
 //!
-//! Most infantry has no place in an IFV's seat: empty, the IFV keeps its
-//! missiles against tanks and aircraft. Only infantry in [`GUNNER_CREW`]
-//! compete for the seat. Engineers ride as repairers.
+//! A gunner competes for a particular seat only when its IFVMode selects
+//! a usable combat weapon on that carrier. Engineers ride as repairers.
 //! With more than ten `Gunner=` carriers, more than half of them stay empty
 //! ([`may_crew`]). The factories plan a carrier with a crew and build
 //! infantry for a free seat only where that same test boards it
@@ -45,11 +44,6 @@ const BOARD_GAIN: i128 = 1;
 /// Infantry the house may build many of, and its cost, for the carriers
 /// that fire with it aboard.
 const CREW_BUILD_LIMIT: i32 = 50;
-
-/// The infantry that mans a `Gunner=` carrier with `CrewPlan=`
-/// ([`super::model::Profile::gunner_crew`]), by rules name. A SEAL or
-/// Tanya with a charge to plant stays out.
-pub(crate) const GUNNER_CREW: [&str; 7] = ["SNIPE", "GHOST", "TANY", "SHK", "E1", "GGI", "CLEG"];
 
 /// With more `Gunner=` carriers than this, more than half of them stay
 /// empty.
@@ -112,7 +106,7 @@ pub(crate) fn board(
 /// edge with it beside that this is weighed against, and the army with it
 /// aboard. Beside, a `Gunner=` carrier counts as a hull and the infantry by
 /// its speed's share of the carrier's. None where it does not board, and
-/// for infantry outside [`GUNNER_CREW`] as a `Gunner=` carrier's gunner.
+/// when the passenger cannot serve as a combat gunner in this carrier.
 #[allow(
     clippy::too_many_arguments,
     reason = "the two units and their health, kept explicit"
@@ -127,7 +121,7 @@ pub(crate) fn aboard(
     carrier_hp: i32,
 ) -> Option<(i128, i128, Force)> {
     let (walking, carrying) = (profiles.get(unit)?, profiles.get(carrier)?);
-    if carrying.gunner && !walking.gunner_crew {
+    if carrying.gunner && !profiles.combat_gunner(carrier, unit) {
         return None;
     }
     let mut with = army.clone();

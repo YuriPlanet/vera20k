@@ -131,6 +131,7 @@ fn call_action(
         name: None,
         orders: &mut orders,
         rules_ini: None,
+        read_batch: None,
     };
     host.action(kind, target, params, "")
 }
@@ -165,6 +166,7 @@ fn has_kind_and_name_lookup_expose_attach_and_detach_routine() {
         name: None,
         orders: &mut orders,
         rules_ini: None,
+        read_batch: None,
     };
     assert!(host.has_kind(TABLE_ACTION, ATTACH_ROUTINE));
     assert!(host.has_kind(TABLE_ACTION, DETACH_ROUTINE));

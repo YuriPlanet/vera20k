@@ -67,7 +67,7 @@ fn recoil_after_first_shot(rules: &crate::rules::ruleset::RuleSet) -> bool {
             .any(|shot| shot.attacker_id == source)
     });
     assert!(fired, "the Grizzly did not fire");
-    sim.substrate.entities.get(source).unwrap().voxel_recoil().1
+    sim.substrate.entities.voxel_recoil(source).1
 }
 
 /// Run until the Grizzly has fired twice while its first recoil is still
@@ -78,7 +78,7 @@ fn recoil_after_second_shot(rules: &crate::rules::ruleset::RuleSet) -> ([f32; 2]
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let mut shots = 0;
     for _ in 0..64 {
-        let active_before = sim.substrate.entities.get(source).unwrap().voxel_recoil().1;
+        let active_before = sim.substrate.entities.voxel_recoil(source).1;
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         let fired = sim
             .fire_events
@@ -88,10 +88,7 @@ fn recoil_after_second_shot(rules: &crate::rules::ruleset::RuleSet) -> ([f32; 2]
         if fired > 0 {
             shots += fired;
             if shots >= 2 {
-                return (
-                    sim.substrate.entities.get(source).unwrap().voxel_recoil().0,
-                    active_before,
-                );
+                return (sim.substrate.entities.voxel_recoil(source).0, active_before);
             }
         }
     }

@@ -17,6 +17,7 @@
 use std::sync::OnceLock;
 
 use super::save_codec::PreviousLayout;
+use super::{KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT};
 
 /// A layout that some writer gave its saves.
 struct Writer {
@@ -1225,6 +1226,12 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // Older generators start with an empty field.
+    Writer {
+        layout: 0xEA5B_103E,
+        after: &[0xE780_DEA0],
+        adds: &[Fields("GapGeneratorRuntime", &["cloak_field"])],
+    },
     // The dropship loadout: its settings, each player's picks and what still
     // has to arrive. Older games had none.
     Writer {
@@ -1267,6 +1274,148 @@ const HISTORY: &[Writer] = &[
             ),
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
+    },
+    // Kratos AttachEffect state: per-object instances and folded status,
+    // animation visibility/translucency, and the processed AE type catalog.
+    // Older saves lack all four fields and convert with empty identity state.
+    Writer {
+        layout: 0x8702_DB0C,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Filled("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+            Filled("AnimObject", "kratos_visibility", &[0]),
+            Filled("AnimDrawRuntime", "kratos_translucent", &[0]),
+            Filled(
+                "NativeRulesRegistryState",
+                "kratos_attach_effect_types",
+                KRATOS_AE_CATALOG_DEFAULT,
+            ),
+        ],
+    },
+    // Coordinated assaults. Older armies have no groups in assembly and
+    // can consider their first pair of objectives immediately.
+    Writer {
+        layout: 0x8BDD_67F2,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
+    },
+    // Allied reports without travel times use the existing distance estimate.
+    Writer {
+        layout: 0xAD06_FA87,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("TeamReport", &["approach_time"])],
+    },
+    // Older armies resume without a second flanking group.
+    Writer {
+        layout: 0x8C18_31BE,
+        after: &[0xAD06_FA87],
+        adds: &[Fields("ArmyState", &["far_flank"])],
+    },
+    // An older commander has no factory product reserved for a new outpost.
+    Writer {
+        layout: 0x9FEA_2C02,
+        after: &[0x8C18_31BE],
+        adds: &[Fields("CommanderState", &["outpost_refinery"])],
+    },
+    // The host contract selected for a bot's house: old claims keep the
+    // Compatibility policy.
+    Writer {
+        layout: 0xA26B_8549,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("HouseClaim", &["bot_policy"])],
+    },
+    // Bot policies and coordinated assaults were added on separate branches.
+    Writer {
+        layout: 0xC2A9_75C3,
+        after: &[0x8BDD_67F2, 0xA26B_8549],
+        adds: &[],
+    },
+    // Allied travel estimates and the bot-policy branch share the assault state.
+    Writer {
+        layout: 0xDE37_F0BB,
+        after: &[0xAD06_FA87, 0xC2A9_75C3],
+        adds: &[],
+    },
+    // Second flanks and bot permissions share the allied travel estimates.
+    Writer {
+        layout: 0xB57C_11A3,
+        after: &[0x8C18_31BE, 0xDE37_F0BB],
+        adds: &[],
+    },
+    // Preserve the outpost reservation and bot policies from their respective branches.
+    Writer {
+        layout: 0x9DF2_FFC9,
+        after: &[0x9FEA_2C02, 0xB57C_11A3],
+        adds: &[],
+    },
+    // An older army has no engineer or transport reserved for a capture.
+    Writer {
+        layout: 0x8C1D_CCA7,
+        after: &[0x9DF2_FFC9],
+        adds: &[Fields("ArmyState", &["tech_ride"])],
+    },
+    // An older army has no passenger raids, spy destinations or retry delay.
+    Writer {
+        layout: 0xC301_EB3F,
+        after: &[0x8C1D_CCA7],
+        adds: &[Fields(
+            "ArmyState",
+            &["insertions", "spy_goals", "insertion_retry"],
+        )],
+    },
+    // Older commanders have no pending sales.
+    Writer {
+        layout: 0x9AD2_E705,
+        after: &[0xC301_EB3F],
+        adds: &[Fields("ArmyState", &["pending_sales"])],
+    },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
+    // Older worlds have no timed charges planted on frozen terrain.
+    Writer {
+        layout: 0xB2CE_B846,
+        after: &[0xEC49_47C1],
+        adds: &[Fields("WorldMap", &["ice_charges"])],
+    },
+    // A shot already in flight in an older save has no explicit ice target.
+    Writer {
+        layout: 0xBCC8_2534,
+        after: &[0xB2CE_B846],
+        adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
+    },
+    // Nobody in an older save has begun to back out of a jam. A vehicle under
+    // way then is watched from its next order.
+    Writer {
+        layout: 0x9AF0_7497,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("PathBatch", &["trips", "standing"])],
+    },
+    // No player in an older loadout phase has said that they still choose, so
+    // it waits for all of them until its countdown ends, as it did.
+    Writer {
+        layout: 0x9645_885F,
+        after: &[0x9AF0_7497],
+        adds: &[Fields("DropshipLoadouts", &["choosing"])],
+    },
+    // Kratos AttachEffect state and the current main branch were added on
+    // separate branches.
+    Writer {
+        layout: 0xAF2F_5E5F,
+        after: &[0x9645_885F, 0x8702_DB0C],
+        adds: &[],
+    },
+    // The cloak field and the later changes on main were saved separately.
+    Writer {
+        layout: 0xC0F5_D3D6,
+        after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
     },
 ];
 

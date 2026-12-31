@@ -21,7 +21,7 @@ fn walk_head_completion_matches_original_rows() {
         let [x, y, z] = head;
         locomotor.set_step_head(Some(DriveCoord { x, y, z }));
         assert_eq!(
-            completed_walk_head(&entity.position, &Some(locomotor)).is_some(),
+            completed_walk_head(&entity.position, &Some(locomotor), None).is_some(),
             row["expected"].as_i64().unwrap() < 17,
             "{}",
             row["name"]
@@ -84,4 +84,29 @@ fn test_body_rotation_matches_native_frame_duration() {
     // while -1 is the non-positive rate0xFF00.
     assert_eq!(frames_to_turn(0x00, 0x40, -255), 64);
     assert_eq!(frames_to_turn(0x00, 0x40, -1), 0);
+}
+
+/// With Phobos a walker's own speed decides, not the original's fixed
+/// 17 leptons (Mech: 16), on either side of it.
+#[test]
+fn a_current_speed_replaces_the_fixed_arrival_distance() {
+    for (kind, fixed) in [(LocomotorKind::Walk, 17), (LocomotorKind::Mech, 16)] {
+        for (speed, reach) in [(None, fixed), (Some(10), 10), (Some(25), 25), (Some(0), 0)] {
+            for distance in 0..40 {
+                let mut entity = GameEntity::test_default(1, "E1", "Americans", 0, 0);
+                entity.position.put_world_xy([1000, 1000]);
+                let mut locomotor = LocomotorState::for_test_kind(kind);
+                locomotor.set_step_head(Some(DriveCoord {
+                    x: 1000 + distance,
+                    y: 1000,
+                    z: 0,
+                }));
+                assert_eq!(
+                    completed_walk_head(&entity.position, &Some(locomotor), speed).is_some(),
+                    distance < reach,
+                    "{kind:?} {speed:?} {distance}"
+                );
+            }
+        }
+    }
 }

@@ -25,7 +25,11 @@ pub const BATCH_SHADER: &str = include_str!("batch_shader.wgsl");
 
 /// WGSL shader with per-pixel Z-depth output via @builtin(frag_depth).
 /// Samples a parallel R8 depth atlas to compute per-pixel terrain depth.
-pub const ZDEPTH_SHADER: &str = include_str!("zdepth_shader.wgsl");
+pub const ZDEPTH_SHADER: &str = concat!(
+    include_str!("zdepth_shader.wgsl"),
+    "\n",
+    include_str!("ice.wgsl"),
+);
 
 /// WGSL of the ground draw with HD art's materials over the tile's own colour
 /// (`render::hd_ground`): the Z-depth shader with `ground_over` called where
@@ -319,7 +323,8 @@ pub struct CameraUniform {
     pub world_origin_y: f32,
     /// Extent of the legacy world/sort scalar, in world rows.
     pub world_height: f32,
-    /// Padding for 16-byte alignment.
+    /// Debug and presentation modes, which no native value fills: 1 paints
+    /// depth (`RA2_DEBUG_DEPTH_VIEW`), [`HD_EDGES`] draws HD art's soft edges.
     pub _pad: f32,
     /// Tactical viewport origin in unscaled native row units. Dirty-clip
     /// rebasing cancels the dirty origin (005F4CD9..CED /00437C49..5C).
@@ -336,6 +341,10 @@ pub struct CameraUniform {
     /// Zero at `zoom <= 1.0` and on UI cameras.
     pub subpixel_offset: [f32; 2],
 }
+
+/// [`CameraUniform::_pad`] while HD art draws ([`BatchRenderer::set_hd_edges`];
+/// `sprite_source.wgsl` and `sprite_voxel_shader.wgsl` `hd_edges`).
+const HD_EDGES: f32 = 0.25;
 
 // 48 bytes: exact 16-byte WebGL2 uniform block alignment across all shaders.
 const _: () = assert!(std::mem::size_of::<CameraUniform>() == 48);
@@ -725,6 +734,10 @@ fn source_index_texture_on_device(
         .create_view(&Default::default())
 }
 
+#[path = "map_texture.rs"]
+mod map_texture;
+pub use map_texture::MapTexture;
+
 /// A GPU texture prepared for batch rendering.
 ///
 /// Created via `BatchRenderer::create_texture()`. A clone shares the texture.
@@ -763,6 +776,27 @@ struct PooledBuffer {
     camera: [f32; 2],
     /// Advances when what the stream draws changes.
     generation: u64,
+}
+
+/// Keep a single transfer per stream. Skip equal blocks at either end,
+/// at their existing GPU offsets. A growing stream must include its new
+/// tail, even when it happens to match the previous tail at another offset.
+fn upload_span(previous: &[u8], next: &[u8]) -> std::ops::Range<usize> {
+    // Compare whole blocks so a moving stream usually fails both probes
+    // immediately. The block size preserves wgpu's copy alignment.
+    const BLOCK: usize = 128;
+    let shared = previous.len().min(next.len());
+    let mut start = 0;
+    while start + BLOCK <= shared && previous[start..start + BLOCK] == next[start..start + BLOCK] {
+        start += BLOCK;
+    }
+    let mut end = next.len();
+    if end <= previous.len() {
+        while end >= start + BLOCK && previous[end - BLOCK..end] == next[end - BLOCK..end] {
+            end -= BLOCK;
+        }
+    }
+    start..end
 }
 
 /// Whether `new`, drawn with `camera`, shows what the instance bytes `old`
@@ -1146,23 +1180,35 @@ impl InstanceBufferPool {
         if unchanged {
             return;
         }
-        entry.contents.clear();
-        entry.contents.extend_from_slice(byte_data);
-
-        // Grow if the current buffer is too small.
+        // A new buffer has no retained prefix or suffix.
         if byte_data.len() > entry.capacity {
             let new_cap: usize = (entry.capacity * 2).max(byte_data.len());
             entry.buffer = Self::alloc_buffer(device, &label, new_cap);
             entry.capacity = new_cap;
+            entry.contents.clear();
+        }
+
+        let span = upload_span(&entry.contents, byte_data);
+        let offset = span.start as u64;
+        let bytes = &byte_data[span.clone()];
+        if span.end == byte_data.len() {
+            entry.contents.truncate(span.start);
+            entry.contents.extend_from_slice(bytes);
+        } else {
+            entry.contents.truncate(byte_data.len());
+            entry.contents[span].copy_from_slice(bytes);
+        }
+        if bytes.is_empty() {
+            return;
         }
 
         match path {
-            UploadPath::Queue(queue) => queue.write_buffer(&entry.buffer, 0, byte_data),
+            UploadPath::Queue(queue) => queue.write_buffer(&entry.buffer, offset, bytes),
             UploadPath::Recorded(encoder) => {
                 let belt = self.belt.get_or_insert_with(|| {
                     wgpu::util::StagingBelt::new(device.clone(), UPLOAD_CHUNK_BYTES)
                 });
-                let size = wgpu::BufferSize::new(byte_data.len() as u64).expect("instances");
+                let size = wgpu::BufferSize::new(bytes.len() as u64).expect("instances");
                 // `StagingBelt::write_buffer` without its panic: a chunk made
                 // on a lost device can't be mapped, and the frame it belongs
                 // to never shows (`GpuContext::device_lost`).
@@ -1172,11 +1218,11 @@ impl InstanceBufferPool {
                     slice.buffer(),
                     slice.offset(),
                     &entry.buffer,
-                    0,
+                    offset,
                     size.get(),
                 );
                 if let Ok(mut view) = slice.get_mapped_range_mut() {
-                    view.copy_from_slice(byte_data);
+                    view.copy_from_slice(bytes);
                 }
             }
         }
@@ -1440,6 +1486,8 @@ pub struct BatchRenderer {
     // progress repaints write it while the load holds the same renderer for
     // its uploads (`FreshMapLoadServices`); one thread only.
     uploaded_camera: std::cell::Cell<UploadedCameras>,
+    /// [`Self::set_hd_edges`]'s mode, 0 or [`HD_EDGES`].
+    hd_edges: std::cell::Cell<f32>,
     camera_buffer: wgpu::Buffer,
     /// World blitters use the shared A texture for source palette selection.
     camera_bind_group: wgpu::BindGroup,
@@ -2232,11 +2280,20 @@ impl BatchRenderer {
             true,
         );
         let zsprite_counted_pipelines = (!crate::render::gpu::webgl_fallback(device)).then(|| {
+            let unless_covered = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            };
             let targets = [
                 Some(zsprite_color.clone()),
+                // A body clears the count of a pixel it covers, or most of.
                 Some(wgpu::ColorTargetState {
                     format: SHADOW_COUNT_FORMAT,
-                    blend: None,
+                    blend: Some(wgpu::BlendState {
+                        color: unless_covered,
+                        alpha: unless_covered,
+                    }),
                     write_mask: wgpu::ColorWrites::ALL,
                 }),
             ];
@@ -2469,6 +2526,7 @@ impl BatchRenderer {
             voxel_passthrough_pipeline,
             camera_bind_group_layout,
             camera_buffer,
+            hd_edges: std::cell::Cell::new(0.0),
             uploaded_camera: std::cell::Cell::new(UploadedCameras {
                 world: camera_uniform,
                 ui: ui_camera(camera_uniform, 1.0),
@@ -2739,6 +2797,32 @@ impl BatchRenderer {
         let source_indices = source_indices
             .as_ref()
             .unwrap_or(&self.default_source_indices);
+        Self::upload_mip_texture(
+            device,
+            queue,
+            &self.texture_bind_group_layout,
+            base_rgba,
+            mip_chain_rgba,
+            [width, height],
+            mip_level_count,
+            source_indices,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the upload takes the three exact planes and the batch layout"
+    )]
+    fn upload_mip_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        base_rgba: &[u8],
+        mip_chain_rgba: &[u8],
+        [width, height]: [u32; 2],
+        mip_level_count: u32,
+        source_indices: &wgpu::TextureView,
+    ) -> BatchTexture {
         let base_texture = page_texture_on_device(
             device,
             queue,
@@ -2801,7 +2885,7 @@ impl BatchRenderer {
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Batch Mip Texture BG"),
-            layout: &self.texture_bind_group_layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -2984,7 +3068,9 @@ impl BatchRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::R8Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = indices.create_view(&Default::default());
@@ -3136,25 +3222,31 @@ impl BatchRenderer {
         );
     }
 
+    /// The index plane of a page without one of its own: a single texel, 1.
+    pub fn lone_index(&self) -> &wgpu::TextureView {
+        &self.default_source_indices
+    }
+
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an indexed SHP HD
     /// page's binding (`hd_art::ShpHd`): the atlas's `palette_rows` and the
-    /// page's 1x `indices` as an ordinary indexed page binds them, and its
-    /// premultiplied mipmapped 2x `twin` in the house layer's place, sampled
-    /// linearly between levels; the house ramps stay the 1x1 placeholder,
-    /// which tells `sprite_source.wgsl` (`source_shp_hd`) the twin is an SHP
-    /// one.
+    /// page's `indices` as an ordinary indexed page binds them, and its colours
+    /// (`twin`, the same size) in the house layer's place; the house ramps stay
+    /// the 1x1 placeholder, which tells `sprite_source.wgsl`
+    /// (`source_shp_hd_for`) the page is an SHP HD one. A page of shadows has
+    /// no indices, which binds [`Self::lone_index`] and tells it that `twin`
+    /// holds covers alone.
     pub fn create_shp_hd_binding(
         &self,
         device: &wgpu::Device,
         palette_rows: &wgpu::TextureView,
-        indices: &wgpu::TextureView,
+        indices: Option<&wgpu::TextureView>,
         twin: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         self.hd_binding(
             device,
             "SHP HD binding",
             palette_rows,
-            indices,
+            indices.unwrap_or(self.lone_index()),
             twin,
             &self.default_source_ramps,
         )
@@ -3363,8 +3455,7 @@ impl BatchRenderer {
             zoom,
             world_origin_y: depth_axis.origin_y,
             world_height: depth_axis.world_height.max(1.0),
-            _pad: debug_depth_view,
-
+            _pad: self.hd_edges.get().max(debug_depth_view),
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
             subpixel_offset,
@@ -3397,6 +3488,29 @@ impl BatchRenderer {
 
     pub fn camera_uniform(&self) -> CameraUniform {
         self.uploaded_camera.get().world
+    }
+
+    /// VERA-only (docs/en/hd-art.md): whether the world draws the soft edges
+    /// HD art has: on its vehicles' pictures, and on vehicle shadows, which
+    /// are stencils. The world camera carries it from now on.
+    pub fn set_hd_edges(&self, queue: &wgpu::Queue, on: bool) {
+        let mode = if on { HD_EDGES } else { 0.0 };
+        if self.hd_edges.replace(mode) == mode {
+            return;
+        }
+        let mut uploaded = self.uploaded_camera.get();
+        if uploaded.world._pad > 0.5 {
+            return;
+        }
+        uploaded.world._pad = mode;
+        self.uploaded_camera.set(uploaded);
+        let offset = std::mem::offset_of!(CameraUniform, _pad) as u64;
+        queue.write_buffer(&self.camera_buffer, offset, bytemuck::bytes_of(&mode));
+    }
+
+    /// [`Self::set_hd_edges`]'s mode.
+    pub fn hd_edges(&self) -> bool {
+        self.hd_edges.get() != 0.0
     }
 
     /// The UI camera's exact uploaded viewport, independent of world resolution.
@@ -4803,6 +4917,36 @@ mod tests {
         assert_eq!(bands(16_384, 257, 16_384 * 257 - 1), None);
         assert_eq!(bands(0, 1, 0), None);
         assert_eq!(bands(4, 0, 0), None);
+    }
+
+    #[test]
+    fn instance_upload_span_preserves_offsets_through_size_changes() {
+        let mut original = vec![0u8; 2048];
+        for (i, byte) in original.iter_mut().enumerate() {
+            *byte = (i % 241) as u8;
+        }
+        let mut next = original.clone();
+        next[731] ^= 1;
+        let span = upload_span(&original, &next);
+        assert!(span.start > 0 && span.contains(&731) && span.end < next.len());
+        assert_eq!(upload_span(&original, &original[..512]), 512..512);
+        assert_eq!(upload_span(&original[..512], &original), 512..2048);
+        for size in [4, 124, 128, 132, 384, 900, 2048] {
+            for before in [0, 128, 384, 1024, 2048] {
+                let previous = &original[..before];
+                for index in [0, size / 2, size - 1] {
+                    let mut next = original[..size].to_vec();
+                    next[index] ^= 1;
+                    let mut gpu = previous.to_vec();
+                    gpu.resize(size, 0);
+                    let span = upload_span(previous, &next);
+                    assert_eq!(span.start % 4, 0);
+                    assert_eq!(span.end % 4, 0);
+                    gpu[span.clone()].copy_from_slice(&next[span]);
+                    assert_eq!(gpu, next);
+                }
+            }
+        }
     }
 
     #[test]

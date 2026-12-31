@@ -130,6 +130,12 @@ impl SelectedWeapon<'_> {
         self.air_garrison
     }
 
+    /// Keep the occupied building's fire state on a replacement selection.
+    pub fn with_air_garrison(mut self, air_garrison: Option<GarrisonSnapshot>) -> Self {
+        self.air_garrison = air_garrison;
+        self
+    }
+
     /// Modules receive a regular secondary-fire slot for an occupant's AA shot.
     pub fn module_slot(&self) -> i64 {
         if self.slot == WeaponSlot::BunkerAir {
@@ -231,8 +237,12 @@ impl TargetFlight<'_> {
             return true;
         }
         match self {
-            Self::Live { entity, interner, .. }
-            | Self::InQuery { entity, interner, .. } => {
+            Self::Live {
+                entity, interner, ..
+            }
+            | Self::InQuery {
+                entity, interner, ..
+            } => {
                 if entity.owner() == owner {
                     return flags.contains(AffectedHouse::OWNER);
                 }
@@ -245,7 +255,11 @@ impl TargetFlight<'_> {
             #[cfg(any(test, feature = "test-support"))]
             Self::Supplied { .. } => {}
         }
-        flags.contains(if allied { AffectedHouse::ALLIES } else { AffectedHouse::ENEMIES })
+        flags.contains(if allied {
+            AffectedHouse::ALLIES
+        } else {
+            AffectedHouse::ENEMIES
+        })
     }
 
     fn high(self) -> bool {
@@ -1067,10 +1081,16 @@ pub(super) fn fixed_weapon_index_for_target(
         return None;
     }
     let secondary = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner);
-    let primary = secondary.and_then(|_| {
-        get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner)
-    });
-    fixed_weapon_index_with_slots(rules, attacker_obj, attacker, has_target, primary, secondary)
+    let primary = secondary
+        .and_then(|_| get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner));
+    fixed_weapon_index_with_slots(
+        rules,
+        attacker_obj,
+        attacker,
+        has_target,
+        primary,
+        secondary,
+    )
 }
 
 /// Weapon-slot selection with the class overrides that run BEFORE the base
@@ -1179,9 +1199,7 @@ fn select_multi_weapon<'r>(
         let proj_ok = if target_high_flying {
             projectile_aa(rules, weapon)
         } else {
-            rules
-                .weapon_projectile(weapon)
-                .map_or(true, |proj| proj.ag)
+            rules.weapon_projectile(weapon).map_or(true, |proj| proj.ag)
         };
         if !proj_ok {
             continue;
@@ -1493,7 +1511,7 @@ pub fn resolve_selected_weapon<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
-    if entity.category() != EntityCategory::Structure && !attacker.is_occupied_building {
+    if !entity.category().is_structure() && !attacker.is_occupied_building {
         let index = what_weapon_should_i_use(rules, obj, attacker, target, |index| {
             foot_weapon_type_for_index(entity, obj, index, rules)
         });
@@ -1544,7 +1562,7 @@ pub fn resolve_weapon_index_against<'a>(
     interner: &StringInterner,
     target: Option<TargetKind>,
 ) -> Option<SelectedWeapon<'a>> {
-    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+    if !entity.category().is_structure() && index != BUNKER_AIR_WEAPON {
         let weapon = foot_weapon_type_for_index(entity, obj, index, rules)?;
         return selected_weapon_from_type(rules, index, weapon);
     }
@@ -1615,7 +1633,27 @@ pub fn attacker_facts(
     mission: crate::sim::mission::MissionCom,
     obj: &ObjectType,
 ) -> AttackerFacts {
-    attacker_facts_with_effective_mission(entity, mission.effective(), obj)
+    attacker_facts_with_gattling_stage(entity, mission, obj, 0)
+}
+
+/// Build [`AttackerFacts`] with the attacker's gattling stage, read by the
+/// caller from the entity-store gattling column (`EntityStore::gattling`)
+/// before the call: `attacker_facts` takes only a `&GameEntity`, which no
+/// longer owns the column. Callers without a store keep the stage-0
+/// [`attacker_facts`] form.
+#[inline]
+pub fn attacker_facts_with_gattling_stage(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    obj: &ObjectType,
+    gattling_stage: i32,
+) -> AttackerFacts {
+    attacker_facts_with_effective_mission_and_gattling_stage(
+        entity,
+        mission.effective(),
+        obj,
+        gattling_stage,
+    )
 }
 
 /// Build [`AttackerFacts`] when the caller already carries the attacker's
@@ -1625,6 +1663,18 @@ pub fn attacker_facts_with_effective_mission(
     entity: &GameEntity,
     effective_mission: crate::sim::mission::MissionId,
     obj: &ObjectType,
+) -> AttackerFacts {
+    attacker_facts_with_effective_mission_and_gattling_stage(entity, effective_mission, obj, 0)
+}
+
+/// [`attacker_facts_with_gattling_stage`] for a caller that already carries
+/// the effective mission selector.
+#[inline]
+pub fn attacker_facts_with_effective_mission_and_gattling_stage(
+    entity: &GameEntity,
+    effective_mission: crate::sim::mission::MissionId,
+    obj: &ObjectType,
+    gattling_stage: i32,
 ) -> AttackerFacts {
     let kind = TechnoKind::from_category(entity.category());
     let deploy_fire_active = match kind {
@@ -1654,11 +1704,7 @@ pub fn attacker_facts_with_effective_mission(
         } else {
             None
         },
-        gattling_stage: if has_attachments && entity.gattling_is_stored() {
-            entity.gattling().stage()
-        } else {
-            0
-        },
+        gattling_stage,
         deploy_fire_active,
         is_occupied_building: if kind == TechnoKind::Building {
             is_occupied(entity, obj)
@@ -1703,9 +1749,10 @@ pub fn techno_target_facts<'a>(
         },
         on_bridge: target_status.on_bridge(),
         cell_land_type,
-        submerged: target.has_attachments() && target.cloak().is_some_and(|cloak| cloak.state() != 0),
+        submerged: target.has_attachments()
+            && target.cloak().is_some_and(|cloak| cloak.state() != 0),
         is_ally,
-        webbable: target.category() == EntityCategory::Infantry
+        webbable: target.category().is_infantry()
             && !target_obj.is_web_immune
             && !target.is_immobilized(
                 frame,
@@ -2145,7 +2192,7 @@ fn bunker_air_weapon<'r>(
 /// building's own Primary/Secondary ([`ObjectType::occupants_fire`]).
 #[inline]
 pub fn is_occupied(entity: &GameEntity, obj: &ObjectType) -> bool {
-    entity.category() == EntityCategory::Structure
+    entity.category().is_structure()
         && obj.can_be_occupied
         && obj.occupants_fire()
         && entity.has_attachments()
@@ -2326,7 +2373,7 @@ pub fn get_weapon<'r>(
     rules: &'r RuleSet,
     interner: &StringInterner,
 ) -> Option<&'r WeaponType> {
-    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+    if !entity.category().is_structure() && index != BUNKER_AIR_WEAPON {
         return foot_weapon_type_for_index(entity, obj, index, rules);
     }
     get_weapon_record(entity, obj, index, entities, rules, interner)?.weapon(rules)
@@ -2344,7 +2391,7 @@ pub fn get_weapon_against<'r>(
     interner: &StringInterner,
     target: Option<TargetKind>,
 ) -> Option<&'r WeaponType> {
-    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+    if !entity.category().is_structure() && index != BUNKER_AIR_WEAPON {
         return foot_weapon_type_for_index(entity, obj, index, rules);
     }
     weapon_record_against(entity, obj, index, entities, rules, interner, target)?.weapon(rules)
@@ -2405,7 +2452,7 @@ fn weapon_record_for_armor<'r>(
             .then(|| bunker_air_weapon(entity, entities, rules, interner, armor()))
             .flatten();
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         let upgrades = entity.building_upgrades();
         for &kind in upgrades
             .types()
@@ -2454,7 +2501,7 @@ fn weapon_record_for_armor<'r>(
     // his normal gun. Resolve per shooter at the GetFLH 0x006F3B28 read so
     // infantry sharing a type cannot overwrite each other's muzzle position.
     if rules.kratos()
-        && entity.category() == EntityCategory::Infantry
+        && entity.category().is_infantry()
         && !obj.fearless
         && let Some(infantry) = entity.infantry
         && (0..=1).contains(&index)
@@ -2477,7 +2524,8 @@ mod tests {
         use crate::rules::phobos_shields::AffectedHouse as H;
         let rules = RuleSet::from_ini(&IniFile::from_str(
             "[Countries]\n0=Americans\n1=Neutral\n[Neutral]\nMultiplayPassive=yes\n",
-        )).unwrap();
+        ))
+        .unwrap();
         let mut interner = StringInterner::default();
         let owner = interner.intern("Americans");
         let passive = interner.intern("Civilians");
@@ -2802,18 +2850,8 @@ mod tests {
         let interner = crate::sim::intern::test_interner();
         let select = |terrain: &Terrain, target: Option<&TargetKind>| {
             select_weapon_index_against_in_query(
-                &rules,
-                &entity,
-                obj,
-                &attacker,
-                target,
-                &entities,
-                terrain,
-                None,
-                0,
-                &interner,
-                None,
-                None,
+                &rules, &entity, obj, &attacker, target, &entities, terrain, None, 0, &interner,
+                None, None,
             )
         };
 

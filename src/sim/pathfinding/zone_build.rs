@@ -537,6 +537,55 @@ pub fn native_packed_cell_distance(lhs: (u16, u16), rhs: (u16, u16)) -> i16 {
     ]) as i16
 }
 
+/// With identical records, only cells inside a high bridge's lookup area
+/// can have a destination. Check those cells against the previous table
+/// instead of allocating and scanning the entire grid for each wall segment.
+/// A structural cell outside all records can still make the table present,
+/// so fall back to the full scan unless we can prove its presence or absence.
+pub(super) fn bridge_redirect_is_current(
+    previous: Option<&[Option<(u16, u16)>]>,
+    terrain: &ResolvedTerrainGrid,
+    records: &[BridgeEndpointRecord],
+    width: u16,
+    height: u16,
+) -> bool {
+    if !terrain.has_bridge_height_flags() {
+        return previous.is_none();
+    }
+    let Some(previous) = previous else {
+        return false;
+    };
+    let mut structural = false;
+    // Overlapping records may visit a cell more than once. Bound the work
+    // of repeating the ordered lookup and use the full pass for dense spans.
+    let mut budget = previous.len() / records.len().max(1);
+    for record in records.iter().filter(|r| r.is_high()) {
+        let columns: Vec<_> = (0..width)
+            .filter(|&x| high_record_reaches_column(record, x, 1))
+            .collect();
+        for y in (0..height).filter(|&y| high_record_reaches_row(record, y, 1)) {
+            let Some(remaining) = budget.checked_sub(columns.len()) else {
+                return false;
+            };
+            budget = remaining;
+            for &x in &columns {
+                let destination = match terrain.cell(x, y) {
+                    Some(cell) if cell.bridge_facts.has_structural_bridge() => {
+                        structural = true;
+                        bridge_redirect_for_structural_cell(terrain, records, (x, y))
+                    }
+                    Some(_) => Some((x, y)),
+                    None => None,
+                };
+                if previous[usize::from(y) * usize::from(width) + usize::from(x)] != destination {
+                    return false;
+                }
+            }
+        }
+    }
+    structural
+}
+
 /// Build the exact per-cell bridge redirect used by bridge-aware zone lookup.
 /// Nonstructural cells a high record reaches resolve to themselves. Structural
 /// cells require the first matching high record at tolerance one. Every other
@@ -549,6 +598,9 @@ pub fn build_bridge_redirect(
     height: u16,
 ) -> Option<super::zone_map::BridgeRedirect> {
     let terrain = resolved_terrain?;
+    if !terrain.has_bridge_height_flags() {
+        return None;
+    }
 
     // Each cell's entry reads only the terrain and the records, so the rows
     // run on the worker pool; `parallel::map` keeps them in row order.

@@ -178,9 +178,7 @@ pub(crate) fn can_grind_techno(
     let Some(victim) = entities.get(victim_id) else {
         return false;
     };
-    if victim.category() != crate::map::entities::EntityCategory::Infantry
-        && victim.category() != crate::map::entities::EntityCategory::Unit
-    {
+    if !victim.category().is_infantry() && !victim.category().is_unit() {
         return false;
     }
     let Some(building_type) = interner.object_type(building.type_ref(), rules) else {
@@ -193,7 +191,7 @@ pub(crate) fn can_grind_techno(
     // owner rule remains: a grinder takes its owner's units and refuses
     // allies and enemies. Phobos' AllowOwner/AllowAllies/type-list keys are
     // its extension and stay ignored.
-    let is_infantry = victim.category() == crate::map::entities::EntityCategory::Infantry;
+    let is_infantry = victim.category().is_infantry();
     if (building_type.infantry_absorb || building_type.unit_absorb)
         && (is_infantry && !building_type.infantry_absorb
             || !is_infantry && !building_type.unit_absorb)
@@ -206,9 +204,6 @@ pub(crate) fn can_grind_techno(
             return false;
         }
     } else {
-        if same_owner && !building_type.grinding_allow_owner {
-            return false;
-        }
         if !same_owner
             && alliances.is_allied(interner, building.owner(), victim.owner())
             && !building_type.grinding_allow_allies
@@ -219,6 +214,26 @@ pub(crate) fn can_grind_techno(
     let Some(victim_type) = interner.object_type(victim.type_ref(), rules) else {
         return false;
     };
+    accepts_grind_type(building_type, victim_type, is_infantry, same_owner, rules)
+}
+
+/// Test the same type filters before and after an ownership change.
+pub(crate) fn accepts_grind_type(
+    building_type: &crate::rules::object_type::ObjectType,
+    victim_type: &crate::rules::object_type::ObjectType,
+    is_infantry: bool,
+    same_owner: bool,
+    rules: &RuleSet,
+) -> bool {
+    if (building_type.infantry_absorb || building_type.unit_absorb)
+        && (is_infantry && !building_type.infantry_absorb
+            || !is_infantry && !building_type.unit_absorb)
+    {
+        return false;
+    }
+    if rules.phobos() && same_owner && !building_type.grinding_allow_owner {
+        return false;
+    }
     if !rules.phobos() {
         return true;
     }
@@ -384,7 +399,15 @@ impl Simulation {
         {
             return Ok(false);
         }
-        let unit = foot.category() == crate::map::entities::EntityCategory::Unit;
+        let building_type = self
+            .substrate
+            .entities
+            .get(building_id)
+            .and_then(|building| self.object_type(building.type_ref(), rules));
+        let grinding = building_type.is_some_and(|object| object.grinding);
+        let play_die_sound =
+            !rules.phobos() || building_type.is_none_or(|object| object.grinding_play_die_sound);
+        let unit = foot.category().is_unit();
         let coordinate = object_get_coords(
             foot,
             self.substrate.entities.on_bridge(id),
@@ -395,14 +418,6 @@ impl Simulation {
             y: coordinate.y,
             z: coordinate.z,
         };
-        let building_type = self
-            .substrate
-            .entities
-            .get(building_id)
-            .and_then(|building| self.object_type(building.type_ref(), rules));
-        let grinding = building_type.is_some_and(|object| object.grinding);
-        let play_die_sound =
-            !rules.phobos() || building_type.is_none_or(|object| object.grinding_play_die_sound);
         let no_queue_enter = rules.phobos()
             && building_type.is_some_and(|object| object.passengers > 0)
             && crate::sim::no_queue::building_no_queue_up_to_enter(
@@ -506,7 +521,7 @@ impl Simulation {
         let balance_before = grinder_owner
             .and_then(|owner| self.houses.get(&owner))
             .map(|house| house.economy().available_money());
-        let _ = credit_grinder_refund(
+        let refund = credit_grinder_refund(
             &self.substrate.entities,
             &self.interner,
             &self.session,
@@ -515,6 +530,7 @@ impl Simulation {
             building_id,
             rules,
         );
+        raise_grinder_refund_event(self, rules, context.effects(), id, building_id, refund, 0);
         if unit {
             //73A0BC..73A13C explicitly pops two cargo levels through Foot's
             //RemoveFirstPassenger (including RemoveGunner), child before parent.
@@ -526,7 +542,7 @@ impl Simulation {
                 .get(id)
                 .and_then(|v| v.parasite().eater())
             {
-                let _ = credit_grinder_refund(
+                let refund = credit_grinder_refund(
                     &self.substrate.entities,
                     &self.interner,
                     &self.session,
@@ -534,6 +550,15 @@ impl Simulation {
                     eater,
                     building_id,
                     rules,
+                );
+                raise_grinder_refund_event(
+                    self,
+                    rules,
+                    context.effects(),
+                    eater,
+                    building_id,
+                    refund,
+                    2,
                 );
                 parasite_force_release(
                     &mut self.substrate.entities,
@@ -781,6 +806,61 @@ fn credit_grinder_refund(
     0
 }
 
+/// Raise the exact GrinderRefund execution receipt at the native refund
+/// credit site (`credit_grinder_refund` returned `refund`). A zero refund
+/// performs no wallet change and raises no event; failed entry never reaches
+/// this helper. `source` is 0 main victim, 1 cargo, 2 parasite.
+fn raise_grinder_refund_event(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    victim: u64,
+    building: u64,
+    refund: i32,
+    source: i64,
+) {
+    if refund == 0 {
+        return;
+    }
+    let Some(owner) = sim.entities().get(building).map(GameEntity::owner) else {
+        return;
+    };
+    let Some(house) = sim
+        .houses()
+        .index_of(owner)
+        .and_then(|index| u32::try_from(index).ok())
+    else {
+        return;
+    };
+    let Some(name) = sim
+        .entities()
+        .get(victim)
+        .and_then(|entity| sim.interner.try_resolve(entity.type_ref()))
+    else {
+        return;
+    };
+    let Some(handle) = rules.type_handle(name) else {
+        return;
+    };
+    let Ok(type_id) = i32::try_from(handle.0) else {
+        return;
+    };
+    sim.raise_module_event(
+        rules,
+        effects,
+        crate::sim::ext_modules::ModuleEvent {
+            house: Some(house),
+            value: i64::from(refund),
+            value2: source,
+            id: type_id,
+            ..crate::sim::ext_modules::ModuleEvent::new(
+                vera20k_wasm_ext_abi::triggers::EVENT_GRINDER_REFUND,
+                victim,
+            )
+        },
+    );
+}
+
 impl Simulation {
     fn grind_cargo(
         &mut self,
@@ -808,7 +888,7 @@ impl Simulation {
                     if include_nested {
                         sim.grind_cargo(passenger, building, false, rules, registry, effects);
                     }
-                    let _ = credit_grinder_refund(
+                    let refund = credit_grinder_refund(
                         &sim.substrate.entities,
                         &sim.interner,
                         &sim.session,
@@ -817,6 +897,7 @@ impl Simulation {
                         building,
                         rules,
                     );
+                    raise_grinder_refund_event(sim, rules, effects, passenger, building, refund, 1);
                     sim.uninit_with_context(
                         passenger,
                         crate::sim::world::UninitContext::new(rules).with_effects(effects),
@@ -1101,7 +1182,7 @@ pub(crate) fn foot_enter_nearest_occupiable(
     // EntityStore's monotonic construction registry includes dead/limbo
     // objects.457CE0 owns admission; do not add an alive or limbo gate.
     for (building_id, building) in entities.iter_sorted().rev() {
-        if building.category() != crate::map::entities::EntityCategory::Structure
+        if !building.category().is_structure()
             || !crate::sim::passenger::building_can_be_occupied_by(
                 playfield_bounds,
                 &*entities,

@@ -235,7 +235,7 @@ impl PickSource for PresentedWorld<'_> {
             .is_some_and(|object| object.invisible)
     }
     fn invisible_in_game_building(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
-        entity.category() == EntityCategory::Structure
+        entity.category().is_structure()
             && self
                 .rules
                 .and_then(|rules| self.sim.object_type(entity.type_ref(), rules))
@@ -258,7 +258,7 @@ impl PickSource for PresentedWorld<'_> {
             return false;
         };
         tactical_queries::translucent_fog_conceals_entity(self.sim, viewer, entity)
-            || (entity.category() == EntityCategory::Structure
+            || (entity.category().is_structure()
                 && self
                     .rules
                     .and_then(|rules| self.sim.object_type(entity.type_ref(), rules))
@@ -498,7 +498,7 @@ pub fn hover_object_by_id(
     local_owner: &str,
 ) -> Option<HoverObject> {
     let entity = sim.entities().get(stable_id)?;
-    let is_structure = entity.category() == EntityCategory::Structure;
+    let is_structure = entity.category().is_structure();
     // What_Action asks the actor's house, here the local player's
     // (HouseClass::Is_Ally_ByObject4F9A90 at 7003C4).
     let is_friendly = crate::map::houses::is_allied_with(
@@ -775,7 +775,7 @@ pub fn band_rect_contains_drawn_object(
         if !(sx >= min_x && sx <= max_x && sy >= min_y && sy <= max_y) {
             return false;
         }
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             // Bulk-registered, shroud or no shroud, frozen in fog or not:
             // AppendVisibleBuildingSelectables 0x006D9CE0 tests only +0x90,
             // +0x74 and InvisibleInGame (Type+0x1701, 0x006D9D5E..0x006D9D6C).
@@ -809,6 +809,9 @@ pub fn pick_admits_object(
     fog: Option<&FogState>,
     player: Option<InternedId>,
 ) -> bool {
+    if entity.kratos_ae_stats().deselect {
+        return false;
+    }
     if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
@@ -1272,7 +1275,7 @@ fn type_select_candidates(
                 || !type_select_owner_admits(control, local_owner, entity, interner)
                 || !criteria.matches(&candidate, rules, interner)
                 || (screen_only
-                    && entity.category() != EntityCategory::Structure
+                    && !entity.category().is_structure()
                     && !is_drawn_for_local_owner(
                         fog,
                         local_owner,
@@ -1288,7 +1291,7 @@ fn type_select_candidates(
                 && type_is_selectable(type_id, rules);
             // The ID match's independent building arm (732C61..732C83)
             // admits UndeploysInto even when the dynamic virtual refuses it.
-            let structure_admission = entity.category() == EntityCategory::Structure
+            let structure_admission = entity.category().is_structure()
                 && rules.is_some_and(|rules| rules.structure_type_selectable(type_id));
             (dynamic || structure_admission).then_some(*id)
         })
@@ -1639,10 +1642,10 @@ fn troops_before_radars(
     };
     let radar = |id: &u64| {
         let actor = entities.get(*id)?;
-        if actor.category() == EntityCategory::Structure {
+        if actor.category().is_structure() {
             return None;
         }
-        Some(actor.category() == EntityCategory::Unit
+        Some(actor.category().is_unit()
             && interner.object_type(actor.type_ref(), rules)
                 .is_some_and(|kind| kind.is_directional_radar()))
     };
@@ -1675,7 +1678,7 @@ fn units_over_buildings(
     let structure = |id: &u64| {
         entities
             .get(*id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
     };
     if rules.is_some_and(|rules| rules.general.per_factory_queues)
         && covered.iter().any(|id| !structure(id))
@@ -1740,7 +1743,7 @@ pub fn selection_dynamic_prefix(
 ) -> bool {
     // BuildingClass::CanBeSelectedNow459C00 calls the existing type query
     // Is1x1WithUndeploy465D40 before the shared Techno6FC030 prefix below.
-    let building = entity.category() == EntityCategory::Structure;
+    let building = entity.category().is_structure();
     // Ares 3.0 10013CF0 (hook 0x00459C03): `MassSelectable=` overrides
     // that answer ([`ObjectType::band_selectable`]).
     if building
@@ -1752,6 +1755,11 @@ pub fn selection_dynamic_prefix(
                     .band_selectable_in(rules.is_some_and(|rules| rules.general.per_factory_queues))
             })
     {
+        return false;
+    }
+    // Kratos Deselect (`TechnoClass::Select` hook `OnSelect_Deselect`): an
+    // active `Select.Disable` refuses every selection admission.
+    if entity.kratos_ae_stats().deselect {
         return false;
     }
     if entity.seldom.slave.owner().is_some() || entities.is_offline(entity.stable_id()) {
@@ -1792,7 +1800,7 @@ pub fn is_local_player_selectable_object(
     health.is_alive()
         && !status.in_limbo()
         && status.in_playfield()
-        && entity.category() != EntityCategory::Structure
+        && !entity.category().is_structure()
         && entity.seldom.discovery.discovered_by_current_house()
         && type_is_selectable(interner.resolve(entity.type_ref()), rules)
         && control.can_order(entity.owner())
@@ -1811,7 +1819,7 @@ pub fn is_local_player_selectable_object(
 /// tethered units standing in a hole of an Ares custom foundation.
 fn building_covers_cell(entities: &EntityStore, rx: u16, ry: u16) -> bool {
     entities.values_with_status().any(|(candidate, status)| {
-        if candidate.category() != EntityCategory::Structure
+        if !candidate.category().is_structure()
             || status.in_limbo()
             || !status.is_object_alive()
         {
@@ -1975,7 +1983,7 @@ fn faded_out_unsensed(
     fog: Option<&FogState>,
     player: Option<InternedId>,
 ) -> bool {
-    entity.category() == EntityCategory::Structure
+    entity.category().is_structure()
         && entity.building_cloak_stage() == 15
         && fog
             .zip(player)
@@ -1995,7 +2003,7 @@ pub fn no_selection_refuses_select(
     object_fog_active: bool,
 ) -> bool {
     (object_fog_active
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && fog
             .zip(player)
             .is_some_and(|(fog, player)| fog.is_object_fogged(player, entity.stable_id())))
@@ -2111,7 +2119,7 @@ mod tests {
             category,
             0,
             5,
-            category == EntityCategory::Aircraft,
+            category.is_aircraft(),
             0,
         );
         hot.status_mut_for_test()
@@ -2658,8 +2666,11 @@ mod tests {
         let width = 32u16;
         let height = 32u16;
         sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(width));
-        let bounds =
-            PlayfieldBounds::from_raw_local_size(i32::from(width), i32::from(height), [2, 2, 12, 12]);
+        let bounds = PlayfieldBounds::from_raw_local_size(
+            i32::from(width),
+            i32::from(height),
+            [2, 2, 12, 12],
+        );
         sim.set_playfield_bounds_for_test(Some(bounds));
 
         let local = sim.intern("Americans");
@@ -2691,9 +2702,9 @@ mod tests {
                 );
                 if !origin_in
                     && inner_in
-                    && edge_origins.iter().all(|&(ox, oy)| {
-                        x.abs_diff(ox) >= 3 || y.abs_diff(oy) >= 3
-                    })
+                    && edge_origins
+                        .iter()
+                        .all(|&(ox, oy)| x.abs_diff(ox) >= 3 || y.abs_diff(oy) >= 3)
                 {
                     edge_origins.push((x, y));
                 }

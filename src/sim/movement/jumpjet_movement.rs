@@ -38,6 +38,62 @@ use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
 use jumpjet_flight::FlightOwnerKind;
 
+/// How Phobos draws a Jumpjet, and turns its weapon offsets: its
+/// `JumpjetLocomotionClass::Draw_Matrix` (vtable slot `0x007ECD8C`) takes the
+/// locomotor's own facing, leans a landed body with the cell under its
+/// Location and rocks every body, not only a `TiltCrashJumpjet=` one. Phobos
+/// asks for that key in the crash spin (`rocking::phobos_stops_crash_spin`).
+///
+/// A landed body takes its hull's facing here. Phobos' Do_Turn (`0x007ECDB4`)
+/// turns the locomotor's along with it. The original's (`0x0054B6E0`), which
+/// deployments and team scripts still use here, leaves that one behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JumpjetStance {
+    pub facing: u16,
+    /// The cell's slope type, 0 in the air.
+    pub slope: u8,
+    pub landed: bool,
+}
+
+impl JumpjetStance {
+    /// `None` for an object off a Jumpjet locomotor. A landed body and one
+    /// another object's locomotor lifts take the `hull` facing.
+    pub fn of(
+        entity: &crate::sim::game_entity::GameEntity,
+        cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+        hull: u16,
+        frame: u32,
+    ) -> Option<Self> {
+        let jumpjet = entity.locomotor.as_ref()?.jumpjet_runtime()?;
+        let landed = jumpjet.phase() == jumpjet_flight::STATE_GROUND;
+        let slope = cells.filter(|_| landed).map_or(0, |cells| {
+            let [x, y] = super::ground_pose::position_world_xy(&entity.position);
+            cells.ground_fields(cells.lookup_world(x, y)).1
+        });
+        Some(Self {
+            facing: if landed || entity.lift().swap_active() {
+                hull
+            } else {
+                jumpjet.flight().facing().current(frame)
+            },
+            slope,
+            landed,
+        })
+    }
+
+    /// The matrix itself. Only a landed body is kept above the ground it
+    /// rocks on; one in the air turns about its own origin.
+    pub fn matrix(self, angles: [f32; 2], half_sizes: [f32; 2]) -> glam::Mat4 {
+        use crate::map::voxel_pose;
+        let step = crate::util::direction_tables::step32_from_facing16(self.facing);
+        if !self.landed && voxel_pose::voxel_tilt_applies(angles) {
+            return voxel_pose::crash_fly_locomotor_matrix(step, angles);
+        }
+        let slope = crate::map::voxel_slope::ramp_row(self.slope, true);
+        voxel_pose::ground_locomotor_matrix(slope, None, step, angles, half_sizes)
+    }
+}
+
 pub(crate) fn owner_mission_is_enter(mission: crate::sim::mission::MissionCom) -> bool {
     mission.queued().raw() == 7 || mission.effective().raw() == 7
 }

@@ -148,6 +148,7 @@ impl PathBatch {
         }
         let mut streams = BTreeMap::<Group, Stream>::new();
         self.paced.retain(|&id, member| {
+            let in_tube = entities.active_tube(id).is_some();
             let Some((actor, core)) = entities.get_with_core(id) else {
                 return false;
             };
@@ -223,7 +224,7 @@ impl PathBatch {
             member.limit = i32::MAX;
             if member.cruise > 0
                 && frame.wrapping_sub(member.moved) < STALLED
-                && actor.active_tube().is_none()
+                && !in_tube
                 && !core.status().on_bridge()
                 && !self.files.contains_key(&id)
             {

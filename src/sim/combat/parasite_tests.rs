@@ -1354,3 +1354,309 @@ fn allow_water_exit_keeps_the_building_check() {
         "AllowWaterExit=yes does not skip the cell's building check"
     );
 }
+
+/// A `kind` in the air at a soldier it can no longer bite: he dies while it
+/// jumps, and `blocked` puts a tank on the cell it jumped from. Returns the
+/// arena and the jumper once the jump has ended.
+fn missed_jump(rules: &RuleSet, kind: &str, blocked: bool) -> (Arena, u64) {
+    let mut arena = Arena::new(rules);
+    let jumper = missed_jump_in(&mut arena, rules, kind, blocked);
+    (arena, jumper)
+}
+
+fn missed_jump_in(arena: &mut Arena, rules: &RuleSet, kind: &str, blocked: bool) -> u64 {
+    let jumper = arena.spawn(rules, kind, "Russians", (10, 10));
+    let soldier = arena.spawn(rules, "E1", "Americans", (11, 10));
+    arena.attack(jumper, soldier);
+    arena.until(rules, 200, |sim| sim.substrate.entities.in_limbo(jumper));
+    let launch = arena.sim.substrate.entities.get(jumper).unwrap();
+    assert_eq!(launch.navigation.neighbor_state().cell(), (10, 10));
+    assert_eq!(arena.eater_of(soldier), None, "{kind} is still in the air");
+    arena.hit(rules, soldier, None, 1000, "Super");
+    if blocked {
+        arena.spawn(rules, "MTNK", "Russians", (10, 10));
+    }
+    arena.until(rules, 60, |sim| {
+        !sim.substrate
+            .entities
+            .status(jumper)
+            .is_some_and(|status| status.is_object_alive() && status.in_limbo())
+    });
+    jumper
+}
+
+#[test]
+fn a_missed_jump_onto_a_taken_cell_lands_nearby_with_phobos() {
+    for kind in ["DRON", "DOG"] {
+        for phobos in [false, true] {
+            let mut rules = rules();
+            rules.set_phobos_for_test(phobos);
+
+            let (arena, jumper) = missed_jump(&rules, kind, false);
+            assert!(!owner_is_gone(&arena, jumper), "{kind} {phobos}");
+            assert_eq!(arena.cell(jumper), (10, 10), "{kind} {phobos}");
+
+            let (mut arena, jumper) = missed_jump(&rules, kind, true);
+            assert_eq!(owner_is_gone(&arena, jumper), !phobos, "{kind} {phobos}");
+            if !phobos {
+                continue;
+            }
+            let (x, y) = arena.cell(jumper);
+            assert_eq!(
+                x.abs_diff(10).max(y.abs_diff(10)),
+                1,
+                "{kind} at ({x}, {y})"
+            );
+            // It is back in play: it obeys the next attack order.
+            let next = arena.spawn(&rules, "E1", "Americans", (15, 10));
+            arena.attack(jumper, next);
+            arena.until(&rules, 300, |sim| {
+                !sim.substrate
+                    .entities
+                    .status(next)
+                    .is_some_and(|status| status.is_object_alive())
+                    || sim.substrate.entities.get(next).unwrap().parasite().eater() == Some(jumper)
+            });
+        }
+    }
+}
+
+/// Phobos gives the second Unlimbo a height of 0. A dog lands on the ground
+/// either way, but only on level 0 does it take one of the cell's spots.
+#[test]
+fn a_missed_jump_onto_raised_ground_ends_at_the_cell_centre() {
+    let mut rules = rules();
+    rules.set_phobos_for_test(true);
+    for level in [0, 3] {
+        let mut arena = Arena::new(&rules);
+        let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
+        for (x, y) in (5..16).flat_map(|x| (5..16).map(move |y| (x, y))) {
+            terrain.cell_mut_for_test(x, y).unwrap().level = level;
+        }
+        let dog = missed_jump_in(&mut arena, &rules, "DOG", true);
+        assert!(!owner_is_gone(&arena, dog), "level {level}");
+        let dog = arena.sim.substrate.entities.get(dog).unwrap();
+        let at = crate::sim::movement::ground_pose::position_world_coord(&dog.position);
+        let centred = [at.x, at.y].map(|at| at.rem_euclid(256)) == [128, 128];
+        assert_eq!(centred, level > 0, "level {level}: {at:?}");
+        assert_eq!(at.z, i32::from(level) * 104);
+    }
+}
+
+/// Cell, height and OnBridge.
+type Stand = ((u16, u16), i32, bool);
+
+/// The deck of a high bridge covers rows 9 to 12, with open ground north of
+/// it. A Terror Drone in `row` jumps at a soldier beside it, who dies before
+/// it lands: at x 10 and 11. Meanwhile tanks move onto the `taken` cells; the
+/// ground of the `shut` cells takes no unit. Where it lands, and where it
+/// stands after an order to drive to `goal`; `None` once it is gone.
+fn missed_jump_at_a_bridge(
+    phobos: bool,
+    row: u16,
+    taken: &[(u16, u16)],
+    shut: &[(u16, u16)],
+    goal: (u16, u16),
+) -> (Option<Stand>, Option<Stand>) {
+    use crate::map::entities::{EntityCategory, MapEntity};
+    let mut rules = rules();
+    rules.set_phobos_for_test(phobos);
+    let mut arena = Arena::new(&rules);
+    let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y) in (4..20).flat_map(|x| (9..=12).map(move |y| (x, y))) {
+        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+        cell.bridge_facts.raw_flags = if y == 12 { 0x100 } else { 0x300 };
+        cell.has_bridge_deck = true;
+        cell.bridge_walkable = true;
+        cell.bridge_transition = y != 12;
+        cell.bridge_deck_level = 4;
+    }
+    for &(x, y) in shut {
+        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+        cell.speed_costs = Default::default();
+        cell.ground_walk_blocked = true;
+    }
+    assert!(arena.sim.rebuild_dynamic_navigation(&rules));
+    let place = |arena: &mut Arena, kind: &str, owner: &str, (cell_x, cell_y), category| {
+        let terrain = arena.sim.map.resolved_terrain.clone();
+        let entity = MapEntity {
+            owner: owner.to_string(),
+            type_id: kind.to_string(),
+            health: 256,
+            cell_x,
+            cell_y,
+            facing: 64,
+            category,
+            sub_cell: 0,
+            veterancy: Some(0),
+            high: cell_y >= 9,
+            mission: None,
+            recruitable_a: true,
+            recruitable_b: true,
+            group: -1,
+            follows: None,
+            structure_columns: Default::default(),
+            structure_ai_sellable: false,
+            structure_ai_repairable: false,
+            structure_online: true,
+            trigger_tag: None,
+        };
+        let count =
+            arena
+                .sim
+                .spawn_from_map_with_resolved(&[entity], Some(&rules), terrain.as_ref());
+        assert_eq!(count, 1, "{kind} beside the bridge");
+        let entities = &arena.sim.substrate.entities;
+        entities.values().map(|e| e.stable_id()).max().unwrap()
+    };
+    let stand = |arena: &Arena, id: u64| {
+        let (entity, status) = arena.sim.substrate.entities.get_with_status(id)?;
+        let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        assert!(status.is_object_alive() && !status.in_limbo());
+        Some((arena.cell(id), at.z, status.on_bridge()))
+    };
+    let jumper = place(
+        &mut arena,
+        "DRON",
+        "Russians",
+        (10, row),
+        EntityCategory::Unit,
+    );
+    let soldier = place(
+        &mut arena,
+        "E1",
+        "Americans",
+        (11, row),
+        EntityCategory::Infantry,
+    );
+    let launch = if row >= 9 { (416, true) } else { (0, false) };
+    assert_eq!(stand(&arena, jumper), Some(((10, row), launch.0, launch.1)));
+    arena.attack(jumper, soldier);
+    arena.until(&rules, 200, |sim| sim.substrate.entities.in_limbo(jumper));
+    arena.hit(&rules, soldier, None, 1000, "Super");
+    for &cell in taken {
+        place(&mut arena, "MTNK", "Russians", cell, EntityCategory::Unit);
+    }
+    arena.until(&rules, 60, |sim| !sim.substrate.entities.in_limbo(jumper));
+    let landed = stand(&arena, jumper);
+    if landed.is_none() {
+        return (None, None);
+    }
+    let order = Command::Move {
+        entity_id: jumper,
+        target_rx: goal.0,
+        target_ry: goal.1,
+    };
+    assert!(arena.sim.apply_command("Russians", &order, Some(&rules)));
+    for _ in 0..300 {
+        arena.step(&rules);
+    }
+    (landed, stand(&arena, jumper))
+}
+
+/// The second place is as low as the original's own return to a free launch
+/// cell: the ground under the deck (`CellClass::GetCoords @ 0x00480A30`), with
+/// OnBridge kept. The next drive brings the jumper back up.
+#[test]
+fn a_jumper_that_misses_on_a_high_bridge_lands_beside_its_launch_cell_with_phobos() {
+    let jump = |phobos, taken: &[_]| missed_jump_at_a_bridge(phobos, 10, taken, &[], (16, 11));
+    let gone = (None, None);
+    let driven = Some(((16, 11), 416, true));
+    let free = (Some(((10, 10), 0, true)), driven);
+    assert_eq!(jump(false, &[]), free);
+    assert_eq!(jump(true, &[]), free);
+    assert_eq!(jump(false, &[(10, 10)]), gone);
+    let beside = (Some(((10, 11), 0, true)), driven);
+    assert_eq!(jump(true, &[(10, 10)]), beside);
+}
+
+/// The second search takes deck and ground alike, so it can leave a crowded
+/// deck. On open ground the jumper is off the bridge: one still counted as on
+/// it falls to its death at the next cell without a deck (`0x004D8D44`).
+#[test]
+fn a_jumper_that_misses_at_the_edge_of_a_bridge_can_stand_on_the_ground_with_phobos() {
+    let taken = [(9, 9), (10, 9), (11, 9), (9, 10), (10, 10), (11, 10)];
+    let jump = |phobos| missed_jump_at_a_bridge(phobos, 9, &taken, &[], (16, 5));
+    assert_eq!(jump(false), (None, None));
+    let ground = (Some(((11, 8), 0, false)), Some(((16, 5), 0, false)));
+    assert_eq!(jump(true), ground);
+}
+
+/// The other way round: no ground is free, and the search takes the deck
+/// beside the launch cell whatever lies below it.
+#[test]
+fn a_jumper_that_misses_beside_a_bridge_can_stand_on_the_deck_with_phobos() {
+    let taken = [(10, 8), (11, 8)];
+    let shut: Vec<_> = (0..32)
+        .flat_map(|x| (0..32).map(move |y| (x, y)))
+        .filter(|cell| !taken.contains(cell))
+        .collect();
+    let jump = |phobos| missed_jump_at_a_bridge(phobos, 8, &taken, &shut, (16, 10));
+    assert_eq!(jump(false), (None, None));
+    let deck = (Some(((11, 9), 0, true)), Some(((16, 10), 416, true)));
+    assert_eq!(jump(true), deck);
+}
+
+/// Phobos retries only the AttachTo refusal, and only once: a jumper with no
+/// cell to stand on, and a parasite thrown out of its host where nothing
+/// takes it, are deleted as in the original.
+#[test]
+fn the_nearby_retry_serves_only_a_missed_jump() {
+    let mut rules = rules();
+    rules.set_phobos_for_test(true);
+    let limbo = |arena: &mut Arena, id: u64| {
+        let status = arena
+            .sim
+            .substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
+    };
+    let release = |arena: &mut Arena, drone: u64, cause: ParasiteRelease| {
+        arena.sim.parasite_release(
+            drone,
+            cause,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+    };
+
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    limbo(&mut arena, drone);
+    for (x, y) in (0..32).flat_map(|x| (0..32).map(move |y| (x, y))) {
+        let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
+        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+        cell.speed_costs = Default::default();
+        cell.ground_walk_blocked = true;
+    }
+    release(&mut arena, drone, ParasiteRelease::Refused);
+    assert!(owner_is_gone(&arena, drone), "no cell takes it");
+
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    let tank = arena.spawn(&rules, "MTNK", "Americans", (20, 20));
+    limbo(&mut arena, drone);
+    let frame = arena.frame();
+    let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
+    entity.parasite_mut().allocate_class(frame);
+    entity
+        .parasite_class_mut()
+        .unwrap()
+        .set_victim_for_test(Some(tank));
+    arena
+        .sim
+        .substrate
+        .entities
+        .get_mut(tank)
+        .unwrap()
+        .parasite_mut()
+        .set_eater_for_test(Some(drone));
+    water_cells(&mut arena, &[(20, 20)]);
+    release(&mut arena, drone, ParasiteRelease::Exit);
+    assert!(owner_is_gone(&arena, drone), "an ExitUnit is not retried");
+}

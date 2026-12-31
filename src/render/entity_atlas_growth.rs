@@ -244,10 +244,18 @@ impl EntityAtlasGrowth {
             source.asset_manager,
             source.theater_name,
         ) else {
-            log::warn!("Sprite atlas refresh skipped: theater palettes not found");
+            static PALETTE_WARN: crate::util::logging::RateLimited =
+                crate::util::logging::RateLimited::new(60_000);
+            if let Some(suppressed) =
+                PALETTE_WARN.check(crate::util::observability::monotonic_millis())
+            {
+                log::warn!(
+                    "Sprite atlas refresh skipped: theater palettes not found ({suppressed} similar report(s) suppressed)"
+                );
+            }
             return;
         };
-        log::info!("Refreshing the sprite atlas: new SHP object types or colour remaps");
+        log::debug!("Refreshing the sprite atlas: new SHP object types or colour remaps");
         let began = Instant::now();
         let prepared = sprite_atlas::prepare_sprite_atlas(
             source.max_texture_dimension_2d,

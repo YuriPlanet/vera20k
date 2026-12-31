@@ -2,7 +2,6 @@
 //! coordinates to presentation; lasers have no simulation object or pointer
 //! registration. Original: SpawnLaser6FD210, support44ABD0, ctor54FE60.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::flh::Flh;
@@ -124,7 +123,7 @@ pub(crate) fn fired(
     // FireAt6FF4CC gates on the fired weapon above, but its building arm
     // 6FF4EA re-reads GetCurrentWeapon after occupant/burst advancement.
     // Only the payload switches: GetFLH still receives the selected index.
-    let weapon = if source.category() == EntityCategory::Structure {
+    let weapon = if source.category().is_structure() {
         let Some(current) =
             super::combat_weapon::current_weapon(source, obj, entities, rules, interner)
         else {
@@ -142,7 +141,7 @@ pub(crate) fn fired(
     // (a positive one) and is always supported. Any other firer's beam is it
     // (supported above 3) or 2.
     let (width, supported) = if rules.ares() {
-        if source.category() == EntityCategory::Structure {
+        if source.category().is_structure() {
             let forwarding = obj.building_type_ext().prism_forwarding();
             let base = if thickness < 0 { 3 } else { thickness };
             if forwarding.can_attack() && prism_support_count > 0 {
@@ -161,14 +160,14 @@ pub(crate) fn fired(
             (thickness, thickness > 3)
         }
     } else {
-        let prism = source.category() == EntityCategory::Structure && rules.is_prism_type(obj);
+        let prism = source.category().is_structure() && rules.is_prism_type(obj);
         let supported = prism && prism_support_count > 0;
         // FireAt6FF549..6FF571: every non-building firer's house-colour laser is
         // 2 wide (a LUNR on MoonPatr, which makes it buildable); a non-Prism
         // building keeps the constructor's 1.
         let width = if prism {
             if supported { 5 } else { 3 }
-        } else if source.category() != EntityCategory::Structure && weapon.is_house_color {
+        } else if !source.category().is_structure() && weapon.is_house_color {
             2
         } else {
             1
@@ -231,7 +230,7 @@ fn laser_follow(
     let mut original_type = None;
     if !ignore_shooter && mode.includes_firer() {
         let object = interner.object_type(source.type_ref(), rules)?;
-        if !(source.category() == EntityCategory::Structure && object.max_number_occupants > 0) {
+        if !(source.category().is_structure() && object.max_number_occupants > 0) {
             // The frozen weapon offset is an additional local offset.
             // A world-space correction alone stops matching once the hull
             // or turret changes direction.

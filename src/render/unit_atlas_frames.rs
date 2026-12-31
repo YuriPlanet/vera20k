@@ -7,6 +7,7 @@ use super::{
 use crate::render::vxl_raster::UNIT_FACING_STEP;
 use crate::rules::voxel_asset_catalog::LoadedVoxelModel;
 use crate::rules::voxel_frame_catalog::frame_layers;
+use crate::util::voxel_slope::row_slope;
 use smol_str::SmolStr;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -138,7 +139,7 @@ impl ModelFrames {
             && self.layers.iter().any(|layer| {
                 layer.kind == key.layer
                     && layer.gun == key.turret_index
-                    && key.slope_type <= layer.max_slope
+                    && row_slope(key.slope_type) <= layer.max_slope
                     && self.drawable_frames(layer).contains(&key.frame)
             })
     }

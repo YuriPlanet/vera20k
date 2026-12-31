@@ -204,7 +204,7 @@ DLL removed are not listed.
 |---|---|---|---|
 | `441B30` | BuildingClass_Destroy_Refinery | `10023DA0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `4F62FF` | HouseClass_CTOR_FixNameOverflow | `10023FF0` | equivalent: no fixed UIName buffer (`HouseUiName`) |
-| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | equivalent: houses take their Country's side for any index (`resolve_house_side_index`); map houses take it again in ReadINI (0x500B40) |
+| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | equivalent: houses take their Country's side for any index (`resolve_house_side_index`); map houses take it again in ReadINI (0x500B40); a skirmish's Neutral and Special keep the constructor's -1 (`crew_side`), so their vehicles' crews are Technicians and their buildings have none |
 | `4F7870` | HouseClass_CanBuild | `10024090` | ported earlier |
 | `4F8440` | HouseClass_Update_TogglePower | `10024B40` | ported earlier |
 | `4F8B08` | HouseClass_Update_DamageDelay | `100247A0` | ported earlier |

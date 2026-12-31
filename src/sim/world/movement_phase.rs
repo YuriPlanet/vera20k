@@ -138,7 +138,13 @@ impl Simulation {
                     let status = self.substrate.entities.status_at(actual_slot);
                     (status.is_object_alive()
                         && !status.is_dying()
-                        && (quiet || (!e.ai_frozen(status) && !tube_active(e, status))))
+                        && (quiet
+                            || (!e.ai_frozen(status)
+                                && !tube_active(
+                                    e,
+                                    status,
+                                    self.substrate.entities.active_tube_at(actual_slot),
+                                ))))
                     .then_some(actual_slot)
                 });
             let Some(actual_slot) = live_slot else {

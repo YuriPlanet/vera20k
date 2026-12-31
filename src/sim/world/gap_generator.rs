@@ -2,7 +2,6 @@
 //! House power assessment changes inputs; it does not call gap add/remove.
 //! Evidence: PHASE3_GAP_OPERATIONAL_PUBLICATION_NATIVE_REPORT.md.
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::update_building_anim_power;
@@ -140,7 +139,7 @@ fn operational_state_of(
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -208,7 +207,7 @@ pub(crate) fn building_operational_state_with_power(
     }
     let (entity, core, entity_mission) = entities.get_with_core_and_mission(id)?;
     let health = core.health();
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -510,6 +509,13 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         }
+        super::cloak_generator::cloak_field_operational_edge(
+            &mut self.substrate.entities,
+            &self.interner,
+            id,
+            operational,
+            rules,
+        );
         if let Some((_, radius)) = gap_operational_state(
             &self.substrate.entities,
             &self.interner,
@@ -710,7 +716,7 @@ pub fn gap_generator_self_action(
     rules: &RuleSet,
 ) -> Option<bool> {
     let entity = entities.get(id)?;
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;

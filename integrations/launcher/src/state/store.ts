@@ -69,6 +69,8 @@ import {
 export interface LauncherEngineState {
   matchDefaults: (MatchDefaults & { target: string }) | null;
   veraBin: string | null;
+  rejectedVeraBin: string | null;
+  restoringVeraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
   isAppBundle: boolean;
@@ -154,6 +156,8 @@ export interface LauncherOnlineRoomState {
   rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
+  /** Stands for the host's latest settings until the lobby has accepted them. */
+  unpublished: { sent: boolean } | null;
   pendingReadyPayload: PendingGuestReadyPayload | null;
   readyTogglePending: boolean;
   localMapPath: string | null;
@@ -166,7 +170,11 @@ export interface LauncherOnlineRoomState {
   localSync: 'syncing' | 'downloading' | 'mapNeeded' | 'checkFailed' | 'syncFailed' | 'mapMismatch' | null;
   compatibility: Map<string, 'versionMismatch' | 'rulesMismatch'>;
   mapUploading: boolean;
+  /** The host's map file whose upload failed and can be retried. */
+  mapUploadFailed: string | null;
   activeMatchId: string | null;
+  /** A Quick Match start the lobby took back while its game may still be open. */
+  rejectedMatchId: string | null;
   startPending: boolean;
   isQuickMatch: boolean;
   tournament: number | null;
@@ -184,6 +192,16 @@ export interface LauncherOnlineQmState {
   inQueue: boolean;
   statusLines: string[];
   paired: QuickMatchPairing | null;
+  /** The lobby has been asked to put the player in the queue for this search. */
+  asked: boolean;
+  /** The player has cancelled the last search, but may be put in the queue only now. */
+  cancelled: boolean;
+  /** The match the player has cancelled last. Its room, too, may open only now. */
+  dropped: QuickMatchPairing | null;
+  /** The last Cancel, until the lobby has carried it out. */
+  cancelling: Promise<void> | null;
+  /** The lobby has put the player in that queue or room since the Cancel. */
+  stray: boolean;
 }
 
 export interface LauncherOnlineState {
@@ -514,6 +532,8 @@ export function createInitialLauncherState(): LauncherState {
     engine: {
       matchDefaults: null,
       veraBin: null,
+      rejectedVeraBin: null,
+      restoringVeraBin: null,
       ra2Dir: null,
       ra2Valid: false,
       isAppBundle: false,
@@ -674,6 +694,7 @@ export function createInitialLauncherState(): LauncherState {
         rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
+        unpublished: null,
         pendingReadyPayload: null,
         readyTogglePending: false,
         localMapPath: null,
@@ -686,7 +707,9 @@ export function createInitialLauncherState(): LauncherState {
         localSync: null,
         compatibility: new Map(),
         mapUploading: false,
+        mapUploadFailed: null,
         activeMatchId: null,
+        rejectedMatchId: null,
         startPending: false,
         isQuickMatch: false,
         tournament: null,
@@ -703,6 +726,11 @@ export function createInitialLauncherState(): LauncherState {
         inQueue: false,
         statusLines: [],
         paired: null,
+        asked: false,
+        cancelled: false,
+        dropped: null,
+        cancelling: null,
+        stray: false,
       },
     },
     campaign: {

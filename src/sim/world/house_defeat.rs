@@ -1591,7 +1591,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return false;
         }
         let first_owner = entity.initial_owner();
@@ -1693,7 +1693,7 @@ fn blown_up_with(
         if status.in_limbo() {
             return false;
         }
-        let building = entity.category() == crate::map::entities::EntityCategory::Structure;
+        let building = entity.category().is_structure();
         return match subset {
             HouseBlowupSubset::Buildings => building,
             HouseBlowupSubset::Land | HouseBlowupSubset::Naval => {
@@ -1746,7 +1746,7 @@ pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<I
 /// `missing_side_matches_negative_one_house`,
 /// `tools/garrison_oracle/allegiance.json`). `HouseState::side_index` is
 /// not asked: its fallbacks name a side for a country without one.
-pub(crate) fn house_type_is_civilian(
+pub fn house_type_is_civilian(
     interner: &StringInterner,
     houses: &Houses,
     house: InternedId,

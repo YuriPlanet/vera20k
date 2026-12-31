@@ -83,7 +83,7 @@ fn combat_functions_that_take_the_world_are_pinned_per_file() {
 #[rustfmt::skip]
 const COMBAT_WORLD_TAKERS: &[(&str, usize)] = &[
     ("sim/anim_class/damage_fire.rs", 1),
-    ("sim/anim_class/kratos_damage.rs", 1),
+    ("sim/anim_class/kratos_damage.rs", 2),
     ("sim/attach_effect/combat.rs", 1),
     ("sim/combat/aircraft_release.rs", 2),
     ("sim/combat/ares_warhead_effects.rs", 1),
@@ -102,12 +102,12 @@ const COMBAT_WORLD_TAKERS: &[(&str, usize)] = &[
     ("sim/combat/record_kill.rs", 2),
     ("sim/combat/shrapnel.rs", 1),
     ("sim/combat/web_burst.rs", 1),
-    ("sim/combat/world_fire.rs", 5),
+    ("sim/combat/world_fire.rs", 6),
     ("sim/combat/world_receiver.rs", 11),
     ("sim/combat/world_receiver/area_damage.rs", 1),
     ("sim/world/bridge_damage_dispatch.rs", 3),
     ("sim/world/combat_phase.rs", 1),
     ("sim/world/damage_consequences.rs", 1),
-    ("sim/world/sim_combat_commit.rs", 8),
+    ("sim/world/sim_combat_commit.rs", 11),
     ("sim/world/trigger_explosion.rs", 2),
 ];

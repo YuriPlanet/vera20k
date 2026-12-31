@@ -318,6 +318,13 @@ impl ObjectType {
         &self.kratos_freeze
     }
 
+    /// Kratos AE assignment keys and passenger groups for this type.
+    pub fn kratos_attach_effect(
+        &self,
+    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+        &self.kratos_attach_effect
+    }
+
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     /// While `phobos` is on every port answers from Phobos' `AlternateFLHs`.
     pub fn alternate_fire_flh(&self, port: usize, phobos: bool) -> crate::rules::flh::Flh {
@@ -831,6 +838,18 @@ impl ObjectType {
     #[inline]
     pub fn building_type_ext(&self) -> &crate::rules::ares_building_type::BuildingTypeExtRules {
         &self.building_type_ext
+    }
+
+    /// Whether an engineer may enter to repair this building: when Ares is
+    /// active, honors `BuildingTypeExt::EngineerRepairable` (defaulting to
+    /// `Repairable=`); otherwise returns `Repairable=` directly.
+    #[inline]
+    pub fn is_engineer_repairable(&self, ares: bool) -> bool {
+        if ares {
+            self.building_type_ext.engineer_repairable(self.repairable)
+        } else {
+            self.repairable
+        }
     }
 
     /// BuildingTypeExt `Fake=`, which DrawExtraInfo (Ares 10015F10, hook

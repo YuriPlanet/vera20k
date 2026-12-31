@@ -452,7 +452,7 @@ fn shroud_regrowth_waits_for_a_radar_repaint() {
         &presentations[0].batch,
         &assets,
         0,
-        false,
+        None,
         Some(&unit_palette),
         &[*scene
             .runtime

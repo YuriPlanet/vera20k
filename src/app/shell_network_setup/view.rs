@@ -69,6 +69,7 @@ pub fn choice(
         SkirmishComboItem::SeatAction { action, .. } => action.code(),
         SkirmishComboItem::ProfileChoice(_)
         | SkirmishComboItem::CustomizeProfiles
+        | SkirmishComboItem::CopilotAutomation(_)
         | SkirmishComboItem::CopilotOff
         | SkirmishComboItem::CopilotChoice(_) => -1,
     };
@@ -1322,6 +1323,7 @@ pub fn view(
             options.host_rules.building_production_queue,
             options.host_rules.fix_original_bugs,
             options.host_rules.unit_rebalance,
+            options.host_rules.dropship_loadout,
         ],
         row_icons,
         headers,

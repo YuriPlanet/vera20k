@@ -425,3 +425,103 @@ fn the_same_vehicle_crushes_a_naturally_landed_paratrooper() {
     }
     panic!("the unarmed MCV must still crush the landed soldier");
 }
+
+/// An Allied rifleman falling 300 leptons above the returned cell.
+fn falling_friend() -> Option<(RuleSet, Simulation, u64, (u16, u16))> {
+    let (rules, mut sim, owner, _) = scene()?;
+    let house = sim.interner.resolve(owner).to_string();
+    let at = (40, 32);
+    let man = sim
+        .spawn_object("E1", &house, at.0, at.1, 0, &rules)
+        .unwrap();
+    // As a plane drops him: he falls before he is put on the map.
+    let _ = sim.techno_limbo_with_rules(man, &rules);
+    let store = &mut sim.substrate.entities;
+    assert!(super::parachute_descent::begin_parachute_descent(
+        store, man, 300
+    ));
+    let _ = sim.reveal(man);
+    assert!(!sim.substrate.entities.status(man).unwrap().in_limbo());
+    // A falling man holds no mark in his cell, so it looks free to him.
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup((40, 32));
+    let key = crate::sim::occupancy::RawCellKey::from_native(terrain, cell);
+    let raw = &mut sim.substrate.raw_cell_occupation;
+    raw.write_occupant(key, MovementLayer::Ground, 0x1F, None, false);
+    Some((rules, sim, man, at))
+}
+
+/// `InfantryClass::Scatter` calls the locomotor's Process itself
+/// (`0x0051D478`), without FootClass::AI's falling test. The man finds no path
+/// from the air to his own cell and, close to it, gives the move up
+/// (`0x0075B046..0x0075B061`). FootClass::AI still leaves him alone.
+#[test]
+fn a_falling_soldier_told_to_scatter_gives_the_move_up_at_once() {
+    let Some((rules, mut sim, man, _)) = falling_friend() else {
+        return;
+    };
+    let flags = super::scatter::ScatterFlags::new(true, true);
+    let effects = &mut crate::sim::world::FrameEffects::default();
+    sim.scatter(man, None, flags, &rules, None, effects)
+        .unwrap();
+    let soldier = sim.substrate.entities.get(man).unwrap();
+    assert!(soldier.is_falling_down());
+    assert_eq!(soldier.navigation.nav_com(), None);
+    let ctx = &mut crate::sim::world::ObjectAiCtx::default();
+    let own = sim.process_active_locomotor(man, &rules, ctx).unwrap();
+    assert!(!own.is_admitted());
+    let ctx = &mut crate::sim::world::ObjectAiCtx::default();
+    let called = sim.process_active_locomotor_now(man, &rules, ctx).unwrap();
+    assert!(called.is_admitted());
+}
+
+/// A module's push waits until he has landed: his fall stays straight.
+#[test]
+fn a_push_does_not_move_a_falling_soldier_told_to_scatter() {
+    let Some((rules, mut sim, man, (rx, ry))) = falling_friend() else {
+        return;
+    };
+    let target = (rx as i16 + 3, ry as i16);
+    let status = sim.start_module_push(man, target, 200, 4);
+    assert_eq!(status, vera20k_wasm_ext_abi::Status::Ok);
+    let pushes = |sim: &mut Simulation| sim.ext_modules.motions_mut().clone();
+    let waiting = pushes(&mut sim);
+    assert!(!waiting.is_empty());
+    let before = sim.substrate.entities.get(man).unwrap().position.clone();
+    let ctx = &mut crate::sim::world::ObjectAiCtx::default();
+    let _ = sim.process_active_locomotor_now(man, &rules, ctx).unwrap();
+    let after = &sim.substrate.entities.get(man).unwrap().position;
+    assert_eq!((after.rx(), after.ry()), (before.rx(), before.ry()));
+    assert_eq!(
+        (after.sub_x(), after.sub_y()),
+        (before.sub_x(), before.sub_y())
+    );
+    assert_eq!(pushes(&mut sim), waiting, "no frame of the push is spent");
+}
+
+/// So he never looks as if he were walking away: the vehicle that wants his
+/// cell has to ask again on every frame, and he lands where he was dropped.
+#[test]
+fn a_falling_soldier_stays_in_the_way_however_often_he_is_asked() {
+    let Some((rules, mut sim, man, at)) = falling_friend() else {
+        return;
+    };
+    let flags = super::scatter::ScatterFlags::new(true, true);
+    for asked in 0..400 {
+        if !sim.substrate.entities.get(man).unwrap().is_falling_down() {
+            assert!(asked > 2);
+            let man = &sim.substrate.entities.get(man).unwrap().position;
+            assert_eq!((man.rx(), man.ry()), at);
+            return;
+        }
+        let before = sim.scenario_rng.logical_state();
+        let effects = &mut crate::sim::world::FrameEffects::default();
+        sim.scatter(man, None, flags, &rules, None, effects)
+            .unwrap();
+        assert_ne!(sim.scenario_rng.logical_state(), before, "asked {asked}");
+        let soldier = sim.substrate.entities.get(man).unwrap();
+        assert_eq!(super::motion_query::is_moving(soldier), Some(false));
+        frame(&mut sim, &rules);
+    }
+    panic!("the soldier never lands");
+}
