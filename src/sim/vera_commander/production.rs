@@ -2029,21 +2029,35 @@ pub(crate) fn plan_with_roster(
         }
         // A normal ship order should not starve the first rescuer.
         // Active bombardment keeps priority until a ship is actually caught.
-        if !yards.is_empty() && !land_raid(view, profiles) {
+        if !yards.is_empty() {
+            let raided = land_raid(view, profiles);
             for &yard in &yards {
                 let here = |cell| same_sea(sim, yard, cell);
                 let fleet: Vec<_> = view.army().filter(|u| u.kind == Kind::Naval && here(u.cell)).collect();
-                let grabbed = view.own.iter().any(|u| u.kind == Kind::Naval && here(u.cell) && sim.entities().get(u.id)
-                    .is_some_and(|e| e.parasite().eater().is_some()));
+                let caught: Vec<_> = view.own.iter().filter(|u| u.kind == Kind::Naval && here(u.cell)
+                    && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_some())).collect();
+                let grabbed = !caught.is_empty();
+                if raided && !grabbed { continue; }
                 let grapplers = view.contacts().any(|e| e.kind == Kind::Naval && here(e.cell)
                     && sim.entities().get(e.id).is_some_and(|s| s.parasite().class().is_some()));
-                let rescue = need_rescuer(grabbed, grapplers, urgent) && !fleet.iter().any(|u| {
-                    if u.docked || sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_some()) {
-                        return false;
-                    }
-                    sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
-                        sim.entities().get(u.id).is_some_and(|e| super::army::sonar::wave(ty, rules, e.veterancy.rank()).is_some()))
-                });
+                let rescuers: Vec<_> = fleet.iter().filter(|u| {
+                    !u.docked && profiles.get(u.type_id).is_some_and(|p| u.hp > p.hp / 2)
+                        && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()
+                            && sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
+                                super::army::sonar::wave(ty, rules, e.veterancy.rank()).is_some()))
+                }).collect();
+                let batteries = fleet.iter().filter(|u| profiles.get(u.type_id)
+                    .is_some_and(|p| super::army::sonar::needs_screen(p))).count();
+                let remote = caught.iter().any(|v| !rescuers.iter().any(|u|
+                    super::army::sonar::within_call(u.cell, v.cell)));
+                // An ordinary nearby ship also sets "urgent". Once
+                // escorts are present, do not spend the last cash on
+                // more escorts while several batteries share a rescuer.
+                let defended = batteries > 0 && fleet.iter().any(|u| !u.docked
+                    && profiles.get(u.type_id).is_some_and(|p| p.hits_ships
+                        && !super::army::sonar::needs_screen(p) && u.hp > p.hp / 2));
+                let rescue = need_rescuer(grabbed, grapplers, urgent && !defended)
+                    && thin_screen(rescuers.len(), batteries, caught.len(), remote);
                 // A jet can sink a destroyer before the first carrier
                 // launches. Count only ships that can intercept the threat
                 // in this sea, independently of the land army's AA value.
@@ -2085,7 +2099,8 @@ pub(crate) fn plan_with_roster(
                         if p.kind != Kind::Naval || p.speed <= 0 || !can_build_obj(ty)
                             || !(saves || (cover && can_cover(p))) {return None;}
                         let cost = cost_of(sim.interner(),sim.houses(),owner,ty,rules);
-                        if money < situation.building_reserve.saturating_add(cost) {return None;}
+                        let reserve = if saves && grabbed { 0 } else { situation.building_reserve };
+                        if money < reserve.saturating_add(cost) {return None;}
                         let index = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
                         Some((saves, p.air_range, std::cmp::Reverse(cost), index))
                     }).max();
@@ -2330,6 +2345,12 @@ fn ordinary_warships_need_air_cover_before_the_first_launcher() {
     assert_eq!(escort_demand(1, 1, 1, true), 1);
 }
 
+// One rescue ship for a pair of bombardment hulls. A remote incident
+// warrants one spare, never an unbounded stream from a distant yard.
+fn thin_screen(ready: usize, batteries: usize, caught: usize, remote: bool) -> bool {
+    ready < batteries.div_ceil(2).max(1).max(caught + usize::from(remote))
+}
+
 fn need_rescuer(grabbed: bool, grapplers: bool, bombardment: bool) -> bool {
     grabbed || (grapplers && !bombardment)
 }
@@ -2337,6 +2358,10 @@ fn need_rescuer(grabbed: bool, grapplers: bool, bombardment: bool) -> bool {
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn prepare_for_grapplers_without_displacing_an_emergency_intercept() {
+    assert!(thin_screen(1, 3, 0, false));
+    assert!(thin_screen(1, 1, 1, true));
+    assert!(!thin_screen(2, 1, 1, true));
+    assert!(!thin_screen(1, 1, 1, false));
     assert!(need_rescuer(false, true, false));
     assert!(!need_rescuer(false, true, true));
     assert!(need_rescuer(true, false, true));

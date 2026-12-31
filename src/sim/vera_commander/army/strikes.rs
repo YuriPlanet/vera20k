@@ -1485,7 +1485,7 @@ pub(super) fn reposition(
     orders: &mut Orders<'_>,
     ship: &Own,
 ) -> bool {
-    if ship.docked || orders.held(ship.id) {
+    if ship.docked || ship.invulnerable || orders.held(ship.id) {
         return false;
     }
     let Some(hull) = profiles
@@ -2544,7 +2544,7 @@ fn sea_pressure(
 // to a live torpedo's bearing, without targeting or locating its owner.
 const BREAK_AWAY: u8 = 49;
 pub(super) fn evading(state: &ArmyState, ship: &Own, frame: u32) -> bool {
-    state.orders.get(&ship.id).is_some_and(|o| {
+    !ship.invulnerable && state.orders.get(&ship.id).is_some_and(|o| {
         o.kind == BREAK_AWAY
             && frame.saturating_sub(o.frame) < 180
             && ship.mission == Some(MissionType::Move)
@@ -2724,10 +2724,16 @@ fn return_salvo(
                 continue;
             }
         }
+        // A routine patrol often passes through the short launch
+        // window. Permit one shot from here, never a second detour.
+        let patrol = matches!(u.mission, Some(MissionType::Move | MissionType::AttackMove))
+            && matches!(u.kind, Kind::Infantry | Kind::Vehicle)
+            && !state.wave.contains(&u.id)
+            && !state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER);
         if flashes.is_empty()
             || u.hp <= 0
             || u.deploy_transitioning
-            || !matches!(u.mission, Some(MissionType::AreaGuard | MissionType::Guard | MissionType::Attack))
+            || !(patrol || matches!(u.mission, Some(MissionType::AreaGuard | MissionType::Guard | MissionType::Attack)))
             || state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER)
             || recovering_wing(sim, u.id)
             || sim.entities().rearm_timer(u.id).is_some_and(|r| r.remaining(now as i32) > 0)
@@ -2737,6 +2743,9 @@ fn return_salvo(
         }
         let Some(gun) = fighting_profile(profiles, u) else { continue };
         let Some(ty) = sim.interner().object_type(u.type_id, rules) else { continue };
+        // A carrier controls its children. A cell order would detach
+        // returning aircraft from the parent's recovery cycle.
+        if ty.spawned || ty.missile_spawn { continue; }
         let Some(ent) = sim.entities().get(u.id) else { continue };
         let Some(mission) = sim.entities().mission(u.id) else { continue };
         let facts = combat_weapon::attacker_facts(ent, mission, ty);
@@ -2808,7 +2817,7 @@ fn return_salvo(
                     return Some((false, d, at));
                 }
                 let r = (w.range_leptons / 256).clamp(1, 64);
-                if d <= r * r || state.wave.contains(&u.id) {
+                if patrol || d <= r * r || state.wave.contains(&u.id) {
                     return None;
                 }
                 firing_step(sim, view, profiles, orders, u, gun, at, r)?;
@@ -2898,7 +2907,7 @@ pub(super) fn torpedoes(
         if view.contact(round.source_id()).is_none() {
             searches.insert(at);
         }
-        if ship.kind != Kind::Naval || ship.docked || orders.held(victim) {
+        if ship.kind != Kind::Naval || ship.invulnerable || ship.docked || orders.held(victim) {
             continue;
         }
         let Some(hull) = profiles.get(ship.type_id) else {
@@ -3045,6 +3054,14 @@ fn a_live_torpedo_turn_survives_retargeting_but_not_a_lost_shot() {
     assert!(!finish_turn(&sim, rules, &v, &state, &ship, &[]));
     v.seen.clear();
     assert!(!finish_turn(&sim, rules, &v, &state, &ship, &[]));
+    // Protection cancels the commitment to an old evasive heading.
+    state.orders.clear();
+    break_away(&mut Orders::new(v.owner, 0, v.frame), &mut state, &ship, (60,46));
+    assert!(evading(&state, &ship, v.frame));
+    ship.invulnerable = true;
+    assert!(!evading(&state, &ship, v.frame));
+    assert!(!reposition(&sim, rules, &v, &profiles, &mut state,
+        &mut Orders::new(v.owner, 0, v.frame), &ship));
 }
 
 #[cfg(all(test, tests_sim_commander))]

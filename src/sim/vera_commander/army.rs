@@ -1565,6 +1565,9 @@ pub(crate) fn think_keeping(
         state.torpedo_watch.retain(|&id,(target,_,_)| view.unit(id).is_some_and(|ship|
             sim.entities().attack_target_of(id).and_then(|t|t.object_id()) == Some(*target)
                 || state.orders.get(&id).is_some_and(|o| strikes::changing_lane(o, ship, view.frame))));
+        // Reserve a clear rescue shot before unrelated fleet pressure
+        // or escort assignments can pull its owner out of reach.
+        sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, true);
         for ship in &naval {
             if strikes::reposition(sim, rules, view, profiles, state, orders, ship)
                 || counterbattery::firing(sim, rules, view, profiles, ship) {
@@ -1573,7 +1576,7 @@ pub(crate) fn think_keeping(
         }
         escorts::screen(sim, rules, view, profiles, state, orders, &naval);
         air_screen::cover(sim, rules, view, profiles, state, orders, &fliers);
-        sonar::direct(sim, rules, view, profiles, state, orders, &mut naval);
+        sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, false);
         contacts::engage(sim, rules, view, profiles, state, orders, &naval);
         counterbattery::coastal_support(sim, rules, view, profiles, state, orders, &naval, &walkers);
         flotilla::assemble(sim, rules, view, profiles, state, orders, &mut naval);

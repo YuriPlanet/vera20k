@@ -80,6 +80,14 @@ fn best_ray(
     best.map(|(_, _, at)| at)
 }
 
+pub(crate) fn needs_screen(p: &Profile) -> bool {
+    escorts::battery(p)
+}
+
+pub(crate) fn within_call(from: Cell, to: Cell) -> bool {
+    distance_sq(from, to) <= 32 * 32
+}
+
 pub(super) fn direct(
     sim: &Simulation,
     rules: &RuleSet,
@@ -88,23 +96,25 @@ pub(super) fn direct(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     fleet: &mut Vec<&Own>,
+    rescue: bool,
 ) {
     let mut victims: Vec<_> = view
         .own
         .iter()
         .filter(|u| {
-            u.kind == Kind::Naval
+            rescue && u.kind == Kind::Naval
                 && sim
                     .entities()
                     .get(u.id)
                     .is_some_and(|e| e.parasite().eater().is_some())
         })
         .collect();
+    if rescue && victims.is_empty() { return; }
     if !victims.is_empty() {
         fleet.sort_by_key(|s| victims.iter().map(|v| distance_sq(s.cell, v.cell)).min());
     }
     fleet.retain(|&s| {
-        if s.docked || orders.held(s.id) {
+        if s.docked || orders.held(s.id) || (rescue && victims.is_empty()) {
             return true;
         }
         let Some(entity) = sim.entities().get(s.id) else {
@@ -133,12 +143,12 @@ pub(super) fn direct(
             .filter(|&(at, _)| distance_sq(at, s.cell) <= (r + 6).pow(2))
             .flat_map(|(at, id)| footprint(at, profiles.get(id).map_or((1, 1), |q| q.foundation)))
             .collect();
-        let rescue = victims
+        let candidate = victims
             .iter()
             .enumerate()
-            .filter(|(_, u)| distance_sq(s.cell, u.cell) <= 32 * 32 && wet(u.cell))
+            .filter(|(_, u)| within_call(s.cell, u.cell) && wet(u.cell))
             .min_by_key(|(_, u)| (distance_sq(s.cell, u.cell), u.id));
-        if let Some((i, u)) = rescue {
+        if let Some((i, u)) = candidate {
             let d = distance_sq(s.cell, u.cell);
             if d <= r * r
                 && d >= min * min
@@ -150,14 +160,19 @@ pub(super) fn direct(
                 victims.remove(i);
                 return false;
             }
-            if d > r * r
-                && let Some(at) = strikes::firing_water(s.cell, u.cell, (r - 1).max(1), wet)
-            {
+            // If another friendly blocks the ray at close range, shift
+            // to the nearest clear lane instead of abandoning the rescue.
+            let open = |at| at != s.cell && at != u.cell && wet(at)
+                && distance_sq(at, u.cell) >= min * min
+                && !orders.blocks_ground_cell(at, false)
+                && !friendly.iter().any(|&c| c != u.cell && distance_to_way_sq(c, at, u.cell) <= 1);
+            if let Some(at) = strikes::firing_water(s.cell, u.cell, (r - 1).max(1), open) {
                 orders.move_to_exact(state, s, at);
                 victims.remove(i);
                 return false;
             }
         }
+        if rescue { return true; }
         let mut cells = Vec::new();
         for e in view
             .contacts()
@@ -246,15 +261,10 @@ fn rescue_targets_the_grabbed_hull_then_stops() {
             .parasite_mut()
             .set_eater_for_test(grabbed.then_some(500));
         let mut orders = Orders::new(view.owner, 0, view.frame);
-        direct(
-            &sim,
-            r,
-            &view,
-            &profiles,
-            &mut state,
-            &mut orders,
-            &mut vec![&ship],
-        );
+        let mut fleet = vec![&ship];
+        for rescue in [true, false] {
+            direct(&sim, r, &view, &profiles, &mut state, &mut orders, &mut fleet, rescue);
+        }
         assert_eq!(
             state.orders.get(&id).map(|o| (o.kind, o.target)),
             grabbed.then_some((WAVE_SHOT, cell_key((41, 40))))

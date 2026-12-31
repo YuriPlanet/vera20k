@@ -2208,6 +2208,22 @@ pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<Incomin
             })
         })
         .chain(rockets)
+        .chain(crate::sim::superweapon::lightning_storm::pending_bolts(sim, rules)
+            .into_iter().filter_map(|([x, y, _], frames, house)| {
+                let warhead = rules.warhead(&rules.general.lightning_warhead)?;
+                let spread = warhead.cell_spread_f64;
+                let damage = rules.general.lightning_damage;
+                if damage <= 0 || !spread.is_finite() || spread < 0.0 {
+                    return None;
+                }
+                Some(IncomingImpact {
+                    cell: (u16::try_from(x >> 8).ok()?, u16::try_from(y >> 8).ok()?),
+                    radius: spread.ceil().min(128.0) as i32,
+                    descending: true,
+                    profile: ImpactProfile::Falling { frames },
+                    warhead, damage, source: crate::sim::combat::RAD_NO_ATTACKER, house,
+                })
+            }))
         .collect()
 }
 
