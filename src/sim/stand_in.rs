@@ -30,6 +30,10 @@
 //! don't turn on the House's team, as they would on any new computer's
 //! enemies.
 //!
+//! A computer that can't go on sells its base and throws all it has into one
+//! last attack. It never gives up a base its player may come back to
+//! ([`HouseState::player_may_return`]), and never sells its Construction Yard.
+//!
 //! [`HouseState::is_player_seat`]: crate::sim::house_state::HouseState::is_player_seat
 
 use crate::rules::ruleset::RuleSet;

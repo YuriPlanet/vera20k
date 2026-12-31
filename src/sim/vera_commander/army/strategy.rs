@@ -45,11 +45,13 @@ struct Recovery {
     can_collect: bool,
     replacement: bool,
     producers: i64,
+    /// Its player may come back to it, so the computer never gives it up.
+    held: bool,
 }
 
 impl Recovery {
     fn exhausted(&self, force: i64, danger: i64, enemy: i64) -> bool {
-        if self.losses == 0 || self.replacement {
+        if self.losses == 0 || self.replacement || self.held {
             return false;
         }
         let can_build = self.yards > 0 || self.factories > 0;
@@ -274,6 +276,7 @@ pub(in super::super) fn assess(
     recovery.pressure = pressure;
     recovery.recent_loss = view.frame.saturating_sub(plan.last_loss) < 1200;
     recovery.money = money;
+    recovery.held = house.player_may_return();
     let income = income_sources(view, sim, rules, profiles, plan);
     recovery.income = income.active;
     recovery.can_collect = income.possible;
@@ -598,6 +601,62 @@ mod tests {
         }
         assert_eq!(recovered.approach, Approach::Defend);
         assert_eq!(recovered.collapse_since, None);
+    }
+
+    /// Overrun, a commander spends its own base on a last stand. It holds the
+    /// one it plays for a player who may come back.
+    #[test]
+    fn next_gen_holds_a_base_its_player_may_come_back_to() {
+        use super::super::tests::huts_view;
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        use crate::sim::house_state::MatchStatistics;
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=400\nCost=2000\nSpeed=5\nPrimary=GUN\n\
+             [GUN]\nDamage=100\nROF=60\nRange=6\nProjectile=SHOT\nWarhead=AP\n[SHOT]\nAG=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        ))
+        .unwrap();
+        for held in [false, true] {
+            let mut sim = rival_arena(&rules, 37);
+            sim.intern_rule_type_ids(&rules);
+            let [owner, rival] =
+                ["Russians", "Americans"].map(|name| sim.interner().get(name).unwrap());
+            let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+            if held {
+                house.seat_stand_in_for_test();
+            }
+            house.set_stats_for_test(MatchStatistics::from_totals_for_test(0, 0, 0, 4, 0));
+            let profiles = Profiles::new(sim.interner(), &rules);
+            let raiders = (0..5).map(|id| Seen {
+                id,
+                owner: rival,
+                type_id: sim.interner().get("TANK").unwrap(),
+                kind: Kind::Vehicle,
+                cell: (12, 12),
+                hp: 400,
+                on_bridge: false,
+                cargo: Vec::new(),
+                invulnerable: false,
+            });
+            let mut view = huts_view(5000, Vec::new(), Vec::new());
+            view.owner = owner;
+            view.seen = raiders.collect();
+            let mut state = ArmyState::default();
+            for frame in [5000, 5000 + CONFIRM_LOSS] {
+                view.frame = frame;
+                assess(
+                    &sim,
+                    &rules,
+                    &view,
+                    &profiles,
+                    &Memory::default(),
+                    &mut state,
+                    None,
+                    &mut Vec::new(),
+                );
+            }
+            assert_eq!(state.strategy.approach == Approach::LastStand, !held);
+        }
     }
 
     #[test]

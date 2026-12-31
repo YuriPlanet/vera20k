@@ -90,6 +90,24 @@ fn game(rules: &RuleSet, mode: ScenarioGameMode, seat: usize) -> (Simulation, [I
     (sim, houses)
 }
 
+/// [`rules`] by which Ann's buildings can be sold.
+fn rules_with_sales() -> RuleSet {
+    let mut rules = rules();
+    for kind in ["CON", "POW", "BAR", "GUN"] {
+        rules.set_buildup_control_for_test(kind, [0, 17, 3]);
+    }
+    rules
+}
+
+fn standing(sim: &Simulation, house: InternedId) -> usize {
+    sim.houses[&house].base_projection().buildings().len()
+}
+
+/// Whether the computer has sent everything it had to one last attack.
+fn hunting(sim: &Simulation, house: InternedId) -> bool {
+    sim.houses[&house].strategy_emergency().all_to_hunt_bias()
+}
+
 /// One frame with these orders, as every player's game runs them: each in the
 /// bytes its player's game sends.
 fn frame(
@@ -397,6 +415,19 @@ fn a_taken_over_base_gets_no_free_ore() {
     assert_eq!(purifiers(&opponent), 1);
 }
 
+/// What a base lost under its player says nothing of how it fares now: the
+/// computer judges by what it loses itself.
+#[test]
+fn what_was_lost_before_is_not_the_computers_loss() {
+    let rules = rules();
+    let (mut sim, [ann, ..]) = game(&rules, ScenarioGameMode::Lan, 1);
+    let lost = crate::sim::house_state::MatchStatistics::from_totals_for_test(0, 0, 0, 8, 0);
+    sim.houses.get_mut(&ann).unwrap().set_stats_for_test(lost);
+    frame(&mut sim, &rules, &[(ann, Command::ExitMatch)]);
+    let commander = sim.houses[&ann].vera_commander().unwrap();
+    assert_eq!(commander.army.strategy.losses, 8);
+}
+
 /// A map can tell a House to build its base, which sets the computers on the
 /// players if a computer plays it. Not if it plays there for a player.
 #[test]
@@ -585,6 +616,35 @@ fn a_player_hands_their_base_over_and_takes_it_back() {
     }
     assert_eq!(available_money(&sim.houses, ann), 10_000);
     assert_eq!(sim.houses[&ann].base_projection().buildings().len(), 5);
+}
+
+/// A computer without a factory sells everything for one last attack. Not a
+/// base its player only handed over.
+#[test]
+fn a_handed_over_base_without_a_factory_stands() {
+    let rules = rules_with_sales();
+    let (mut sim, [ann, ..]) = game(&rules, ScenarioGameMode::Skirmish, 0);
+    let yard = sim.houses[&ann].base_projection().buildings()[0];
+    sim.despawn_entity_for_test(yard);
+    // No computer gives up in the first 900 frames.
+    for _ in 0..900 {
+        frame(&mut sim, &rules, &[]);
+    }
+    for level in [AiDifficulty::Vera, AiDifficulty::Easy, AiDifficulty::Hard] {
+        frame(&mut sim, &rules, &[(ann, hand_over(0, computer(level)))]);
+        for _ in 0..200 {
+            frame(&mut sim, &rules, &[]);
+        }
+        assert_eq!(standing(&sim, ann), 4, "{level:?}");
+        assert!(!hunting(&sim, ann), "{level:?}");
+    }
+    let house = sim.houses.get_mut(&ann).unwrap();
+    house.forget_stand_in_for_test();
+    for _ in 0..200 {
+        frame(&mut sim, &rules, &[]);
+    }
+    assert_eq!(standing(&sim, ann), 0, "its own base it gives up");
+    assert!(hunting(&sim, ann));
 }
 
 /// A path its player planned would send a unit on a leg at a time for as long
@@ -1020,6 +1080,40 @@ fn a_base_beaten_meanwhile_is_not_announced() {
         let house = &sim.houses[&ann];
         assert!(house.is_defeated() && house.left_game() && !house.player_may_return());
         assert!(!sim.houses[&bob].is_defeated() && !sim.houses[&bob].is_to_die());
+    }
+}
+
+/// A computer that can't pay for the refinery it needs sells its base for it,
+/// the yard included, and attacks with the rest if that isn't enough. For a
+/// player who may come back it sells only what brings the refinery, and keeps
+/// the yard. When their time is over it plays as ever.
+#[test]
+fn a_poor_base_waits_for_its_player() {
+    let rules = rules_with_sales();
+    // The plants and the gun bring 300 each and the barracks 250. A refinery
+    // takes more than 2000.
+    for (credits, kept) in [(850, 5), (900, 1), (1_500, 3)] {
+        let (mut sim, [ann, bob, cat]) = online(&rules, 1);
+        let house = sim.houses.get_mut(&ann).unwrap();
+        house.economy_mut().set_credits_for_test(credits);
+        frame(&mut sim, &rules, &[]);
+        let leaves = leaving_for_now(&sim);
+        frame(&mut sim, &rules, &[(ann, leaves)]);
+        play_on(&mut sim, &rules, 30, &[bob, cat]);
+        assert_eq!(standing(&sim, ann), kept, "{credits} credits");
+        assert_eq!(planned(&sim, &rules, ann, "CON"), [(cell(YARD), true)]);
+        assert!(!hunting(&sim, ann));
+        let refinery = rules.building_type_index("REF").unwrap();
+        let chosen = sim.houses[&ann].ai_production().building_choice();
+        assert_eq!(chosen == refinery, kept < 5, "{credits} credits");
+
+        if kept == 5 {
+            let gone = Command::RemovePlayer { source: 0 };
+            frame(&mut sim, &rules, &[(ann, gone)]);
+            play_on(&mut sim, &rules, 30, &[bob, cat]);
+            assert_eq!(standing(&sim, ann), 0);
+            assert!(hunting(&sim, ann));
+        }
     }
 }
 

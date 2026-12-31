@@ -1805,6 +1805,12 @@ impl HouseState {
         self.harvester_no_ore = false;
     }
 
+    /// A computer that plays here until the House's player is back.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seat_stand_in_for_test(&mut self) {
+        self.seat_stand_in(false);
+    }
+
     /// The same computer in a slot of its own.
     #[cfg(any(test, feature = "test-support"))]
     pub fn forget_stand_in_for_test(&mut self) {
@@ -2108,8 +2114,11 @@ impl HouseState {
                 .vera_brain_tuning()
                 .cloned()
                 .unwrap_or_default();
+            let lost = self.stats.buildings_lost();
             if let Some(commander) = self.vera_commander_mut() {
                 commander.delay_first_think(frame, array_index, tuning.think_frames);
+                // What the House lost under its player is no loss of its own.
+                commander.army.strategy.losses = lost;
             }
         }
     }
