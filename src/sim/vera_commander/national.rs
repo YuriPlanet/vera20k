@@ -3,8 +3,7 @@ use crate::sim::commander_bridge::PlayerBuildRoster;
 use crate::rules::object_type::ObjectType;
 
 pub(super) fn strike_jet(ty: &ObjectType, p: &model::Profile) -> bool {
-    !ty.required_houses.is_empty()
-        && p.airport_bound
+    p.airport_bound
         && !ty.spawned
         && p.flies
         && p.rate_vs_buildings() > 0
@@ -30,8 +29,8 @@ pub(super) fn skip(rules: &RuleSet, ty: &ObjectType, p: &model::Profile) -> bool
     }
 }
 
-fn full_airfields(airfields: i32, docks: i32, eagles: usize) -> bool {
-    (1..3).contains(&airfields) && docks > 0 && eagles >= docks as usize
+fn full_airfields(airfields: i32, docks: i32, aircraft: usize) -> bool {
+    (1..3).contains(&airfields) && docks > 0 && aircraft >= docks as usize
 }
 
 /// Find the least expensive gun that can answer the current raid. Check the
@@ -149,6 +148,8 @@ fn retail_specialists_follow_their_weapon_and_build_mask() {
         );
         ty.required_houses.clear();
         assert!(!skip(rules, &ty, &p));
+        assert_eq!(strike_jet(&ty, &p), id == "BEAG");
+        ty.spawned = true;
         assert!(!strike_jet(&ty, &p));
     }
 }

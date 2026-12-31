@@ -20,6 +20,14 @@ Cost=2000
 Speed=6
 [InfantryTypes]
 0=GI
+1=JUMPER
+[JUMPER]
+Strength=90
+Cost=1600
+Primary=Maverick
+Teleporter=yes
+Speed=5
+Locomotor={4A582747-9839-11d1-B709-00A024DDAFD1}
 [BuildingTypes]
 0=FLAK
 1=POWR
@@ -1070,5 +1078,37 @@ fn a_reserved_site_recalls_the_flight_without_a_second_stop() {
         a.next_think(|jet| jet.mission=Some(MissionType::Move));
         let recall=a.strike(&tuning,&mut state);
         assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
+    }
+}
+
+#[test]
+fn armed_jet_can_finish_a_nearby_target_after_losing_contact() {
+    let mut a = arena(&[(1, (10, 10))]);
+    let tuning = BrainTuning { next_gen: true, air_lessons: true, ..air_routes() };
+    let mut state = ArmyState::default();
+    a.sees(50, "TANK", (75, 75));
+    a.strike(&tuning, &mut state);
+    assert_eq!(state.orders[&1].target, 50);
+    a.view.seen.clear();
+    a.memory.objects.clear();
+    a.next_think(|jet| {
+        jet.cell = (70, 70);
+        jet.airborne = true;
+        jet.mission = Some(MissionType::Enter);
+    });
+    a.sees(51, "TANK", (95, 95));
+    a.sees(52, "GI", (71, 73));
+    a.strike(&tuning, &mut state);
+    assert_eq!(state.orders[&1].target, 52);
+}
+
+#[test]
+fn a_teleporter_is_only_intercepted_locally() {
+    for (cell, expected) in [((80, 70), None), ((14, 12), Some(50))] {
+        let mut a = arena(&[(1, (10, 10))]);
+        a.sees(50, "JUMPER", cell);
+        let mut state = ArmyState::default();
+        a.strike(&BrainTuning { next_gen: true, ..air_routes() }, &mut state);
+        assert_eq!(state.strike_target, expected);
     }
 }

@@ -1477,7 +1477,7 @@ pub(crate) fn plan_with_roster(
             {
                 entry.0 = entry.0.saturating_mul(3);
             }
-            if tuning.next_gen && super::national::strike_jet(object,profile) && !needs_cover && !situation.hold_jets {
+            if tuning.next_gen && !object.required_houses.is_empty() && super::national::strike_jet(object,profile) && !needs_cover && !situation.hold_jets {
                 entry.0=entry.0.saturating_mul(3)/2;
             }
             let speed = i128::from(profile.speed.clamp(3, 10) - 3);
