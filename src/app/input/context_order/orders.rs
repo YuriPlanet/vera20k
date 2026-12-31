@@ -687,10 +687,7 @@ pub(super) fn coordinate_moves(
 /// admitted an event; an empty batch must not fall through to selection clear.
 /// Friendly click-selection and an empty selection never enter this boundary.
 /// Evidence: tools/procedural_drawing_oracle/action_lines.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "disjoint narrow borrows for order commit"
-)]
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for order commit")]
 pub(super) fn finish_order(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,

@@ -570,12 +570,7 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             .unwrap()
             .test_set_native_allocated_cells(&allocated);
         let frame = fx.frame();
-        let (entity, mission) = fx
-            .sim
-            .substrate
-            .entities
-            .get_mut_with_mission(lcrf)
-            .unwrap();
+        let (entity, mission) = fx.sim.substrate.entities.get_mut_with_mission(lcrf).unwrap();
         mission.set_current_for_test(MissionId::from_known(MissionType::Unload), frame);
         entity
             .position
@@ -1678,36 +1673,33 @@ fn no_queue_enter_cancels_distant_priority_link_and_unlinks_it() {
 #[test]
 fn no_queue_enter_keeps_destination_with_active_planning_path() {
     let mut fx = Fixture::new(|_, _| false);
-    fx.rules = phobos_no_queue_rules("");
+    fx.rules = phobos_no_queue_rules("[BFRT]\nOpenTopped=no\n");
     let transport = fx.spawn("BFRT", 20, 20, 0);
-    let passenger = fx.spawn("E1", 20, 21, 0);
+    let passenger = fx.spawn("BGGY", 20, 21, 0);
     let planned = Some(crate::sim::components::NavTargetRef::cell(30, 30));
     {
         let entity = fx.sim.substrate.entities.get_mut(passenger).unwrap();
+        entity.seldom.setter_force_reassign.raise();
         entity.navigation.set_nav_com_for_test(planned);
-        entity
-            .navigation
-            .set_pending_destination_setter_for_test(true);
     }
     fx.sim.start_planning_path_with_node_for_test(passenger, 1);
-    fx.sim
-        .clear_destination_for_no_queue_enter(passenger, &fx.rules);
-    let navigation = &fx.sim.substrate.entities.get(passenger).unwrap().navigation;
-    assert_eq!(
-        navigation.nav_com(),
-        planned,
-        "Phobos DoEnterNow skips SetDestination(nullptr, true) while planning nodes remain"
-    );
-    assert!(
-        navigation.pending_destination_setter(),
-        "the null-destination setter did not run"
-    );
     arm_enter_passenger_to_transport(&mut fx, passenger, transport);
     assert!(fx.sim.no_queue_after_locomotor_enter(
         passenger,
         &fx.rules,
         &mut crate::sim::world::FrameEffects::default(),
     ));
+    assert!(
+        fx.sim
+            .substrate
+            .entities
+            .get(passenger)
+            .unwrap()
+            .seldom
+            .setter_force_reassign
+            .is_raised(),
+        "Phobos DoEnterNow skips SetDestination(nullptr, true) while planning nodes remain"
+    );
     assert_eq!(fx.cargo_ids(transport), vec![passenger]);
 }
 

@@ -178,7 +178,9 @@ pub(crate) fn can_grind_techno(
     let Some(victim) = entities.get(victim_id) else {
         return false;
     };
-    if !victim.category().is_infantry() && !victim.category().is_unit() {
+    if !victim.category().is_infantry()
+        && !victim.category().is_unit()
+    {
         return false;
     }
     let Some(building_type) = interner.object_type(building.type_ref(), rules) else {
@@ -551,15 +553,7 @@ impl Simulation {
                     building_id,
                     rules,
                 );
-                raise_grinder_refund_event(
-                    self,
-                    rules,
-                    context.effects(),
-                    eater,
-                    building_id,
-                    refund,
-                    2,
-                );
+                raise_grinder_refund_event(self, rules, context.effects(), eater, building_id, refund, 2);
                 parasite_force_release(
                     &mut self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
@@ -612,8 +606,7 @@ impl Simulation {
                 context.effects(),
             );
         if grinding
-            && let Some((building, building_core)) =
-                self.substrate.entities.get_with_core(building_id)
+            && let Some((building, building_core)) = self.substrate.entities.get_with_core(building_id)
             && let Some(object) = self.object_type(building.type_ref(), rules)
         {
             let damaged = building.building_art.anim_slots()[3].map(|_| {
@@ -749,8 +742,7 @@ impl Simulation {
         let Some(warhead_name) = weapon.warhead.as_deref() else {
             return;
         };
-        let Some((building, building_status)) =
-            self.substrate.entities.get_with_status(building_id)
+        let Some((building, building_status)) = self.substrate.entities.get_with_status(building_id)
         else {
             return;
         };
@@ -1346,13 +1338,12 @@ fn walk_from_last(
         .into_iter()
         .rev()
         .map(|building| {
-            let distance =
-                entities
-                    .get_with_status(building)
-                    .map_or(i32::MAX, |(entity, status)| {
-                        let to = object_get_coords(entity, status.on_bridge(), terrain);
-                        object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
-                    });
+            let distance = entities
+                .get_with_status(building)
+                .map_or(i32::MAX, |(entity, status)| {
+                    let to = object_get_coords(entity, status.on_bridge(), terrain);
+                    object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
+                });
             (building, distance)
         })
         .collect()

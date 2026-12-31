@@ -60,7 +60,8 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
-    FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
+    FrameChannel, FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
+    WorldMap,
 };
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
@@ -736,8 +737,11 @@ fn eject_head_passenger(
                     );
                     sim.apply_call_follow_ups(rules, effects);
                 }
-                let powered = sim.substrate.entities.get_with_status(pax_id).and_then(
-                    |(passenger, status)| {
+                let powered = sim
+                    .substrate
+                    .entities
+                    .get_with_status(pax_id)
+                    .and_then(|(passenger, status)| {
                         let cells = sim
                             .map
                             .resolved_terrain
@@ -748,8 +752,7 @@ fn eject_head_passenger(
                             status.on_bridge(),
                             cells.as_ref(),
                         )
-                    },
-                );
+                    });
                 if powered == Some(false) {
                     place_cell
                 } else {
@@ -1438,28 +1441,31 @@ pub(crate) fn ares_tunnel_unload_one(
 
 /// Plays `LeaveTransportSound` once at the transport's Location. Used by both
 /// Phobos `NoQueueUpToUnload` and the ordinary unload sound hook (`0x73DC1E`).
-fn play_leave_transport_sound(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let event = sim
-        .substrate
-        .entities
-        .get_with_status(id)
-        .and_then(|(entity, status)| {
-            let sound = sim
-                .object_type(entity.type_ref(), rules)?
-                .leave_transport_sound
-                .as_deref()?;
-            Some(SimSoundEvent::VocAtCoord {
-                sound_id: rules.sound_name(sound),
-                coordinate: crate::sim::movement::ground_pose::object_location(
-                    entity,
-                    status.on_bridge(),
-                    sim.map.resolved_terrain.as_ref(),
-                ),
-                flags: 0,
-            })
-        });
+fn play_leave_transport_sound(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &WorldMap,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    rules: &RuleSet,
+    id: u64,
+) {
+    let event = entities.get_with_status(id).and_then(|(entity, status)| {
+        let sound = interner
+            .object_type(entity.type_ref(), rules)?
+            .leave_transport_sound
+            .as_deref()?;
+        Some(SimSoundEvent::VocAtCoord {
+            sound_id: rules.sound_name(sound),
+            coordinate: crate::sim::movement::ground_pose::object_location(
+                entity,
+                status.on_bridge(),
+                map.resolved_terrain.as_ref(),
+            ),
+            flags: 0,
+        })
+    });
     if let Some(event) = event {
-        sim.sound_events.emit(event);
+        sound_events.emit(event);
     }
 }
 
@@ -1546,9 +1552,13 @@ fn scatter_unload_neighbors(
 /// Native `ObjectClass::Undiscover` (vt+0x11C, `0x006F4A40`) on the passenger
 /// a failed ejection re-inserted at the cargo head. Phobos `0x73DC9C` runs it
 /// whether or not the transport enables `NoQueueUpToUnload`.
-fn clear_failed_eject_discovery(sim: &mut Simulation, transport_id: u64) {
-    let Some(failed) = sim
-        .substrate
+fn clear_failed_eject_discovery(
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    houses: &Houses,
+    transport_id: u64,
+) {
+    let Some(failed) = substrate
         .entities
         .get(transport_id)
         .and_then(|entity| entity.passenger_role().cargo())
@@ -1556,22 +1566,16 @@ fn clear_failed_eject_discovery(sim: &mut Simulation, transport_id: u64) {
     else {
         return;
     };
-    Simulation::techno_clear_discovery_on_conceal(
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        failed,
-    );
+    Simulation::techno_clear_discovery_on_conceal(session, substrate, houses, failed);
 }
 
 /// Whether the transport sits on a water cell. `CanUnloadNow` is false there
 /// because `AmphibiousUnload` is not ported.
-fn transport_on_water(sim: &Simulation, id: u64) -> bool {
-    sim.map
-        .resolved_terrain
+fn transport_on_water(entities: &EntityStore, map: &WorldMap, id: u64) -> bool {
+    map.resolved_terrain
         .as_ref()
         .and_then(|terrain| {
-            let entity = sim.substrate.entities.get(id)?;
+            let entity = entities.get(id)?;
             terrain.cell(entity.position.rx(), entity.position.ry())
         })
         .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
@@ -1587,10 +1591,17 @@ fn failed_eject_aftercare(
     effects: &mut FrameEffects<'_>,
     should_play_sound: bool,
 ) {
-    clear_failed_eject_discovery(sim, id);
+    clear_failed_eject_discovery(&sim.session, &mut sim.substrate, &sim.houses, id);
     scatter_unload_neighbors(sim, rules, id, effects);
     if should_play_sound {
-        play_leave_transport_sound(sim, rules, id);
+        play_leave_transport_sound(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.map,
+            &mut sim.sound_events,
+            rules,
+            id,
+        );
     }
 }
 
@@ -1605,13 +1616,20 @@ fn unit_phobos_unload(
 ) -> i32 {
     match eject_head_passenger(sim, rules, id, effects, false) {
         EjectOutcome::Placed => {
-            play_leave_transport_sound(sim, rules, id);
+            play_leave_transport_sound(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.map,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
             let has_passenger = sim
                 .substrate
                 .entities
                 .get(id)
                 .is_some_and(|entity| entity.passenger_role().passenger_count() > 0);
-            if has_passenger && transport_on_water(sim, id) {
+            if has_passenger && transport_on_water(&sim.substrate.entities, &sim.map, id) {
                 if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                     mission.set_handler_state(STATE_PICK_EXIT);
                 }
@@ -1659,11 +1677,25 @@ fn unit_no_queue_unload(
             return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
         };
         if count <= keep {
-            play_leave_transport_sound(sim, rules, id);
+            play_leave_transport_sound(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.map,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
             return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
         }
-        if transport_on_water(sim, id) {
-            play_leave_transport_sound(sim, rules, id);
+        if transport_on_water(&sim.substrate.entities, &sim.map, id) {
+            play_leave_transport_sound(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.map,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
             if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                 mission.set_handler_state(STATE_PICK_EXIT);
             }
@@ -1991,15 +2023,12 @@ pub(crate) fn mission_unload(
         AIR_STATE_CHECK_LANDED => {
             // Without a NavCom: landed → 3 (`0x00415250`), otherwise → 2
             // (`0x0041530C`). The NavCom arms are a residual above.
-            let next = if aircraft_landed(
-                entity,
-                status.on_bridge(),
-                sim.map.resolved_terrain.as_ref(),
-            ) {
-                AIR_STATE_EJECT
-            } else {
-                AIR_STATE_WAIT_STOP
-            };
+            let next =
+                if aircraft_landed(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref()) {
+                    AIR_STATE_EJECT
+                } else {
+                    AIR_STATE_WAIT_STOP
+                };
             if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                 mission.set_handler_state(next);
             }

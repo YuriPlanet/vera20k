@@ -21,6 +21,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::is_ares_tunnel;
 use crate::sim::combat::combat_weapon::is_ally_by_object;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
@@ -28,7 +29,9 @@ use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_location;
 use crate::sim::passenger::BoardingArm;
 use crate::sim::pathfinding::passability::LandType;
-use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{
+    CallFollowUp, FrameEffects, Simulation, UninitContext, WorldMap,
+};
 
 /// Whether `building_id` requests Phobos `NoQueueUpToEnter`, before the
 /// feature's Ares-tunnel exclusion. The Phobos structure-finding hooks
@@ -91,29 +94,20 @@ fn object_type_of<'a>(
     interner.object_type(entity.type_ref(), rules)
 }
 
-fn object_type_of_entity<'a>(
-    sim: &'a Simulation,
-    id: u64,
-    rules: &'a RuleSet,
-) -> Option<&'a ObjectType> {
-    let entity = sim.substrate.entities.get(id)?;
-    sim.object_type(entity.type_ref(), rules)
-}
-
-fn entity_location(sim: &Simulation, id: u64) -> Option<DriveCoord> {
-    let (entity, status) = sim.substrate.entities.get_with_status(id)?;
+fn entity_location(entities: &EntityStore, map: &WorldMap, id: u64) -> Option<DriveCoord> {
+    let (entity, status) = entities.get_with_status(id)?;
     Some(object_location(
         entity,
         status.on_bridge(),
-        sim.map.resolved_terrain.as_ref(),
+        map.resolved_terrain.as_ref(),
     ))
 }
 
-fn entity_on_water_cell(sim: &Simulation, id: u64) -> bool {
-    let Some(location) = entity_location(sim, id) else {
+fn entity_on_water_cell(entities: &EntityStore, map: &WorldMap, id: u64) -> bool {
+    let Some(location) = entity_location(entities, map, id) else {
         return false;
     };
-    let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
+    let Some(terrain) = map.resolved_terrain.as_ref() else {
         return false;
     };
     let (Ok(rx), Ok(ry)) = (
@@ -129,17 +123,19 @@ fn entity_on_water_cell(sim: &Simulation, id: u64) -> bool {
 
 /// `IsCloseEnoughToEnter`: a square board distance and `CellHeight` Z band.
 fn is_close_enough_to_enter(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &WorldMap,
     rules: &RuleSet,
     transport_id: u64,
     passenger_id: u64,
 ) -> bool {
-    let board_distance = object_type_of_entity(sim, transport_id, rules)
+    let board_distance = object_type_of(entities, interner, transport_id, rules)
         .map_or(384, |object| object.phobos_no_queue_board_distance(rules));
-    let Some(transport_location) = entity_location(sim, transport_id) else {
+    let Some(transport_location) = entity_location(entities, map, transport_id) else {
         return false;
     };
-    let Some(passenger_location) = entity_location(sim, passenger_id) else {
+    let Some(passenger_location) = entity_location(entities, map, passenger_id) else {
         return false;
     };
     let board_distance = i64::from(board_distance);
@@ -153,8 +149,13 @@ fn candidate_cell_height() -> u32 {
     208
 }
 
-fn passenger_size_i32(sim: &Simulation, id: u64, rules: &RuleSet) -> Option<i32> {
-    object_type_of_entity(sim, id, rules).map(|object| object.size as i32)
+fn passenger_size_i32(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<i32> {
+    object_type_of(entities, interner, id, rules).map(|object| object.size as i32)
 }
 
 impl Simulation {
@@ -203,14 +204,23 @@ impl Simulation {
         if !transport_eligible {
             return false;
         }
-        let Some(transport_object) = object_type_of_entity(self, transport_id, rules) else {
+        let Some(transport_object) =
+            object_type_of(&self.substrate.entities, &self.interner, transport_id, rules)
+        else {
             return false;
         };
         if transport_object.passengers == 0 || !transport_object.phobos_no_queue_up_to_enter(rules)
         {
             return false;
         }
-        if is_close_enough_to_enter(self, rules, transport_id, id) {
+        if is_close_enough_to_enter(
+            &self.substrate.entities,
+            &self.interner,
+            &self.map,
+            rules,
+            transport_id,
+            id,
+        ) {
             return matches!(
                 passenger_category,
                 EntityCategory::Infantry | EntityCategory::Unit
@@ -325,17 +335,24 @@ impl Simulation {
         {
             return false;
         }
-        if entity_on_water_cell(self, transport_id) {
+        if entity_on_water_cell(&self.substrate.entities, &self.map, transport_id) {
             // `AmphibiousEnter` is not ported in VERA; its default is false.
             return false;
         }
-        let Some(transport_object) = object_type_of_entity(self, transport_id, rules) else {
+        let Some(transport_object) =
+            object_type_of(&self.substrate.entities, &self.interner, transport_id, rules)
+        else {
             return false;
         };
         let by_size = transport_object.phobos_passengers_by_size;
         let max_size = transport_object.passengers as i32;
         let size_limit = transport_object.size_limit as i32;
-        let Some(passenger_size) = passenger_size_i32(self, passenger_id, rules) else {
+        let Some(passenger_size) = passenger_size_i32(
+            &self.substrate.entities,
+            &self.interner,
+            passenger_id,
+            rules,
+        ) else {
             return false;
         };
         if passenger_size > size_limit {
@@ -377,9 +394,18 @@ impl Simulation {
                 .and_then(|link| link.navigation.nav_com())
                 == Some(NavTargetRef::object(transport_id));
             if link_targets_transport {
-                let link_size = passenger_size_i32(self, link_id, rules).unwrap_or(1);
+                let link_size =
+                    passenger_size_i32(&self.substrate.entities, &self.interner, link_id, rules)
+                        .unwrap_or(1);
                 let reserve = if by_size { link_size } else { 1 };
-                if is_close_enough_to_enter(self, rules, transport_id, link_id) {
+                if is_close_enough_to_enter(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.map,
+                    rules,
+                    transport_id,
+                    link_id,
+                ) {
                     // Phobos only tests admission here; the caller still runs
                     // `DoEnterNow` when `CanEnterNow` answers true.
                     return predict_size <= max_size.wrapping_sub(reserve)
@@ -394,19 +420,6 @@ impl Simulation {
             return false;
         }
         self.do_enter_now(passenger_id, transport_id, rules, effects)
-    }
-
-    /// Phobos `DoEnterNow` clears the passenger's destination unless its
-    /// planning token still has nodes. The transfer calls this after boarding
-    /// Limbo and before `AddPassenger`.
-    pub(crate) fn clear_destination_for_no_queue_enter(
-        &mut self,
-        passenger_id: u64,
-        rules: &RuleSet,
-    ) {
-        if !self.planning_has_remaining_nodes(passenger_id) {
-            self.assign_null_destination(passenger_id, rules);
-        }
     }
 
     /// Phobos `DoEnterNow` (`0x51A21B`/`0x73A6D1` rewrite).
@@ -484,7 +497,7 @@ impl Simulation {
                 && !self.substrate.entities.in_limbo(link_id)
                 && hot.mission().current().known() == Some(MissionType::Enter)
                 && link.navigation.nav_com() == Some(NavTargetRef::object(transport_id))
-                && object_type_of_entity(self, transport_id, rules)
+                && object_type_of(&self.substrate.entities, &self.interner, transport_id, rules)
                     .is_some_and(|object| object.passengers > 0)
         };
         // `NotifyUnlink` clears the radio contact on both ends.

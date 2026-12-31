@@ -1118,7 +1118,9 @@ fn board_passenger_with_pre_add(
         status.on_bridge_mut().store(false);
     }
     if pre_add == BoardingPreAdd::NoQueueEnter {
-        sim.clear_destination_for_no_queue_enter(pax_id, rules);
+        if !sim.planning_has_remaining_nodes(pax_id) {
+            sim.assign_null_destination(pax_id, rules);
+        }
         if let Some(passenger) = sim.substrate.entities.get_mut(pax_id) {
             passenger.clear_pending_entry();
         }
