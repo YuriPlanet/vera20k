@@ -276,10 +276,12 @@ fn a_contact_is_known_from_when_it_was_in_sight_until_it_is_lost() {
     let tank = game.spawn("HTNK", "Russians", cell);
     game.run(1.0);
     assert_eq!(game.reports(), [(tank, ContactIcon::Unknown)]);
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
 
     game.show(cell, true);
     game.run(0.1);
     assert_eq!(game.reports(), []);
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
     assert!(game.coverage.contacts.contains_key(&tank), "it fades");
     game.run(1.0);
     assert!(game.coverage.contacts.is_empty());
@@ -287,14 +289,120 @@ fn a_contact_is_known_from_when_it_was_in_sight_until_it_is_lost() {
     game.show(cell, false);
     game.run(0.1);
     assert_eq!(game.reports(), [(tank, ContactIcon::Vehicle)]);
+    let (id, at, shape) = game.coverage.echoes(game.viewer).next().unwrap();
+    assert_eq!(id, tank);
+    assert_eq!(at, game.coverage.contacts[&tank].at);
+    assert_eq!(game.sim.interner().resolve(shape.kind), "HTNK");
+    assert!(
+        game.coverage
+            .echoes(game.sim.intern("Russians"))
+            .next()
+            .is_none()
+    );
 
     // Without eyes and radar on it, nobody knows any longer what it was.
     game.power(false);
-    game.run(1.0);
+    game.run(0.02);
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
+    game.run(0.98);
     assert!(game.coverage.contacts.is_empty());
     game.power(true);
     game.run(1.0);
     assert_eq!(game.reports(), [(tank, ContactIcon::Unknown)]);
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
+}
+
+#[test]
+fn a_disguise_as_a_third_house_never_gives_radar_the_real_unit_or_colour() {
+    let (mut game, _) = Match::with_radar();
+    let cell = [20, 32];
+    let tank = game.spawn("HTNK", "Russians", cell);
+    let worn = game.sim.intern("RELAY");
+    let third = game.sim.intern("French");
+    game.sim
+        .houses_mut_for_test()
+        .get_or_register_for_test(third, || {
+            crate::sim::house_state::HouseState::new(third, 0, None, false, 0, 10)
+        });
+    let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
+    disguise.acquire(0, Some(worn), Some(third));
+    *game
+        .sim
+        .entities_mut_for_test()
+        .get_mut_for_test(tank)
+        .unwrap()
+        .disguise_mut_for_test() = disguise;
+    game.show(cell, true);
+    let frame = PresentationFrame::of_test(&game.sim, &game.rules);
+    let target = frame.object(tank).unwrap();
+    assert!(!target.seen.disguised_to_observer);
+    assert!(DrawState::draws_disguise(target, 0, target.seen.observer));
+    game.tick(&frame, 20);
+    assert!(!game.coverage.sightings.contains_key(&tank));
+    game.show(cell, false);
+    game.run(1.0);
+    assert!(game.reports().is_empty());
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
+}
+
+#[test]
+fn radar_ghost_follows_estimates_and_a_broken_track_never_reuses_the_model() {
+    let (mut game, _) = Match::with_radar();
+    let tank = game.spawn("HTNK", "Russians", [20, 32]);
+    game.show([20, 32], true);
+    game.run(0.1);
+    game.show([20, 32], false);
+    game.run(2.);
+    let (id, at, shape) = game.coverage.echoes(game.viewer).next().unwrap();
+    assert_eq!(id, tank);
+    assert_eq!(at, game.coverage.contacts[&tank].at);
+    assert_ne!(at[..2], [20.5, 32.5], "the model must inherit radar error");
+    game.run(3.);
+    assert_eq!(
+        game.coverage.echoes(game.viewer).next().unwrap().2.heading,
+        shape.heading,
+        "stationary radar noise should not turn the model"
+    );
+    game.power(false);
+    game.run(0.02);
+    assert!(game.coverage.contacts[&tank].goes.is_some());
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
+    game.power(true);
+    game.run(0.02);
+    assert_eq!(game.reports(), [(tank, ContactIcon::Unknown)]);
+    assert!(game.coverage.echoes(game.viewer).next().is_none());
+    game.show([20, 32], true);
+    game.run(0.02);
+    game.show([20, 32], false);
+    game.run(0.02);
+    assert_eq!(game.coverage.echoes(game.viewer).count(), 1);
+    game.show([20, 32], true);
+    game.run(0.02);
+    assert_eq!(game.coverage.echoes(game.viewer).count(), 0);
+}
+
+#[test]
+fn radar_ghost_turns_on_the_short_arc_once_per_tick_and_holds_between_sweeps() {
+    let (mut game, _) = Match::with_radar();
+    let tank = game.spawn("HTNK", "Russians", [20, 32]);
+    game.show([20, 32], true);
+    game.run(0.02);
+    let seen = game.coverage.sightings.get_mut(&tank).unwrap();
+    seen.shape.heading = 64000;
+    seen.course = 4096;
+    let at = seen.direct.unwrap().at;
+    let tick = seen.frame;
+    seen.follow_mark(at, tick + 1);
+    assert_eq!(seen.shape.heading, 512);
+    seen.follow_mark(at, tick + 1);
+    assert_eq!(seen.shape.heading, 512, "redrawing cannot turn a model");
+    seen.follow_mark(at, tick + 4);
+    assert_eq!(seen.shape.heading, 4096);
+    seen.follow_mark([at[0] + 2., at[1], at[2]], tick + 8);
+    let course = crate::util::direction_tables::facing16_from_delta(512, 0);
+    assert_eq!(seen.course, course);
+    seen.follow_mark([at[0] + 2., at[1], at[2]], tick + 24);
+    assert_eq!(seen.shape.heading, course);
 }
 
 #[test]
@@ -703,7 +811,7 @@ fn mobile_fog_sight_replaces_pings_and_pick_concealment_only_on_known_ground() {
     let viewer = game.viewer;
     let scout = game.spawn("HTNK", "Americans", [20, 32]);
     let near = game.spawn("HTNK", "Russians", [29, 32]);
-    let far = game.spawn("HTNK", "Russians", [31, 32]);
+    let far = game.spawn("HTNK", "Russians", [33, 32]);
     let building = game.spawn("GAAIRC", "Russians", [18, 41]);
     let hidden = |game: &Match, id| {
         translucent_fog_conceals_entity(&game.sim, viewer, game.sim.entities().get(id).unwrap())
@@ -733,8 +841,8 @@ fn mobile_fog_sight_replaces_pings_and_pick_concealment_only_on_known_ground() {
 
     game.sim.prepare_match_fog_view("Americans", &game.rules);
     let fog = game.sim.fog();
-    assert!(fog.is_cell_visible(viewer, 30, 32));
-    assert!(!fog.is_cell_visible(viewer, 31, 32));
+    assert!(fog.is_cell_visible(viewer, 32, 32));
+    assert!(!fog.is_cell_visible(viewer, 33, 32));
     assert!(
         !fog.is_cell_visible(viewer, 2, 31),
         "a station gains no range"
@@ -1195,6 +1303,7 @@ fn directional_reports_move_only_on_the_wave_even_when_the_truck_is_deselected()
     game.run(0.02);
     assert!(game.reports().is_empty());
     let visible = game.coverage.sightings[&enemy].direct.unwrap().at;
+    let sample_frame = game.coverage.sightings[&enemy].sample_frame;
     game.show([54, 32], false);
     game.sim
         .entities_mut_for_test()
@@ -1205,11 +1314,14 @@ fn directional_reports_move_only_on_the_wave_even_when_the_truck_is_deselected()
     game.run(0.02);
     assert_eq!(game.reports(), [(enemy, ContactIcon::Vehicle)]);
     assert_eq!(game.coverage.contacts[&enemy].at, visible);
+    assert_eq!(game.coverage.echoes(game.viewer).next().unwrap().1, visible);
     // The new point is 25 cells away. At eight cells per second the
     // current front reaches it at 7.125 seconds on the presentation clock.
     game.run(0.20);
     assert!(game.coverage.sweep.radius < 25.);
     assert_eq!(game.coverage.contacts[&enemy].at, visible);
+    assert_eq!(game.coverage.echoes(game.viewer).next().unwrap().1, visible);
+    assert_eq!(game.coverage.sightings[&enemy].sample_frame, sample_frame);
     game.run(0.16);
     assert!(game.coverage.sweep.radius >= 25.);
     let current = game.coverage.contacts[&enemy];

@@ -1683,6 +1683,24 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         if entity.category().is_structure()
             && let (ShpDraw::Member(objects), Some(parent)) = (&mut draw, parent)
         {
+            for body in 0..building_pieces.len() {
+                let PlannedBuildingPieceInstance {
+                    policy,
+                    target,
+                    instance,
+                    ..
+                } = building_pieces[body];
+                if let Some(instance) =
+                    super::helpers::soft_edge(atlas, target, policy.render_z, &instance)
+                {
+                    building_pieces.push(PlannedBuildingPieceInstance {
+                        kind: BuildingPieceKind::SoftEdge,
+                        policy: BlitPolicy::z_read(policy.encoding),
+                        target,
+                        instance,
+                    });
+                }
+            }
             objects.building(parent, building_pieces.drain(..));
         }
     }
@@ -3452,7 +3470,8 @@ impl<'r> ShpUnitLayout<'r> {
             // The draw asks the locomotor's Is_Moving (vt+0x10 at `0x0073C696`);
             // Kratos `UnitExtHook.cpp:434` (`0x73C69D`) bypasses that gate
             // with `TechnoStatus::StandIsMoving`.
-            entity.place.moving == Some(true) || entity.place.stand_is_moving,
+            entity.place.moving == Some(true)
+                || entity.details().stand.is_some_and(|stand| stand.moving),
             entity.foot_occupation_enabled,
         )
     }
@@ -3650,6 +3669,53 @@ mod tests {
         assert_eq!(draw(""), (false, Some(0), Some(32)));
         // `(((0x1000 + 0x2000) >> 11) + 1) >> 1` is bucket 3 of four frames.
         assert_eq!(draw("ImmuneToAbduction=yes\n"), (true, Some(12), Some(64)));
+    }
+
+    /// A Kratos Stand that moves with its master draws its walk although its
+    /// own locomotor stands still.
+    #[test]
+    fn a_stand_that_moves_with_its_master_draws_its_walk() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::kratos_attach_effect::KratosAeStand;
+        use crate::rules::locomotor_type::LocomotorKind;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::game_entity::GameEntity;
+        use crate::sim::kratos_attach_effect::KratosAeStandLink;
+        use crate::sim::movement::locomotor::LocomotorState;
+
+        let mut entity = GameEntity::test_default(1, "TANK", "Americans", 0, 0);
+        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+        let interner = crate::sim::intern::test_interner();
+        let art = IniFile::from_str(
+            "[TANK]\nVoxel=no\nFacings=8\nWalkFrames=4\nStandingFrames=1\nStartStandFrame=40\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str("[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\n"),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        let frame = |stand_is_moving| {
+            let mut stand = entity.clone();
+            stand.set_kratos_stand_link_for_test(Some(KratosAeStandLink {
+                master: 2,
+                master_is_spawned: false,
+                stand_is_moving,
+                data: KratosAeStand::default(),
+            }));
+            let record = ObjectRecord::of_test(&stand);
+            assert_eq!(record.place.moving, Some(false));
+            super::ShpUnitLayout::of(
+                rules.animation_sequence("TANK").unwrap(),
+                Some(&rules),
+                Some(&interner),
+                &record,
+                None,
+            )
+            .body_frame(&record)
+        };
+        // North is the second of eight headings.
+        assert_eq!([frame(false), frame(true)], [Some(41), Some(4)]);
     }
 
     /// Firestorm 2.0's Unit SHP draw (`0x00652F2D` to `0x0065377F`): a

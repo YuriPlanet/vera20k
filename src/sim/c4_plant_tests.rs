@@ -376,8 +376,8 @@ fn a_sold_or_curtained_building_takes_no_charge() {
         let tanya = spawn(&mut sim, &rules, "TANY", "Americans", 15, 10);
         let now = sim.session.binary_frame();
         if curtained {
-            crate::sim::superweapon::invulnerability::apply_invulnerability(
-                sim.substrate.entities.get_mut(building).unwrap(),
+            sim.substrate.entities.apply_invulnerability(
+                building,
                 now,
                 40,
                 crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,

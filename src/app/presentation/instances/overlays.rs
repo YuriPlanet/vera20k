@@ -515,6 +515,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
         prepared_building_anims,
         particle_stats,
         false,
+        super::MatchEffectSight::new(input.sim, false),
     )
 }
 
@@ -525,6 +526,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
     prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     mut particle_stats: Option<&mut super::particles::ParticleBuildStats>,
     smooth_lighting: bool,
+    effect_sight: Option<super::MatchEffectSight<'_>>,
 ) -> Option<Vec<super::particles::ParticleDrawObservation>> {
     // The building slot anims planned ahead, each taken at its own encounter.
     let (prepared, prepared_sprites) = prepared_building_anims.into_parts();
@@ -919,6 +921,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         &context,
         ground_objects,
         particle_stats.as_deref_mut(),
+        effect_sight,
     );
     #[cfg(any(test, feature = "perf"))]
     if let (Some(stats), Some(started)) = (particle_stats, ares_started) {
@@ -2058,11 +2061,12 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = (!sim.session().is_observer_view())
-        .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
-        .flatten()
-        .as_deref()
-        .and_then(|owner| sim.interner().get(owner));
+    let observer = (!sim.session().is_observer_view()
+        && !(sim.session().uses_match_fog() && match_state.sandbox_full_visibility()))
+    .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
+    .flatten()
+    .as_deref()
+    .and_then(|owner| sim.interner().get(owner));
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()]
         .map(|value| value.floor() as i32);
     let rules = &match_state
@@ -2306,6 +2310,7 @@ mod tests {
             [ally].into_iter(),
             true,
             sim.entities(),
+            sim.interner(),
             None,
             &rules,
             None,
@@ -2998,7 +3003,7 @@ mod tests {
 
         let mut sim = Simulation::new();
         sim.session_mut_for_test().set_binary_frame_for_test(1050);
-        let mut unit = GameEntity::test_default_of_category(
+        let unit = GameEntity::test_default_of_category(
             1,
             "MTNK",
             "Americans",
@@ -3006,14 +3011,17 @@ mod tests {
             10,
             EntityCategory::Unit,
         );
-        unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
-            CdTimer::from_raw(1050, 1000),
-            InvulnKind::IronCurtain,
-            2,
-            CdTimer::from_raw(1050, 10),
-        )));
         let unit_id = unit.stable_id();
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test().set_invulnerability_for_test(
+            unit_id,
+            Some(InvulnerabilityState::with_tint(
+                CdTimer::from_raw(1050, 1000),
+                InvulnKind::IronCurtain,
+                2,
+                CdTimer::from_raw(1050, 10),
+            )),
+        );
         sim.entities_mut_for_test().set_berserk_for_test(
             unit_id,
             crate::sim::combat::BerserkState::for_test(true, 0),

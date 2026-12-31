@@ -308,7 +308,7 @@ fn ares_abduction_admits(
     }
     // IsIronCurtained (vt+0x160).
     if crate::sim::superweapon::invulnerability::is_invulnerable(
-        victim.invulnerability(),
+        entities.invulnerability(target).as_ref(),
         binary_frame,
     ) {
         return false;

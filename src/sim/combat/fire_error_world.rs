@@ -689,18 +689,14 @@ impl<'a> FireSubject<'a> {
                 (Some(entity), Some(target_obj)) => {
                     let target_status = resolved.status;
                     let category = entity.category();
-                    let (sinking, iron_curtained, parasite_lock_until) = if entity.has_attachments()
-                    {
-                        (
-                            entity.sinking().is_active(),
-                            crate::sim::superweapon::invulnerability::is_invulnerable(
-                                entity.invulnerability(),
-                                frame,
-                            ),
-                            entity.parasite().launch_lock() as i32,
-                        )
+                    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
+                        self.entities.invulnerability(entity.stable_id()).as_ref(),
+                        frame,
+                    );
+                    let (sinking, parasite_lock_until) = if entity.has_attachments() {
+                        (entity.sinking().is_active(), entity.parasite().launch_lock() as i32)
                     } else {
-                        (false, false, 0)
+                        (false, 0)
                     };
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport

@@ -745,6 +745,13 @@ pub fn render_shell_frame(
     );
     let window_raster = Some(renderer.bit_font.raster())
         .filter(|raster| *raster != crate::render::bit_font::TextRaster::NATIVE);
+    // VERA's HD art has more pixels than the menu's own: it goes straight to
+    // the window's, with no surface to copy up. (With an Options zoom the
+    // frame is not the window, and the surface stays.)
+    let hd_raster = (matches!(art, ShellFrameArt::Sidebar)
+        && crate::render::hd_switch::interface()
+        && renderer.match_zoom_pass(screen_state).is_none())
+    .then(|| renderer.bit_font.raster());
     let sidebar_frame = matches!(art, ShellFrameArt::Sidebar).then(|| {
         crate::app::presentation::sidebar_surface::sidebar_frame_in(
             platform,
@@ -757,7 +764,7 @@ pub fn render_shell_frame(
     });
     let (shell_width, shell_height) =
         sidebar_frame.map_or((width, height), |frame| frame.layout_size());
-    if let Some(frame) = sidebar_frame {
+    if let Some(frame) = sidebar_frame.filter(|_| hd_raster.is_none()) {
         // Frame-sized, so the shell and the cursor share the frame's camera:
         // the shell fills the top-left corner at its own size.
         let gpu = &renderer.gpu;
@@ -800,28 +807,29 @@ pub fn render_shell_frame(
         .collect(),
         ShellFrameCursor::Hidden => Vec::new(),
     };
+    let InGameShellFrame {
+        art: mut instances,
+        controls,
+        texts,
+        label,
+    } = frame;
     let background_texture = match art {
-        ShellFrameArt::Sidebar => Some(
-            &crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
+        ShellFrameArt::Sidebar => {
+            let atlas = crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
                 sim_runtime,
                 match_presentation,
                 rules,
             )
-            .expect("active side art")
-            .texture,
-        ),
+            .expect("active side art");
+            let hd = hd_raster.and_then(|_| atlas.retarget_to_hd_shell(&mut instances));
+            Some(hd.unwrap_or(&atlas.texture))
+        }
         ShellFrameArt::Launcher => {
             Some(&shell_art.skirmish_chrome().expect("launcher art").texture)
         }
         ShellFrameArt::Retained | ShellFrameArt::Clear => None,
     };
     let control_atlas = shell_art.skirmish_chrome();
-    let InGameShellFrame {
-        art: instances,
-        controls,
-        texts,
-        label,
-    } = frame;
     let batch = &renderer.batch_renderer;
     let gpu = &renderer.gpu;
     // The frame dispatcher records this instead of the battlefield, so this
@@ -892,16 +900,27 @@ pub fn render_shell_frame(
                 rules,
                 &shell,
             )?;
-            let quads = picture.framed(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
+            let mut quads = picture.framed(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
+            if let Some(raster) = hd_raster {
+                quads.iter_mut().for_each(|quad| *quad = raster.quad(*quad));
+            }
             Some((picture, batch.create_instance_buffer(gpu, &quads)?))
         });
     let wide_background = in_game.or(wide_score).or(wide_background);
-    let background_buffer = batch.create_instance_buffer(gpu, &instances);
-    let control_buffer = batch.create_instance_buffer(gpu, &controls);
+    let placed = |instances: Vec<SpriteInstance>| -> Vec<SpriteInstance> {
+        match hd_raster {
+            Some(raster) => instances
+                .into_iter()
+                .map(|quad| raster.quad(quad))
+                .collect(),
+            None => instances,
+        }
+    };
+    let background_buffer = batch.create_instance_buffer(gpu, &placed(instances));
+    let control_buffer = batch.create_instance_buffer(gpu, &placed(controls));
     let preview_buffer = overlay
         .preview
-        .as_ref()
-        .and_then(|instance| batch.create_instance_buffer(gpu, &[*instance]));
+        .and_then(|instance| batch.create_instance_buffer(gpu, &placed(vec![instance])));
     let text_buffers: Vec<_> = texts
         .iter()
         .map(|d| batch.create_instance_buffer(gpu, &d.instances))
@@ -932,7 +951,9 @@ pub fn render_shell_frame(
         .and_then(|s| s.frames.first())
         .map(|f| &f.texture);
     let source = renderer.shell_surface_presenter.source_render_view();
-    let shell_surface = sidebar_frame.and(renderer.in_game_shell_surface.as_ref());
+    let shell_surface = sidebar_frame
+        .filter(|_| hd_raster.is_none())
+        .and(renderer.in_game_shell_surface.as_ref());
     let (color, depth) = match shell_surface {
         Some(surface) => (surface.color_view(), surface.depth_view()),
         None => (&source, renderer.depth_target.surface_view()),

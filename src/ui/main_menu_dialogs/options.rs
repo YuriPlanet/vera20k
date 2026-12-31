@@ -1294,10 +1294,14 @@ pub enum LauncherCheckboxId {
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
     MinimapBeacons,
+    /// The cursors of players sharing the local House show on the battlefield.
+    TeammateCursors,
     /// The pointer stays inside the game window.
     LockCursor,
     /// The window, taskbar and Dock show VERA's artwork instead of the red star.
     VeraIcon,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    DiscordPresence,
     /// A sidebar drawn at a whole multiple draws its radar at that multiple.
     HdRadar,
     /// The online client's enlarged art draws lightly smoothed.
@@ -1607,6 +1611,7 @@ pub const ROWS: &[Row] = {
             Slider(EvaNotificationCompensation),
             "EvaNotificationCompensation"
         ),
+        row!(Interface, Checkbox(TeammateCursors), "TeammateCursors"),
         row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
@@ -1667,6 +1672,8 @@ pub const ROWS: &[Row] = {
         row!(General, Checkbox(WideMainMenu), "WideMainMenu"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        row!(General, Checkbox(DiscordPresence), "DiscordPresence"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
         row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
         // The features that change how the game plays, under their master
@@ -1871,8 +1878,7 @@ pub enum LauncherParentResult {
     Back,
     Keyboard,
     /// VERA's own: the Mods page, a child of the dialog as Keyboard is. The
-    /// profile is written before it opens, since Play Only This leaves the game
-    /// from there.
+    /// profile is written before it opens, since Play leaves the game from there.
     Mods,
     /// VERA's own: the Play Profiles page, a child of the dialog as Mods is.
     Profiles,
@@ -1933,6 +1939,9 @@ impl Default for LauncherOptionsValues {
             C::CommanderFeedback,
             C::BuildPerimeter,
             C::DistanceSound,
+            C::TeammateCursors,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            C::DiscordPresence,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]

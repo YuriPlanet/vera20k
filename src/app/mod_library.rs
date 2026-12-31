@@ -31,7 +31,7 @@ const CATALOG: Catalog = Catalog {
     max_bytes: 8 * 1024 * 1024,
 };
 
-/// What Delete Mod or Uninstall takes off this computer once the player agrees.
+/// What Delete or Uninstall takes off this computer once the player agrees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removal {
     /// Its name and version, as the player is shown them.
@@ -58,6 +58,8 @@ pub enum Place {
     Folder(String),
     /// A bot's or co-pilot's file.
     File(PathBuf),
+    /// The player's mix of these mods, which stay.
+    Mix(Vec<String>),
 }
 
 /// How a mod of the library stands on this computer.
@@ -192,7 +194,7 @@ impl ModLibrary {
                 .max_by(|(a, left, a_newer), (b, right, b_newer)| {
                     let own = |removal: &Removal| match &removal.place {
                         Place::Folder(folder) => downloaded == Some(folder.as_ref()),
-                        Place::File(_) => false,
+                        Place::File(_) | Place::Mix(_) => false,
                     };
                     (b_newer.cmp(a_newer))
                         .then(compare_versions(a, b).unwrap_or(Ordering::Equal))

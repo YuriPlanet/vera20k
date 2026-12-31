@@ -13,10 +13,17 @@ FollowsMod=yes
 0=VERA20kExtended
 1=MyUnitPack
 2=StrongerAI
+
+[ModMix1]
+Name=My favourites
+0=VERA20kExtended
+1=MyUnitPack
+2=StrongerAI
 ```
 
-**Options → Mods** saves this in `VERA.INI`. One mod plays straight from its
-own folder, and none is the original game; only two or more are combined.
+**Options → Mods** saves this in `VERA.INI`: what to play, and the player's
+mixes. One mod plays straight from its own folder, and none is the original
+game; only two or more are combined.
 
 ## Why this architecture exists: limiting blast radius and protecting determinism
 
@@ -69,7 +76,18 @@ assembles the selected mods into the exact existing `ActiveMod` contract
   days writes `MultiModMode` back whenever it saves its settings, and the mark
   keeps the mix then, while its switch is off. A list that version saves
   itself has no mark.
-- The order is not a Play Profile setting.
+- `[ModMix1]`, `[ModMix2]` and so on are the player's mixes, each with its mods
+  as `[MultiMod]` lists them. They say nothing about what is played. `Name` is
+  empty where the player kept the name on offer, and the mix is then called
+  after its first two mods. A mix that only `[MultiMod]` lists is one of them
+  too, also when `[Paths] Mod` names another mod by now; the next change to the
+  mixes or to what is played gives it a section of its own. Each change is made
+  to the file as it is then, so two open games keep each other's mixes, and
+  `[ModMixN]` sections that cannot be read as a mix are left alone.
+- Two mixes never have the same mods in the same order. A `[MultiMod]` order
+  that counts and is no mix yet, saved before mixes had names or by an older
+  version, is listed as one too, and written as one with the next change.
+- The order and the mixes are not Play Profile settings.
 - An ordinary mod that ships a `vera-multimod` folder of its own is refused.
 - `PathsConfig` reads both at startup so the desktop game, `--probe`,
   `desktop_options`, random-map generation, and browser builds all resolve the
@@ -235,39 +253,47 @@ untouched:
 
 ## Mods screen UX
 
-**Options → Mods** lists the original game as **No mod**, then every installed
-mod in `Mods/` by title. It plays one of them, and leads to two more pages.
-Highlighting a row shows the mod's metadata (`Author`, `About`, `Terms`,
-`Needs`).
+**Options → Mods** lists the original game as **No mod**, then the player's
+mixes, oldest first, and every installed mod in `Mods/` by title. It plays one
+row, and leads to two more pages. Highlighting a row shows the mod's metadata
+(`Author`, `About`, `Terms`, `Needs`), or the mods of a mix in load order.
 
 - **The Mods page:**
-  - **Play Only This:** asks, then restarts with only the selected row. It is
-    dark for what this run and the next start already play alone.
-  - **Mix Mods:** opens the page below. It is dark until two mods are
-    installed.
-  - **Delete Mod:** asks, then deletes the selected mod's folder and takes the
-    mod out of the saved order. On desktop, a mod this run plays is refused,
+  - **Play:** asks, then restarts with the selected row alone. It is dark for
+    what this run and the next start already play, and for a mix that lacks one
+    of its mods. The box under the list then names the mods it lacks.
+  - **Mix Mods / Edit Mix:** opens the page below. With a mix selected it reads
+    **Edit Mix** and opens with that mix's mods in their saved order; saving
+    then rewrites that mix in place. Mix Mods is dark until two mods are
+    installed; Edit Mix is lit for any selected mix.
+  - **Delete:** asks, then deletes the selected mod's folder and takes the mod
+    out of the saved order and out of every mix, which the question names. A mix
+    with one mod left, or that then equals another, is dropped. For a mix it only
+    drops the mix, and refuses
+    that for the one this run plays. On desktop, a mod this run plays is refused,
     because the game still reads its files. The folder is renamed to
     `.vera20k-deleted-<number>` first, so one that another program holds open
     is refused whole rather than half deleted. The next deletion or library
     download clears what could not be removed.
   - **Get Mods** (desktop) selects a mod it has added when the player comes
-    back. With two or more mods in use it leaves the order alone.
-  - **Add Mod** adds a new mod, or parts to the selected one, on disk. While
-    a mix is saved it offers **Install Only** without **Install & Play**, so the
-    mix stays, and then names Mix Mods as the place to add the mod to it.
+    back.
+  - **Add Mod** adds a new mod, or parts to the selected one, on disk.
 - **The Mix Mods page** lists the mods without the original game: first those in
   the mix, in load order, marked `[1] <Title>`, `[2] <Title>`, ..., then the
-  others by title. It starts from the saved order. A mix the player has not
-  played yet is kept until the Mods page closes.
+  others by title. It starts with an empty mix, or the selected mix's when
+  opened with **Edit Mix**; one the player has not created yet is kept until the
+  Mods page closes.
   - **Add to Mix / Remove from Mix:** adds the selected mod to the end of the
-    mix or takes it out, without deleting anything on disk. Out and in again
-    moves a mod to the end, so the page has no buttons to move one.
-  - **Play Mix:** asks, saves the order and restarts via `Restart::Mod`. It is
-    dark with fewer than two mods in the mix, and for a mix that this run and
-    the next start already play. A saved mix this run does not play (after a
-    crash skipped it, or a start with `--mod` or `--no-mod`) can be played
-    from here, and an order that this run already plays is only saved.
+    mix or takes it out, without deleting anything on disk.
+  - **Move Up / Move Down:** moves the selected mod one place earlier or later
+    in the load order. Move Up is dark for the first mod in the mix and Move
+    Down for the last; both are dark for a mod outside the mix.
+  - **Create Mix / Save Mix:** asks for a name over the page, saves the mix and
+    goes back to the Mods page with it selected. While editing a mix from
+    **Edit Mix**, the button reads **Save Mix** and updates that mix in place,
+    keeping its place in the list; a mix that is what the next start plays
+    follows the new order too. It is dark with fewer than two mods in the mix.
+    Mods that already are a mix in that order give that mix the new name.
   - **Conflicting full-conversion warning banner:** the page allows several
     full-conversion mods (e.g. an external `ClientInstall` mod plus a
     standalone `rulesmd.ini`/`aimd.ini` overhaul). With two or more in the mix
@@ -277,7 +303,7 @@ Highlighting a row shows the mod's metadata (`Author`, `About`, `Terms`,
 ## Where VERA20k owns it
 
 - `util/config.rs`, `util/config/profile.rs` — `[Paths] Mod`, the `[MultiMod]`
-  list and when it counts.
+  list and when it counts, and the `[ModMix1]` mixes.
 - `util/multi_mod_manifest.rs`, `util/mod_package.rs` — shared
   `vera-multimod/` manifest parser (`WasmOrderManifest`,
   `MapAdditionsManifest`), `composite_folder_key`, and `ModFolder` staging
@@ -286,8 +312,8 @@ Highlighting a row shows the mod's metadata (`Author`, `About`, `Terms`,
   merged `ModDefinition` builder; `app/multi_mod/includes.rs` tells apart
   included files of one name.
 - `app/mods.rs` — `begin` / `launch_mod` / `resolve`, `keep_order`,
-  `delete_folder`, `ModSwitch::Picture` prepared-path handling, and the mix
-  being put together on Mix Mods.
+  `delete_folder`, `ModSwitch::Picture` prepared-path handling, the player's
+  mixes, and the one being put together on Mix Mods.
 - `app/process_assets.rs`, `app/mod_additions.rs` — explicit manifest reader
   for pure map-addition mods stacked with full mods.
 - `sim/ext_state/`, `sim/ext_modules/`, `sim/command.rs`,

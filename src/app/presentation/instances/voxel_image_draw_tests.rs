@@ -90,6 +90,24 @@ fn alternate_voxel_style_rules() -> crate::rules::ruleset::RuleSet {
     rules
 }
 
+#[test]
+fn turret_offset_reads_the_drawn_image_art_section() {
+    use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile, ruleset::RuleSet};
+    let art = IniFile::from_str("[SHIPART]\nVoxel=yes\nTurretOffset=265\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[VehicleTypes]\n0=VESSEL\n\
+             [VESSEL]\nImage=SHIPART\nStrength=100\nTurret=yes\n",
+        ),
+        &art,
+    )
+    .unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    let object = rules.object("VESSEL").unwrap();
+    let entry = drawn_model_art_entry(rules.art(), "VESSEL", Some(object)).unwrap();
+    assert_eq!(entry.effective_turret_offset(false), [265, 0, 0]);
+}
+
 /// Stock73B4D8 selects UnloadingClass art, while706F02 reads the actual
 /// drawer's UseBuffer. A hit retains the first draw's style in either case.
 #[test]

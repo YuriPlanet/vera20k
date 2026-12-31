@@ -3423,6 +3423,34 @@ mod tests {
         );
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn discord_presence_toggles_in_both_menus_without_experimental_features() {
+        use LauncherCheckboxId::{DiscordPresence, ExperimentalMaster};
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            LauncherOptionsLayout::responsive(640, 480, Category::General),
+            in_game((640, 480), Category::General, false),
+            in_game((640, 480), Category::General, true),
+        ] {
+            let mut dialog = state();
+            dialog.select_category(layout.category);
+            let rect = checkbox(&layout, DiscordPresence);
+            assert!(!dialog.shell_checkbox_checked(ExperimentalMaster));
+            assert!(dialog.shell_checkbox_checked(DiscordPresence));
+            for on in [false, true] {
+                dialog.shell_mouse_down(rect.x + 4, rect.y + 4, &layout);
+                dialog.shell_mouse_up(rect.x + 4, rect.y + 4, &layout);
+                assert_eq!(dialog.shell_checkbox_checked(DiscordPresence), on);
+                assert_eq!(
+                    dialog.drain_output().events,
+                    [LauncherOptionsEvent::Toggled(DiscordPresence, on)]
+                );
+            }
+        }
+    }
+
     /// The in-game column has no row for the Experimental page: General links
     /// to it, and General stays lit there.
     #[test]

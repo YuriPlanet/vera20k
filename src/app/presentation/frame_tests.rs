@@ -87,6 +87,42 @@ fn a_picture_keeps_the_shield_points_and_recovery_decision() {
     }
 }
 
+/// Paint sits beside the record: a painted unit draws with it, and a unit
+/// under other Kratos effects stores nothing.
+#[test]
+fn a_picture_keeps_kratos_paint_only_for_painted_units() {
+    use crate::app::presentation::lighting;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::kratos_attach_effect::{KratosAePaintballLook, KratosAeState};
+
+    let sim = Simulation::new();
+    let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+    let capture = |paintball| {
+        let mut state = KratosAeState::default();
+        state.stats.freeze = true;
+        state.stats.paintball = paintball;
+        let mut unit = GameEntity::test_default(7, "MTNK", "Americans", 5, 6);
+        unit.set_kratos_attach_effects(state);
+        let record = ObjectRecord::of_test(&unit);
+        (
+            record.details.is_stored(),
+            lighting::paintball_colour_word(&record, &sim, rules, None),
+            lighting::paintball_brightness_multiplier(&record, &sim),
+        )
+    };
+    let look = KratosAePaintballLook {
+        color_rgb565: 0x1234,
+        color_rgb: [0; 3],
+        is_house_color: false,
+        change_color: true,
+        change_bright: true,
+        bright_multiplier: 1.5,
+        source_house: None,
+    };
+    assert_eq!(capture(Some(look)), (true, Some(0x1234), Some(1.5)));
+    assert_eq!(capture(None), (false, None, None));
+}
+
 /// The building walk lists exactly the Structure records, in stable-id
 /// order, between and after other objects.
 #[test]
@@ -673,7 +709,7 @@ fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_onli
     let scout = spawn("HTNK", "Americans", 20, 32);
     let base = spawn("GAPOWR", "Americans", 11, 31);
     let near = spawn("HTNK", "Russians", 29, 32);
-    let far = spawn("HTNK", "Russians", 31, 32);
+    let far = spawn("HTNK", "Russians", 33, 32);
     let building = spawn("GAPOWR", "Russians", 18, 41);
     let hidden = |sim: &Simulation, id| {
         translucent_fog_conceals_entity(sim, viewer, sim.entities().get(id).unwrap())
@@ -699,7 +735,8 @@ fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_onli
         (2, 31),
         (29, 32),
         (30, 32),
-        (31, 32),
+        (32, 32),
+        (33, 32),
         (18, 41),
         (19, 41),
         (18, 42),
@@ -742,6 +779,8 @@ fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_onli
         assert!(config.translucent_fog_enabled(sim.session()));
         sim.prepare_match_fog_view("Americans", &rules);
         assert!(sim.fog().is_cell_visible(viewer, 30, 32));
+        assert!(sim.fog().is_cell_visible(viewer, 32, 32));
+        assert!(!sim.fog().is_cell_visible(viewer, 33, 32));
         assert!(
             !sim.fog().is_cell_visible(viewer, 2, 31),
             "building sight stays at 8"

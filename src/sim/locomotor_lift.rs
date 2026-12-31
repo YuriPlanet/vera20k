@@ -205,7 +205,7 @@ impl Simulation {
                 Some((rules, &self.interner)),
             ) == crate::sim::world::display_layers::DisplayLayer::GROUND
             && !crate::sim::superweapon::invulnerability::is_invulnerable(
-                victim.invulnerability(),
+                self.substrate.entities.invulnerability(victim_id).as_ref(),
                 frame,
             )
             && matches!(

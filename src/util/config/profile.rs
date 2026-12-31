@@ -71,6 +71,131 @@ pub fn write_mod_order(bytes: &[u8], folders: &[String]) -> Vec<u8> {
     ini_writer::replace_ini_section(&bytes, "MultiMod", &list)
 }
 
+/// The sections of the player's mixes: `[ModMix1]` and so on, in the order
+/// they were made.
+const MIX_SECTION: &str = "ModMix";
+
+/// Which mix `section` holds, if one. `[ModMix01]` is not `[ModMix1]`.
+fn mix_number(section: &str) -> Option<u32> {
+    let (name, digits) = section.split_at_checked(MIX_SECTION.len())?;
+    let number = digits.parse::<u32>().ok()?;
+    (name.eq_ignore_ascii_case(MIX_SECTION) && number.to_string() == digits).then_some(number)
+}
+
+/// The player's mixes in `bytes`, oldest first.
+pub fn read_mod_mixes(bytes: &[u8]) -> Vec<ModMix> {
+    let settings = StartupIni::new(bytes);
+    let order = settings.mod_order().unwrap_or_default();
+    settings.mod_mixes(&order)
+}
+
+/// The mods `bytes` asks the next start to play, in load order; none is the
+/// original game.
+pub fn read_mod_order(bytes: &[u8]) -> Vec<String> {
+    StartupIni::new(bytes).mod_order().unwrap_or_default()
+}
+
+/// `bytes` with `change` made to the player's mixes, and with the mix that only
+/// `[MultiMod]` names as one of them. Which one is played is not said here
+/// ([`write_mod_order`]). Every other mix stays as it was written, also one
+/// that cannot be read.
+pub fn change_mod_mixes(bytes: &[u8], change: Option<&MixChange>) -> std::io::Result<Vec<u8>> {
+    let mut bytes = bytes.to_vec();
+    let saved = StartupIni::new(&bytes).saved_mixes();
+    let unsaved = read_mod_mixes(&bytes)
+        .into_iter()
+        .filter(|mix| !saved.iter().any(|(_, other)| other.plays(&mix.folders)));
+    for mix in unsaved.collect::<Vec<_>>() {
+        bytes = add_mix(&bytes, &mix)?;
+    }
+    let saved = StartupIni::new(&bytes).saved_mixes();
+    let section = |number: u32| format!("{MIX_SECTION}{number}");
+    let without = |bytes: &[u8], gone: u32| {
+        ini_writer::remove_ini_sections(bytes, |section| mix_number(section) == Some(gone))
+    };
+    match change {
+        None => {}
+        Some(MixChange::Keep(mix)) => {
+            match saved.iter().find(|(_, other)| other.plays(&mix.folders)) {
+                Some((number, _)) => {
+                    let name = ini_value(&mix.name)?;
+                    bytes = set_ini_values(&bytes, &section(*number), &[("Name", &name)]);
+                }
+                None => bytes = add_mix(&bytes, mix)?,
+            }
+        }
+        Some(MixChange::Edit { from, to }) => {
+            let source = saved
+                .iter()
+                .find(|(_, mix)| mix.plays(from))
+                .map(|(number, _)| *number);
+            let target = saved
+                .iter()
+                .find(|(_, mix)| mix.plays(&to.folders))
+                .map(|(number, _)| *number);
+            match (source, target) {
+                (Some(source), Some(target)) if source != target => {
+                    let name = ini_value(&to.name)?;
+                    bytes = set_ini_values(&bytes, &section(target), &[("Name", &name)]);
+                    bytes = without(&bytes, source);
+                }
+                // Rebuild this section at the same number so a shorter mix
+                // cannot inherit trailing entries from its previous order.
+                (Some(source), _) => bytes = write_mix(&without(&bytes, source), source, to)?,
+                (None, Some(target)) => {
+                    let name = ini_value(&to.name)?;
+                    bytes = set_ini_values(&bytes, &section(target), &[("Name", &name)]);
+                }
+                (None, None) => bytes = add_mix(&bytes, to)?,
+            }
+        }
+        Some(MixChange::Drop(folders)) => {
+            for (number, _) in saved.iter().filter(|(_, mix)| mix.plays(folders)) {
+                bytes = without(&bytes, *number);
+            }
+        }
+        Some(MixChange::Replace { folder, to }) => {
+            let holds = |mix: &ModMix| mix.folders.iter().any(|f| f.eq_ignore_ascii_case(folder));
+            let (changed, mut others): (Vec<_>, Vec<_>) =
+                saved.into_iter().partition(|(_, mix)| holds(mix));
+            for (number, mut mix) in changed {
+                mix.folders = replace_folder(&mix.folders, folder, to.as_deref());
+                bytes = without(&bytes, number);
+                // One mod is no mix, and two mixes are not the same.
+                if mix.folders.len() > 1 && !others.iter().any(|(_, other)| other.plays(&mix.folders)) {
+                    bytes = write_mix(&bytes, number, &mix)?;
+                    others.push((number, mix));
+                }
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// `order` with `to` in the place of `folder`, or without it.
+pub fn replace_folder(order: &[String], folder: &str, to: Option<&str>) -> Vec<String> {
+    let changed = order.iter().filter_map(|kept| {
+        if kept.eq_ignore_ascii_case(folder) { to.map(str::to_owned) } else { Some(kept.clone()) }
+    });
+    changed.collect()
+}
+
+/// `bytes` with `mix` after the mixes there are, whether they can be read or not.
+fn add_mix(bytes: &[u8], mix: &ModMix) -> std::io::Result<Vec<u8>> {
+    let settings = StartupIni::new(bytes);
+    let taken = settings.entries.iter().filter_map(|(section, _, _)| mix_number(section));
+    write_mix(bytes, taken.max().unwrap_or(0).saturating_add(1), mix)
+}
+
+fn write_mix(bytes: &[u8], number: u32, mix: &ModMix) -> std::io::Result<Vec<u8>> {
+    let mut values = vec![("Name".to_owned(), ini_value(&mix.name)?)];
+    for (index, folder) in mix.folders.iter().enumerate() {
+        values.push((index.to_string(), ini_value(folder)?));
+    }
+    let values: Vec<_> = values.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
+    Ok(set_ini_values(bytes, &format!("{MIX_SECTION}{number}"), &values))
+}
+
 /// `bytes` with a mix from the experimental option kept as mixes are kept now.
 /// Every save of the settings does this first: the same save may change
 /// `ExperimentalMaster`, which decided whether that mix was played.
@@ -83,8 +208,10 @@ pub fn settle_mod_order(bytes: &[u8]) -> Vec<u8> {
         let values = order.iter().map(|folder| ini_value(folder));
         Ok(values.collect::<std::io::Result<Vec<_>>>()?)
     });
-    match order {
-        Ok(order) => write_mod_order(bytes, &order),
+    // The mix first: with one mod to play, the order no longer lists it.
+    let settled = order.and_then(|order| Ok(write_mod_order(&change_mod_mixes(bytes, None)?, &order)));
+    match settled {
+        Ok(settled) => settled,
         Err(error) => {
             log::warn!("VERA.INI: the saved mods stay as they are: {error:#}");
             bytes.to_vec()
@@ -172,7 +299,7 @@ impl<'a> StartupIni<'a> {
         let first = self.get("Paths", "Mod")?.filter(|name| !name.is_empty());
         // A value the Options page could not read was off there too.
         let ticked = |key| self.flag("VERA", key, false).unwrap_or(false);
-        let listed = self.listed_mods();
+        let listed = self.listed_mods("MultiMod");
         let has = |section, key| self.get(section, key).map_or(true, |value| value.is_some());
         let counts = |list: &[String]| {
             if ticked("ExperimentalMaster") && ticked(OLD_SWITCH) {
@@ -192,11 +319,46 @@ impl<'a> StartupIni<'a> {
         })
     }
 
-    /// `[MultiMod]`'s mods in order; `None` without the section.
-    fn listed_mods(&self) -> Option<Vec<String>> {
+    /// The player's mixes, oldest first, and last the ones only `[MultiMod]`
+    /// names: `order`, which VERA.INI asks for, and a mix that another program
+    /// has since set aside by naming another mod in `[Paths] Mod`.
+    fn mod_mixes(&self, order: &[String]) -> Vec<ModMix> {
+        let follows = matches!(self.get("MultiMod", FOLLOWS_MOD), Ok(Some(_)));
+        let set_aside = self.listed_mods("MultiMod").filter(|_| follows).unwrap_or_default();
+        let unnamed = [order.to_vec(), set_aside].map(|folders| ModMix {
+            name: String::new(),
+            folders,
+        });
+        let saved = self.saved_mixes().into_iter().map(|(_, mix)| mix);
+        let mut mixes = Vec::<ModMix>::new();
+        for mix in saved.chain(unnamed) {
+            if mix.folders.len() > 1 && !mixes.iter().any(|other| other.plays(&mix.folders)) {
+                mixes.push(mix);
+            }
+        }
+        mixes
+    }
+
+    /// The `[ModMix1]` sections that hold two mods or more, by their number.
+    fn saved_mixes(&self) -> Vec<(u32, ModMix)> {
+        let numbers: std::collections::BTreeMap<u32, &str> = self
+            .entries
+            .iter()
+            .filter_map(|(section, _, _)| Some((mix_number(section)?, *section)))
+            .collect();
+        let mixes = numbers.into_iter().map(|(number, section)| {
+            let name = self.get(section, "Name").ok().flatten().unwrap_or_default();
+            let folders = self.listed_mods(section).unwrap_or_default();
+            (number, ModMix { name: name.to_owned(), folders })
+        });
+        mixes.filter(|(_, mix)| mix.folders.len() > 1).collect()
+    }
+
+    /// The mods `list` names in order; `None` without the section.
+    fn listed_mods(&self, list: &str) -> Option<Vec<String>> {
         let mut by_index = std::collections::BTreeMap::<usize, (&'a str, &'a [u8])>::new();
         for &(section, key, raw) in &self.entries {
-            if !section.eq_ignore_ascii_case("MultiMod") {
+            if !section.eq_ignore_ascii_case(list) {
                 continue;
             }
             let Ok(index) = key.parse::<usize>() else {
@@ -211,8 +373,8 @@ impl<'a> StartupIni<'a> {
         for (_, (key, raw)) in by_index {
             // A folder name that is not text names no mod, and must not stop
             // the game from starting.
-            let Ok(value) = self.decode_value("MultiMod", key, raw) else {
-                log::warn!("VERA.INI: [MultiMod] {key} is not readable text; skipped");
+            let Ok(value) = self.decode_value(list, key, raw) else {
+                log::warn!("VERA.INI: [{list}] {key} is not readable text; skipped");
                 continue;
             };
             if value.is_empty() {
@@ -285,6 +447,7 @@ impl<'a> StartupIni<'a> {
         };
         ini.validate().map_err(anyhow::Error::msg)?;
         let replay = ReplayConfig::default();
+        let mod_order = self.mod_order()?;
         Ok(GameConfig {
             ini,
             paths: PathsConfig {
@@ -293,7 +456,8 @@ impl<'a> StartupIni<'a> {
                 ra2_dir,
                 saved_game_dir: game.is_some(),
                 mod_name: self.get("Paths", "Mod")?.map(str::to_owned),
-                mod_order: self.mod_order()?,
+                mod_mixes: self.mod_mixes(&mod_order),
+                mod_order,
                 migration: None,
             },
             graphics: GraphicsConfig {

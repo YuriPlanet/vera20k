@@ -648,7 +648,6 @@ impl AnimObject {
     }
 
     /// The bullet whose expiry ends this anim (`AnimClass+0x17C`).
-    #[cfg(any(test, feature = "test-support"))]
     pub fn attached_bullet(&self) -> Option<u64> {
         self.attached_bullet
     }

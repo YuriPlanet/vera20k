@@ -868,6 +868,44 @@ impl Simulation {
             &self.local_commands,
         )
     }
+
+    /// Whether queued input may change this house's active production.
+    /// This read-only query does not expose queue entries. External seat
+    /// adapters must validate that the requester may read the given house.
+    pub fn has_pending_production_commands(&self, owner: InternedId) -> bool {
+        use crate::sim::command::{PlaceRecord, ProductionRecord, TargetHouseRecord};
+        queued_command_entries(&self.pending_commands, &self.local_commands).any(|entry| {
+            if let Some(record) = entry.record() {
+                if let Some(targeted) = TargetHouseRecord::decode(record) {
+                    return self.houses.order().get(usize::from(targeted.target_house)) == Some(&owner)
+                        && (ProductionRecord::decode(&targeted.command).is_some()
+                            || PlaceRecord::decode(&targeted.command).is_some());
+                }
+                return crate::sim::world::world_commands::command_sender_owner(
+                    &self.session, &self.houses, record.house_id(),
+                ) == Some(owner)
+                    && (ProductionRecord::decode(record).is_some()
+                        || PlaceRecord::decode(record).is_some());
+            }
+            entry.semantic().is_some_and(|command| {
+                command.owner == owner && matches!(command.payload,
+                    Command::QueueProduction { .. } | Command::SuspendProduction { .. }
+                    | Command::CancelProductionByType { .. } | Command::PlaceReadyBuilding { .. })
+            })
+        })
+    }
+
+    /// A pending own primary event may toggle the flag before a new one.
+    /// This read-only query does not expose queue entries. External seat
+    /// adapters must validate that the requester may read the given house.
+    pub fn has_pending_primary_commands(&self, owner: InternedId) -> bool {
+        queued_commands(
+            &self.substrate.entities, &self.session, &self.houses,
+            &self.pending_commands, &self.local_commands,
+        )
+        .any(|command| command.owner == owner
+            && matches!(command.payload, Command::TogglePrimaryFactory { .. }))
+    }
 }
 
 /// Whether provisional local selection still has authoritative queued
@@ -1552,16 +1590,28 @@ pub(super) fn successful_non_wall_placement_owner(
     if let Command::SynchronizedRecord { record } = &command.payload {
         let (owner, record) = house_command_record(session, houses, record)?;
         let event = crate::sim::command::PlaceRecord::decode(&record)?;
-        let category = crate::sim::production::ProductionSelection {
+        let selection = crate::sim::production::ProductionSelection {
             rtti: event.rtti,
             type_index: event.type_index,
             naval: event.naval != 0,
-        }
-        .category(rules)?;
+        };
+        let category = selection.category(rules)?;
+        let requested_type_id = selection
+            .object_type(rules)
+            .and_then(|object| interner.get(&object.id));
         let held = production
             .factories()
-            .view(owner, category)?
-            .complete_object()?;
+            .view(owner, category)
+            .and_then(|factory| factory.complete_object())
+            .or_else(|| {
+                production
+                    .factories()
+                    .player_building_factories(owner, category)
+                    .filter_map(|(_, factory)| factory.view().complete_object())
+                    .find(|object| {
+                        requested_type_id.is_none_or(|tid| object.type_id == tid)
+                    })
+            })?;
         return (applied
             && interner
                 .object_type(held.type_id, rules)
@@ -1765,6 +1815,67 @@ impl Simulation {
         (spawned, applied, refused)
     }
 
+    /// The actual currently held own-house native product, not a type ID.
+    pub(crate) fn module_held_product(
+        &self, owner: InternedId, category: crate::sim::production::ProductionCategory,
+        ty: Option<InternedId>, complete: bool,
+    ) -> Option<u64> {
+        use crate::sim::production::{
+            FactoryHolder, PendingObject, player_factory_holder_admits,
+        };
+        let held_limbo = |object: &PendingObject| -> Option<u64> {
+            let id = object.entity_id?;
+            (id != 0
+                && self.entities().in_limbo(id)
+                && self
+                    .entities()
+                    .get(id)
+                    .is_some_and(|entity| entity.owner() == owner))
+            .then_some(id)
+        };
+        if !complete {
+            let factory = self
+                .production()
+                .factories()
+                .factory(FactoryHolder::House(owner, category))?;
+            if factory.owner() != owner { return None; }
+            let view = factory.view();
+            if !view.queue.is_empty() { return None; }
+            let object = view.object?;
+            if ty.is_some_and(|ty| object.type_id != ty) { return None; }
+            return held_limbo(object);
+        }
+        // Mirror the placement receiver: the House slot's completed product
+        // wins regardless of the requested type, then the first valid
+        // independent PlayerBuilding holder whose completed product matches.
+        let house = self
+            .production()
+            .factories()
+            .factory(FactoryHolder::House(owner, category))
+            .filter(|factory| factory.owner() == owner);
+        if let Some(id) = house
+            .and_then(|factory| factory.view().complete_object())
+            .and_then(held_limbo)
+        {
+            return Some(id);
+        }
+        for (building_id, factory) in self
+            .production()
+            .factories()
+            .player_building_factories(owner, category)
+        {
+            if !player_factory_holder_admits(&self.substrate.entities, building_id, owner) {
+                continue;
+            }
+            let Some(object) = factory.view().complete_object() else {
+                continue;
+            };
+            if ty.is_some_and(|ty| object.type_id != ty) { continue; }
+            if let Some(id) = held_limbo(object) { return Some(id); }
+        }
+        None
+    }
+
     /// Wasm modules' house orders (RFC 0001 section 6g), after the frame's
     /// player commands: each order is the player commands its house's player
     /// would send, spread as a player's group order is and executed by the
@@ -1785,21 +1896,74 @@ impl Simulation {
         use crate::sim::ext_state::{DueModuleOrder, OrderReceipt};
         let mut spawned = false;
         let mut receipt: Option<OrderReceipt> = None;
+        let mut product = None;
         for group in groups {
             match group {
                 DueModuleOrder::ReceiptBegin(start) => {
                     debug_assert!(receipt.is_none());
                     receipt = Some(start);
+                    product = None;
                 }
                 DueModuleOrder::ReceiptEnd => {
                     if let Some(result) = receipt.take() {
+                        // The owner journal is diagnostic, not guest state.
+                        // Publish independently through the deterministic,
+                        // saved module-event queue, for this exact live seat.
+                        use crate::sim::ext_state::ModuleSource;
+                        let claims = self.ext_modules.claims();
+                        let eligible = matches!(result.ticket.source, ModuleSource::Bot(seat)
+                            if claims.bot_house(seat) == Some(result.ticket.house)
+                                && claims.bot_seat(result.ticket.house) == Some(seat)
+                                && claims.bot_policy_of_seat(seat)
+                                    .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player));
+                        if eligible && let Some(event) = result.dispatch_event(product) {
+                            self.raise_module_event(rules, frame_effects, event);
+                        }
                         self.ext_modules.record_order_receipt(result);
                     }
                 }
                 DueModuleOrder::Ready(commands) => {
+                    // Append/resume is not a new product; witness only a
+                    // single shared-route command, at the actual receiver.
+                    use crate::sim::production::{FactoryHolder, production_selection};
+                    let mut start = None;
+                    let mut selected = None;
+                    if let (Some(r), [command]) = (receipt.as_ref(), commands.as_slice())
+                        && r.requested == 1 && r.applied == 0 && r.refused == 0
+                        && self.houses().index_of(command.owner) == Some(r.ticket.house)
+                        && !self.uses_per_factory_commands(rules, command.owner)
+                    {
+                        let owner = command.owner;
+                        let category = |ty| production_selection(self.interner(), rules, ty)
+                            .ok().and_then(|selection| selection.category(rules));
+                        match &command.payload {
+                            Command::QueueProduction { type_id } => {
+                                if let Some(kind) = category(*type_id)
+                                    && self.production().factories().factory(FactoryHolder::House(owner, kind))
+                                        .is_none_or(|factory| {
+                                            let v = factory.view();
+                                            v.object.is_none() && v.queue.is_empty()
+                                        })
+                                { start = Some((owner, kind, *type_id)); }
+                            }
+                            Command::PlaceReadyBuilding { type_id, .. } => {
+                                selected = category(*type_id).and_then(|kind|
+                                    self.module_held_product(owner, kind, Some(*type_id), true));
+                            }
+                            Command::PlaceProducedMobile { category } => {
+                                selected = self.module_held_product(owner, *category, None, true);
+                            }
+                            _ => {}
+                        }
+                    }
                     let (spawn, applied, refused) = self.apply_order_groups_counted(
                         CommandSender::ModuleOrder, std::iter::once(commands), rules, frame_effects);
                     spawned |= spawn;
+                    if applied == 1 && refused == 0 {
+                        product = if let Some((owner, kind, ty)) = start {
+                            self.module_held_product(owner, kind, Some(ty), false)
+                        } else { selected };
+                    } else { product = None; }
                     if let Some(result) = &mut receipt { result.note(applied, refused); }
                 }
                 DueModuleOrder::ContextEntry { actor, target, command } => {
