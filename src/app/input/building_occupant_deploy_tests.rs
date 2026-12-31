@@ -408,8 +408,7 @@ fn a_second_player_controlled_campaign_house_distinguishes_self_click_from_the_d
     cargo.board_forced_chain(&[(init, 1.0)]);
     runtime
         .simulation
-        .substrate
-        .entities
+        .entities_mut_for_test()
         .set_passenger_role_for_test(reactor, PassengerRole::transport(cargo));
 
     // Empty transport answers NoDeploy in Campaign, not in Skirmish.
@@ -708,8 +707,7 @@ fn a_second_player_controlled_campaign_house_can_empty_its_loaded_aircraft() {
     );
     let mut cargo = PassengerCargo::new(1, 0.0);
     cargo.board_forced_chain(&[(999, 1.0)]);
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .set_passenger_role_for_test(aircraft, PassengerRole::transport(cargo));
     let check = |sim: &crate::sim::world::Simulation, allowed: bool| {
         let hover = hover_object_by_id(sim, aircraft, sim.interner().resolve(player))
@@ -1565,8 +1563,7 @@ Foundation=2x2
         .unwrap();
     let mut cargo = PassengerCargo::new(5, 0.0);
     cargo.board_forced_chain(&[(init, 1.0)]);
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .set_passenger_role_for_test(reactor, PassengerRole::transport(cargo));
     sim.advance_tick(&[], Some(&rules), None, None, 33);
 

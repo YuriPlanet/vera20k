@@ -982,7 +982,10 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
         assert!(status.is_object_alive() && !status.in_limbo());
         assert!(sim.entities().passenger_role(id).inside_transport().is_none());
         assert!(
-            !entity
+            !sim
+                .entities()
+                .get(id)
+                .unwrap()
                 .seldom
                 .building_entry
                 .should_enter_nearest_occupiable()

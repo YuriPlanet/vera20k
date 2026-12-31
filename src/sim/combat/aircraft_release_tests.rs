@@ -434,7 +434,7 @@ fn an_aircraft_carrying_a_passenger_drops_it_instead_of_firing() {
     let result = dispatch(&mut sim, &rules);
     assert!(result.is_empty(), "no shot");
     assert!(sim.projectiles.is_empty(), "no bullet");
-    let (_, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+    let (aircraft, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(sim
         .substrate
         .entities
@@ -572,7 +572,7 @@ fn a_fighter_that_drops_its_last_ammo_with_a_passenger_leaves() {
         "ammo": 1,
     }));
     dispatch(&mut sim, &rules);
-    let (_, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+    let (aircraft, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(
         sim.substrate
             .entities

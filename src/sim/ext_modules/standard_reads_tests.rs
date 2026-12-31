@@ -4212,14 +4212,16 @@ fn standard_foreign_garrison_gunner_and_armed_upgrade_ranges_stay_hidden() {
         .get_mut(armed)
         .expect("armed host")
         .set_building_upgrades_for_test(1, [Some(upgrade), None, None]);
-    {
-        let row = sim.entities_mut_for_test().hot_slot_mut_for_test(garrison).expect("garrison row").0;
-        row.passenger_role_mut_for_test().occupants_mut().add_for_test(mind_occupant);
-    }
-    {
-        let row = sim.entities_mut_for_test().hot_slot_mut_for_test(gunner).expect("gunner row").0;
-        row.passenger_role_mut_for_test().occupants_mut().add_for_test(mind_occupant);
-    }
+    sim.entities_mut_for_test()
+        .passenger_role_mut_for_test(garrison)
+        .expect("garrison row")
+        .occupants_mut()
+        .add_for_test(mind_occupant);
+    sim.entities_mut_for_test()
+        .passenger_role_mut_for_test(gunner)
+        .expect("gunner row")
+        .occupants_mut()
+        .add_for_test(mind_occupant);
     assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         0, 0, BotSeatPolicy::StandardPlayer));
     let range = property_id("ObservedWeaponRange").expect("ObservedWeaponRange");
@@ -6540,19 +6542,19 @@ fn standard_own_superweapon_facts_are_own_only() {
         assert_eq!(status, Status::Ok);
         assert!(page.found.iter().any(|&(_, reference)| reference == sw_ref));
     });
-    sim.entities_mut_for_test()
-        .get_mut(actor)
-        .expect("own chrono actor")
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(999, false));
+    assert!(sim.entities_mut_for_test().set_passenger_role_for_test(
+        actor,
+        crate::sim::passenger::PassengerRole::inside_for_test(999, false)
+    ));
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (page, status) = host.find(&query, 64).unwrap();
         assert_eq!(status, Status::Ok);
         assert!(page.found.is_empty(), "inside-transport actor must not be chrono eligible");
     });
-    sim.entities_mut_for_test()
-        .get_mut(actor)
-        .expect("own chrono actor")
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::default());
+    assert!(sim.entities_mut_for_test().set_passenger_role_for_test(
+        actor,
+        crate::sim::passenger::PassengerRole::default()
+    ));
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (page, status) = host.find(&query, 64).unwrap();
         assert_eq!(status, Status::Ok);
@@ -8892,18 +8894,13 @@ fn standard_public_weapon_and_garrison_observations_follow_seat_sight() {
     });
     // A real occupant container arms the own building; its reach is the
     // native garrison-gun reach, not a type-level guess or occupant list.
-    {
-        let building = scene
-            .sim
-            .entities_mut_for_test()
-            .hot_slot_mut_for_test(garrison)
-            .expect("garrison row")
-            .0;
-        building
-            .passenger_role_mut_for_test()
-            .occupants_mut()
-            .add_for_test(own);
-    }
+    scene
+        .sim
+        .entities_mut_for_test()
+        .passenger_role_mut_for_test(garrison)
+        .expect("garrison row")
+        .occupants_mut()
+        .add_for_test(own);
     let expected = crate::sim::combat::combat_weapon::occupied_reach_cells(
         scene.rules.object("GARR").expect("GARR"),
         &scene.rules,
@@ -8923,18 +8920,13 @@ fn standard_public_weapon_and_garrison_observations_follow_seat_sight() {
     let russians = scene.sim.interner().get("Russians").expect("Russians");
     scene.sim.fog_mut_for_test().mark_visible_for_owner(russians, 20, 4);
     let foreign_occupant = scene.visible_enemy;
-    {
-        let building = scene
-            .sim
-            .entities_mut_for_test()
-            .hot_slot_mut_for_test(foreign_garrison)
-            .expect("foreign garrison row")
-            .0;
-        building
-            .passenger_role_mut_for_test()
-            .occupants_mut()
-            .add_for_test(foreign_occupant);
-    }
+    scene
+        .sim
+        .entities_mut_for_test()
+        .passenger_role_mut_for_test(foreign_garrison)
+        .expect("foreign garrison row")
+        .occupants_mut()
+        .add_for_test(foreign_occupant);
     scene.sim.with_module_host(&scene.rules, source, |host| {
         let active = property_id("ActiveWeapon").expect("ActiveWeapon");
         let reach = property_id("OccupiedReach").expect("OccupiedReach");

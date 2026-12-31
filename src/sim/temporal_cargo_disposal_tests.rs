@@ -166,7 +166,12 @@ impl Scene {
             &Command::clicked_mission(child, MissionType::Enter, TargetKind::Entity(reactor))
         ));
         self.until(900, |scene| {
-            self.0.simulation.entities().passenger_role(child).inside_transport_id()
+            scene
+                .0
+                .simulation
+                .entities()
+                .passenger_role(child)
+                .inside_transport_id()
                 == Some(reactor)
         });
         assert!(self.0.simulation.entities().in_limbo(child));

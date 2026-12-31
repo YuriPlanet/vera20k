@@ -436,7 +436,9 @@ impl Reader<'_> {
             // occupied structure. StandardPlayer seats read own structures only
             // (seen foreign/disguised structures answer HIDDEN).
             "OccupiedReach" => match object() {
-                Some(object) if crate::sim::combat::combat_weapon::is_occupied(entity, object) => {
+                Some(object)
+                    if crate::sim::combat::combat_weapon::is_occupied(self.entities, entity, object) =>
+                {
                     i64::from(crate::sim::combat::combat_weapon::occupied_reach_cells(object, self.rules))
                 }
                 _ => 0,

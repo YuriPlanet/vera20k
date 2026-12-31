@@ -449,7 +449,8 @@ impl Selection {
             }
             let kind = record.type_ref();
             let object = sim.interner().object_type(kind, rules)?;
-            let occupants = sim.entities().passenger_role(id).occupants().count();
+            let role = sim.entities().passenger_role(id);
+            let occupants = role.occupants().count();
             let gauge = fuel.as_ref().and_then(|readings| readings.read(id, object));
             // Leave the building UI, including the Treasury, to its owner.
             if record.category().is_structure()

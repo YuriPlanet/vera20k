@@ -162,7 +162,7 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     assert_eq!(store.passenger_role(2).inside_transport_id(), Some(1));
     assert!(store.is_selected(2));
     assert!(store.attack_target_of(2).is_some());
-    assert!(passenger.navigation.nav_com().is_some());
+    assert!(store.get(2).unwrap().navigation.nav_com().is_some());
 }
 
 // Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so

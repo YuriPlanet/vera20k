@@ -4097,7 +4097,7 @@ impl Simulation {
         else {
             return;
         };
-        let Some((unit, unit_hot, unit_voxel_recoil, _passenger_role)) = construct_runtime_techno(
+        let Some((unit, unit_hot, unit_voxel_recoil, passenger_role)) = construct_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -4142,6 +4142,7 @@ impl Simulation {
             unit,
             unit_hot,
             unit_voxel_recoil,
+            passenger_role,
             rules,
             frame_effects,
         );

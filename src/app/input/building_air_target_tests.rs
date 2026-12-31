@@ -300,8 +300,7 @@ fn battle_bunker_uses_the_air_capable_occupants_in_firing_order() {
         .veterancy
         .set_elite();
     let stale_port = crew.len() as i32;
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .passenger_role_mut_for_test(bunker)
         .unwrap()
         .set_occupants_for_test(crew, stale_port);

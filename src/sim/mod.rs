@@ -227,6 +227,7 @@ pub mod shield;
 // --- Passengers, transport, slaves ---
 pub(crate) mod auto_death;
 pub mod parity_digest;
+pub use vera20k_sim_world::sim::passenger_state;
 pub mod passenger;
 pub(crate) mod passenger_deletion;
 pub(crate) mod slave_deposit;

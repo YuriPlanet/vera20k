@@ -397,6 +397,7 @@ impl ExpiryListeners {
             .entities
             .par_select(|id, entity| {
                 Simulation::entity_expiry_listener_acts(
+                    stores.entities,
                     entity,
                     stores.entities.attack_target(id).unwrap_or_default(),
                     id,

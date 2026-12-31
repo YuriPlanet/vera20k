@@ -445,7 +445,7 @@ impl<'a> FireSubject<'a> {
             magnetron_lifted,
             locomotor_target,
             temporal_target,
-        ) = if has_attachments {
+        ) = {
             let lift = firer.lift();
             let temporal = firer.temporal();
             (
@@ -466,7 +466,7 @@ impl<'a> FireSubject<'a> {
                             .entities
                             .passenger_role(transport.stable_id())
                             .transporter()
-                            .is_some() =>
+                            .is_some() => {
                         Transporter::Nested
                     }
                     Some(_) => Transporter::Plain,
@@ -497,23 +497,6 @@ impl<'a> FireSubject<'a> {
                 lift.swap_active(),
                 lift.target(),
                 temporal.has_link().then(|| temporal.warp_target()),
-            )
-        } else {
-            (
-                0,
-                berserk,
-                false,
-                false,
-                false,
-                Transporter::None,
-                false,
-                false,
-                false,
-                0,
-                false,
-                false,
-                None,
-                None,
             )
         };
         let (draining_me, drain_target) = if firer.drain.is_stored() {
@@ -1665,7 +1648,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                 subject.rules,
                 obj,
                 &combat_weapon::attacker_facts_with_effective_mission(
-                    self.entities,
+                    entities,
                     firer,
                     self.firer_effective_mission,
                     obj,

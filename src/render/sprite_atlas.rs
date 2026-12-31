@@ -1972,7 +1972,7 @@ fn entity_pairs<'a>(
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     objects
         .filter(|entity| !entity.is_voxel())
-        .flat_map(|entity| {
+        .flat_map(move |entity| {
             // InfantryClass::DrawIt @ 0x00518DDF and TechnoClass::GetRemapColour
             // @ 0x00705D70 (branch 0x00705DAB) select its type and house. Keep both
             // images resident across the viewer-dependent cycle, even when

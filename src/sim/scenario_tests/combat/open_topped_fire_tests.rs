@@ -111,22 +111,25 @@ fn retail_dustbowl_battle_fortress_boarded(riders: u16) -> Fortress {
 /// and OpenTopped registration, rather than fabricating cargo.
 fn board_infantry(fortress: &mut Fortress, kind: &str) -> u64 {
     let (x, y) = fortress.cell;
-    let crate::sim::runtime::SimRuntime {
-        simulation: sim,
-        resources,
-    } = &mut fortress.scenario.runtime;
-    let rider = sim
-        .spawn_object_with_overlay_registry(
-            kind,
-            "Americans",
-            x - 2,
-            y + 2,
-            0,
-            &resources.rules,
-            resources.rules.overlay_registry(),
-        )
-        .unwrap_or_else(|| panic!("{kind} spawns"));
-    sim.resolve_type_handles(&resources.rules);
+    let rider = {
+        let crate::sim::runtime::SimRuntime {
+            simulation: sim,
+            resources,
+        } = &mut fortress.scenario.runtime;
+        let rider = sim
+            .spawn_object_with_overlay_registry(
+                kind,
+                "Americans",
+                x - 2,
+                y + 2,
+                0,
+                &resources.rules,
+                resources.rules.overlay_registry(),
+            )
+            .unwrap_or_else(|| panic!("{kind} spawns"));
+        sim.resolve_type_handles(&resources.rules);
+        rider
+    };
     let enter = order(
         fortress,
         Command::clicked_mission(rider, MissionType::Enter, TargetKind::Entity(fortress.bfrt)),
@@ -138,15 +141,9 @@ fn board_infantry(fortress: &mut Fortress, kind: &str) -> u64 {
             .sim()
             .test_parts().substrate
             .entities
-            .get(rider)
-            .is_some_and(|_| {
-                sim.test_parts()
-                    .substrate
-                    .entities
-                    .passenger_role(rider)
-                    .open_transport_id()
-                    == Some(fortress.bfrt)
-            })
+            .passenger_role(rider)
+            .open_transport_id()
+            == Some(fortress.bfrt)
         {
             return rider;
         }
@@ -434,9 +431,6 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
             .scenario
             .sim()
             .test_parts().substrate
-            .entities
-            .test_parts()
-            .substrate
             .entities
             .passenger_role(gi)
             .inside_transport()

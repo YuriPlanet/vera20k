@@ -3048,7 +3048,7 @@ fn kratos_aircraft_attitude_writes_wake_ungated_and_reads_do_not() {
     assert!(!store.contains(42));
 }
 
-use crate::sim::passenger::{PassengerCargo, PassengerRole};
+use crate::sim::passenger_state::{PassengerCargo, PassengerRole};
 
 fn passenger_transport(capacity: u32) -> PassengerRole {
     PassengerRole::transport(PassengerCargo::new(capacity, 1.0))

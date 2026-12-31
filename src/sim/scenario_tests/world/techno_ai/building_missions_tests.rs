@@ -1513,14 +1513,10 @@ fn board_passenger(sim: &mut Simulation, rules: &RuleSet, building: u64, kind: &
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("passenger");
-    sim.test_parts_mut()
-        .substrate
-        .entities
-        .get_mut(passenger)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-            building, false,
-        ));
+    assert!(sim.test_parts_mut().substrate.entities.set_passenger_role_for_test(
+        passenger,
+        crate::sim::passenger::PassengerRole::inside_for_test(building, false),
+    ));
     sim.test_parts_mut()
         .substrate
         .entities

@@ -82,11 +82,11 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
         world.scenario_rng = crate::sim::rng::SimRng::new(31);
         assert_eq!(world.scenario_rng.native_state_hex(), golden["rng_before"]);
 
-        let building = world.substrate.entities.get(1).unwrap();
+        let building = world.substrate.entities.get(1).unwrap().clone();
         let obj = rules.object("HOUSE").unwrap();
         let selected = super::combat_weapon::resolve_weapon_index(
             &rules,
-            building,
+            &building,
             obj,
             0,
             &world.substrate.entities,
@@ -97,7 +97,7 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
             prepared: None,
             attacker_override: None,
             snap: super::build_attacker_snapshot(
-                building,
+                &building,
                 world.substrate.entities.body_facing(1).unwrap(),
                 world.substrate.entities.mission(1).unwrap(),
                 super::TargetKind::Cell(14, 10),
@@ -143,7 +143,7 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
         );
         assert!(
             get_weapon(
-                building,
+                &building,
                 obj,
                 0,
                 &world.substrate.entities,

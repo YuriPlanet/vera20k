@@ -1786,6 +1786,7 @@ impl Simulation {
                         .get_in_hot_slot(listener_id)
                         .is_some_and(|(slot, listener)| {
                             entity_acts = Self::entity_expiry_listener_acts(
+                                &self.substrate.entities,
                                 listener,
                                 self.substrate.entities.attack_target_at(slot),
                                 listener_id,

@@ -82,7 +82,7 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             "ordinary unload must finish"
         );
         assert!(!sim.substrate.entities.in_limbo(passenger));
-        assert!(gunner.temporal().has_link());
+        assert!(entity(&sim, passenger).temporal().has_link());
         assert!(!entity(&sim, ifv).temporal().has_link());
         assert!(!entity(&sim, target).temporal().is_warped());
         let rearm = sim.substrate.entities.rearm_timer(passenger).unwrap();

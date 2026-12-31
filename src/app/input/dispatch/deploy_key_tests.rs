@@ -43,8 +43,7 @@ fn ground_transport_deploy_key_matches_native_producer_and_keeps_self_click_sepa
         let mut cargo = PassengerCargo::new(capacity, 0.0);
         let head: Vec<_> = (0..count).map(|index| (999 + index as u64, 1.0)).collect();
         cargo.board_forced_chain(&head);
-        sim.substrate
-            .entities
+        sim.entities_mut_for_test()
             .set_passenger_role_for_test(transport, PassengerRole::transport(cargo));
         let owner = sim
             .session()
@@ -117,8 +116,7 @@ fn the_deploy_key_deploys_a_unit_out_of_its_tank_bunker() {
     let transport = spawn("TRANSPORT");
     let mut cargo = PassengerCargo::new(2, 0.0);
     cargo.board_forced_chain(&[(999, 1.0)]);
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .set_passenger_role_for_test(transport, PassengerRole::transport(cargo));
     let owner = sim.session().current_house();
     assert!(deploy_key_commands(&sim, Some(&rules), &[tank], owner).is_empty());
@@ -179,8 +177,7 @@ fn the_deploy_key_does_nothing_for_a_loaded_bio_reactor() {
         .expect("Bio Reactor builds");
     let mut cargo = PassengerCargo::new(5, 0.0);
     cargo.board_forced_chain(&[(99, 1.0)]);
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .set_passenger_role_for_test(reactor, PassengerRole::transport(cargo));
 
     assert!(

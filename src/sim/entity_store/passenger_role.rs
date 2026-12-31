@@ -127,7 +127,7 @@ impl EntityStore {
             return false;
         };
         let _ = actor.note_names();
-        *&mut self.cols.passenger_role[slot] = role;
+        self.cols.passenger_role[slot] = Sparse::from_value(role);
         true
     }
 

@@ -38,8 +38,12 @@ pub fn airfield_reload_for_test(sim: &mut Simulation, airfield: u64, rules: &Rul
 }
 
 /// [`crate::sim::combat::combat_weapon::firing_occupant_id`].
-pub fn firing_occupant_id_for_test(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
-    crate::sim::combat::combat_weapon::firing_occupant_id(entity, obj)
+pub fn firing_occupant_id_for_test(
+    entities: &EntityStore,
+    entity: &GameEntity,
+    obj: &ObjectType,
+) -> Option<u64> {
+    crate::sim::combat::combat_weapon::firing_occupant_id(entities, entity, obj)
 }
 
 /// [`crate::sim::combat::build_attacker_snapshot`].

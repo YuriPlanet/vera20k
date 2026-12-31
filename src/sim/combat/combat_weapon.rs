@@ -2499,7 +2499,7 @@ fn weapon_record_for_armor<'r>(
                 return Some(record);
             }
         }
-        if let Some(id) = firing_occupant_id(entity, obj) {
+        if let Some(id) = firing_occupant_id(entities, entity, obj) {
             if rules.ra2() {
                 // Original RA2 keeps the garrison gun on the building itself
                 // (e.g. [CARUS03] Primary=AlliedOccupyW, Secondary=SovietOccupyW).

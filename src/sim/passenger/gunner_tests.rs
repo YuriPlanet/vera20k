@@ -801,7 +801,7 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
         crate::sim::mission::MissionId::NONE,
         "he does not idle"
     );
-    assert!(!sim.substrate.entities.passenger_role(passenger).is_inside_transport());
+    assert!(!sim.substrate.entities.passenger_role(gi).is_inside_transport());
 }
 
 #[test]

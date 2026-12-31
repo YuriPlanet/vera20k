@@ -2115,7 +2115,7 @@ mod tests {
             actor_store
                 .substrate
                 .entities
-                .insert_with_passenger_role_for_test(actor.clone(), staged_role);
+                .insert_with_passenger_role_for_test(actor.clone(), staged_role.clone());
             if let Some(status) = actor_store.substrate.entities.status_mut_for_test(1) {
                 status.lifecycle_mut_for_test().set_cell_marked_for_test(actor_marked);
                 status.set_on_bridge_for_test(actor_on_bridge);

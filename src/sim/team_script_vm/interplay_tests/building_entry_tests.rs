@@ -295,9 +295,7 @@ fn phobos_ammo_wait_checks_the_entire_team_before_the_next_line() {
 }
 
 fn occupants(sim: &Simulation, building: u64) -> Vec<u64> {
-    sim.substrate
-        .entities
-        .passenger_role(building)
+    sim.entities().passenger_role(building)
         .occupants()
         .ids()
         .to_vec()
@@ -431,7 +429,7 @@ fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
     assert!(run_until(&mut sim, &rules, &grid, 300, |sim| {
         !entity(sim, infantry).seeking_building_entry()
     }));
-    assert!(sim.substrate.entities.passenger_role(infantry).is_none());
+    assert!(sim.entities().passenger_role(infantry).is_none());
     assert_ne!(
         sim.entities().mission(infantry).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
@@ -475,23 +473,21 @@ fn a_seeker_beaten_to_the_last_slot_gives_up() {
     }));
 
     assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
-        sim.substrate
-            .entities
+        sim.entities()
             .passenger_role(near)
             .inside_transport_id()
             == Some(reactor)
             && !entity(sim, far).seeking_building_entry()
     }));
     assert_eq!(
-        sim.substrate
-            .entities
+        sim.entities()
             .passenger_role(reactor)
             .cargo()
             .unwrap()
             .count(),
         5
     );
-    assert!(sim.substrate.entities.passenger_role(far).is_none());
+    assert!(sim.entities().passenger_role(far).is_none());
     assert_ne!(
         sim.entities().mission(far).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
@@ -547,7 +543,11 @@ fn two_occupiers_garrison_in_arrival_order_and_fire_in_that_order() {
             .occupants_mut_for_test()
             .set_fire_index_for_test(index);
         assert_eq!(
-            crate::sim::test_hooks::firing_occupant_id_for_test(entity(&sim, bunker), object),
+            crate::sim::test_hooks::firing_occupant_id_for_test(
+                sim.entities(),
+                entity(&sim, bunker),
+                object,
+            ),
             Some(expected)
         );
     }
@@ -580,7 +580,7 @@ fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
         !entity(sim, infantry).seeking_building_entry()
     }));
     assert!(!sim.entities().in_limbo(infantry));
-    assert!(sim.substrate.entities.passenger_role(infantry).is_none());
+    assert!(sim.entities().passenger_role(infantry).is_none());
     assert_ne!(
         sim.entities().mission(infantry).unwrap().current(),
         MissionId::from_known(MissionType::Capture)

@@ -34,6 +34,7 @@ impl SoundBoundary for Heard {
             } = event
                 && sound_id.name_in(rules).eq_ignore_ascii_case("HealCrate")
             {
+                let hospital = sim.entities().get(self.hospital).unwrap();
                 assert_eq!(
                     sim.entities()
                         .passenger_role(self.hospital)

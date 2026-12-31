@@ -555,8 +555,7 @@ fn temporal_snapshots_read_public_owners_without_advancing_state() {
     // A diagnostic fixture exercises independent cargo order and the
     // existing target-head fixture, without modelling gunner callbacks.
     let cargo = sim
-        .substrate
-        .entities
+        .entities_mut_for_test()
         .passenger_role_mut_for_test(fv)
         .unwrap()
         .cargo_mut()

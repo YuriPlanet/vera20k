@@ -669,6 +669,7 @@ fn shoot(
     );
     // Fire_At's target, Mission_Attack's Target as the shot read it.
     let target = world.substrate.entities.attack_target_of(id);
+    let aircraft = world.substrate.entities.get(id);
     if drops_payload(
         live.as_ref().map(|live| live.weapon_index),
         carries_passenger(&world.substrate.entities, id),

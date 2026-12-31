@@ -2161,20 +2161,23 @@ ConditionYellow=50%
         let transport = spawn_transport(&mut sim, &rules, "BFRT", "Americans", 10, 10);
         let passenger =
             spawn_entering_infantry(&mut sim, &rules, "E1", "Americans", transport, 10, 10);
-        let (actor, mut hot) = sim
-            .substrate
-            .entities
-            .hot_slot_mut_for_test(passenger)
-            .unwrap();
-        hot.health_mut()
-            .set_for_test(row["input"]["health"].as_i64().unwrap() as i32);
-        hot.attack_target_mut()
-            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(transport)));
-        actor
-            .mission_leaf
-            .set_foot_firing_sequence(row["before"]["firing_latch"].as_u64().unwrap() as u8);
+        {
+            let (actor, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(passenger)
+                .unwrap();
+            hot.health_mut()
+                .set_for_test(row["input"]["health"].as_i64().unwrap() as i32);
+            hot.attack_target_mut()
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(transport)));
+            actor
+                .mission_leaf
+                .set_foot_firing_sequence(row["before"]["firing_latch"].as_u64().unwrap() as u8);
+        }
 
         tick_entry_arrival(&mut sim, &rules);
+        let actor = sim.substrate.entities.get(passenger).unwrap();
 
         assert_eq!(
             sim.substrate.entities.passenger_role(passenger).inside_transport(),

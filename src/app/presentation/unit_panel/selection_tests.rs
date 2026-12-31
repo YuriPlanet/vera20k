@@ -267,8 +267,7 @@ fn a_garrison_lists_the_same_soldiers_that_occupy_its_fire_ports() {
     let fort = sim
         .spawn_object("FORT", "Americans", 12, 22, 0, &runtime.resources.rules)
         .unwrap();
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .passenger_role_mut_for_test(fort)
         .unwrap()
         .set_occupants_for_test(vec![f.soldier], 0);
@@ -294,8 +293,7 @@ fn matching_transports_sum_capacity_and_group_their_passengers_once() {
         .spawn_object("GUARD", "Americans", 12, 22, 0, rules)
         .unwrap();
     for (vehicle, soldier) in [(f.ferry, f.soldier), (other, second)] {
-        sim.substrate
-            .entities
+        sim.entities_mut_for_test()
             .passenger_role_mut_for_test(vehicle)
             .unwrap()
             .cargo_mut()

@@ -258,7 +258,7 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
             actor_hot.mission().effective().known(),
             Some(crate::sim::mission::MissionType::Capture)
         );
-        assert!(sim.entities().passenger_role(actor.stable_id()).is_none());
+        assert!(runtime.simulation.entities().passenger_role(actor.stable_id()).is_none());
         assert_eq!(
             actor.navigation.nav_com(),
             Some(crate::sim::components::NavTargetRef::Object { id: castle })
@@ -324,7 +324,11 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
                 "{control}: refused GI stays visible"
             );
             assert!(
-                sim.entities().passenger_role(actor.stable_id()).is_none(),
+                runtime
+                    .simulation
+                    .entities()
+                    .passenger_role(actor.stable_id())
+                    .is_none(),
                 "{control}"
             );
             let outside = !(82..86).contains(&actor.position.rx())
@@ -366,7 +370,12 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
             "{control}"
         );
         if control == "other_owner" {
-            assert_eq!(runtime.simulation.resolve(building.owner()), "Computer1");
+            assert_eq!(
+                runtime
+                    .simulation
+                    .resolve(runtime.simulation.entities().get(castle).unwrap().owner()),
+                "Computer1"
+            );
         }
     }
 }

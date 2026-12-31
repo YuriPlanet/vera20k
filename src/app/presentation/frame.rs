@@ -401,7 +401,7 @@ impl StatusFacts {
             .filter(|ammo| ammo.max() > 0)
             .map(|ammo| (ammo.current(), ammo.max()));
         let room = at.object_type(entity).map_or(0, |object| object.passengers);
-        let role = at.sim.substrate.entities.passenger_role(entity.stable_id());
+        let role = at.sim.entities().passenger_role(entity.stable_id());
         let riders = i32::try_from(role.passenger_count())
             .unwrap_or(i32::MAX)
             .saturating_add(role.occupants().count().max(0));
@@ -660,8 +660,7 @@ impl StructureArt {
                 rules,
                 at.sim.object_tech_level(object),
                 at.sim
-                    .substrate
-                    .entities
+                    .entities()
                     .passenger_role(entity.stable_id())
                     .occupants()
                     .count(),
@@ -1034,8 +1033,7 @@ impl ObjectRecord {
             sinking: entity.sinking().is_active(),
             inside_transport: at
                 .sim
-                .substrate
-                .entities
+                .entities()
                 .passenger_role(entity.stable_id())
                 .is_inside_transport(),
             rocking: at.sim.entities().rocking(entity.stable_id()).map(|_| ()),

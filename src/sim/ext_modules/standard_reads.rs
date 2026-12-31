@@ -2401,7 +2401,8 @@ impl<'a> StandardSeatView<'a> {
         if !ty.can_be_occupied {
             return (0, Status::Ok);
         }
-        let taken = u32::try_from(entity.passenger_role().occupants().count()).unwrap_or(u32::MAX);
+        let taken = u32::try_from(self.sim.entities().passenger_role(id).occupants().count())
+            .unwrap_or(u32::MAX);
         let room = ty.max_number_occupants.saturating_sub(taken);
         (i64::from(room > 0), Status::Ok)
     }
@@ -3086,7 +3087,7 @@ impl<'a> StandardSeatView<'a> {
         ) {
             return (0, Status::Ok);
         }
-        let role = entity.passenger_role();
+        let role = sim.entities().passenger_role(actor);
         if role.cargo().is_some_and(|cargo| !cargo.passengers().is_empty())
             || role.inside_transport_id().is_some()
         {
@@ -4572,7 +4573,7 @@ impl<'a> StandardSeatView<'a> {
             }
             "OccupiedReach" => {
                 let value = entity_object_type(sim.interner(), entity, self.rules).map_or(0, |object| {
-                    if crate::sim::combat::combat_weapon::is_occupied(entity, object) {
+                    if crate::sim::combat::combat_weapon::is_occupied(sim.entities(), entity, object) {
                         i64::from(crate::sim::combat::combat_weapon::occupied_reach_cells(object, self.rules))
                     } else {
                         0

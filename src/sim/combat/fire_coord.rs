@@ -1356,7 +1356,7 @@ fn open_topped_port_coordinate(
 ) -> Option<FireCoordinate> {
     let entities = entity_store;
     let rider = entities.get(snap.stable_id)?;
-    let mut transport_id = entities.passenger_role(snap.stable_id()).open_transport_id()?;
+    let mut transport_id = entities.passenger_role(snap.stable_id).open_transport_id()?;
     let mut transport = entities.get(transport_id)?;
     let mut port = entities
         .passenger_role(transport_id)

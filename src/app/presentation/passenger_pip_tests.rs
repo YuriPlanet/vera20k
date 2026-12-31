@@ -213,8 +213,7 @@ fn fractional_passenger_pips_match_original_cargo_and_draw_controls() {
             "{}",
             control
         );
-        sim.substrate
-            .entities
+        sim.entities_mut_for_test()
             .set_passenger_role_for_test(carrier, PassengerRole::transport(cargo));
         assert!(sim.apply_command(
             OWNER,
@@ -377,8 +376,7 @@ fn ares_passenger_pips_clip_an_overfull_hold_and_step_once_after_the_gunner() {
         let tank = sim.spawn_object("TANK", OWNER, 16, 15, 64, &rules).unwrap();
         let mut cargo = PassengerCargo::new(3, 4.0);
         cargo.board_forced_chain(&[(tank, 4.0)]);
-        sim.substrate
-            .entities
+        sim.entities_mut_for_test()
             .set_passenger_role_for_test(carrier, PassengerRole::transport(cargo));
         assert!(sim.apply_command(
             OWNER,

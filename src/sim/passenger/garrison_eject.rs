@@ -1208,6 +1208,7 @@ pub(crate) mod tests {
                 .entities
                 .passenger_role(21)
                 .is_inside_transport());
+            let gi = sim.substrate.entities.get(21).unwrap();
             assert_eq!((gi.position.rx(), gi.position.ry()), (11, 11));
         }
     }
