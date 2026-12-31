@@ -3554,6 +3554,39 @@ fn rare_links_insert_reads_default_and_replace_resets_and_remove_deferred_compac
 }
 
 #[test]
+fn a_survivor_keeps_its_curtain_and_links_across_a_middle_hole() {
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
+
+    let mut store = store_of([1, 2, 3, 4]);
+    let shield = invulnerability_for_test(20, 200, InvulnKind::ForceShield);
+    let weapon = rare_links_super_for_test();
+    store.set_invulnerability(3, Some(shield));
+    store.attach_ares_super_target(3, weapon, Some((7, 8)));
+    store.retain_behind_anim(3, 777);
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    store.set_defer_compaction(false);
+    store.compact();
+
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+    let survivor = store.live_slot(1).unwrap();
+    assert_eq!(survivor.invulnerability(), Some(shield));
+    assert_eq!(survivor.rare_links().behind_anim, Some(777));
+    assert_eq!(store.invulnerability(4), None);
+    assert!(!store.rare_links_is_stored(4));
+
+    // The animation callback must only clear the matching indicator.
+    let (actor, links) = store.get_mut_with_rare_links(3).unwrap();
+    actor.attached_anim_expired(778, links);
+    assert_eq!(links.behind_anim, Some(777));
+    actor.attached_anim_expired(777, links);
+    assert_eq!(links.behind_anim, None);
+    assert_eq!(links.ares_super_weapon, Some(weapon));
+    assert_eq!(links.ares_super_target, Some((7, 8)));
+    assert_eq!(store.invulnerability(3), Some(shield));
+}
+
+#[test]
 fn rare_links_writes_wake_and_take_and_expire_peek_after_wake() {
     let mut store = store_of([1, 2]);
     store.sleep_until(1, 50, 0);
