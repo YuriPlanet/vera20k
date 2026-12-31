@@ -931,7 +931,27 @@ fn a_staging_order_holds_only_the_first_available_converter() {
             _ => None,
         }).collect::<Vec<_>>()
     };
+    let mut playback = sim.clone();
+    sim.begin_action_capture().unwrap();
+    playback.play_computer_inputs().unwrap();
     assert_eq!(fire(&mut sim), [second]);
+    let recorded = sim.take_frame_actions().computers;
+    assert_eq!(recorded.len(), 1);
+    playback.queue_computer_inputs(&recorded).unwrap();
+    assert_eq!(fire(&mut playback), [second]);
+    playback.check_computer_inputs().unwrap();
+
+    // Earlier recordings reserved both weapons for the same gathering order.
+    for weapon in [first, second] {
+        assert!(sim.computer_inputs.hold_converter(owner, weapon, true));
+    }
+    let earlier = sim.take_frame_actions().computers;
+    assert_eq!(earlier.len(), 2);
+    playback.queue_computer_inputs(&earlier).unwrap();
+    assert!(fire(&mut playback).is_empty());
+    playback.check_computer_inputs().unwrap();
+    assert_eq!(fire(&mut playback), [first, second]);
+
     sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().army.orders.clear();
     assert_eq!(fire(&mut sim), [first, second]);
 }
