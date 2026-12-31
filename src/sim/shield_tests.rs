@@ -437,12 +437,7 @@ fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
         .set_warped_out_for_test(false);
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(target)
-            .unwrap()
-            .temporal()
-            .chain_head(),
+        sim.substrate.entities.temporal(target).chain_head(),
         Some(warper)
     );
     assert!(!shield(&sim).temporal());

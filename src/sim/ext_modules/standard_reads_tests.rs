@@ -10756,11 +10756,11 @@ fn round31_state_properties_are_acl_safe() {
         assert_eq!(host.get(structure as i64, property_id("Online").unwrap()).unwrap(), (0, Status::Ok));
     });
     // Temporal: attacker link remaining is own-exact; victim only targeted bool.
-    scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().install_link(Box::new(
+    scene.sim.entities_mut_for_test().temporal_mut_for_test(own).unwrap().install_link(Box::new(
         crate::sim::temporal::TemporalLink::for_test(None, None, None, 45),
     ));
-    scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().link_mut().unwrap().warp(visible);
-    scene.sim.entities_mut_for_test().get_mut(visible).unwrap().temporal_mut().warp_under(own);
+    scene.sim.entities_mut_for_test().temporal_mut_for_test(own).unwrap().link_mut().unwrap().warp(visible);
+    scene.sim.entities_mut_for_test().temporal_mut_for_test(visible).unwrap().warp_under(own);
     scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(visible as i64, property_id("TemporalTargeted").unwrap()).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(own as i64, property_id("TemporalWarpRemaining").unwrap()).unwrap(), (45, Status::Ok));
@@ -10768,8 +10768,8 @@ fn round31_state_properties_are_acl_safe() {
         assert_eq!(host.get(hidden as i64, property_id("TemporalTargeted").unwrap()).unwrap(), (0, Status::Gone));
     });
     // Targeted but unresolved head/link is Unknown (Unsupported), never a fake 0.
-    scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().take_link();
-    scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().warp_under(u64::MAX);
+    scene.sim.entities_mut_for_test().temporal_mut_for_test(own).unwrap().take_link();
+    scene.sim.entities_mut_for_test().temporal_mut_for_test(own).unwrap().warp_under(u64::MAX);
     scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(own as i64, property_id("TemporalTargeted").unwrap()).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(own as i64, property_id("TemporalWarpRemaining").unwrap()).unwrap(), (0, Status::Unsupported));

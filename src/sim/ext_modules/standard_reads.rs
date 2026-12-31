@@ -4630,17 +4630,17 @@ impl<'a> StandardSeatView<'a> {
             "TemporalTargeted" | "TemporalWarpRemaining" => {
                 if !visible_public { return Some(HIDDEN); }
                 if name == "TemporalWarpRemaining" && !own { return Some(HIDDEN); }
-                let targeted = entity.temporal().is_warped();
+                let targeted = sim.entities().temporal(entity.stable_id()).is_warped();
                 match name {
                     "TemporalTargeted" => (i64::from(targeted), Status::Ok),
                     _ => {
-                        let remaining = entity
-                            .temporal()
+                        let remaining = sim
+                            .entities()
+                            .temporal(entity.stable_id())
                             .chain_head()
-                            .and_then(|head| sim.entities().get(head))
-                            .and_then(|head| head.temporal().link())
+                            .and_then(|head| sim.entities().temporal(head).link())
                             .map(|link| link.warp_remaining())
-                            .or_else(|| entity.temporal().warp_remaining());
+                            .or_else(|| sim.entities().temporal(entity.stable_id()).warp_remaining());
                         match remaining {
                             Some(remaining) => (i64::from(remaining), Status::Ok),
                             // A targeted object whose head/link does not resolve

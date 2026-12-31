@@ -788,7 +788,7 @@ mod tests {
                 *sim.substrate.entities.gattling(GATE),
             );
             let temporal = crate::util::sparse::Sparse::from_value(
-                *sim.substrate.entities.temporal(GATE),
+                sim.substrate.entities.temporal(GATE).clone(),
             );
             let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(
                 entity,

@@ -121,6 +121,7 @@ pub mod spy_infiltration; // BuildingClass::Infiltrate (a spy's effects on the b
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 pub mod temporal;
+pub use vera20k_sim_world::sim::temporal_state;
 pub mod tesla_charging;
 #[cfg(any(test, feature = "test-support"))] // the crates above
 pub mod test_hooks;
