@@ -532,9 +532,7 @@ impl RawCellOccupationGrid {
         *self.dummy_mut() = RawCellOccupation::default();
     }
 
-    pub fn dummy_for_hash(
-        &self,
-    ) -> Option<(u8, u8, Option<InternedId>, Option<InternedId>)> {
+    pub fn dummy_for_hash(&self) -> Option<(u8, u8, Option<InternedId>, Option<InternedId>)> {
         (self.dummy != RawCellOccupation::default()).then_some((
             self.dummy.ground,
             self.dummy.deck,
@@ -2257,7 +2255,9 @@ mod tests {
         assert_eq!(mirror.occupied_cell_count(), grid.occupied_cell_count());
 
         // Dense filled bitset agrees cell-for-cell with `get(rx, ry)`.
-        let (side, shift, filled) = grid.dense_filled().expect("grid with coords <= 32 is dense");
+        let (side, shift, filled) = grid
+            .dense_filled()
+            .expect("grid with coords <= 32 is dense");
         assert_eq!(side, 1 << shift);
         for rx in 0..32u16 {
             for ry in 0..32u16 {

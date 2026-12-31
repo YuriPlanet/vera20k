@@ -39,6 +39,9 @@ pub(super) fn pull_back(
         .iter()
         .filter_map(|(&id, o)| {
             let actor = view.unit(id)?;
+            if orders.held(id) && o.kind == ENTER && view.frame.saturating_sub(o.frame) < 900 {
+                return Some(o.target);
+            }
             (actor.kind == Kind::Air).then(|| jet_repair::reserved_bay(o, view.frame)).flatten()
         })
         .collect();

@@ -579,7 +579,7 @@ fn emp_pulse_site_range(
 /// Ares's house relation (10021440): the same house is the owner, then
 /// the owner's directed IsAlliedWith(other) makes an ally; any other
 /// house, including an absent one, is an enemy.
-pub(crate) fn ares_house_relation(
+pub fn ares_house_relation(
     interner: &StringInterner,
     alliances: &HouseAlliances,
     owner: InternedId,

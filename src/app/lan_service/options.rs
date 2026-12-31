@@ -46,8 +46,8 @@ pub struct ExtendedOptions {
     /// themselves; sent only while off, and missing is on, as before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_ready: Option<bool>,
-    /// VERA: ordered Multi-Mod folder stack active on the host when Multi-Mod
-    /// Mode is in use, so guests can diagnose load-order mismatches in chat.
+    /// VERA: the mod folders the host plays, in load order, so guests can
+    /// diagnose load-order mismatches in chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_mod_order: Option<Vec<String>>,
 }

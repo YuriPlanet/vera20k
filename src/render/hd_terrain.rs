@@ -627,8 +627,16 @@ impl RgbaTwin {
                                 path,
                                 size,
                                 Box::new(move |art| {
-                                    let art = Some(art.as_slice());
-                                    twin_chain(&native, native_size, art, own, debug, levels, &srgb)
+                                    let art = art?;
+                                    Some(twin_chain(
+                                        &native,
+                                        native_size,
+                                        Some(&art),
+                                        own,
+                                        debug,
+                                        levels,
+                                        &srgb,
+                                    ))
                                 }),
                             );
                         self.asked += 1;

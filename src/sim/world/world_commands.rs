@@ -6,7 +6,8 @@
 //!
 //! Parts: `records` (native record encode/decode), `wall_sale` (selling a wall
 //! at a cell), `selection` (rally points and selection), `admission` (ownership
-//! checks and command subjects), `stop` (Phobos's Stop).
+//! checks and command subjects), `stand_orders` (the companions a key also
+//! orders), `stop` (Phobos's Stop).
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
@@ -127,6 +128,7 @@ pub(crate) use wall_sale::begin_wall_sale;
 mod admission;
 mod records;
 mod selection;
+mod stand_orders;
 mod stop;
 mod wall_sale;
 
@@ -302,7 +304,10 @@ impl Simulation {
             && self
                 .interner
                 .key_id(owner.into())
-                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+                .is_some_and(|owner| {
+                    super::owner_is_human(&self.session, &self.houses, owner)
+                        && self.houses.get(&owner).is_some_and(|house| !house.bot_seat())
+                })
     }
 
     fn cameo_at_factory<'k>(
@@ -1766,8 +1771,7 @@ impl Simulation {
                     .entities
                     .get_with_status(*entity_id)
                     .and_then(|(entity, status)| {
-                        (entity.category().is_structure())
-                            .then_some(status.is_object_alive())
+                        (entity.category().is_structure()).then_some(status.is_object_alive())
                     })
                 else {
                     return Err(CommandRefusal::Other);
@@ -2211,9 +2215,7 @@ impl Simulation {
                 }
                 self.change_dropship_slots(owner, base, picks, rules);
                 if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
-                    self.session
-                        .dropship_loadouts_mut()
-                        .hear(sender, continues);
+                    self.session.dropship_loadouts_mut().hear(sender, continues);
                 }
                 if continues {
                     let slots = self.dropship_picks(owner).slot_picks();
@@ -2477,7 +2479,7 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                CommandRefusal::Other.unless(production::toggle_repair(
+                let toggled = production::toggle_repair(
                     &mut self.substrate,
                     &self.interner,
                     &self.session,
@@ -2486,7 +2488,13 @@ impl Simulation {
                     rules,
                     *entity_id,
                     production::RepairControl::Toggle,
-                ))
+                    production::RepairToggleSource::Command,
+                );
+                // Unify with every automatic/engineer/capture/selling switch:
+                // the low-level writer records only real 0<->1 transitions;
+                // drain them here into the exact `RepairToggled` event.
+                self.drain_repair_toggles(rules, frame_effects);
+                CommandRefusal::Other.unless(toggled)
             }
             Command::UnloadPassengers { transport_id } => {
                 if !command_entity_allowed(
@@ -2649,11 +2657,15 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 // Validate attacker has C4=yes or rank-granted C4 ability.
-                let c4_ok = self.substrate.entities.get_if_object_alive(*attacker_id).and_then(|e| {
-                    let obj = self.object_type(e.type_ref(), rules)?;
-                    crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
-                        .then_some(())
-                });
+                let c4_ok = self
+                    .substrate
+                    .entities
+                    .get_if_object_alive(*attacker_id)
+                    .and_then(|e| {
+                        let obj = self.object_type(e.type_ref(), rules)?;
+                        crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
+                            .then_some(())
+                    });
                 if c4_ok.is_none() {
                     return Err(CommandRefusal::Other);
                 }
@@ -3529,7 +3541,11 @@ impl Simulation {
         // itself and skips the SetTarget(NULL)/open-topped tail below. Every
         // other Unit MegaMission that reaches this common path clears the
         // latch before the setters; AreaGuard returned above.
-        let unit = self.substrate.entities.category_of(entity_id).is_some_and(|c| c.is_unit());
+        let unit = self
+            .substrate
+            .entities
+            .category_of(entity_id)
+            .is_some_and(|c| c.is_unit());
         let keep_target = mission == MissionType::Move
             && target.is_none()
             && unit

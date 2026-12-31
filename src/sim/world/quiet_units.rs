@@ -19,9 +19,8 @@
 //! earlier in the same turn makes the later ones run as before. Each names
 //! this module where it asks.
 //!
-//! Only Units are marked, and only where no extension's unsorted per-visit
-//! steps can run ([`Simulation::extension_steps_unsorted`]). Idle sleeping's
-//! switch turns it on and off
+//! Only Units are marked, and only those no extension's per-visit step can
+//! act on ([`extension_ai_acts`]). Idle sleeping's switch turns it on and off
 //! ([`Simulation::sleep_idle_objects`]). A debug build checks [`quiet_candidate`] at the
 //! start of every quiet turn.
 
@@ -180,7 +179,7 @@ pub(super) fn rests(
         && !entities.voxel_recoil_moves_at(slot)
         && entity.door_rests()
         // The Behind indicator off a hiding cell.
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         // ObjectClass::AI's fall block, the locomotor's admission and
         // FootClass::AI's fall edge.
         && !entity.is_falling_down()

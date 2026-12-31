@@ -106,6 +106,14 @@ impl Default for MindControlRules {
 }
 
 impl MindControlRules {
+    /// The first matching ceiling, or the last row beyond all ceilings.
+    pub fn overload_row(&self, count: i32) -> Option<usize> {
+        self.overload_count
+            .iter()
+            .position(|&limit| count <= limit)
+            .or_else(|| self.overload_count.len().checked_sub(1))
+    }
+
     /// `attack_line_frames` is the ordered Rules processor's retained value.
     pub fn from_ini(ini: &IniFile, attack_line_frames: i32) -> Self {
         let combat = ini.section_or_empty("CombatDamage");

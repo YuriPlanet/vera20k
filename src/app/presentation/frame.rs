@@ -164,6 +164,9 @@ pub struct ObjectRecord {
     pub(crate) hud: crate::app::presentation::ui_overlays::HudFacts,
     details: crate::util::sparse::Sparse<ObjectDetails>,
     pub(crate) radar: crate::render::radar::RadarFacts,
+    /// Folded Kratos AttachEffect status (`kratos_attach_effect.rs`); the SHP
+    /// and VXL draw hooks read `Paintball` from it.
+    kratos_ae_stats: crate::sim::kratos_attach_effect::KratosAeStats,
 }
 
 /// The picture needs one answer for its frame. Recovery timers, animations
@@ -511,6 +514,25 @@ impl Motion {
     }
 }
 
+/// Kratos Stand link fields the drawing hooks read from the presentation frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StandDrawFacts {
+    pub(crate) master: u64,
+    pub(crate) z_offset: i32,
+    pub(crate) is_train: bool,
+}
+
+impl StandDrawFacts {
+    fn of(entity: &GameEntity) -> Option<Self> {
+        let link = entity.kratos_attach_effects().stand_link.as_ref()?;
+        Some(Self {
+            master: link.master,
+            z_offset: link.data.z_offset,
+            is_train: link.data.is_train,
+        })
+    }
+}
+
 /// What placing an object reads of the world beside the object.
 #[derive(Clone, Debug)]
 pub(crate) struct Place {
@@ -525,6 +547,12 @@ pub(crate) struct Place {
     pub(crate) hover_draw_slope: u8,
     /// `sim::movement::motion_query::is_moving`.
     pub(crate) moving: Option<bool>,
+    /// Kratos `TechnoStatus::StandIsMoving`: the SHP Unit draw hook
+    /// (`0x73C69D`) skips the locomotor `Is_Moving` gate for this Stand.
+    pub(crate) stand_is_moving: bool,
+    /// Kratos `Stand.ZOffset` data: the master record whose `GetZAdjustment`
+    /// (`0x4DB091`) and building-animation terms replace this Stand's own.
+    pub(crate) stand: Option<StandDrawFacts>,
     /// `object_world_z_leptons` without the map: its exact Z, else its
     /// stored level's.
     pub(crate) world_z_leptons_off_map: i32,
@@ -703,8 +731,7 @@ impl Place {
                 status.on_bridge(),
                 at.cells.as_ref(),
             ),
-            on_drop_pod: entity.category().is_infantry()
-                && entity.ares_drop_pod().is_some(),
+            on_drop_pod: entity.category().is_infantry() && entity.ares_drop_pod().is_some(),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
                 sim.entities(),
@@ -721,6 +748,12 @@ impl Place {
                 0
             },
             moving: crate::sim::movement::motion_query::is_moving(entity),
+            stand_is_moving: entity
+                .kratos_attach_effects()
+                .stand_link
+                .as_ref()
+                .is_some_and(|link| link.stand_is_moving),
+            stand: StandDrawFacts::of(entity),
             world_z_leptons_off_map: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
                 status.on_bridge(),
@@ -728,8 +761,7 @@ impl Place {
             ),
             jumpjet_target_facing: attack_target
                 .filter(|_| {
-                    entity.category().is_infantry()
-                        && locomotor == Some(LocomotorKind::Jumpjet)
+                    entity.category().is_infantry() && locomotor == Some(LocomotorKind::Jumpjet)
                 })
                 .and_then(|target| {
                     crate::sim::movement::turret::facing_toward_target(
@@ -1026,7 +1058,12 @@ impl ObjectRecord {
             } else {
                 primary_facing
             },
+            kratos_ae_stats: entity.kratos_ae_stats().clone(),
         }
+    }
+
+    pub(crate) fn kratos_ae_stats(&self) -> &crate::sim::kratos_attach_effect::KratosAeStats {
+        &self.kratos_ae_stats
     }
 
     pub(crate) fn stable_id(&self) -> u64 {

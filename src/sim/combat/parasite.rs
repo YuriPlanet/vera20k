@@ -163,7 +163,7 @@ fn weapon_zero<'r>(
 /// `CanInfect @ 0x0062A8E0` for AttachTo, through the same
 /// [`ParasiteVictimFacts`](super::combat_weapon::ParasiteVictimFacts)
 /// GetFireError reads.
-pub(crate) fn parasite_can_infect(
+pub fn parasite_can_infect(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -177,6 +177,14 @@ pub(crate) fn parasite_can_infect(
     else {
         return false;
     };
+    if victim_entity
+        .kratos_ae_stats()
+        .immune
+        .as_ref()
+        .is_some_and(|immune| immune.parasite)
+    {
+        return false;
+    }
     let naval_owner = entities
         .get(owner)
         .and_then(|o| interner.object_type(o.type_ref(), rules))

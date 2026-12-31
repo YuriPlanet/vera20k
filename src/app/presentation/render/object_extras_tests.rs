@@ -11,6 +11,7 @@ fn rank_only(parent: u64, index: u32, insignia: Option<&str>) -> ObjectExtrasRun
         rank_insignia: insignia.map(str::to_owned),
         background: None,
         shield_background: None,
+        teammate_bar: None,
         fills: 0..0,
         scale: 0..0,
         self_heal: None,
@@ -111,6 +112,55 @@ fn health_and_shield_share_one_alignment_at_every_display_and_wheel_scale() {
 }
 
 #[test]
+fn a_teammates_bar_moves_to_the_frame_with_its_border() {
+    let piece = |x, y, w| SpriteInstance {
+        position: [x, y],
+        size: [w, 2.0],
+        ..Default::default()
+    };
+    let pieces = [piece(87.0, 69.0, 36.0), piece(88.0, 70.0, 20.0)];
+    let mut camera = crate::render::terrain_draw_gpu_tests::camera([1024, 768]);
+    camera.zoom = 1.45;
+    let mut layer = ObjectLayerPass::default();
+    // Two parents, so that the strips are also compacted into waves.
+    for parent in 0..2_u32 {
+        let first = layer.extras_instances.len() as u32;
+        layer.extras_instances.extend(pieces.map(|mut piece| {
+            piece.position[0] += parent as f32 * 200.0;
+            piece
+        }));
+        let mut run = rank_only(u64::from(parent) + 1, 0, None);
+        if let ObjectExtrasRun::Status {
+            rank,
+            background,
+            teammate_bar,
+            ..
+        } = &mut run
+        {
+            *rank = None;
+            *background = Some(first);
+            *teammate_bar = Some(first + 1);
+        }
+        layer.extras_runs.push(run);
+    }
+    defer_health_to_frame(&mut layer, camera, 1.45);
+    prepare_status_batches(&mut layer, camera, &mut Default::default());
+
+    assert_eq!(layer.frame_health.len(), 2);
+    assert_eq!(layer.frame_health_batches.len(), 1);
+    assert_eq!(layer.frame_health_batches[0].backgrounds.len(), 2);
+    assert_eq!(layer.frame_health_batches[0].teammate_bars.len(), 2);
+    for health in &layer.frame_health {
+        let border = layer.extras_instances[health.background.unwrap() as usize];
+        let bar = layer.extras_instances[health.teammate_bar.unwrap() as usize];
+        assert_eq!((border.size[0], bar.size[0]), (36.0, 20.0));
+        for axis in 0..2 {
+            assert!((bar.position[axis] - border.position[axis] - 1.0).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
 fn health_tiles_stop_at_shield_rows_gaps_and_changes_of_art() {
     let pip = |x, y, u| SpriteInstance {
         position: [x, y],
@@ -130,6 +180,7 @@ fn health_tiles_stop_at_shield_rows_gaps_and_changes_of_art() {
     layer.frame_health.push(FrameHealthBar {
         background: None,
         shield_background: None,
+        teammate_bar: None,
         fills: 0..6,
     });
     tile_health_pips(&mut layer);
@@ -176,6 +227,7 @@ fn status_batches_group_disjoint_bars_and_split_overlaps_and_fences() {
             rank_insignia: None,
             background: Some(bg),
             shield_background: None,
+            teammate_bar: None,
             fills: fill_start..fill_end,
             scale: 0..0,
             self_heal: None,
@@ -220,16 +272,19 @@ fn status_batches_group_disjoint_bars_and_split_overlaps_and_fences() {
         FrameHealthBar {
             background: Some(f0_bg),
             shield_background: None,
+            teammate_bar: None,
             fills: f0_fill..f0_fill + 1,
         },
         FrameHealthBar {
             background: Some(f1_bg),
             shield_background: None,
+            teammate_bar: None,
             fills: f1_fill..f1_fill + 1,
         },
         FrameHealthBar {
             background: Some(f2_bg),
             shield_background: None,
+            teammate_bar: None,
             fills: f2_fill..f2_fill + 1,
         },
     ];
@@ -327,6 +382,7 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
             rank_insignia: None,
             background: Some(bg),
             shield_background: None,
+            teammate_bar: None,
             fills: 0..0,
             scale: 0..0,
             self_heal: None,
@@ -356,6 +412,7 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
         rank_insignia: None,
         background: None,
         shield_background: None,
+        teammate_bar: None,
         fills: 0..0,
         scale: 0..0,
         self_heal: Some(heal_a),
@@ -384,6 +441,7 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
         rank_insignia: None,
         background: None,
         shield_background: None,
+        teammate_bar: None,
         fills: 0..0,
         scale: 0..0,
         self_heal: Some(heal_b),

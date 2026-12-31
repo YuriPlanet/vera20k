@@ -1829,7 +1829,10 @@ pub fn prepare_commit_start(
             }
         }
     } else if dialog.host {
-        NetworkRoomReturn::LanHost { dropships }
+        NetworkRoomReturn::LanHost {
+            dropships,
+            campaign: None,
+        }
     } else {
         crate::app::lan_service::admitted_host_room(lan_service)
             .map(|(host, game_id)| NetworkRoomReturn::LanGuest {

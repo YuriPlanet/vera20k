@@ -31,6 +31,8 @@ pub const WAIT_TEMPLATE: &str = "0xC4";
 /// VERA's readable notice box: `0xCE`'s retail margins and OK button with a
 /// taller natural-wrap body.
 pub const NOTICE_TEMPLATE: &str = "0xCE.Notice";
+/// [`NOTICE_TEMPLATE`]'s body over the two buttons of `0x120`.
+pub const QUESTION_TEMPLATE: &str = "0x120.Question";
 /// VERA's Esc menu: the three-button template, its buttons in a footer.
 pub const FOOTER_TEMPLATE: &str = "0x121.Footer";
 
@@ -182,7 +184,7 @@ fn parts_in(template: &str, area: RectPx) -> BoxParts {
         dialog,
         body: rects.next().map_or(dialog, |(_, rect)| rect),
         centred: template == WAIT_TEMPLATE,
-        natural_wrap: template == NOTICE_TEMPLATE,
+        natural_wrap: [NOTICE_TEMPLATE, QUESTION_TEMPLATE].contains(&template),
         buttons: rects.collect(),
         scale: geom::RETAIL_SCALE,
     }
@@ -270,6 +272,11 @@ impl ShellBox {
     /// prose and diagnostics never squeeze.
     pub fn readable_notice(body: String, ok: String) -> Self {
         Self::notice(body, ok).template(NOTICE_TEMPLATE)
+    }
+
+    /// [`Self::readable_notice`] with Cancel under OK (`0x120`).
+    pub fn readable_question(body: String, ok: String, cancel: String) -> Self {
+        Self::message(body, ok, cancel, String::new()).template(QUESTION_TEMPLATE)
     }
 
     pub fn button(mut self, id: u16, caption: impl Into<String>) -> Self {
@@ -1182,6 +1189,26 @@ mod tests {
             }
         }
         assert_eq!(checked, 27);
+    }
+
+    #[test]
+    fn readable_question_gives_its_text_the_room_above_the_buttons() {
+        let [ok, cancel] = ["Delete", "Cancel"].map(str::to_owned);
+        let question = ShellBox::readable_question("Detail".into(), ok.clone(), cancel.clone());
+        let retail = ShellBox::message("Detail".into(), ok, cancel, String::new());
+        assert_eq!(question.dialog, retail.dialog);
+        for (w, h) in [(640, 480), (800, 600), (1280, 720), (1920, 1080)] {
+            let scale = geom::shell_scale_for_window(w, h);
+            let (parts, retail) = (question.parts(w, h, scale), retail.parts(w, h, scale));
+            assert!(parts.natural_wrap && !retail.natural_wrap);
+            assert_eq!((parts.dialog, &parts.buttons), (retail.dialog, &retail.buttons));
+            assert_eq!(
+                (parts.body.x, parts.body.y, parts.body.w),
+                (retail.body.x, retail.body.y, retail.body.w)
+            );
+            assert!(parts.body.h > 2 * retail.body.h);
+            assert!(parts.body.y + parts.body.h < parts.rect_of(control::OK).unwrap().y);
+        }
     }
 
     #[test]

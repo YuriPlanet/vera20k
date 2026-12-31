@@ -401,7 +401,19 @@ fn client_drag_properties_follow_the_turret_properties() {
     // Standard-player observation properties append without moving existing IDs.
     assert_eq!(crate::property_id("BuildCost"), Some(252));
     assert_eq!(crate::property_id("VisibleBombAttachment"), Some(253));
-    assert_eq!(crate::PROPERTIES.len(), 303);
+    assert_eq!(crate::property_id("ServiceLinkClear"), Some(317));
+}
+
+/// Compare against the complete property table of the mid29 candidate.
+/// Appending is allowed; an intentional provisional ABI revision must update
+/// this fixture explicitly, with the compatibility decision documented.
+#[test]
+fn properties_preserve_mid29_candidate_prefix() {
+    let baseline = include_str!("fixtures/property-ids-mid29.txt");
+    for (id, name) in baseline.lines().enumerate() {
+        assert_eq!(crate::PROPERTIES.get(id).copied(), Some(name), "ID {id}");
+        assert_eq!(crate::property_id(name), Some(id as i32), "{name}");
+    }
 }
 
 #[test]

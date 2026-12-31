@@ -284,9 +284,10 @@ fn phobos_building_colour_word_rebuilds_the_curtain_and_airstrike_parts() {
     ))
     .unwrap();
     stock.set_phobos_for_test(false);
+    let (entity, curtain) = building(InvulnKind::IronCurtain, false);
     assert_eq!(
         shp_colour_word(
-            &ObjectRecord::of_test_in(&building(InvulnKind::IronCurtain, false).0, None, &stock),
+            &ObjectRecord::of_test_in_with_invulnerability(&entity, None, &stock, curtain),
             &sim,
             &stock,
             || false

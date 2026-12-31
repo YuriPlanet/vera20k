@@ -51,6 +51,7 @@ mod indexes;
 mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
+mod rare_links;
 mod low_bridge_tube;
 mod mut_views;
 mod records;
@@ -197,6 +198,11 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// Rare Ares attached-superweapon / target and Behind-indicator
+    /// links, slot-aligned with `slots.ids()`. An absent row reads as
+    /// the all-`None` default; `insert` stores `Sparse::EMPTY` and a
+    /// load transfers the wire's value by move.
+    rare_links: Vec<Sparse<crate::sim::game_entity_state::RareEntityLinks>>,
     /// Iron Curtain / Force Shield state, slot-aligned with `slots.ids()`.
     /// `None` until a producer's first write; `Some` (even a spent timer)
     /// is a real saved/hash state, distinct from `None`. `insert` installs

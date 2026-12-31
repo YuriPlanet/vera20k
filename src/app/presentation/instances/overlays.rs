@@ -515,6 +515,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
         prepared_building_anims,
         particle_stats,
         false,
+        super::MatchEffectSight::new(input.sim, false),
     )
 }
 
@@ -525,6 +526,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
     prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     mut particle_stats: Option<&mut super::particles::ParticleBuildStats>,
     smooth_lighting: bool,
+    effect_sight: Option<super::MatchEffectSight<'_>>,
 ) -> Option<Vec<super::particles::ParticleDrawObservation>> {
     // The building slot anims planned ahead, each taken at its own encounter.
     let (prepared, prepared_sprites) = prepared_building_anims.into_parts();
@@ -800,6 +802,14 @@ pub(crate) fn build_display_effect_instances_with_smooth(
             }
             _ => (tint, palette_light),
         };
+        if !crate::sim::anim_class::anim_kratos_visible_to(
+            anim,
+            local_owner,
+            sim.interner(),
+            sim.house_alliances(),
+        ) {
+            continue;
+        }
         let Some(flags) = anim_instance_flags(
             config,
             anim.draw_flags(),
@@ -911,6 +921,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         &context,
         ground_objects,
         particle_stats.as_deref_mut(),
+        effect_sight,
     );
     #[cfg(any(test, feature = "perf"))]
     if let (Some(stats), Some(started)) = (particle_stats, ares_started) {
@@ -1007,7 +1018,7 @@ pub(super) fn anim_instance_flags(
     let result = crate::sim::anim_class::anim_translucency_selection(
         crate::sim::anim_class::AnimTranslucencyInput {
             base_flags,
-            forced_translucent: draw_runtime.forced_translucent,
+            forced_translucent: draw_runtime.forced_translucent || draw_runtime.kratos_translucent,
             double_thick: config.is_some_and(|value| value.double_thick),
             translucency_detail_level: config.map_or(0, |value| value.translucency_detail_level),
             // Draw-time detail is presentation state and does not enter simulation.
@@ -2050,11 +2061,12 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = (!sim.session().is_observer_view())
-        .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
-        .flatten()
-        .as_deref()
-        .and_then(|owner| sim.interner().get(owner));
+    let observer = (!sim.session().is_observer_view()
+        && !(sim.session().uses_match_fog() && match_state.sandbox_full_visibility()))
+    .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
+    .flatten()
+    .as_deref()
+    .and_then(|owner| sim.interner().get(owner));
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()]
         .map(|value| value.floor() as i32);
     let rules = &match_state
@@ -2298,6 +2310,7 @@ mod tests {
             [ally].into_iter(),
             true,
             sim.entities(),
+            sim.interner(),
             None,
             &rules,
             None,

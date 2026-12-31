@@ -212,7 +212,7 @@ pub(crate) fn remove_unit_sensors_at_current(
 /// OccupancyGrid's ground list is that authoritative order. A callback
 /// changes the world, so the list is copied into `residents` first; the
 /// caller passes one buffer for every cell of its circle.
-fn sensor_reevaluate_residents(
+pub(crate) fn sensor_reevaluate_residents(
     occupancy_grid: &OccupancyGrid,
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -1526,7 +1526,7 @@ mod tests {
         // CORRECTION: this used to reveal the residents' own cell to their own
         // house, on the reading that `CellClass::IsVisibleToHouse @ 0x004870B0`
         // meant cell visibility. It is the `CloakedByHouses` bit, whose only
-        // writers sit in `BuildingClass::UpdateGapGenerator_Tick` behind
+        // writers sit in `world::cloak_generator` behind
         // `CloakGenerator=`, so the vt+0x420 cloak arm is dormant in stock YR.
         // The FirstObject dispatch ORDER is what this test owns, and it is
         // observable from the resident callbacks alone.

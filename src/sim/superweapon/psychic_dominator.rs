@@ -178,6 +178,19 @@ impl std::hash::Hash for PsychicDominatorState {
 }
 
 impl PsychicDominatorState {
+    /// Stock launch raises the public radar event before this animation.
+    /// Once Struck, no second damage prediction is made from the fade.
+    /// Mirrors the native observation announcement (Started/Rising only,
+    /// stock non-Ares).
+    pub fn announced_pending_strike(&self) -> Option<((i16, i16), Option<InternedId>)> {
+        // The warning is public only while its actual first anim exists (status
+        // Started/Rising alone must not expose a target if spawning failed).
+        (self.ares_super.is_none()
+            && self.anim.is_some()
+            && matches!(self.status, Status::Started | Status::Rising))
+            .then_some((self.cell, self.owner))
+    }
+
     /// CurrentPsyDom's `Light.*`, none without one.
     pub(crate) fn ares_light(
         &self,

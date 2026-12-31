@@ -113,6 +113,12 @@ fn blend_packed_word(source: u32, destination: u32, selector_bits: u32) -> u32 {
     return blend_word(source, destination, selector_bits);
 }
 
+// `over` on `under` by the `cover` of an HD page's pixel, which has soft edges;
+// every other page's pixels are whole.
+fn edged_word(under: u32, over: u32, cover: f32, source_palette: u32) -> u32 {
+    return covered_word(under, over, select(1.0, cover, soft_cover(source_palette)));
+}
+
 fn in_packed_rect(p: vec2u, rect_packed: vec2u) -> bool {
     let rx = rect_packed.x & 0xffffu;
     let ry = rect_packed.x >> 16u;
@@ -162,7 +168,7 @@ fn apply_replayed(
     }
     let color = source_color_rect_fast(uv, rec.uv, index, rec.params.z);
     let src = smooth_packed_word(color.rgb, rec.light, index, a, position, false);
-    return blend_packed_word(src, dst, rec.params.w & 7u);
+    return edged_word(dst, blend_packed_word(src, dst, rec.params.w & 7u), color.a, rec.params.z);
 }
 
 fn replay_mask(
@@ -202,7 +208,7 @@ fn translucent_finish(
     if earlier.w != 0u { word = replay_mask(earlier.w, 96u, input.position.xy, old_z, a, word); }
     let own_color = source_color_rect_fast(input.uv, rec.uv, index, rec.params.z);
     let own_word = smooth_packed_word(own_color.rgb, rec.light, index, a, input.position.xy, false);
-    word = blend_packed_word(own_word, word, rec.params.w & 7u);
+    word = edged_word(word, blend_packed_word(own_word, word, rec.params.w & 7u), own_color.a, rec.params.z);
     return vec4f(word_linear(word), 1.0);
 }
 
