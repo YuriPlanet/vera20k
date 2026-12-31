@@ -134,9 +134,9 @@ impl EntityStore {
     /// Hand out `stable_id`'s passenger role for a fixture, through the
     /// paired hand-out (one `prepare_actor_edit` plus one `note_names`).
     #[cfg(any(test, feature = "test-support"))]
-    pub fn passenger_role_mut_for_test(&mut self, id: u64) -> Option<&mut PassengerRole> {
+    pub fn passenger_role_mut_for_test(&mut self, id: u64) -> Option<&mut Sparse<PassengerRole>> {
         let (_, role) = self.get_mut_with_passenger_role(id)?;
-        Some(&mut *role)
+        Some(role)
     }
 
     /// Puts `entity` inside transport `transport_id` for a fixture,

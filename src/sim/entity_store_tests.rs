@@ -3224,7 +3224,7 @@ fn passenger_role_reads_do_not_wake_and_handouts_wake_once() {
     assert_eq!(store.hand_outs(), hand_outs + 1, "the hand-out wakes once");
     assert!(store.sleeps_until(2).is_none());
     let role = store.passenger_role_mut_for_test(2).unwrap();
-    *role = PassengerRole::inside_for_test(1, false);
+    **role = PassengerRole::inside_for_test(1, false);
     assert!(store.passenger_role_is_stored(2), "DerefMut write stores the row");
     assert_eq!(store.passenger_role(2).inside_transport_id(), Some(1));
 
