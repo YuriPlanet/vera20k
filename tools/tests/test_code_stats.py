@@ -1,6 +1,7 @@
 """Unit tests for tools.code_stats."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import subprocess
@@ -162,7 +163,7 @@ pub fn trailing_prod() -> u32 {
                 },
             },
             "daily_metrics": [
-                # Outside 150-day window from 2026-12-11 -> must be trimmed out!
+            # Make a side commit between the first commit and its merge.
                 {"date": "2026-01-01", "prod_sloc": 10_000, "test_sloc": 5_000, "total_sloc": 15_000},
                 {"date": "2026-08-01", "prod_sloc": 200_000, "test_sloc": 100_000, "total_sloc": 300_000},
                 {"date": "2026-10-01", "prod_sloc": 400_000, "test_sloc": 200_000, "total_sloc": 600_000},
@@ -192,6 +193,11 @@ pub fn trailing_prod() -> u32 {
                 newline="\n",
             )
             (repo / "src" / "util").mkdir(parents=True)
+            # Keep all three commits inside the rolling history window.
+            today = datetime.now(timezone.utc).date()
+            base_day, side_day, merge_day = [
+                (today - timedelta(days=offset)).isoformat() for offset in (3, 2, 1)
+            ]
             lib_rs = repo / "src" / "util" / "lib.rs"
             lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(0) }\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -200,13 +206,13 @@ pub fn trailing_prod() -> u32 {
                 cwd=repo,
                 env={
                     **subprocess.os.environ,
-                    "GIT_AUTHOR_DATE": "2026-12-01T10:00:00Z",
-                    "GIT_COMMITTER_DATE": "2026-12-01T10:00:00Z",
+                    "GIT_AUTHOR_DATE": f"{base_day}T10:00:00Z",
+                    "GIT_COMMITTER_DATE": f"{base_day}T10:00:00Z",
                 },
                 check=True,
             )
 
-            # Create a side branch commit on 2026-12-02 with a different file count, then merge on 2026-12-03.
+            # Make a side commit between the first commit and its merge.
             subprocess.run(["git", "checkout", "-q", "-b", "side"], cwd=repo, check=True)
             (repo / "src" / "util" / "side.rs").write_bytes(b"pub fn side() {}\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -215,8 +221,8 @@ pub fn trailing_prod() -> u32 {
                 cwd=repo,
                 env={
                     **subprocess.os.environ,
-                    "GIT_AUTHOR_DATE": "2026-12-02T15:00:00Z",
-                    "GIT_COMMITTER_DATE": "2026-12-02T15:00:00Z",
+                    "GIT_AUTHOR_DATE": f"{side_day}T15:00:00Z",
+                    "GIT_COMMITTER_DATE": f"{side_day}T15:00:00Z",
                 },
                 check=True,
             )
@@ -226,17 +232,17 @@ pub fn trailing_prod() -> u32 {
                 cwd=repo,
                 env={
                     **subprocess.os.environ,
-                    "GIT_AUTHOR_DATE": "2026-12-03T12:00:00Z",
-                    "GIT_COMMITTER_DATE": "2026-12-03T12:00:00Z",
+                    "GIT_AUTHOR_DATE": f"{merge_day}T12:00:00Z",
+                    "GIT_COMMITTER_DATE": f"{merge_day}T12:00:00Z",
                 },
                 check=True,
             )
 
-            # First-parent daily history on main must NOT pick the unmerged 2026-12-02 side-branch commit.
+            # The side commit must not appear in the first-parent history of main.
             days = [d for d, _ in code_stats.daily_commits(repo, 30, "HEAD")]
-            self.assertIn("2026-12-01", days)
-            self.assertIn("2026-12-03", days)
-            self.assertNotIn("2026-12-02", days)
+            self.assertIn(base_day, days)
+            self.assertIn(merge_day, days)
+            self.assertNotIn(side_day, days)
 
             # Simulate Windows CRLF working-tree checkout bytes while Git stores LF blobs.
             lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(0) }\r\n")
