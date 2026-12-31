@@ -1149,7 +1149,7 @@ pub(crate) fn plan_with_roster(
                 && field_guard.is_none() && can_build_obj(object)
                 && cost_of(sim.interner(), sim.houses(), owner, object, rules)
                     <= money.saturating_sub(situation.building_reserve)
-                && super::army::fields::needed(sim, view, profiles, profile)
+                && super::army::fields::needed(sim, rules, view, profiles, type_id)
             {
                 field_guard = Some(index as i32);
                 continue;

@@ -570,6 +570,16 @@ fn an_attacker_ignores_scratches_but_a_dodge_once_begun_is_finished() {
     let fresh = ArmyState::default();
 
     sim.set_logic_order_for_test(vec![tank, missiles[0]]);
+    let guard = sim.spawn_object("DESO", "Russians", 46, 45, 0, rules).unwrap();
+    sim.entity_mut_for_test(guard).unwrap().mission_leaf
+        .set_infantry_doing_verified(crate::sim::commander_bridge::fixtures::DO_DEPLOYED).unwrap();
+    let mut defense = View::read(&sim, rules, &profiles, owner, false, false).unwrap();
+    let posted = defense.own.iter_mut().find(|u| u.id == guard).unwrap();
+    assert!(posted.deployed);
+    posted.mission = Some(MissionType::Attack);
+    posted.hp = 10000;
+    let response = prepare(&sim, rules, &profiles, &defense, &fresh, true);
+    assert!(response.trips.iter().any(|(id, order)| *id == guard && order.kind == EVACUATE));
     let hit = incoming_impacts(&sim, rules)[0].forecast(&sim, rules, tank).unwrap();
     assert!(hit > 0);
     let own = view.own.iter_mut().find(|u| u.id == tank).unwrap();

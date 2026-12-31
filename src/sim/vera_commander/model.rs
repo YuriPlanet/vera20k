@@ -367,24 +367,26 @@ pub(crate) fn raid_weapon<'a>(
                     && (w.damage > 0 || wh.mind_control || wh.ivan_bomb)))
 }
 
-// Match the deployed guard handler's eligibility and fixed secondary slot.
-// A psychic burst, a passive immunity and a normal beam do not create sites.
-fn deployment_radius(object: &ObjectType, rules: &RuleSet) -> i32 {
+// The deployed infantry guard handler always fires slot 1 at the current cell.
+pub(super) const FIELD_SLOT: usize = 1;
+
+pub(super) fn field_radius(object: &ObjectType, rules: &RuleSet, gun: &crate::rules::weapon_type::WeaponType) -> i32 {
     if object.category != ObjectCategory::Infantry || !object.deployer || !object.deploy_fire
         || object.undeploy_delay >= 0 || !object.immune_to_radiation
         || (rules.ares() && !object.techno_combat().roles().is_desolator())
     {
         return 0;
     }
-    let Some(gun) = object.weapon_at(1).and_then(|id| rules.weapon(id)) else { return 0 };
     let rad = crate::rules::phobos_radiation::effective_radiation(rules, gun.rad_type.as_deref());
-    if gun.rad_level <= 0 || rad.level_factor <= 0.0 || rad.level_max <= 0
+    let min_level = if rules.phobos() && rules.ares() { 1 } else { 3 };
+    if gun.rad_level < min_level || rad.level_factor <= 0.0 || rad.level_max <= 0
+        || (rules.phobos() && !rules.radiation.use_global_rad_application_delay && rad.application_delay <= 0)
         || rules.warhead(rad.site_warhead).is_none_or(|wh| !wh.verses_f64.iter().any(|&v| v > 0.0))
     {
         return 0;
     }
     gun.warhead.as_deref().and_then(|id| rules.warhead(id))
-        .map_or(0, |wh| (wh.cell_spread_f64 as i32).clamp(0, 32))
+        .map_or(0, |wh| wh.cell_spread_f64 as i32).max(0)
 }
 
 impl Profile {
@@ -675,7 +677,10 @@ impl Profile {
             powered: object.category == ObjectCategory::Building && object.powered,
             overpowerable: object.category == ObjectCategory::Building && object.overpowerable,
             charges_buildings: false,
-            field_radius: if only.is_none() { deployment_radius(object, rules) } else { 0 },
+            field_radius: if only.is_none() && object.deployer {
+                object.weapon_at(FIELD_SLOT).and_then(|id| rules.weapon(id))
+                    .map_or(0, |gun| field_radius(object, rules, gun))
+            } else { 0 },
             deploys: object.category == ObjectCategory::Infantry
                 && object.deployer
                 && object.deploy_fire

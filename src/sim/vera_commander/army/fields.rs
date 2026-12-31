@@ -28,14 +28,70 @@ fn target(e: &Seen) -> bool {
     !e.invulnerable && matches!(e.kind, Kind::Infantry | Kind::Vehicle | Kind::Naval)
 }
 
-pub(in super::super) fn needed(sim: &Simulation, view: &View, ps: &Profiles, p: &Profile) -> bool {
+// A promotion or a weapon module can replace the deployed weapon.
+// Use the same slot and resolver as the engine, including the site's
+// damage warhead rather than the one which creates the field.
+fn site<'a>(
+    sim: &'a Simulation,
+    rules: &'a RuleSet,
+    ps: &'a Profiles,
+    ty: InternedId,
+    unit: Option<u64>,
+) -> Option<(i32, impl Fn(InternedId) -> bool + 'a)> {
+    use super::super::model::{FIELD_SLOT, field_radius};
+    let object = sim.interner().object_type(ty, rules)?;
+    let gun = match unit {
+        Some(id) => {
+            crate::sim::combat::combat_weapon::resolve_weapon_index(
+                rules,
+                sim.entities().get(id)?,
+                object,
+                FIELD_SLOT as i32,
+                sim.entities(),
+                sim.interner(),
+            )?
+            .weapon
+        }
+        None => rules.weapon(object.weapon_at(FIELD_SLOT)?)?,
+    };
+    let radius = field_radius(object, rules, gun);
+    if !(1..=255).contains(&radius) {
+        return None;
+    }
+    let rad = crate::rules::phobos_radiation::effective_radiation(rules, gun.rad_type.as_deref());
+    let wh = rules.warhead(rad.site_warhead)?;
+    let buildings = rules.phobos()
+        && (rules.radiation.use_global_rad_application_delay || rad.application_delay_building > 0);
+    Some((radius, move |id| {
+        ps.get(id).is_some_and(|t| {
+            (buildings || !t.kind.building())
+                && wh.verses_f64.get(t.armor).is_some_and(|&v| v > 0.0)
+        }) && sim
+            .interner()
+            .object_type(id, rules)
+            .is_some_and(|t| !t.immune_to_radiation && !t.immune)
+    }))
+}
+
+pub(in super::super) fn needed(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    ps: &Profiles,
+    ty: InternedId,
+) -> bool {
+    let Some((radius, hurts)) = site(sim, rules, ps, ty, None) else {
+        return false;
+    };
     let mut troops = 0;
     let mut ships = 0;
-    for e in view.contacts().filter(|e| target(e)) {
+    for e in view.contacts().filter(|e| target(e) && hurts(e.type_id)) {
         if e.kind == Kind::Naval {
-            if view.own.iter().any(|b| {
-                b.kind.building() && distance_sq(b.cell, e.cell) <= (p.field_radius + 14).pow(2)
-            }) {
+            if view
+                .own
+                .iter()
+                .any(|b| b.kind.building() && distance_sq(b.cell, e.cell) <= (radius + 14).pow(2))
+            {
                 ships += 1;
             }
         } else {
@@ -67,7 +123,7 @@ pub(super) fn guard(
         .army()
         .filter(|u| u.kind == Kind::Infantry && !u.in_team && !u.docked)
     {
-        let Some(p) = ps.get(u.type_id).filter(|p| p.field_radius > 0) else {
+        let Some(_) = ps.get(u.type_id).filter(|p| p.field_radius > 0) else {
             continue;
         };
         if resting.contains(&u.id)
@@ -88,29 +144,8 @@ pub(super) fn guard(
             orders.hold(u.id);
             continue;
         }
-        let Some(gun) = sim
-            .interner()
-            .object_type(u.type_id, rules)
-            .and_then(|ty| ty.weapon_at(1))
-            .and_then(|id| rules.weapon(id))
-        else {
+        let Some((radius, hurts)) = site(sim, rules, ps, u.type_id, Some(u.id)) else {
             continue;
-        };
-        let rad =
-            crate::rules::phobos_radiation::effective_radiation(rules, gun.rad_type.as_deref());
-        let Some(wh) = rules.warhead(rad.site_warhead) else {
-            continue;
-        };
-        let radius = p.field_radius;
-        let hurts = |id| {
-            ps.get(id).is_some_and(|t| {
-                !t.flies
-                    && !t.kind.building()
-                    && wh.verses_f64.get(t.armor).is_some_and(|&v| v > 0.0)
-            }) && sim
-                .interner()
-                .object_type(id, rules)
-                .is_some_and(|t| !t.immune_to_radiation && !t.immune)
         };
         let enemies: Vec<_> = view
             .contacts()
@@ -122,22 +157,37 @@ pub(super) fn guard(
         if enemies.is_empty() && !u.deployed {
             continue;
         }
-        let friendly: Vec<_> = view
+        let mut friendly = Vec::new();
+        for (cell, id) in view
             .own
             .iter()
-            .filter(|a| !a.docked && !a.airborne && a.id != u.id)
+            .filter(|a| !a.airborne && a.id != u.id)
             .map(|a| (a.cell, a.type_id))
             .chain(view.allies.iter().map(|a| (a.cell, a.type_id)))
-            .filter(|&(c, id)| distance_sq(c, u.cell) <= (radius + 18).pow(2) && hurts(id))
-            .map(|(c, _)| c)
-            .collect();
+            .filter(|&(_, id)| hurts(id))
+        {
+            if ps.get(id).is_some_and(|t| t.kind.building())
+                && let Some(ty) = sim.interner().object_type(id, rules)
+            {
+                for (dx, dy) in ty.foundation.cell_offsets() {
+                    if let (Some(x), Some(y)) =
+                        (cell.0.checked_add_signed(dx), cell.1.checked_add_signed(dy))
+                    {
+                        friendly.push((x, y));
+                    }
+                }
+            } else if distance_sq(cell, u.cell) <= (radius + 18).pow(2) {
+                friendly.push(cell);
+            }
+        }
         // Leave a margin for traffic on the way in. Once deployed, a
         // ship briefly diving or drifting over the edge need not move us.
-        let clearance = if u.deployed { radius } else { radius + 1 };
+        // Actual falloff reaches an extra half cell past CellSpread.
+        let clearance = if u.deployed { radius + 1 } else { radius + 2 };
         let traffic: Vec<_> = view
             .own
             .iter()
-            .filter(|a| !a.docked && a.kind == Kind::Harvester && hurts(a.type_id))
+            .filter(|a| !a.airborne && !a.kind.building() && a.id != u.id && hurts(a.type_id))
             .filter_map(|a| {
                 let crate::sim::components::NavTargetRef::Cell { rx, ry } =
                     sim.entities().get(a.id)?.navigation.nav_com()?
@@ -276,9 +326,12 @@ mod tests {
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
         sim.intern_rule_type_ids(rules);
         sim.resolve_type_handles(rules);
+        let guard_id = sim
+            .spawn_object("DESO", "Russians", 51, 51, 0, rules)
+            .unwrap();
         let ps = Profiles::new(sim.interner(), rules);
         let key = |name| sim.interner().get(name).unwrap();
-        let mut unit = engineer_at(9, (51, 51));
+        let mut unit = engineer_at(guard_id, (51, 51));
         unit.type_id = key("DESO");
         unit.kind = Kind::Infantry;
         let mut view = huts_view(120, vec![unit], Vec::new());
@@ -308,14 +361,14 @@ mod tests {
                 .groups()
                 .iter()
                 .flatten()
-                .any(|e| matches!(e.payload, Command::ToggleInfantryDeploy { entity_id: 9 }))
+                .any(|e| matches!(e.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id==guard_id))
         };
         assert!(deploy(&view, ArmyState::default()));
         view.seen[0].type_id = key("SUB");
         assert!(deploy(&view, ArmyState::default()));
         let mut leaving = ArmyState::default();
         leaving.orders.insert(
-            9,
+            guard_id,
             LastOrder {
                 kind: evacuation::EVACUATE,
                 frame: 100,
@@ -328,6 +381,14 @@ mod tests {
         ally.kind = Kind::Infantry;
         view.own.push(ally);
         assert!(!deploy(&view, ArmyState::default()));
+        view.own[1].docked = true;
+        view.own[1].type_id = key("MTNK");
+        assert!(!deploy(&view, ArmyState::default()));
+        view.own[1].type_id = key("ORCA");
+        assert!(!deploy(&view, ArmyState::default()));
+        view.own[1].airborne = true;
+        assert!(deploy(&view, ArmyState::default()));
+        view.own[1].airborne = false;
         view.own[0].deployed = true;
         assert!(deploy(&view, ArmyState::default()));
     }
