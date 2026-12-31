@@ -1059,6 +1059,7 @@ pub fn launch_replay_managed(
             duration_seconds: 0.0,
             frames: 0,
             watch: true,
+            can_return: false,
             log_tail: None,
             run_dir: run_dir_clone,
         };

@@ -87,6 +87,12 @@
 //! Options' Fix Original Gameplay Bugs on (docs/en/original-bug-fixes.md), as
 //! an offline game whose player ticked it does.
 //!
+//! `--hand-over 1=vera,3000=player` (skirmish only) has the launch's local
+//! house play as well: it stands by until tick 1, when VERA AI takes its base
+//! over, and gets the base back on tick 3000 (`easy`, `normal`, `hard`, `vera`
+//! or `player`; `sim::stand_in`). A recording keeps the orders, so
+//! `--verify-recording` and `--verify-replay-seeks` check a replay across them.
+//!
 //! `--bot 2=bots/rival.wasm` (skirmish, repeatable) has the bot module in
 //! that file (RFC 0001 6j) play computer house 2, as a launch's bot seat
 //! does; every bot file must be in one folder, which becomes the Bots
@@ -243,7 +249,7 @@ use vera20k_core::map::entities::EntityCategory;
 use vera20k_core::map::source::load_map_ini_by_name_or_path_with_assets;
 use vera20k_core::map::waypoints::skirmish_player_capacity;
 use vera20k_core::rules::vera_ai::AiProfile;
-use vera20k_core::sim::command::{Command, CommandEnvelope};
+use vera20k_core::sim::command::{Command, CommandEnvelope, HandOverRecord, HouseController};
 use vera20k_core::sim::house_state::{BenchHandicap, HouseState};
 use vera20k_core::sim::intern::InternedId;
 use vera20k_core::sim::movement::PathBatchStats;
@@ -307,6 +313,8 @@ struct Args {
     frame_profile: bool,
     lan: bool,
     watchers: usize,
+    /// `--hand-over`: when the local house changes hands, and to whom.
+    hand_overs: Vec<(u64, HouseController)>,
     /// `--original-ai`: the computer houses, from 1, that play Original AI.
     original_ai: Vec<usize>,
     /// `--fix-original-bugs`: the match plays Fix Original Gameplay Bugs.
@@ -397,6 +405,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         frame_profile: false,
         lan: false,
         watchers: 0,
+        hand_overs: Vec::new(),
         original_ai: Vec::new(),
         fix_original_bugs: false,
         previous_vera: Vec::new(),
@@ -483,6 +492,15 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
             "--watchers" => args.watchers = number(value()?)? as usize,
+            "--hand-over" => {
+                for item in value()?.split(',') {
+                    let (tick, player) = item
+                        .split_once('=')
+                        .ok_or("--hand-over needs TICK=PLAYER, such as 1=vera")?;
+                    args.hand_overs
+                        .push((number(tick.to_string())?, controller(player)?));
+                }
+            }
             "--fix-original-bugs" => args.fix_original_bugs = true,
             "--original-ai" => {
                 for seat in value()?.split(',') {
@@ -715,6 +733,14 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--original-ai, --previous-vera, --legacy-commander, --income-cut, --seat-vera-ai-ini, --country, --teams, --bot, --standard-bot and --fix-original-bugs are skirmish options. --difficulty needs skirmish or battle"
                 .to_string(),
         );
+    }
+    if !args.hand_overs.is_empty()
+        && (args.scenario != ScenarioKind::Skirmish
+            || args.lan
+            || args.watchers > 0
+            || args.load_checkpoint.is_some())
+    {
+        return Err("--hand-over plays an unwatched offline skirmish from its start".to_string());
     }
     if args.fix_original_bugs && (args.watchers > 0 || args.skirmish_replay.is_some()) {
         return Err(
@@ -1020,7 +1046,8 @@ fn march(
 enum Plan {
     March(Vec<Vec<CommandEnvelope>>),
     Match(MatchScenario),
-    Skirmish,
+    /// The local house's orders ([`hand_overs`]), sent on the first frame.
+    Skirmish(Vec<CommandEnvelope>),
     Battle(Battle),
 }
 
@@ -1441,6 +1468,54 @@ fn handicap_computers(
     Ok(())
 }
 
+/// Who `--hand-over` names: a computer at one of the lobby's levels, or the
+/// house's player.
+fn controller(name: &str) -> Result<HouseController, String> {
+    let level = match name {
+        "player" => return Ok(HouseController::Player),
+        "easy" => AiDifficulty::Easy,
+        "normal" => AiDifficulty::Normal,
+        "hard" => AiDifficulty::Hard,
+        "vera" => AiDifficulty::Vera,
+        _ => {
+            return Err(format!(
+                "--hand-over: {name} is no easy, normal, hard, vera or player"
+            ));
+        }
+    };
+    Ok(HouseController::Computer {
+        level: level.seat_code() as u8,
+    })
+}
+
+/// The orders `--hand-over` has the launch's local house give, in the bytes the
+/// game sends, each due on its tick.
+fn hand_overs(
+    simulation: &Simulation,
+    changes: &[(u64, HouseController)],
+) -> Result<Vec<CommandEnvelope>, String> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let session = simulation.session();
+    let index = session
+        .current_house()
+        .and_then(|house| simulation.houses().index_of(house))
+        .ok_or("--hand-over: the match has no local house")?;
+    let order = |&(tick, controller): &(u64, HouseController)| {
+        let wait = tick.saturating_sub(session.tick() + 1);
+        let record = HandOverRecord {
+            house_id: index as i8,
+            frame: session.binary_frame().wrapping_add(wait as u32) as i32,
+            house_index: index as i32,
+            controller,
+        };
+        let record = record.encode().ok_or("--hand-over: no such order")?;
+        Ok(CommandEnvelope::synchronized(record, tick))
+    };
+    changes.iter().map(order).collect()
+}
+
 /// `--original-ai`, `--difficulty` and `--country` applied to the launch's
 /// computer seats, in `Computer<n>` order.
 fn seat_computers(
@@ -1545,10 +1620,11 @@ fn print_computer_houses(runtime: &SimRuntime, computers: usize) {
     let names: Vec<String> = (0..computers).map(computer_house_name).collect();
     let houses: Vec<InternedId> = sim
         .houses()
-        .order()
-        .iter()
-        .copied()
-        .filter(|&owner| names.iter().any(|name| name == sim.resolve(owner)))
+        .in_order()
+        .filter(|house| {
+            house.stand_in().is_some() || names.iter().any(|name| name == sim.resolve(house.name()))
+        })
+        .map(|house| house.name())
         .collect();
     // Buildings, then other objects, on the map for each house, and where
     // its buildings stand.
@@ -1654,7 +1730,8 @@ impl Frames for Bench<'_> {
         match &mut *self.plan {
             Plan::March(orders) => orders.get(tick as usize).cloned().unwrap_or_default(),
             Plan::Match(script) => script.orders(self.runtime, tick),
-            Plan::Skirmish | Plan::Battle(_) => Vec::new(),
+            Plan::Skirmish(orders) => std::mem::take(orders),
+            Plan::Battle(_) => Vec::new(),
         }
     }
 
@@ -2211,18 +2288,23 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                     mut minutes,
                     ..
                 } = LiveCapture::start(&args, &mut scene, input)?;
+                let orders = hand_overs(&scene.runtime.simulation, &args.hand_overs)?;
                 let log = headless_scenario::record_match(
                     &mut scene.runtime,
                     log,
                     frames,
-                    &[],
+                    &orders,
                     |log, sim, checksum| minutes.before_frame(log, sim, checksum),
                 )
                 .map_err(|e| e.to_string())?;
                 archive = Some((map, minutes));
                 log
             } else {
-                headless_scenario::record_authored_match(&mut scene, input, frames)
+                let orders = hand_overs(&scene.runtime.simulation, &args.hand_overs)?;
+                headless_scenario::begin_authored_match(&mut scene, input)
+                    .and_then(|log| {
+                        headless_scenario::record_frames(&mut scene.runtime, log, frames, &orders)
+                    })
                     .map_err(|e| e.to_string())?
             };
             (scene.runtime, replay)
@@ -2337,15 +2419,19 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         }
         ScenarioKind::Skirmish => {
             let simulation = &mut scenario.runtime.simulation;
-            // A watcher's House is an observer, which its first defeat check defeats.
+            let orders = hand_overs(simulation, &args.hand_overs)?;
+            // A watcher's House is an observer, which its first defeat check
+            // defeats; one that changes hands plays.
             if args.watchers == 0
+                && orders.is_empty()
                 && let Some(local) = simulation.session().current_house()
             {
                 simulation.make_house_multiplay_passive(local);
             }
             handicap_computers(simulation, &args, &scenario.runtime.resources.rules)?;
             let ticks = args.ticks.map_or(SKIRMISH_TICKS, NonZeroU64::get);
-            (simulation.houses().order().len(), 0, Plan::Skirmish, ticks)
+            let houses = simulation.houses().order().len();
+            (houses, 0, Plan::Skirmish(orders), ticks)
         }
         ScenarioKind::Battle => {
             // The local house plays: its start's army fights as the others do.
@@ -2372,13 +2458,13 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     let warmup = match plan {
         Plan::March(_) => args.order_spread,
         Plan::Match(_) => sim_bench_match::WARMUP,
-        Plan::Skirmish => 0,
+        Plan::Skirmish(_) => 0,
         Plan::Battle(_) => BATTLE_WARMUP,
     };
     let computers = match &plan {
         Plan::March(_) => 0,
         Plan::Match(script) => script.computers(),
-        Plan::Skirmish | Plan::Battle(_) => computers,
+        Plan::Skirmish(_) | Plan::Battle(_) => computers,
     };
     let mut capture = recording_launch
         .as_ref()
@@ -2641,7 +2727,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         "disguisers planned={}",
         runtime.simulation.disguisers_planned()
     );
-    if matches!(plan, Plan::Skirmish) {
+    if matches!(plan, Plan::Skirmish(_)) {
         print_computer_houses(runtime, computers);
     }
     let (tails, charging) = runtime.simulation.gattling_tails_planned();
@@ -3573,7 +3659,7 @@ mod bot_seat_tests {
             let mut bench = Bench {
                 capture: None,
                 runtime: &mut scene.runtime,
-                plan: &mut Plan::Skirmish,
+                plan: &mut Plan::Skirmish(Vec::new()),
                 tick_ms: SIM_TICK_MS,
                 keep_frame: false,
                 frame: None,

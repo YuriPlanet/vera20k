@@ -178,6 +178,8 @@ pub struct EngineExitEvent {
     pub duration_seconds: f64,
     pub frames: u32,
     pub watch: bool,
+    /// The player left the match for now, and can reconnect to it.
+    pub can_return: bool,
     pub log_tail: Option<String>,
     pub run_dir: String,
 }
@@ -777,6 +779,7 @@ pub fn spawn_engine_managed_with_room(
         hide_on_launch,
     );
 
+    let launched = player.map(|(launch, fresh)| (launch.clone(), fresh));
     let app_clone = app.clone();
     let running_clone = running.clone();
     let mode_owned = mode.to_string();
@@ -812,11 +815,19 @@ pub fn spawn_engine_managed_with_room(
                 })
         };
 
-        if let Some(id) = &match_id {
-            if matches!(result_str.as_str(), "won" | "lost" | "draw")
-                || (result_str == "quit" && exit_code == 0)
-            {
+        let can_return = !was_stopped
+            && report
+                .as_ref()
+                .and_then(|r| r.get("can_return"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        if match_is_over(&result_str, exit_code, can_return) {
+            if let Some(id) = &match_id {
                 vera20k_util::util::match_rejoin::forget(&rejoin_dir, id);
+            }
+        } else if let (Some((launch, fresh)), false) = (launched, can_return) {
+            if let Some(lobby) = app_clone.try_state::<crate::lobby_v4::LobbyManager>() {
+                lobby.game_lost(launch, fresh);
             }
         }
         let reason = if was_stopped {
@@ -903,6 +914,7 @@ pub fn spawn_engine_managed_with_room(
             duration_seconds,
             frames,
             watch,
+            can_return,
             log_tail,
             run_dir: work_dir_clone.to_string_lossy().to_string(),
         };
@@ -920,6 +932,13 @@ pub fn spawn_engine_managed_with_room(
         command_preview,
         used_bundle_dir: use_bundle_dir,
     })
+}
+
+/// Whether a game that closed with this result leaves its player no match to
+/// reconnect to.
+pub(super) fn match_is_over(result: &str, exit_code: i32, can_return: bool) -> bool {
+    !can_return
+        && (matches!(result, "won" | "lost" | "draw") || (result == "quit" && exit_code == 0))
 }
 
 fn cleanup_staged_files(

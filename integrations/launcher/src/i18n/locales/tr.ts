@@ -100,6 +100,9 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'MCV Toplanabilir',
       optNoHarv: 'Toplayıcılara Otomatik Saldırı Yok',
       optExtraUpgradeCrates: 'Ek Geliştirme Kasaları',
+      optComputerTakeover: 'Bilgisayar Devralır',
+      computerTakeoverHelp:
+        'Bir oyuncu ayrılınca ya da bağlantısı kopunca geri dönene kadar üssünü bilgisayar oynar. Oyun derecesizdir.',
       upgradeCrateLimit: 'Geliştirme Kasası Sınırı',
       upgradeCrateLimitOff: 'Kapalı',
       optTerrainDeform: 'Arazi Deformasyonu',
@@ -1057,7 +1060,6 @@ export const TR_LOCALE: ExtraLocaleBundle = {
     'Resources': 'Kaynaklar',
     'Restart': 'Yeniden Başlat',
     'Restore': 'Geri Yükle',
-    'Resume Match': 'Maça Devam Et',
     'Retail Assets (ra2_dir)': 'Orijinal Varlıklar (ra2_dir)',
     'Retail Default': 'Orijinal Varsayılan',
     'Retail YR': 'Orijinal YR',

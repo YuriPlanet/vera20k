@@ -52,6 +52,9 @@
 //!    Manage_Build_Queue (`sim::ai_build_need`). Phobos
 //!    `[General] AIFireSale=`/`AIAllToHunt=` gate only these two last-legs
 //!    calls; `AIFireSaleDelay=` arms a per-house timer on the first reach.
+//!    VERA: a computer that plays for a player who may come back
+//!    ([`HouseState::player_may_return`]) doesn't give their base up: it
+//!    neither sells everything nor sends everyone hunting, here or in step 4.
 //!
 //! Evidence: `tools/ai_strategy_oracle.py` runs the Update block, whole
 //! Strategy with the original UpdateAngerNodes, Fire_Sale and All_To_Hunt;
@@ -279,7 +282,13 @@ fn building_strategy(
     ]
     .into_iter()
     .all(|domain| !module_claims(&sim.houses, &sim.ext_modules, owner, domain));
-    if emergency && !directs_collapse {
+    // VERA: a base its player may come back to is not the computer's to give up.
+    let holds_out = directs_collapse
+        || sim
+            .houses
+            .get(&owner)
+            .is_some_and(HouseState::player_may_return);
+    if emergency && !holds_out {
         sell_off_and_hunt(sim, rules, owner, "state four", registry, frame_effects);
     }
 
@@ -289,7 +298,7 @@ fn building_strategy(
     // runs Manage_Build_Queue. Original RA2 (game.exe `0x004E8C53..0x004E8CD4`)
     // sets slot 0 only for a house with a tracked building (`+0x230`, the
     // `+0x2F0` here), and asks the same again before it sells and hunts.
-    let no_factory = !directs_collapse
+    let no_factory = !holds_out
         && policy.runs_ai_strategy()
         && sim.houses.get(&owner).is_some_and(|house| {
             house.strategy_emergency().mode() != 3

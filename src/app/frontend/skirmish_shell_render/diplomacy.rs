@@ -79,6 +79,7 @@ pub fn render_diplomacy_shell(
         skirmish_map,
     )
     .expect("active 0x73 geometry");
+    let mut overlay = super::in_game_shell::ShellFrameOverlay::default();
     let frame = super::in_game_shell::paint_dialog(
         platform,
         renderer,
@@ -146,21 +147,26 @@ pub fn render_diplomacy_shell(
                 paint.nodes(ime, bit_font, shell_art, dialogs, rules, strings, ui, &ids, style);
             }
             // Taunts with its caption 26 px right of the box, vertically centred
-            // (0x0061663A..0x00616674), then the mode and map statics.
+            // (0x0061663A..0x00616674), then the mode and map statics and
+            // VERA's list of who plays the player's own base.
             let tail = [
                 DiplomacyControl::Taunts,
                 DiplomacyControl::ModeName,
                 DiplomacyControl::MapName,
+                DiplomacyControl::PlayedByCaption,
+                DiplomacyControl::PlayedBy,
             ]
             .map(|c| c.id());
             paint.nodes(ime, bit_font, shell_art, dialogs, rules, strings, ui, &tail, style);
+            overlay = std::mem::take(&mut paint.overlay);
         },
     );
-    super::in_game_shell::render_in_game_shell_frame(
+    super::in_game_shell::render_shell_frame(
         platform,
         renderer,
         shell_art,
         screen,
+        None,
         shell_layout,
         sim_runtime,
         input,
@@ -168,9 +174,11 @@ pub fn render_diplomacy_shell(
         menus,
         rules,
         settings,
-        cursor_ctx,
         encoder,
         destination,
         frame,
+        super::in_game_shell::ShellFrameArt::Sidebar,
+        overlay,
+        super::in_game_shell::ShellFrameCursor::Visible(cursor_ctx),
     )
 }

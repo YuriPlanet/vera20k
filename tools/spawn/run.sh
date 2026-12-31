@@ -31,6 +31,12 @@
 #   AI=N             N computer houses after the humans (relay: PLAYERS=1 allowed)
 #   BOTS=A,B         bot module files that play the first computers ([HouseBots])
 #   STARTS=A,B,...   each source's start (-2 none); humans on one start share its House
+#   TEAMS=A,B,...    each source's team, then each computer's
+#   TAKEOVER=on      Computer Takeover; relay: every player may come back
+#   RETURN=S         relay, TAKEOVER=on: S seconds after the game of KILL=K, or
+#                    else of LEAVER, has ended, that source comes back as from
+#                    the launcher's Reconnect to Match and presses Leave BOUND
+#                    seconds into its second game (OUT/pK/stdout-back.log)
 #   ALONE=on         relay, PLAYERS=1: a certificate the relay orders alone
 #   WATCHERS=N       relay: N watchers (OUT/w0..), started WATCH_AFTER seconds
 #                    (default 0) after p0's match appears (docs/en/spawn.md "Watching")
@@ -76,6 +82,8 @@ extra="--players $players"
 [ "${ALONE:-}" = on ] && extra="$extra --alone on"
 [ -n "${SPEED:-}" ] && extra="$extra --speed $SPEED"
 [ -n "${STARTS:-}" ] && extra="$extra --starts $STARTS"
+[ -n "${TEAMS:-}" ] && extra="$extra --teams $TEAMS"
+[ -n "${TAKEOVER:-}" ] && extra="$extra --takeover $TAKEOVER"
 watchers=${WATCHERS:-0}
 [ "$watchers" -gt 0 ] && extra="$extra --watchers $watchers"
 [ -n "${MOD:-}" ] && extra="$extra --mod $MOD"
@@ -155,6 +163,9 @@ while [ "$source" -lt "$players" ]; do
     hooks="$hooks VERA20K_SPAWN_SCREEN_HZ=$SCREEN_HZ"
   fi
   rm -f "$out/p$source/spawn_result.json"
+  if [ -d "$out/p$source/rejoin" ]; then
+    hooks="$hooks VERA20K_REJOIN_DIRECTORY=rejoin"
+  fi
   # VERA20K_SPAWN_HIDDEN_WINDOW=1: invisible window, no Dock/menu bar entry.
   # shellcheck disable=SC2086
   (cd "$out/p$source" && exec env VERA20K_SPAWN_HIDDEN_WINDOW=1 $hooks "$bin" -SPAWN -WIN > stdout.log 2>&1) &
@@ -206,6 +217,23 @@ if [ "$kill_target" != none ]; then
   pids="$pids $!"
 fi
 
+returner=""
+if [ -n "${RETURN:-}" ]; then
+  back=$leaver
+  [ "$kill_target" = none ] || back=$kill_target
+  eval "gone=\$client_$back"
+  (
+    while kill -0 "$gone" 2>/dev/null; do sleep 0.5; done
+    sleep "$RETURN"
+    curl -sf "http://127.0.0.1:$service_port/return?source=$back" > /dev/null
+    cd "$out/p$back"
+    exec env VERA20K_SPAWN_HIDDEN_WINDOW=1 VERA20K_REJOIN_DIRECTORY=rejoin \
+      VERA20K_SPAWN_LEAVE_AFTER_SECONDS="$bound" "$bin" -SPAWN -WIN > stdout-back.log 2>&1
+  ) &
+  returner=$!
+  pids="$pids $returner"
+fi
+
 source=0
 for pid in $clients; do
   while is_page "$source"; do source=$((source + 1)); done
@@ -218,6 +246,16 @@ for pid in $clients; do
   echo "exit status $status" >> "$out/p$source/stdout.log"
   source=$((source + 1))
 done
+if [ -n "$returner" ]; then
+  while kill -0 "$returner" 2>/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "timeout after ${limit}s" >&2; exit 1; }
+    sleep 1
+  done
+  status=0
+  wait "$returner" || status=$?
+  echo "exit status $status" >> "$out/p$back/stdout-back.log"
+  echo "== p$back came back"; tail -n 1 "$out/p$back/stdout-back.log"
+fi
 if [ -n "$browsers" ]; then
   status=0
   wait "$pages" || status=$?

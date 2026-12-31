@@ -480,6 +480,8 @@ export interface EngineExitEvent {
   durationSeconds: number;
   frames: number;
   watch: boolean;
+  /** The player left the match for now, and can reconnect to it. */
+  canReturn?: boolean;
   logTail: string | null;
   runDir: string;
 }

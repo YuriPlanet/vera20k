@@ -9,6 +9,7 @@ import {
   fetchOnlineMapCatalog,
   fetchRememberedAccount,
   fetchRejoinOffer,
+  forgetRejoin,
   rejoinSavedMatch,
   isTauriRuntime,
   joinLobbyRoom,
@@ -451,6 +452,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }
       if (r.options.noHarvesterAutoAttack) {
         opts.no_harvester_auto_attack = true;
+      }
+      if (r.options.computerTakeover) {
+        opts.computer_takeover = true;
       }
       const crateLimit = normalizeUpgradeCrateLimit(r.options.upgradeCrateLimit);
       if (crateLimit >= 2) {
@@ -1234,6 +1238,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.bridgesDestroyable = Boolean(opts.bridges_destroyable ?? true);
     r.options.allyChangeAllowed = Boolean(opts.ally_change_allowed ?? true);
     r.options.noHarvesterAutoAttack = Boolean(opts.no_harvester_auto_attack ?? false);
+    r.options.computerTakeover = Boolean(opts.computer_takeover ?? false);
     const bansObj = (opts.bans || {}) as Record<string, unknown>;
     r.options.bans = {
       yuri: Boolean(bansObj.yuri ?? false),
@@ -1876,13 +1881,22 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  // How often an offer was dropped. One the launcher is still reading then is void as well.
+  let drops = 0;
+
   async function refreshRejoinOffer(): Promise<boolean> {
     if (!isLiveOnline() || state.engine.running || state.online.resumableMatch) return false;
     const base = state.online.lobbyUrl;
     const player = state.online.playerId;
+    const before = drops;
     const offer = await fetchRejoinOffer().catch(() => null);
     if (base !== state.online.lobbyUrl || player !== state.online.playerId ||
         state.engine.running || state.online.resumableMatch) return false;
+    // The room can reopen before the game has closed, or before its offer is read.
+    if (offer && (drops !== before || offer.matchId === state.online.endedMatchId)) {
+      void forgetRejoin(offer.matchId).catch(() => {});
+      return false;
+    }
     clearTimeout(offerExpiry);
     state.online.rejoinOffer = offer && offer.expiresEpochMs > Date.now() ? offer : null;
     if (offer && state.online.rejoinOffer) {
@@ -1895,6 +1909,17 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }, offer.expiresEpochMs - Date.now());
     }
     return Boolean(state.online.rejoinOffer);
+  }
+
+  /** The match on offer is over, or the player has gone on to other players: the lobby lets
+   * nobody back into it then. */
+  function dropRejoinOffer(): void {
+    drops += 1;
+    const offer = state.online.rejoinOffer;
+    if (!offer) return;
+    clearTimeout(offerExpiry);
+    state.online.rejoinOffer = null;
+    void forgetRejoin(offer.matchId).catch(() => {});
   }
 
   async function triggerResumeOnlineMatch(): Promise<void> {
@@ -2010,6 +2035,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.superweapons = false;
     r.options.mcvRepacks = true;
     r.options.noHarvesterAutoAttack = false;
+    r.options.computerTakeover = false;
     r.options.upgradeCrateLimit = 0;
     r.options.extraUpgradeCrates = false;
     r.options.terrainDeformation = false;
@@ -2306,6 +2332,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           // The last search is still being cancelled, and the new one has yet to ask.
           if (state.qm.searching && !state.online.qm.asked) continue;
           state.online.qm.inQueue = true;
+          dropRejoinOffer();
           ensureQuickMatchSearchTimerStarted();
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
@@ -2334,6 +2361,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const hostMem = parsedMembers.find((m) => Boolean(m.flags & 1)) || parsedMembers[0];
           // Whoever joins twice is there already, and does not get the settings again.
           const again = ev.kind === 'joined' && rm.inRoom && rm.channelId === String(ch?.id || chName);
+          if (!again) dropRejoinOffer();
+          if (ev.kind === 'room_reopened') state.online.endedMatchId = rm.activeMatchId;
           if (again && rm.hostName === hostMem?.name) continue;
           pendingHostUpload = null;
           rm.mapUploadFailed = null;

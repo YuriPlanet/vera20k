@@ -1846,6 +1846,7 @@ export const __test = {
   performSignOut: onlineCtrl.performSignOut,
   joinAsSpectator: roomActions.joinAsSpectator,
   leaveActiveRoom: roomActions.leaveActiveRoom,
+  refreshRejoinOffer: onlineCtrl.refreshRejoinOffer,
   triggerResumeOnlineMatch: onlineCtrl.triggerResumeOnlineMatch,
   ensureHostMapProbed: onlineCtrl.ensureHostMapProbed,
   toggleRoomJoinQueue: roomActions.toggleRoomJoinQueue,

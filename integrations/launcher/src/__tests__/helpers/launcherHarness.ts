@@ -267,6 +267,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.upgradeRequiredMessage = null;
   app.state.online.resumableMatch = null;
   app.state.online.rejoinOffer = null;
+  app.state.online.endedMatchId = null;
   app.state.online.rejoining = false;
   app.state.activeRoom.modeId = 1;
   app.state.activeRoom.mode = 'Battle';

@@ -246,6 +246,8 @@ export interface LauncherOnlineState {
   upgradeRequiredMessage: string | null;
   resumableMatch: ResumableMatchInfo | null;
   rejoinOffer: RejoinOffer | null;
+  /** The match whose room reopened last. Its game may still be closing, but nobody gets back in. */
+  endedMatchId: string | null;
   rejoining: boolean;
   room: LauncherOnlineRoomState;
   qm: LauncherOnlineQmState;
@@ -350,6 +352,7 @@ export interface ActiveRoomOptions {
   bridgesDestroyable: boolean;
   allyChangeAllowed: boolean;
   noHarvesterAutoAttack: boolean;
+  computerTakeover: boolean;
   terrainDeformation: boolean;
   buildingQueue: boolean;
   bans: ActiveRoomBans;
@@ -376,6 +379,7 @@ export function freshRoomOptions(): ActiveRoomOptions {
     bridgesDestroyable: true,
     allyChangeAllowed: true,
     noHarvesterAutoAttack: true,
+    computerTakeover: false,
     terrainDeformation: true,
     buildingQueue: false,
     bans: {
@@ -678,6 +682,7 @@ export function createInitialLauncherState(): LauncherState {
       upgradeRequiredMessage: null,
       resumableMatch: null,
       rejoinOffer: null,
+      endedMatchId: null,
       rejoining: false,
       room: {
         inRoom: false,
