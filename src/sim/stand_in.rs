@@ -249,8 +249,15 @@ impl Simulation {
         if house.stand_in().is_some() {
             let waited_for = house.player_may_return();
             house.mark_stand_in_player_left();
-            return !waited_for
-                || self.has_present_teammate(owner, |teammate| !teammate.is_defeated());
+            if !waited_for {
+                return true;
+            }
+            let kept = self.has_present_teammate(owner, |teammate| !teammate.is_defeated());
+            if kept {
+                // Nobody has to wait for them any more.
+                self.tell_who_plays(owner, PlayedBy::Computer);
+            }
+            return kept;
         }
         let taken_over = self.computer_would_take_over(owner)
             && self.computer_takes_house(owner, LEAVERS_LEVEL, true, rules, effects);

@@ -982,7 +982,9 @@ fn a_player_who_stays_away_loses_their_place() {
                 }
             };
             let output = frame(&mut sim, &rules, &[(gone, order)]);
-            assert_eq!(handed_over(&output), [], "the computer has it already");
+            // The computer has it already, but the others waited until now.
+            let told = kept.then_some((gone, PlayedBy::Computer));
+            assert_eq!(handed_over(&output), Vec::from_iter(told));
             let house = &sim.houses[&gone];
             assert!(house.left_game() && !house.player_present() && !house.player_may_return());
             assert_eq!(!house.is_defeated() && !house.is_to_die(), kept);
