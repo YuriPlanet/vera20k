@@ -148,12 +148,9 @@ fn force(interner: &StringInterner, profiles: &Profiles, mix: &[(&str, usize)]) 
     force
 }
 
-/// Against tanks, the old weighing kept a Sniper out of its IFV: from
-/// inside it trades the IFV's missiles for a rifle that hardly scratches a
-/// tank. Weighed against the IFV's hull, with the Sniper walking at its
-/// speed's share and run over by the tanks, it boards.
+/// Enemy infantry give the gunner targets even when tanks outnumber them.
 #[test]
-fn a_sniper_boards_its_ifv_against_tanks() {
+fn a_sniper_boards_its_ifv_against_a_mixed_force() {
     let (interner, profiles) = sniper_profiles();
     let id = |name: &str| interner.get(name).unwrap();
     let (snipe, fv) = (id("SNIPE"), id("FV"));
@@ -193,16 +190,15 @@ fn a_sniper_boards_its_ifv_against_tanks() {
     );
 }
 
-/// Against tanks alone, which its rifle hardly scratches from either place,
-/// the Sniper still boards: aboard, the tanks neither run it over nor leave
-/// it behind.
+/// Keep the missiles when no target is eligible for the gunner.
 #[test]
-fn a_sniper_boards_its_ifv_against_tanks_alone() {
+fn tanks_alone_do_not_call_for_a_sniper_crew() {
     let (interner, profiles) = sniper_profiles();
     let id = |name: &str| interner.get(name).unwrap();
     let army = force(&interner, &profiles, &[("HTNK", 2), ("FV", 1)]);
     let tanks = force(&interner, &profiles, &[("HTNK", 4)]);
-    assert!(would_board(&army, &tanks, &profiles, id("FV"), id("SNIPE")));
+    assert!(!would_board(&army, &tanks, &profiles, id("FV"), id("SNIPE")));
+    assert!(boarding_crew(&army, &tanks, &profiles, id("FV"), &[(id("SNIPE"), 600)]).is_empty());
 }
 
 /// Infantry as fast as the carrier that fires harder on foot than from
@@ -1190,9 +1186,10 @@ fn a_renamed_rifleman_needs_a_combat_slot_on_the_actual_carrier() {
     let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
     let mut names = StringInterner::new();
     let [rifleman, good, bad, _] = ["MARKSMAN", "FV", "OTHER", "HTNK"].map(|id| names.intern(id));
+    names.intern("E1");
     let profiles = Profiles::new(&names, &rules);
     let army = force(&names, &profiles, &[("HTNK", 2)]);
-    let enemy = force(&names, &profiles, &[("HTNK", 4)]);
+    let enemy = force(&names, &profiles, &[("HTNK", 4), ("E1", 2)]);
     let crew = [(rifleman, 600)];
     assert!(profiles.part(Part::Gunner(bad, rifleman)).is_some());
     assert!(!profiles.combat_gunner(bad, rifleman));

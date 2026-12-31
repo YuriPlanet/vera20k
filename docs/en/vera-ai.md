@@ -585,13 +585,12 @@ In a LAN game, turns between command frames run at the next one.
   for the enemy it knows, and engineers ride in IFVs behind the tanks to
   mend them (`FillCarriers=`). VERA AI (`CrewPlan=yes` in
   `vera_ai_adaptive.ini`; the historical commanders keep it off) weighs a
-  seat in an IFV against walking beside it as though the IFV fired nothing,
-  and walking infantry by its speed's share of the carrier's: what an IFV's
-  missiles give up to its gunner is for its anti-aircraft and unit mix to
-  answer, so a Sniper boards its IFV against tanks too. GIs, Guardian GIs,
-  Chrono Legionnaires, Snipers and Shock Troopers can man an IFV. Navy
-  SEALs and Tanya can too when they have no charge to plant. Engineers
-  ride as repairers.
+  seat against the passenger walking alongside, accounting for speed
+  and the carrier's anti-aircraft fire. A gunner needs a target the
+  mounted weapon can engage. Against tanks alone, an IFV keeps its
+  missiles instead of recruiting a sniper. Snipers and anti-personnel
+  gunners fire on infantry. A commando on foot can also plant charges.
+  Engineers ride as repairers.
   With more than ten IFVs more than half stay empty for their missiles, and
   the factories pair a carrier only with infantry that would board it.
   Its Terror Drones wait behind the army, out
