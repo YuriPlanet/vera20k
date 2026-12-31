@@ -132,6 +132,9 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         engine: state.engine,
         activeMod: state.user.activeMod,
+        get modsDir() {
+          return state.localMods?.modsDir;
+        },
         openMode: (id) => {
           closeModal();
           if (id === 'skirmish') state.skirmish.moreOptionsOpen = false;

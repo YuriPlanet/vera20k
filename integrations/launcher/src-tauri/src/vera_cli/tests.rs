@@ -5,6 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+#[test]
+fn mod_args_preserve_folders_and_leave_profile_stacks_to_the_engine() {
+    assert_eq!(process::mod_args(None), ["--no-mod"]);
+    assert_eq!(process::mod_args(Some("Winter Ops")), ["--mod", "Winter Ops"]);
+    assert!(process::mod_args(Some(crate::config::PROFILE_MODS)).is_empty());
+}
 
 /// The match's record goes once there is nothing to reconnect to. It stays after a crash or a
 /// lost connection, and for a player who left for now.

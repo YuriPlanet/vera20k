@@ -559,6 +559,17 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return isQuickMatch ? null : state.user.activeMod;
   }
 
+  function refreshRoomMod(): void {
+    const room = state.online.room;
+    room.localMapProbe = null;
+    room.localMapProbeModeId = null;
+    room.roomProbe = null;
+    room.pendingReadyPayload = null;
+    if (!isLiveOnline() || !room.inRoom || room.isQuickMatch) return;
+    if (room.isHost) void publishHostOptions(false);
+    else if (room.hostOptions) void syncGuestMapAndReady(room.revision, room.hostOptions, true);
+  }
+
   function roomForProbe(options: Record<string, unknown> | null): ProbeRoom | null {
     const ruleset = state.online.room.officialRuleset;
     const launch = options?.launch;
@@ -568,11 +579,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
   function hostMapTarget() {
     const rm = state.online.room;
+    const modFolder = onlineRoomModFolder();
     const { channelId, hostName } = rm;
     const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
     const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
     const current = () =>
       state.online.connected && state.online.room === rm && rm.inRoom && rm.isHost &&
+      modFolder === onlineRoomModFolder() &&
       rm.channelId === channelId && rm.hostName === hostName &&
       isOfficialTarget === (!rm.localMapPath && Boolean(rm.officialMapFileName)) &&
       mapPath === (isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath());
@@ -684,7 +697,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'warning'
       );
     }
-    if (!current()) return null;
+    if (!current() || onlineRoomModFolder() !== modFolder) return null;
     rm.roomProbe = { key, result, error };
     return result;
   }
@@ -895,7 +908,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // A retry can also supersede a slow map fetch within the same revision.
     const reports = rm.mapStatusMap;
     const attempt = ++latestSync;
-    const current = () => attempt === latestSync && reports === rm.mapStatusMap && rm.inRoom && state.online.connected;
+    const modFolder = onlineRoomModFolder();
+    const current = () => attempt === latestSync && reports === rm.mapStatusMap &&
+      rm.inRoom && state.online.connected && onlineRoomModFolder() === modFolder;
     const localName = state.online.nickname || state.user.name;
     const progress = (phase: typeof rm.localSync) => {
       rm.localSync = phase;
@@ -4009,6 +4024,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   return {
     requestLadderForNames,
     buildHostOptionsPayload,
+    refreshRoomMod,
     ensureHostMapProbed,
     publishHostOptions,
     sendGuestChoice,

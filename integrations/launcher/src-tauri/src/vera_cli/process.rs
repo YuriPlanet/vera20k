@@ -377,6 +377,15 @@ pub(super) fn validate_probe_lang(lang: Option<&str>) -> Result<Option<&str>, St
     Ok(Some(tag))
 }
 
+// Use the same selection for probes, map generation, options and play.
+pub(super) fn mod_args(folder: Option<&str>) -> Vec<&str> {
+    match folder.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(crate::config::PROFILE_MODS) => Vec::new(),
+        Some(name) => vec!["--mod", name],
+        None => vec!["--no-mod"],
+    }
+}
+
 fn run_probe_with_options(
     vera_bin: &str,
     ra2_dir: Option<&str>,
@@ -394,14 +403,7 @@ fn run_probe_with_options(
         if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--ra2-dir", dir]);
         }
-        match mod_folder.filter(|s| !s.trim().is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(mod_folder));
         if let Some(map) = map_file.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--map", map]);
         }
@@ -477,14 +479,7 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, 
             "--output",
             &out_map.to_string_lossy(),
         ]);
-        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(req.mod_folder.as_deref()));
     } else if let Some(opts) = &req.options {
         let sed_path = work_dir.join(format!("req_{ts}.sed"));
         fs::write(&sed_path, build_random_map_sed(opts))
@@ -498,14 +493,7 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, 
             "--output",
             &out_map.to_string_lossy(),
         ]);
-        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(req.mod_folder.as_deref()));
     } else {
         return Err("Provide either a VR1 share code or random map options.".to_string());
     }
@@ -725,12 +713,12 @@ pub fn spawn_engine_managed_with_room(
     launch_settings(&mut cmd, &launcher_cfg.player_name, &launcher_cfg.engine_settings);
     cmd.current_dir(&work_dir);
     let mut preview_parts = vec![format!("\"{vera_bin}\"")];
-    if let Some(m) = mod_folder.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["--mod", m.trim()]);
-        preview_parts.push(format!("--mod \"{}\"", m.trim()));
-    } else {
-        cmd.arg("--no-mod");
-        preview_parts.push("--no-mod".to_string());
+    let selection = mod_args(mod_folder);
+    cmd.args(&selection);
+    match selection.as_slice() {
+        ["--mod", name] => preview_parts.push(format!("--mod \"{name}\"")),
+        ["--no-mod"] => preview_parts.push("--no-mod".into()),
+        _ => {}
     }
     if spawn_ini_text.is_some() {
         cmd.arg("-SPAWN");

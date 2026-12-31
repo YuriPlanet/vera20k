@@ -7,7 +7,7 @@ import {
   offlineCheats,
   skirmishSpeed,
 } from '../state/matchDefaults';
-import { replayFormatMessage } from '../features/playText';
+import { playText, replayFormatMessage } from '../features/playText';
 import {
   exportDiagnosticsZip,
   isTauriRuntime,
@@ -78,7 +78,7 @@ import {
   type TeamToolId,
 } from '../features/teamTools';
 import type { ResumableMatchInfo } from '../state/catalog';
-import { recordRecentMap, scheduleSkirmishPersist } from '../state/persistence';
+import { persistConfig, recordRecentMap, scheduleSkirmishPersist } from '../state/persistence';
 import { L, captureProbeTarget, getActiveRoomMode, isLiveOnline, state, tr } from '../state/store';
 import { showToast } from '../ui/dom';
 import {
@@ -101,6 +101,7 @@ import {
 import { closeModal, openModal } from '../views/modals/modalHost';
 
 export interface EngineControllerDeps {
+  onModChanged: () => void;
   renderAll: () => void;
   setTopSection: (section: string, preferredSub?: string) => void;
   openAccountModal: (initialTab?: SettingsTab) => void;
@@ -546,14 +547,30 @@ export function createEngineController(deps: EngineControllerDeps) {
     syncRoomAfterHostBulkEdit();
   }
 
+  let modCatalogSeq = 0;
+  async function refreshMods(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const bin = state.engine.veraBin;
+    const seq = ++modCatalogSeq;
+    try {
+      const mods = await listLocalMods(bin);
+      if (seq !== modCatalogSeq || bin !== state.engine.veraBin || !mods) return;
+      if (JSON.stringify(mods) === JSON.stringify(state.localMods)) return;
+      state.localMods = mods;
+      renderAll();
+    } catch (err) {
+      if (seq === modCatalogSeq && state.subTab === 'mods') showToast(String(err), 'warning');
+    }
+  }
+
   async function refreshLocalCatalogs(): Promise<void> {
     if (!isTauriRuntime()) return;
     state.hdPreviewFailed.clear();
     state.mapCardInspected.clear();
-    const [mapsCat, modsCat, replaysCat] = await Promise.all([
+    const [mapsCat, replaysCat] = await Promise.all([
       listLocalMaps(state.engine.veraBin, state.engine.ra2Dir, state.engine.customMapsDir).catch(() => null),
-      listLocalMods(state.engine.veraBin).catch(() => null),
       listLocalReplays(state.engine.veraBin).catch(() => null),
+      refreshMods(),
     ]);
     if (mapsCat) {
       state.localMaps = mapsCat.maps;
@@ -577,9 +594,6 @@ export function createEngineController(deps: EngineControllerDeps) {
       if (roomLocal) ensureHdPreview(roomLocal, true);
       if (state.skirmish.mapPath) ensureHdPreview(state.skirmish.mapPath, false);
       refreshCachedHdMapPaths(true);
-    }
-    if (modsCat) {
-      state.localMods = modsCat;
     }
     if (replaysCat) {
       state.localReplays = replaysCat.replays;
@@ -621,11 +635,37 @@ export function createEngineController(deps: EngineControllerDeps) {
     }
   }
 
-  async function refreshEngineProbe(silent = false): Promise<void> {
+  function canChangeMod(): boolean {
+    const room = state.online.room;
+    return !state.engine.running && !(room.inRoom && (room.isQuickMatch || room.startPending || room.activeMatchId));
+  }
+
+  function activateMod(folder: string | null): void {
+    state.user.activeMod = folder;
+    state.user.originalGame = folder === null;
+    state.campaign.search = '';
+    state.engine.modError = undefined;
+  }
+
+  async function selectMod(folder: string | null): Promise<void> {
+    if (!canChangeMod()) return;
+    if (!isTauriRuntime()) {
+      activateMod(folder);
+      deps.onModChanged();
+      renderAll();
+    } else if (!state.engine.veraBin) {
+      openAccountModal('install');
+    } else {
+      await refreshEngineProbe(false, folder);
+    }
+  }
+
+  async function refreshEngineProbe(silent = false, selection?: string | null): Promise<void> {
     if (!state.engine.veraBin || !isTauriRuntime()) {
       forgetMatchDefaults();
       activeEngineProbeSeq += 1;
       activeEngineProbePromise = null;
+      state.engine.checkingMod = undefined;
       const wasProbing = state.engine.probing;
       state.engine.probing = false;
       if (wasProbing) {
@@ -648,13 +688,16 @@ export function createEngineController(deps: EngineControllerDeps) {
     const seq = ++activeEngineProbeSeq;
     const target = captureProbeTarget(state);
     const probeBin = state.engine.veraBin;
+    const requested = selection === undefined ? target.activeMod : selection;
     const probeLang = state.lang;
-    const defaultsRead = loadMatchDefaults(!silent);
+    // A candidate is not the selected options target until it passes.
+    let defaultsRead = selection === undefined ? loadMatchDefaults(!silent) : Promise.resolve();
     const run = (async () => {
       state.engine.probing = true;
+      state.engine.checkingMod = selection;
       renderAll();
       try {
-        if (!silent || !state.engine.versionStr) {
+        if ((!silent && selection === undefined) || !state.engine.versionStr) {
           const ver = await queryVeraVersion(probeBin).catch(() => null);
           if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
           if (ver && typeof ver.version === 'string') {
@@ -664,12 +707,27 @@ export function createEngineController(deps: EngineControllerDeps) {
         const probe = await runVeraProbe(
           probeBin,
           target.ra2Dir,
-          target.activeMod,
+          requested,
           null,
           probeLang
         );
         if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
+        // Keep the working choice and its rules until the replacement loads.
+        // Older engines omit countries. An explicitly empty list cannot
+        // resolve even the first seat when the scenario loads.
+        if (requested && probe.countries?.length === 0) {
+          throw new Error(playText('noModCountries'));
+        }
+        if (requested && probe.rules_parts?.settings?.mod === null) {
+          throw new Error(`${playText('checkFailed')} · ${playText('mods')}`);
+        }
+        if (selection !== undefined) {
+          if (!canChangeMod()) return;
+          activateMod(selection);
+          defaultsRead = loadMatchDefaults(true);
+        }
         state.engine.liveProbeJson = probe;
+        state.engine.modError = undefined;
         skirmishRulesNeedRefresh = false;
         if (typeof probe.version === 'string') {
           state.engine.versionStr = probe.version;
@@ -701,7 +759,10 @@ export function createEngineController(deps: EngineControllerDeps) {
             }
           }
         }
-        if (!silent) {
+        if (selection !== undefined) {
+          void persistConfig();
+          deps.onModChanged();
+        } else if (!silent) {
           showToast(
             L(
               'Live vera20k --probe completed',
@@ -714,12 +775,19 @@ export function createEngineController(deps: EngineControllerDeps) {
           );
         }
       } catch (err) {
-        if (seq === activeEngineProbeSeq && !silent) showToast(String(err), 'warning');
+        if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
+        if (requested && requested === target.activeMod) {
+          state.engine.modError = String(err);
+          state.engine.liveProbeJson = null;
+          skirmishRulesNeedRefresh = true;
+        }
+        if (!silent) showToast(String(err), 'warning');
       } finally {
         await defaultsRead;
         if (seq === activeEngineProbeSeq) {
           activeEngineProbePromise = null;
           state.engine.probing = false;
+          state.engine.checkingMod = undefined;
           renderAll();
         }
       }
@@ -731,6 +799,9 @@ export function createEngineController(deps: EngineControllerDeps) {
   // Keep the country and mode lists available during a refresh, but never
   // reuse a rejected agreement if the probe fails or is superseded.
   async function ensureSkirmishRulesReady(invalidate = false): Promise<boolean> {
+    if (state.engine.checkingMod !== undefined || state.engine.importingMod) return false;
+    const target = captureProbeTarget(state);
+    if (target.activeMod && isTauriRuntime() && !state.engine.probing) invalidate = true;
     if (invalidate) skirmishRulesNeedRefresh = true;
     if (invalidate || (skirmishRulesNeedRefresh && !state.engine.probing)) {
       await refreshEngineProbe(true);
@@ -738,7 +809,8 @@ export function createEngineController(deps: EngineControllerDeps) {
     while (state.engine.probing && activeEngineProbePromise) {
       await activeEngineProbePromise;
     }
-    return !skirmishRulesNeedRefresh;
+    return target.isCurrent() && !skirmishRulesNeedRefresh &&
+      (!target.activeMod || !isTauriRuntime() || !!state.engine.liveProbeJson);
   }
 
   function buildAchievementEvalContext(): AchievementEvalContext {
@@ -1071,6 +1143,10 @@ export function createEngineController(deps: EngineControllerDeps) {
     missionTitle?: string,
     rematch?: LastLaunchMeta
   ): Promise<void> {
+    if (!(await ensureSkirmishRulesReady())) {
+      showToast(state.engine.modError || tr().engineUi.skirmishRulesRefreshFailed, 'warning');
+      return;
+    }
     const flavor = getMissionFlavor(scenario);
     const displayName = resolveLocalizedMissionName(
       { scenario, name: missionTitle || '' },
@@ -1133,7 +1209,7 @@ export function createEngineController(deps: EngineControllerDeps) {
 
   async function triggerRealSkirmishLaunch(rematch?: LastLaunchMeta): Promise<void> {
     if (!(await ensureSkirmishRulesReady())) {
-      showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
+      showToast(state.engine.modError || tr().engineUi.skirmishRulesRefreshFailed, 'warning');
       return;
     }
     if (!isTauriRuntime() || !state.engine.veraBin || !state.engine.ra2Dir) {
@@ -1178,7 +1254,9 @@ export function createEngineController(deps: EngineControllerDeps) {
           showToast(`${player} · ${tr().countries.RandomSideUnavailable}`, 'warning');
           return;
         }
-        countries.push(country);
+        // A saved country may not exist in the new mod. Match the Random
+        // entry shown by the picker, without rewriting the saved roster.
+        countries.push(country >= 0 && !selectableIndices.includes(country) ? -1 : country);
       }
       const gameSpeed = rematch?.gameSpeed ?? skirmishSpeed();
       const cheats = rematch?.offlineCheats ?? offlineCheats('skirmish');
@@ -1254,6 +1332,10 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   async function triggerRealDirectLaunch(): Promise<void> {
+    if (!(await ensureSkirmishRulesReady())) {
+      showToast(state.engine.modError || tr().engineUi.skirmishRulesRefreshFailed, 'warning');
+      return;
+    }
     if (isTauriRuntime() && state.engine.veraBin && state.engine.ra2Dir) {
       try {
         state.engine.lastLaunchMeta = null;
@@ -1343,6 +1425,9 @@ export function createEngineController(deps: EngineControllerDeps) {
     applyRoomSeatAction,
     applyRoomTeamTool,
     refreshLocalCatalogs,
+    refreshMods,
+    selectMod,
+    canChangeMod,
     ensureQuickMatchProbeReady,
     ensureSkirmishRulesReady,
     refreshEngineProbe,

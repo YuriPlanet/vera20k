@@ -1,3 +1,4 @@
+import { modPickerHtml } from './mods';
 import { roomPreferences } from '../state/playPreferences';
 import { freshRoomOptions } from '../state/store';
 import { persistConfig } from '../state/persistence';
@@ -452,6 +453,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(localizeRoomTitle(r.name, r.nameZh, r.nameDe))}</h1>
           ${liveRoom ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#0b2a1c]/85 border border-[#36e388]/50 text-[#5ef0a2]">LIVE · ${esc(lobbyHostLabel())}</span>` : ''}
           ${rm.isQuickMatch ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#241b07] border border-[#f59e0b]/50 text-[#fbbf24]">${esc(L('QUICK MATCH', '快速匹配', 'SCHNELLSPIEL', 'จับคู่ด่วน', 'ĐẤU NHANH'))}</span>` : ''}
+          ${rm.isQuickMatch ? '' : modPickerHtml()}
           <span data-room-uploading-host class="contents">${mapUploadStatus()}</span>
 
         </div>

@@ -81,6 +81,9 @@ export interface LauncherEngineState {
   versionStr: string | null;
   liveProbeJson: ProbeResult | null;
   probing: boolean;
+  checkingMod?: string | null;
+  modError?: string;
+  importingMod?: boolean;
   showRawProbe: boolean;
   hideOnLaunch: boolean;
   autoCheckUpdates: boolean;
@@ -110,6 +113,7 @@ export interface LauncherEngineState {
 }
 
 export interface LauncherDiscordState {
+  preferencesLoaded: boolean;
   status: DiscordRpcStatus | null;
   lastKey: string;
   qmStartedEpochSec: number | null;
@@ -306,6 +310,7 @@ export interface LauncherUserState {
   losses: number;
   badge: string;
   activeMod: string | null;
+  originalGame: boolean;
 }
 
 export interface LauncherLobbyFilterState {
@@ -559,7 +564,7 @@ export function createInitialLauncherState(): LauncherState {
       shareLauncherCounts: false,
       skippedEngineVersion: null,
       skippedLauncherVersion: null,
-      discordRpcEnabled: false,
+      discordRpcEnabled: true,
       discordAppId: null,
       audioCuesEnabled: true,
       audioCuesVolume: 70,
@@ -593,6 +598,7 @@ export function createInitialLauncherState(): LauncherState {
       launcherDownloadError: null,
     },
     discord: {
+      preferencesLoaded: false,
       status: null,
       lastKey: '',
       qmStartedEpochSec: null,
@@ -775,6 +781,7 @@ export function createInitialLauncherState(): LauncherState {
       losses: 19,
       badge: 'Colonel',
       activeMod: null,
+      originalGame: false,
     },
     lobbyFilter: { search: '', category: 'all', hideFull: false, hideLocked: false },
     selectedRoomId: 'room-friday-4v4',

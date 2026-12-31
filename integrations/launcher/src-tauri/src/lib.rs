@@ -220,6 +220,7 @@ pub fn run() {
             commands::engine::vera_generate_map,
             commands::catalog::list_local_maps,
             commands::catalog::list_local_mods,
+            commands::catalog::import_mod,
             commands::catalog::list_local_replays,
             commands::catalog::render_map_preview,
             commands::catalog::inspect_map_card_previews,

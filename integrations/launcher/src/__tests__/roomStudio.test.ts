@@ -1103,6 +1103,32 @@ describe('Host room settings', () => {
     });
   });
 
+  it('checks the selected custom room mod and ignores a late stock map result', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    rm.localMapProbe = null;
+    let finish!: (value: unknown) => void;
+    mocks.probeRoomMap.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const oldMap = app.ensureHostMapProbed();
+    const modded = { ...probe, rulesDigest: 'd'.repeat(64) };
+    mocks.probeRoomMap.mockResolvedValueOnce(modded);
+    app.state.localMods = { modsDir: '/mods', available: true, mods: [{
+      folder: 'Ice', title: 'Ice World', version: '1', description: '', path: '/mods/Ice', requiresAres: false,
+    }] };
+    app.openActiveRoom();
+    const picker = document.querySelector<HTMLSelectElement>('#play-mod')!;
+    picker.value = 'Ice';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushAsync();
+    expect(mocks.probeRoomMap).toHaveBeenLastCalledWith('/bin/vera20k', '/game', 'Ice', '/maps/duel.map', 1);
+    finish(probe);
+    expect(await oldMap).toBeNull();
+    expect(rm.localMapProbe).toBe(modded);
+    rm.isQuickMatch = true;
+    app.renderAll();
+    expect(document.getElementById('play-mod')).toBeNull();
+  });
+
   it('ignores an older map probe that finishes after the newer selection was uploaded', async () => {
     const rm = app.state.online.room;
     app.state.activeRoom.seats.pop();
