@@ -467,6 +467,7 @@ impl Streamer {
     fn stop(&mut self) {
         self.live = false;
         self.paused = false;
+        self.dashboard.feedback = None;
         self.audience = audience::Audience::default();
         self.announcements.clear();
         self.guide.preview = false;
@@ -645,17 +646,18 @@ impl CheatPanelData {
         }
         let confirm = std::mem::take(&mut stream.confirm_delete);
         stream.message.clear();
+        stream.dashboard.feedback = None;
         match button {
             Button::Tab(page) => {
                 if page == Page::Editor && stream.live {
-                    stream.message = tr("VERA:StreamStopFirst");
+                    stream.dashboard.show_feedback("VERA:StreamStopFirst");
                 } else {
                     stream.page = page;
                 }
             }
             Button::Mode(mode) => {
                 if stream.live {
-                    stream.message = tr("VERA:StreamStopFirst");
+                    stream.dashboard.show_feedback("VERA:StreamStopFirst");
                 } else {
                     stream.select_mode(mode);
                 }
@@ -925,7 +927,8 @@ impl CheatPanelState {
         }
         match stream.clipboard.take() {
             Some(Button::CopyGuide) => {
-                stream.message = tr(if clipboard.copy_text(&stream.guide_text()) {
+                let copied = clipboard.copy_text(&stream.guide_text());
+                stream.dashboard.show_feedback(if copied {
                     "VERA:StreamGuideCopied"
                 } else {
                     "VERA:StreamCopyError"
@@ -980,7 +983,8 @@ impl CheatPanelState {
         let stream = &mut self.data.streamer;
         let was_paused = std::mem::replace(&mut stream.game_paused, game_paused);
         let visible = stream.guide_visible();
-        if stream.guide.tick(now, visible) || game_paused != was_paused {
+        let expired = stream.dashboard.expire_feedback(now);
+        if stream.guide.tick(now, visible) || game_paused != was_paused || expired {
             self.data.touch();
         }
         let notices = &mut self.data.streamer.announcements;

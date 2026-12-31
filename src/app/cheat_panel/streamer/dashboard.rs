@@ -1,6 +1,7 @@
 //! Inputs belonging exclusively to the streamer's window. They have no
 //! battlefield coordinates, command bindings or cheat-console hit targets.
 use super::{CheatPanelState, Field, Layout, Page, Target};
+use crate::util::time::{Duration, Instant};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
@@ -9,9 +10,22 @@ pub(in crate::app::cheat_panel) struct Input {
     pub request_open: bool,
     pub open: bool,
     pub extra_rows: usize,
+    // A gift delivery may replace the connection line at any time. Keep
+    // responses to the streamer's own actions visible in the status bar.
+    pub feedback: Option<(&'static str, Instant)>,
     pub field: Option<Field>,
     pub hovered: Option<Target>,
     pub pressed: Option<Target>,
+}
+
+impl Input {
+    pub(super) fn show_feedback(&mut self, key: &'static str) {
+        self.feedback = Some((key, Instant::now() + Duration::from_secs(4)));
+    }
+
+    pub(super) fn expire_feedback(&mut self, now: Instant) -> bool {
+        self.feedback.take_if(|(_, end)| now >= *end).is_some()
+    }
 }
 
 impl CheatPanelState {

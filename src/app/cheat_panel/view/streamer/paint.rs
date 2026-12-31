@@ -66,6 +66,20 @@ fn input_tail<'a>(font: &BitFont, value: &'a str, width: u32) -> &'a str {
     &value[offsets.get(first).copied().unwrap_or(value.len())..]
 }
 
+fn caret_offset(font: &BitFont, text: &str) -> f32 {
+    // The insertion end of a shaped right-to-left line is its left edge.
+    if font
+        .wrap_layout(text, 0)
+        .lines
+        .first()
+        .is_some_and(|line| line.rtl)
+    {
+        -1.
+    } else {
+        font.text_width(text) as f32
+    }
+}
+
 pub(super) struct Canvas<'a> {
     pub ui: Layout,
     pub font: &'a BitFont,
@@ -206,7 +220,7 @@ impl Canvas<'_> {
             self.label(inner, text, INK, 12.6, false, false);
         }
         if focused {
-            let dx = self.font.text_width(text) as f32 * s;
+            let dx = caret_offset(self.font, text) * s;
             self.fill(
                 PanelRect::new(inner.x + dx, r.y + 5. * s, s.max(1.), 17. * s),
                 INK,
@@ -343,5 +357,8 @@ mod tests {
             }
         }
         assert_eq!(input_tail(&font, "Gift", 0), "");
+        assert_eq!(caret_offset(&font, ""), 0.);
+        assert_eq!(caret_offset(&font, "Rose"), font.text_width("Rose") as f32);
+        assert!(caret_offset(&font, "هدية") < 0.);
     }
 }

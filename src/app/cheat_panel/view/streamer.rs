@@ -177,7 +177,10 @@ impl Canvas<'_> {
                 }
             }
         }
-        let hint = if !model.message.is_empty() && (!model.live || model.page != Page::Play) {
+        let paused = model.game_paused && model.connected && model.page != Page::Editor;
+        let hint = if paused {
+            tr("VERA:StreamGamePaused")
+        } else if !model.message.is_empty() && (!model.live || model.page != Page::Play) {
             model.message.clone()
         } else if model.page == Page::Editor {
             model
@@ -185,8 +188,6 @@ impl Canvas<'_> {
                 .as_ref()
                 .map(|gift| tr_fill("VERA:StreamLast", &[("gift", gift)]))
                 .unwrap_or_else(|| tr("VERA:StreamEditHint"))
-        } else if model.game_paused && model.connected {
-            tr("VERA:StreamGamePaused")
         } else if model.guide.preview {
             format!(
                 "{}    {} / {}",
@@ -234,7 +235,9 @@ impl Canvas<'_> {
         self.label(
             self.rect(0., 29., end, 23.),
             &hint,
-            if model.message.is_empty() {
+            if paused {
+                GOLD
+            } else if model.message.is_empty() {
                 MUTED
             } else {
                 self.theme.accent
@@ -258,6 +261,17 @@ impl Canvas<'_> {
             false,
             false,
         );
+        if let Some((key, _)) = self.model.dashboard.feedback {
+            self.label(
+                self.ui.below_list(0., 440., CONTENT, 25.),
+                &tr(key),
+                self.theme.highlight,
+                12.5,
+                true,
+                true,
+            );
+            return;
+        }
         for (x, key, command) in [
             (0., "Ctrl+Alt+V", "VERA:ViewerGifts"),
             (

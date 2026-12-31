@@ -954,3 +954,28 @@ fn viewer_gifts_play_controls_follow_connection_and_live_status() {
         Some(Target::Button(Button::Stop))
     );
 }
+
+#[test]
+fn viewer_gifts_keep_action_feedback_visible_through_a_burst() {
+    let mut panel = streamer_match();
+    panel.data.stream_button(Button::Start);
+    acknowledge_start(&mut panel);
+    let feed = panel.data.streamer.feed.clone().unwrap();
+    let now = Instant::now();
+    feed.lock().unwrap().events.extend([rose(now), rose(now)]);
+    panel.poll_streamer(false, 0, 0);
+    assert_eq!(panel.data.streamer.queued(), 1);
+    panel.data.stream_button(Button::Tab(Page::Editor));
+    let stream = &mut panel.data.streamer;
+    assert_eq!(stream.page, Page::Play);
+    let (key, end) = stream.dashboard.feedback.unwrap();
+    assert_eq!(key, "VERA:StreamStopFirst");
+    stream.notice("Rose".into(), "Delivered".into(), true);
+    assert_eq!(stream.dashboard.feedback, Some((key, end)));
+    assert!(!stream.dashboard.expire_feedback(now));
+    assert!(stream.dashboard.expire_feedback(end));
+    assert!(stream.dashboard.feedback.is_none());
+    stream.dashboard.show_feedback("VERA:StreamGuideCopied");
+    panel.data.stream_button(Button::Stop);
+    assert!(panel.data.streamer.dashboard.feedback.is_none());
+}
