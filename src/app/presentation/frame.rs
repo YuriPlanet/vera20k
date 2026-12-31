@@ -164,9 +164,6 @@ pub struct ObjectRecord {
     pub(crate) hud: crate::app::presentation::ui_overlays::HudFacts,
     details: crate::util::sparse::Sparse<ObjectDetails>,
     pub(crate) radar: crate::render::radar::RadarFacts,
-    /// Folded Kratos AttachEffect status (`kratos_attach_effect.rs`); the SHP
-    /// and VXL draw hooks read `Paintball` from it.
-    kratos_ae_stats: crate::sim::kratos_attach_effect::KratosAeStats,
 }
 
 /// The picture needs one answer for its frame. Recovery timers, animations
@@ -220,6 +217,11 @@ pub(crate) struct ObjectDetails {
     construction_control: [i32; 3],
     shield: Option<Shield>,
     attach_effects: crate::sim::attach_effect::AttachEffectList,
+    /// The active Kratos `Paintball`, which recolours or brightens its
+    /// sprite or voxel.
+    pub(crate) paintball: Option<crate::sim::kratos_attach_effect::KratosAePaintballLook>,
+    /// Set for a Kratos Stand.
+    pub(crate) stand: Option<StandDrawFacts>,
 }
 
 impl crate::util::sparse::SparseDefault for ObjectDetails {
@@ -287,6 +289,12 @@ impl ObjectDetails {
         let attached = entity.phobos_attach_effects();
         if !attached.is_empty() {
             details.attach_effects = attached.clone();
+        }
+        if let Some(look) = entity.kratos_ae_stats().paintball {
+            details.paintball = Some(look);
+        }
+        if let Some(stand) = StandDrawFacts::of(entity) {
+            details.stand = Some(stand);
         }
         let tether = crate::app::presentation::instances::tether_draw(entity, sim.entities());
         if tether != TetherDraw::default() {
@@ -514,12 +522,17 @@ impl Motion {
     }
 }
 
-/// Kratos Stand link fields the drawing hooks read from the presentation frame.
-#[derive(Clone, Copy, Debug)]
+/// What drawing reads of a Kratos Stand's link to its master.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StandDrawFacts {
+    /// The object whose draw depth replaces the Stand's own, unless the
+    /// Stand is a train car.
     pub(crate) master: u64,
     pub(crate) z_offset: i32,
     pub(crate) is_train: bool,
+    /// An SHP vehicle Stand draws its walk while this is set, even when its
+    /// own locomotor stands still.
+    pub(crate) moving: bool,
 }
 
 impl StandDrawFacts {
@@ -529,6 +542,7 @@ impl StandDrawFacts {
             master: link.master,
             z_offset: link.data.z_offset,
             is_train: link.data.is_train,
+            moving: link.stand_is_moving,
         })
     }
 }
@@ -547,12 +561,6 @@ pub(crate) struct Place {
     pub(crate) hover_draw_slope: u8,
     /// `sim::movement::motion_query::is_moving`.
     pub(crate) moving: Option<bool>,
-    /// Kratos `TechnoStatus::StandIsMoving`: the SHP Unit draw hook
-    /// (`0x73C69D`) skips the locomotor `Is_Moving` gate for this Stand.
-    pub(crate) stand_is_moving: bool,
-    /// Kratos `Stand.ZOffset` data: the master record whose `GetZAdjustment`
-    /// (`0x4DB091`) and building-animation terms replace this Stand's own.
-    pub(crate) stand: Option<StandDrawFacts>,
     /// `object_world_z_leptons` without the map: its exact Z, else its
     /// stored level's.
     pub(crate) world_z_leptons_off_map: i32,
@@ -748,12 +756,6 @@ impl Place {
                 0
             },
             moving: crate::sim::movement::motion_query::is_moving(entity),
-            stand_is_moving: entity
-                .kratos_attach_effects()
-                .stand_link
-                .as_ref()
-                .is_some_and(|link| link.stand_is_moving),
-            stand: StandDrawFacts::of(entity),
             world_z_leptons_off_map: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
                 status.on_bridge(),
@@ -1058,12 +1060,7 @@ impl ObjectRecord {
             } else {
                 primary_facing
             },
-            kratos_ae_stats: entity.kratos_ae_stats().clone(),
         }
-    }
-
-    pub(crate) fn kratos_ae_stats(&self) -> &crate::sim::kratos_attach_effect::KratosAeStats {
-        &self.kratos_ae_stats
     }
 
     pub(crate) fn stable_id(&self) -> u64 {
