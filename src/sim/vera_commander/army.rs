@@ -64,7 +64,7 @@ mod primary;
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
-mod sniper;
+pub(super) mod sniper;
 mod gunner_cover;
 pub(super) mod specialists;
 mod kite;
@@ -2421,7 +2421,7 @@ pub(crate) fn think_keeping(
                     .seen
                     .iter()
                     .filter(|e| e.kind.fights() || e.kind == Kind::Defense);
-                objective::engage(sim, profiles, state, orders, &chosen, threats);
+                objective::engage(sim, rules, view, profiles, state, orders, &chosen, threats);
             }
             if tuning.next_gen && alarm.approach.is_some() && state.mode != Mode::Retreat {
                 orders.intercept(state, &chosen, cell);
@@ -4104,7 +4104,7 @@ fn advance_with_team(
                     && (e.kind.fights() || e.kind == Kind::Defense)
                     && (!on_site || objective::threatens(e, &force, profiles)))
         });
-        objective::engage(sim, profiles, state, orders, &group, contacts);
+        objective::engage(sim, rules, view, profiles, state, orders, &group, contacts);
     }
     // Close to the target: break it, defenses first, fighting what comes.
     if close {

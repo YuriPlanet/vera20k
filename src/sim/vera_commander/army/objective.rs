@@ -260,6 +260,8 @@ fn target_value(
 /// once per group so a large map's distant contacts cost no work per unit.
 pub(super) fn engage<'a>(
     sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
@@ -326,6 +328,14 @@ pub(super) fn engage<'a>(
         if let Some((_, enemy, damage)) = selected {
             if enemy.kind == Kind::Harvester {
                 miner_slots -= 1;
+            }
+            if intercept::run_over(sim, rules, view, profiles, unit, p, enemy) {
+                orders.move_to_exact(state, unit, enemy.cell);
+                if state.orders.get(&unit.id).is_some_and(|o| o.kind == MOVE && o.target == cell_key(enemy.cell)) {
+                    orders.assign_damage(enemy, i64::from(enemy.hp));
+                    orders.hold(unit.id);
+                    continue;
+                }
             }
             orders.assign_damage(enemy, damage);
             orders.attack(state, &[unit], enemy);

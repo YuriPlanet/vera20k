@@ -67,6 +67,36 @@ fn covered(view: &View, profiles: &Profiles, hull: &Profile, enemy: &Seen) -> bo
     })
 }
 
+/// Close only on the infantry target the group already chose. A tank
+/// keeps its place in the attack and does not chase a different squad.
+pub(super) fn run_over(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    tank: &Own,
+    hull: &Profile,
+    enemy: &Seen,
+) -> bool {
+    let distance = distance_sq(tank.cell, enemy.cell);
+    tank.kind == Kind::Vehicle
+        && enemy.kind == Kind::Infantry
+        && !enemy.invulnerable
+        && !tank.docked
+        && !tank.deployed
+        && !tank.airborne
+        && tank.on_bridge == enemy.on_bridge
+        && !hull.flies
+        && !hull.parasite
+        && hull.speed > 0
+        && tank.hp > hull.hp / 2
+        && distance > 0
+        && distance <= hull.ground_range.clamp(3, 5).pow(2)
+        && crush(sim, rules, tank, enemy)
+        && unit_reaches(sim, profiles, tank, enemy.cell, 0)
+        && (tank.invulnerable || !covered(view, profiles, hull, enemy))
+}
+
 pub(super) fn local<'a>(
     sim: &Simulation,
     rules: &RuleSet,
@@ -146,7 +176,7 @@ pub(super) fn local<'a>(
                 || tank.on_bridge != enemy.on_bridge
                 || d == 0
                 || d > (if foot {
-                    3
+                    hull.ground_range.clamp(3,5)
                 } else if home {
                     30
                 } else {
@@ -159,7 +189,7 @@ pub(super) fn local<'a>(
             }
 
             if foot {
-                if !crush(sim, rules, tank, enemy) || covered(view, profiles, hull, enemy) {
+                if !run_over(sim, rules, view, profiles, tank, hull, enemy) {
                     continue;
                 }
                 orders.move_to_exact(state, tank, enemy.cell);

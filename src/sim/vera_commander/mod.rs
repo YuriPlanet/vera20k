@@ -1154,6 +1154,7 @@ fn think_with_cache(
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control);
     if controls_forces && tuning.next_gen {
+        army::sniper::assign(&view, profiles, &mut orders);
         if !tuning.turtle {
             army::receive_landing(sim, &view, profiles, &mut state.army, &mut orders);
             orders.begin_jobs(&state.army, &view);

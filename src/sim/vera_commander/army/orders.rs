@@ -66,6 +66,10 @@ pub(crate) struct Orders<'a> {
     /// Projected damage from this decision only. Siege, individual fire and
     /// the final group order all need to know which targets are covered.
     assigned_damage: BTreeMap<u64, i64>,
+    /// Long-range anti-infantry guns can join a column without
+    /// inheriting its explicit attacks on hard targets.
+    pub(super) marksmen: BTreeSet<u64>,
+    pub(super) soft_targets: BTreeSet<u64>,
     /// Live requests from staged spies. Rebuilt every think, never an order
     /// to walk past a detector on the assumption a missile will hit.
     pub(super) spy_cover: BTreeMap<u64, u64>,
@@ -87,6 +91,8 @@ impl<'a> Orders<'a> {
             hold: BTreeSet::new(),
             firing: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
+            marksmen: BTreeSet::new(),
+            soft_targets: BTreeSet::new(),
             spy_cover: BTreeMap::new(),
             watch: None,
         }
@@ -242,6 +248,11 @@ impl<'a> Orders<'a> {
         let mut group = Vec::new();
         for &unit in units {
             if unit.docked || self.held(unit.id) {
+                continue;
+            }
+            if matches!(kind, ATTACK | STRIKE_ATTACK) && self.marksmen.contains(&unit.id)
+                && !self.soft_targets.contains(&target)
+            {
                 continue;
             }
             // Deployed infantry near its post remembers the order in place.

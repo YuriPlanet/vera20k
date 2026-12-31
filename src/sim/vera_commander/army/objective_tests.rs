@@ -352,6 +352,8 @@ fn next_gen_switches_off_bait_but_keeps_an_equally_good_target() {
     let mut orders = Orders::new(f.key("Americans"), 1000, 1000);
     objective::engage(
         &f.sim,
+        &f.rules,
+        &huts_view(1000, vec![], vec![]),
         &f.profiles,
         &mut state,
         &mut orders,
@@ -363,6 +365,8 @@ fn next_gen_switches_off_bait_but_keeps_an_equally_good_target() {
     let mut orders = Orders::new(f.key("Americans"), 1045, 1045);
     objective::engage(
         &f.sim,
+        &f.rules,
+        &huts_view(1000, vec![], vec![]),
         &f.profiles,
         &mut state,
         &mut orders,
@@ -715,6 +719,8 @@ fn next_gen_infantry_can_screen_without_overwriting_other_assignments() {
     let contacts = [f.enemy(11, "TOWER", (13, 10), 500)];
     objective::engage(
         &f.sim,
+        &f.rules,
+        &huts_view(1000, vec![], vec![]),
         &f.profiles,
         &mut state,
         &mut orders,
@@ -1949,6 +1955,14 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     };
     assert_eq!(decide(&v, false), Some((MOVE, cell_key((11,10)))));
     assert_eq!(decide(&v, true), None);
+    let mut attack = ArmyState::default();
+    attack.wave.push(tank);
+    let mut orders = Orders::new(v.owner, 900, 900);
+    v.seen[0].kind = Kind::Infantry;
+    objective::engage(&f.sim, &f.rules, &v, &f.profiles, &mut attack, &mut orders,
+        &[&v.own[0]], v.seen.iter());
+    assert_eq!(attack.orders[&tank].kind, MOVE);
+    assert!(attack.wave.contains(&tank));
     v.seen = vec![f.enemy(flyer, "JET", (10, 12), 150)];
     assert_eq!(decide(&v, false), None, "a flying infantry profile is not a ground victim");
     v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];

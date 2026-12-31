@@ -1,4 +1,4 @@
-//! Sniper IFVs shoot from outside visible return fire, then relocate as
+//! Infantry and vehicle-mounted snipers shoot from outside visible return fire, then relocate as
 //! the enemy closes. Use the passenger weapon, not the empty hull.
 use super::*;
 
@@ -11,6 +11,24 @@ fn sniper_weapon(gun: &Profile) -> bool {
     i64::from(inf_rate) > 2 * i64::from(hard_rate)
 }
 
+pub(in super::super) fn assign(view: &View, profiles: &Profiles, orders: &mut Orders<'_>) {
+    for u in view.army().filter(|u| matches!(u.kind, Kind::Infantry | Kind::Vehicle)) {
+        if (u.kind == Kind::Infantry
+            || profiles.get(u.type_id).is_some_and(|p| p.gunner && !u.cargo.is_empty()))
+            && fighting_profile(profiles, u).is_some_and(sniper_weapon)
+        {
+            orders.marksmen.insert(u.id);
+        }
+    }
+    if !orders.marksmen.is_empty() {
+        orders.soft_targets.extend(
+            view.contacts()
+                .filter(|u| u.kind == Kind::Infantry && profiles.get(u.type_id).is_some_and(|p| !p.flies))
+                .map(|u| u.id),
+        );
+    }
+}
+
 pub(super) fn kite(
     sim: &Simulation,
     view: &View,
@@ -20,22 +38,14 @@ pub(super) fn kite(
 ) {
     let mut targeted = BTreeSet::new();
     let mut contacts = None;
-    for u in view
-        .army()
-        .filter(|u| u.kind == Kind::Vehicle && !u.docked)
-    {
-        let Some(&passenger) = u.cargo.first() else {
-            continue;
-        };
-        if orders.held(u.id) || !profiles.get(u.type_id).is_some_and(|p| p.gunner) {
+    if orders.marksmen.is_empty() {
+        assign(view, profiles, orders);
+    }
+    for u in view.army().filter(|u| !u.docked && !u.deployed) {
+        if orders.held(u.id) || !orders.marksmen.contains(&u.id) {
             continue;
         }
-        let Some(gun) = profiles.part(Part::Gunner(u.type_id, passenger)) else {
-            continue;
-        };
-        if !sniper_weapon(gun) {
-            continue;
-        }
+        let Some(gun) = fighting_profile(profiles, u) else { continue };
         let range = gun.ground_range.min(30);
         let (index, reach) = contacts.get_or_insert_with(|| {
             let mut longest = 0;
@@ -167,6 +177,13 @@ fn loaded_sniper_backs_off_then_resumes_fire() {
         cargo: vec![],
         invulnerable: false,
     });
+    let mut checked = Orders::new(view.owner, 1, 0);
+    assign(&view, &profiles, &mut checked);
+    let mut state = ArmyState::default();
+    checked.issue_attack(&mut state, &[&view.own[0]], 999);
+    assert!(state.orders.is_empty(), "do not inherit the column's hard target");
+    checked.issue_attack(&mut state, &[&view.own[0]], 2);
+    assert_eq!(state.orders[&1].target, 2);
     let index = super::super::view::ContactGrid::new(view.contacts());
     assert_eq!(index.within((23, 25), 6).count(), 1);
     assert_eq!(index.within((23, 25), 5).count(), 0);

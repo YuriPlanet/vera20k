@@ -191,6 +191,11 @@ pub(super) fn plan<'a>(
         );
         let hp = i64::from(object.hp.max(1));
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
+        // A priority bonus can rank profitable strikes. It cannot pay
+        // for a lost airframe, especially on a partial hit.
+        if tuning.next_gen && !pays(profile.cost, damage, hp, loss) {
+            continue;
+        }
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
             if marks.is_empty() && profile.kind==Kind::Defense && profile.hits_ground()
@@ -250,6 +255,61 @@ fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) ->
     let gain = broken(worth, damage, hp.max(1));
     let loss = value * lost / 1000;
     (gain, loss, damage)
+}
+
+fn pays(cost: i32, damage: i64, hp: i64, loss: i64) -> bool {
+    loss == 0 || i64::from(cost.max(0)).saturating_mul(damage.min(hp)) / hp.max(1) > loss
+}
+
+#[test]
+fn priority_does_not_pay_for_lost_airframes() {
+    assert!(pays(2000, 500, 500, 1200));
+    assert!(!pays(2000, 200, 500, 1200));
+    assert!(!pays(500, 1000, 200, 600));
+}
+
+/// Mobile AA can converge after takeoff. Check the remaining run
+/// using the formation actually arriving, not the original runway roster.
+fn costly_run(dangers: &Dangers, profiles: &Profiles, unit: &Own, target: &Seen, group: &[&Own]) -> bool {
+    let (Some(jet), Some(victim)) = (profiles.get(unit.type_id), profiles.get(target.type_id)) else {
+        return false;
+    };
+    let nearby = group
+        .iter()
+        .copied()
+        .filter(|j| {
+            j.airborne
+                && j.ammo_full
+                && distance_sq(j.cell, unit.cell) <= 10 * 10
+                && j.type_id == unit.type_id
+        })
+        .count()
+        .max(1) as i64;
+    let hp = i64::from(unit.hp.max(1)) * nearby;
+    let fire = dangers.fire_at(profiles, jet);
+    let there = dangers.lost_along(&fire, hp, JET_TILE_FRAMES, unit.cell, target.cell).unwrap_or(0);
+    let over = dangers
+        .threats
+        .iter()
+        .zip(&fire)
+        .filter(|(threat, _)| {
+            profiles.get(threat.type_id).is_some_and(|p| {
+                p.air_range > 0 && distance_sq(threat.cell, target.cell) <= (p.air_range.min(64) + 1).pow(2)
+            })
+        })
+        .map(|(_, rate)| *rate)
+        .sum::<i64>()
+        * DWELL_FRAMES
+        / hp;
+    let (_, loss, damage) = weigh(
+        i64::from(victim.cost),
+        jet.sortie_vs(victim) * nearby,
+        i64::from(target.hp),
+        i64::from(jet.cost) * nearby,
+        there,
+        over,
+    );
+    !pays(victim.cost, damage, i64::from(target.hp), loss)
 }
 
 /// What a strike that deals `sortie` breaks of a target worth `worth` with
@@ -408,6 +468,13 @@ pub(super) fn fly(
         let recall = tuning.next_gen && unit.ammo_full && seen.is_some()
             && target.is_some_and(|id| crate::sim::commander_bridge::strike_sheltered(sim, rules, id)
                 || view.contact(id).is_some_and(|site| bridges::spare_site(sim,rules,view,profiles,state,site)));
+        let recall = recall || (tuning.next_gen && unit.ammo_full
+            && matches!(now, FlightLeg::Out | FlightLeg::Attacking)
+            && target.and_then(|id| view.contact(id)).is_some_and(|e| {
+                let d = distance_sq(unit.cell, e.cell);
+                d > 3 * 3 && d <= STRIKE_NEAR * STRIKE_NEAR
+                    && costly_run(dangers, profiles, unit, e, strike)
+            }));
         let redirect = recall && matches!(now, FlightLeg::Out | FlightLeg::Attacking);
         if recall {
             if target == state.strike_target {
@@ -541,7 +608,19 @@ impl Ways {
                 )
             })
             .as_ref()
-            .and_then(|way| way.next_from(unit.cell, TURN_NEAR))
+            .and_then(|way| {
+                let turn = way.next_from(unit.cell, TURN_NEAR)?;
+                // Skipping a nearby waypoint can cut across a gun the
+                // planned path avoided, especially on the way home.
+                if way.turns.first().is_some_and(|&first| first != turn)
+                    && let Some(p) = profiles.get(unit.type_id)
+                    && dangers.lost_along(&dangers.fire_at(profiles,p), i64::from(unit.hp.max(1)),
+                        JET_TILE_FRAMES, unit.cell, turn).is_some_and(|loss| loss > way.lost)
+                {
+                    return way.next_from(unit.cell, 3);
+                }
+                Some(turn)
+            })
             .unwrap_or(to)
     }
 }

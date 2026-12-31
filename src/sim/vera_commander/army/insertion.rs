@@ -192,7 +192,7 @@ pub(crate) fn request_carrier(
             } else if !distant || !prize(sim, rules, p, e) {
                 continue;
             }
-            if drop_site(zones, v, p, v.base_center, e, reach).is_none() {
+            if drop_site(sim, zones, v, p, v.base_center, e, reach).is_none() {
                 continue;
             }
             // Rank the route before the price. A car at home cannot
@@ -269,7 +269,7 @@ pub(crate) fn opportunity(
                     && distance_sq(e.cell, v.base_center) > 15 * 15
                     && prize(sim, rules, p, e)
                     && unit_reaches(sim, p, u, e.cell, 4)
-                    && approach(sim.zone_grid(), v, p, u, e, false).is_some()
+                    && approach(Some(sim), v, p, u, e, false).is_some()
             })
     })
 }
@@ -321,29 +321,31 @@ pub(super) fn can_fly(
                 && distance_sq(u.cell, rider.cell) <= 18 * 18
                 && available(v, p, s, u, true)
                 && tech_rides::fits(sim, rules, u, rider)
-                && approach(sim.zone_grid(), v, p, u, target, true).is_some()
+                && approach(Some(sim), v, p, u, target, true).is_some()
         })
     })
 }
 
 fn approach(
-    zones: Option<&ZoneGrid>,
+    world: Option<&Simulation>,
     v: &View,
     p: &Profiles,
     u: &Own,
     e: &Seen,
     air: bool,
 ) -> Option<Cell> {
-    let zones = zones?;
+    let sim = world?;
+    let zones = sim.zone_grid()?;
     let driver = if air {
         None
     } else {
         Some(reach_in_grid(zones, p, u)?)
     };
-    drop_site(zones, v, p, u.cell, e, driver)
+    drop_site(sim, zones, v, p, u.cell, e, driver)
 }
 
 fn drop_site(
+    sim: &Simulation,
     zones: &ZoneGrid,
     v: &View,
     p: &Profiles,
@@ -388,7 +390,7 @@ fn drop_site(
             {
                 continue;
             }
-            if air && (!transports::clear_leg(v,p,from,at)
+            if air && (!transports::clear_leg(v,p,at,at)
                 || v.contacts().any(|enemy| staging::contact_range(enemy,p,true,false)
                     .is_some_and(|r| r > 0 && distance_sq(enemy.cell,at) <= (r.min(64)+3).pow(2)))) {
                 continue;
@@ -397,7 +399,15 @@ fn drop_site(
                 g.detect_disguise && distance_to_way_sq(enemy.cell, at, e.cell) <= 81)) {
                 continue;
             }
-            let key = (distance_sq(e.cell, at), distance_sq(from, at), at);
+            // Check the same two legs the pilot will actually fly. A
+            // screened straight line does not rule out a safe landing.
+            let distance = if air {
+                let Some(turn) = transports::shuttle_leg(sim, v, p, from, at, None) else { continue };
+                isqrt(distance_sq(from, turn)) + isqrt(distance_sq(turn, at))
+            } else {
+                isqrt(distance_sq(from, at))
+            };
+            let key = (distance_sq(e.cell, at), distance, at);
             if best.is_none_or(|old| key < old) {
                 best = Some(key);
             }
@@ -447,7 +457,10 @@ pub(super) fn manage_raids(
     }
     let launch = launch && enabled;
     let mut home_crew = BTreeSet::new();
-    let starting = launch && frame >= s.insertion_retry && s.mode != Mode::Retreat;
+    // A coastal alarm reserves combat troops and engineers. An idle
+    // aircraft can still take a staged spy through a checked corridor.
+    let air_raid = enabled && !s.spy_goals.is_empty();
+    let starting = (launch || air_raid) && frame >= s.insertion_retry && s.mode != Mode::Retreat;
     // The boarding pass runs after raid selection. Reserve distinct pairs
     // up to its actual crew allowance before raids take either member.
     if starting && let Some(need) = repair_need(v,p,tuning,s).filter(|n| n.more > 0) {
@@ -477,7 +490,7 @@ pub(super) fn manage_raids(
                 break;
             }
             let spy = rider.disguised_as_enemy && p.get(rider.type_id).is_some_and(|t| t.spy);
-            if home_crew.contains(&rider.id)
+            if (!launch && !spy) || home_crew.contains(&rider.id)
                 || !(spy || rider.kind == Kind::Engineer)
                 || rider.in_team
                 || rider.docked
@@ -510,6 +523,7 @@ pub(super) fn manage_raids(
                             .iter()
                             .any(|r| r.released.is_none() && r.carrier == u.id)
                         && distance_sq(rider.cell, u.cell) <= 18 * 18
+                        && (launch || p.get(u.type_id).is_some_and(|t| t.flies))
                         && available(v, p, s, u, spy)
                         && tech_rides::fits(sim, rules, u, rider)
                         && p.get(u.type_id).is_some_and(|t| {
@@ -560,7 +574,7 @@ pub(super) fn manage_raids(
                     .copied()
                     .find(|u| {
                         p.get(u.type_id).is_some_and(|t| {
-                            approach(sim.zone_grid(), v, p, u, e, t.flies).is_some_and(|at| {
+                            approach(Some(sim), v, p, u, e, t.flies).is_some_and(|at| {
                                 // A wide berth around defenses can put the exit
                                 // beyond the usual walking threshold. Don't pick
                                 // up the spy again for a flight to the same spot.
@@ -662,7 +676,9 @@ pub(super) fn manage_raids(
             }
             continue;
         }
-        if !aboard && (age > 450 || !launch || rider.is_none() || u.passengers > 0) {
+        let continue_pickup = launch || (enabled && r.spy && s.mode != Mode::Retreat
+            && p.get(u.type_id).is_some_and(|t| t.flies));
+        if !aboard && (age > 450 || !continue_pickup || rider.is_none() || u.passengers > 0) {
             if rider.is_some_and(|w| w.mission == Some(MissionType::Enter))
                 && s.orders
                     .get(&r.passenger)
@@ -688,7 +704,7 @@ pub(super) fn manage_raids(
                     prize(sim, rules, p, e)
                 }
         });
-        let site = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air));
+        let site = target.and_then(|e| approach(Some(sim), v, p, u, e, air));
         if !aboard {
             if let Some(w) = rider
                 && site.is_some()
@@ -759,10 +775,12 @@ pub(super) fn manage_raids(
                 }
                 send = true;
             } else if air {
-                // approach() checked this exact corridor and the walk to the door.
-                // A second path search could send the spy over a different gun.
-                o.move_to_exact(s, u, at);
-                send = true;
+                let previous = s.orders.get(&u.id).filter(|o| o.kind == MOVE)
+                    .map(|o| decode_cell_key(o.target));
+                if let Some(turn) = transports::shuttle_leg(sim, v, p, u.cell, at, previous) {
+                    o.move_to_exact(s, u, turn);
+                    send = true;
+                }
             } else if let (Some(grid), Some(ty)) = (dangers, p.get(u.type_id)) {
                 let fire = grid.fire_at(p, ty);
                 if let Some(way) = route::find(
@@ -1129,7 +1147,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         ..factory.clone()
     });
     let pad = approach(
-        sim.zone_grid(),
+        Some(&sim),
         &arrived,
         &p,
         &arrived.own[0],
@@ -1163,18 +1181,18 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     assert!(!has_spy_lift(&sim, &rules, &v, &p, &s, agent));
     let e = &v.seen[0];
     assert_eq!(approach(None, &v, &p, &heli, e, true), None);
-    let pad = approach(sim.zone_grid(), &v, &p, &heli, e, true).unwrap();
+    let pad = approach(Some(&sim), &v, &p, &heli, e, true).unwrap();
     assert!(distance_sq(pad, e.cell) >= 100);
     let corner = Seen {
         cell: (2, 3),
         ..e.clone()
     };
-    let pad = approach(sim.zone_grid(), &v, &p, &heli, &corner, true).unwrap();
+    let pad = approach(Some(&sim), &v, &p, &heli, &corner, true).unwrap();
     assert!(distance_sq(pad, corner.cell) >= 100);
     assert!(pad.0 < v.map_size.0 && pad.1 < v.map_size.1);
     assert!(
         distance_sq(
-            approach(sim.zone_grid(), &v, &p, &v.own[2], e, false).unwrap(),
+            approach(Some(&sim), &v, &p, &v.own[2], e, false).unwrap(),
             e.cell
         ) <= 9
     );

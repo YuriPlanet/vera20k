@@ -691,6 +691,8 @@ fn next_gen_concentrates_fire_without_overkill_or_chasing() {
     ];
     objective::engage(
         &sim,
+        &rules,
+        &huts_view(90, vec![], vec![]),
         &profiles,
         &mut state,
         &mut orders,
@@ -702,6 +704,8 @@ fn next_gen_concentrates_fire_without_overkill_or_chasing() {
     assert!(orders.held(1) && orders.held(2));
     objective::engage(
         &sim,
+        &rules,
+        &huts_view(90, vec![], vec![]),
         &profiles,
         &mut state,
         &mut orders,
