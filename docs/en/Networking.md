@@ -857,9 +857,9 @@ An offline skirmish loaded from a save does the same, and its replay begins
 where the save was loaded. A replay that begins at a save opens only in a
 version of the game with the same save layout. A save from before this has no
 replay, nor has a loaded match with mod or map modules.
-After an online match the game also sends that file to the lobby, which keeps it if the match was
-open to anyone ([Match replays](lobby-protocol.md#match-replays)); `[VERA] ShareReplays=no` stops
-the sending. The browser build records no `.vrep`, so a match of browser players alone has none.
+After an online match that was open to anyone the game also sends that file to the lobby, which
+asked for it as the match began ([Match replays](lobby-protocol.md#match-replays));
+`[VERA] ShareReplays=no` stops the sending. The browser build records no `.vrep`, so a match of browser players alone has none.
 What cannot be played back leaves a JSON log of its commands and hashes for a bug
 report: campaign missions, generated maps, a network match from the point where
 the player rejoined it, and a match that an internal error cut off. So does a
