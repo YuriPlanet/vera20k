@@ -918,9 +918,66 @@ fn refinery_exits(
     exits
 }
 
-// A deployed refinery can keep working while its gun defends the site.
-// Count all nearby attackers firing throughout the time the gun would need
-// to clear them one at a time. The engine still acquires and fires normally.
+// Keep reach and damage on the same weapon. The longest range and the
+// strongest shot in a profile can belong to different slots.
+struct Exchange {
+    reach: i32,
+    volley: i64,
+    rate: i64,
+}
+
+fn ground_fire(
+    sim: &Simulation,
+    rules: &RuleSet,
+    source: u64,
+    target: u64,
+    defending: bool,
+) -> Option<Exchange> {
+    use crate::sim::combat::combat_weapon::{
+        attacker_facts_with_gattling_stage, select_weapon_against,
+    };
+    let actors = sim.entities();
+    let (unit, hot) = actors.get_with_hot(source)?;
+    let ty = sim.interner().object_type(unit.type_ref(), rules)?;
+    let victim = actors.get(target)?;
+    let facts = attacker_facts_with_gattling_stage(
+        unit, hot.mission(), ty, actors.gattling(source).stage(),
+    );
+    let (_, selected) = select_weapon_against(
+        rules, unit, ty, &facts, Some(&TargetKind::Entity(target)), actors,
+        sim.terrain_objects(), sim.overlay_grid(), sim.session().binary_frame(),
+        sim.interner(), sim.resolved_terrain(), Some(sim.house_alliances()),
+    )?;
+    let selected = selected?;
+    let gun = selected.weapon;
+    let target_type = sim.interner().object_type(victim.type_ref(), rules)?;
+    // A shield may change the target armor or absorb the first volley.
+    if victim.shield().is_some() {
+        return None;
+    }
+    let hit = selected.warhead.interaction(target_type.armor_id());
+    if !hit.can_fire() || gun.range_leptons <= 0 || gun.damage <= 0 {
+        return None;
+    }
+    // A closing enemy can get inside a gun's minimum range. Do not
+    // count on passive defense if the engine may never take the shot.
+    if defending && (!ty.can_passive_acquire || !hit.can_passively_acquire()
+        || gun.minimum_range_leptons > 0 || gun.suicide
+        || unit.emp_remaining() > 0 || hot.status().is_offline()
+        || (unit.category().is_structure() && !unit.building_online())
+        || !target_type.legal_target)
+    {
+        return None;
+    }
+    let percent = (f64::from_bits(hit.multiplier().bits()) * 100.0).round() as i64;
+    let volley = i64::from(gun.damage).saturating_mul(percent)
+        .saturating_mul(i64::from(gun.burst.max(1))) / 100;
+    let rate = volley.saturating_mul(1000) / i64::from(gun.rof.max(1));
+    (rate > 0).then_some(Exchange { reach: gun.range_leptons, volley, rate })
+}
+
+// Let an armed refinery keep working or finish relocating under light
+// fire. Assume every attacker fires until the last one is dealt with.
 fn can_defend_refinery<'a>(
     sim: &Simulation,
     rules: &RuleSet,
@@ -928,32 +985,29 @@ fn can_defend_refinery<'a>(
     hull: &Profile,
     attackers: impl Iterator<Item = (&'a Seen, &'a Profile)>,
 ) -> bool {
-    let Some((building, hot)) = sim.entities().get_with_hot(miner.id) else {
-        return false;
-    };
-    if !sim.interner().object_type(miner.type_id, rules).is_some_and(|ty| ty.can_passive_acquire)
-        || !building.building_online()
-        || building.emp_remaining() > 0
-        || hot.status().is_offline()
-    {
-        return false;
-    }
     let mut incoming = 0i64;
+    let mut opening = 0i64;
     let mut frames = 0i64;
     for (enemy, gun) in attackers {
-        let reach = hull.damaging_range[gun.armor];
-        let rate = hull.rate_vs(gun).min(i64::from(hull.vs_plain[gun.armor]));
-        if enemy.invulnerable || gun.flies || rate <= 0 || reach == 0
-            || reach < gun.damaging_range[hull.armor]
-            || !sim.interner().object_type(enemy.type_id, rules).is_some_and(|ty| ty.legal_target)
-        {
+        if enemy.invulnerable || gun.flies || hull.rate_vs(gun) <= 0 {
             return false;
         }
-        incoming = incoming.saturating_add(gun.rate_vs(hull));
-        frames = frames.saturating_add((i64::from(enemy.hp.max(1)) * 1000 + rate - 1) / rate);
-        // Rates are per 1000 frames. Leave if the estimated loss exceeds
-        // one fifth of the refinery's remaining health.
-        if incoming.saturating_mul(frames) > i64::from(miner.hp) * 200 {
+        let Some(ours) = ground_fire(sim, rules, miner.id, enemy.id, true) else {
+            return false;
+        };
+        let Some(theirs) = ground_fire(sim, rules, enemy.id, miner.id, false) else {
+            return false;
+        };
+        if ours.reach < theirs.reach {
+            return false;
+        }
+        incoming = incoming.saturating_add(theirs.rate.max(gun.rate_vs(hull)));
+        opening = opening.saturating_add(theirs.volley);
+        frames = frames.saturating_add((i64::from(enemy.hp.max(1)) * 1000 - 1) / ours.rate + 1);
+        // Budget one fifth of current health, including the first volley
+        // even if an attacker is about to die. Rates are per 1000 frames.
+        let damage = opening.saturating_mul(1000).max(incoming.saturating_mul(frames));
+        if damage > i64::from(miner.hp) * 200 {
             return false;
         }
     }
@@ -993,7 +1047,7 @@ fn shelter(
     }) {
         return None;
     }
-    if packed.is_some()
+    if (hull.mobile_refinery || hull.deploys_into_refinery)
         && can_defend_refinery(sim, rules, miner, hull, threats.iter().filter_map(
             |&(cell, radius, enemy, gun, threatens)| {
                 (threatens && distance_sq(from, cell) <= radius * radius).then_some((enemy, gun))

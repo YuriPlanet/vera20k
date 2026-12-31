@@ -47,7 +47,7 @@ fn miner_site_rules(range: i32, defense: &str) -> RuleSet {
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n4=PATCH\n\
          [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n4=RIG\n[FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
-         [InfantryTypes]\n0=HAND\n[HAND]\nSlaved=yes\n[PATCH]\n{defense}Strength=1000\nRefinery=yes\nUndeploysInto=RIG\nFoundation=2x2\n[RIG]\nStrength=1000\nSpeed=5\nEnslaves=HAND\nDeploysInto=PATCH\n\
+         [InfantryTypes]\n0=HAND\n[HAND]\nSlaved=yes\n[PATCH]\n{defense}Strength=1000\nRefinery=yes\nUndeploysInto=RIG\nFoundation=2x2\n[RIG]\n{defense}Strength=1000\nResourceGatherer=yes\nSpeed=5\nEnslaves=HAND\nDeploysInto=PATCH\n\
          [Warheads]\n0=AP\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
@@ -56,6 +56,8 @@ fn miner_site_rules(range: i32, defense: &str) -> RuleSet {
          [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [CMIN]\nStrength=1000\nCost=1400\nSpeed=6\nSight=4\nHarvester=yes\nTeleporter=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
+         [Mortar]\nDamage=60\nROF=10\nRange=7\nMinimumRange=4\nWarhead=AP\nProjectile=SHELL\n\
+         [LongGun]\nDamage=1\nROF=60\nRange=9\nWarhead=AP\nProjectile=SHELL\n\
          [SiteGun]\nDamage=60\nROF=10\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
          [Cannon]\nDamage=90\nROF=60\nRange={range}\nWarhead=AP\nProjectile=SHELL\n\
          [SHELL]\nAG=yes\n\
@@ -2274,20 +2276,30 @@ fn a_refinery_only_stands_its_ground_when_its_gun_can_win_safely() {
     let armed = "Primary=SiteGun\n";
     // Even outside firing range, a lone approaching vehicle should not
     // interrupt work. Losing the weapon, range or health changes the trade.
-    for (defense, range, health, count, should_pack) in [
-        (armed, 5, 1000, 1, false),
-        (armed, 5, 1000, 2, true),
-        (armed, 5, 200, 1, true),
-        (armed, 7, 1000, 1, true),
-        ("", 5, 1000, 1, true),
+    for (site, defense, range, health, count, should_escape) in [
+        ("RIG", armed, 5, 1000, 1, false),
+        ("RIG", armed, 5, 200, 1, true),
+        ("PATCH", armed, 5, 1000, 1, false),
+        ("PATCH", armed, 5, 1000, 2, true),
+        ("PATCH", armed, 5, 200, 1, true),
+        ("PATCH", armed, 7, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nSecondary=LongGun\n", 7, 1000, 1, true),
+        ("PATCH", "", 5, 1000, 1, true),
+        ("PATCH", "Primary=Mortar\n", 5, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nCanPassiveAquire=no\n", 5, 1000, 1, true),
+        ("PATCH", armed, 5, 80, 1, true),
     ] {
         let mut rules = miner_site_rules(range, defense);
         rules.set_buildup_control_for_test("PATCH", [0, 17, 3]);
         let (mut sim, owner) = arena(&rules, &[], &[], &[]);
-        let id = sim.spawn_object("PATCH", "Russians", 29, 31, 0, &rules).unwrap();
+        let id = sim.spawn_object(site, "Russians", 29, 31, 0, &rules).unwrap();
         sim.entities_mut_for_test().health_mut_for_test(id).unwrap().set_for_test(health);
         for y in 31..31 + count {
-            sim.spawn_object("HTNK", "Americans", 36, y, 0, &rules).unwrap();
+            let x = if defense.contains("Mortar") { 32 } else { 36 };
+            let enemy = sim.spawn_object("HTNK", "Americans", x, y, 0, &rules).unwrap();
+            if health == 80 {
+                sim.entities_mut_for_test().health_mut_for_test(enemy).unwrap().set_for_test(30);
+            }
         }
         let profiles = model::Profiles::new(sim.interner(), &rules);
         let mut options = tuning(true);
@@ -2296,10 +2308,11 @@ fn a_refinery_only_stands_its_ground_when_its_gun_can_win_safely() {
             &sim, &rules, &profiles, &options, owner, &mut explored_state(),
             Dice::new(1), true, &mut Routes::default(),
         );
-        let packing = groups.iter().flatten().any(|order| {
-            matches!(order.payload, Command::UndeployBuilding { entity_id } if entity_id == id)
+        let escaping = groups.iter().flatten().any(|order| {
+            matches!(order.payload, Command::UndeployBuilding { entity_id }
+                | Command::Move { entity_id, .. } if entity_id == id)
         });
-        assert_eq!(packing, should_pack, "range {range}, hp {health}, count {count}, {defense}");
+        assert_eq!(escaping, should_escape, "{site}, range {range}, hp {health}, count {count}, {defense}");
     }
 }
 
