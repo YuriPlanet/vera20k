@@ -448,6 +448,7 @@ fn unit_should_crush(
                 victim,
                 entities.mover_facts(source).unwrap_or_default(),
                 binary_frame,
+                entities.invulnerability(source),
             ),
             |owner| {
                 crate::sim::combat::combat_weapon::is_ally_by_object(

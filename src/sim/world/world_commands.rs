@@ -2689,7 +2689,7 @@ impl Simulation {
                             return None;
                         }
                         if crate::sim::superweapon::invulnerability::is_invulnerable(
-                            b.invulnerability(),
+                            self.substrate.entities.invulnerability(*target_building_id).as_ref(),
                             self.session.binary_frame(),
                         ) {
                             return None;

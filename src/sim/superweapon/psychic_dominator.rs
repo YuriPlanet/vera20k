@@ -1113,7 +1113,7 @@ fn ares_fire(
         );
         let controlled = entity.seldom.mind_control.controller().is_some();
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability(),
+            sim.substrate.entities.invulnerability(id).as_ref(),
             frame,
         ) || object.balloon_hover
             || crate::sim::movement::air_movement::is_high_flying(

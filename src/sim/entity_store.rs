@@ -48,6 +48,7 @@ mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
+mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
 mod rare_links;
@@ -202,6 +203,11 @@ struct Columns {
     /// the all-`None` default; `insert` stores `Sparse::EMPTY` and a
     /// load transfers the wire's value by move.
     rare_links: Vec<Sparse<crate::sim::game_entity_state::RareEntityLinks>>,
+    /// Iron Curtain / Force Shield state, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write; `Some` (even a spent timer)
+    /// is a real saved/hash state, distinct from `None`. `insert` installs
+    /// `None` and a load transfers the wire's value by move.
+    invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

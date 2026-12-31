@@ -1113,7 +1113,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 10),
+                ("sim/game_entity/attachments.rs", 8),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
@@ -1468,6 +1468,60 @@ fn rare_links_is_owned_only_by_the_entity_store_column() {
                 "fn take_behind_anim(",
                 "fn expire_behind_anim(",
                 "fn hash_behind_anim(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Invulnerability lives only in the `Columns` column
+/// (`sim/entity_store/invulnerability.rs`). `Attachments` no longer
+/// carries it, and no other production file defines an invulnerability
+/// accessor or writer: readers and writers go through the store.
+/// `walks.rs` `LiveSlot::invulnerability` is a delegate to the column.
+/// The `InvulnerabilityState` state methods and the curtain's pure
+/// helpers keep their own signatures; the store module is their only
+/// production caller for the column.
+#[test]
+fn invulnerability_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    invulnerability:"),
+                "{} still references Attachments.invulnerability",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::invulnerability` is a delegate.
+        // `building_art_state.rs` `TintSample::invulnerability` is the
+        // building relight sample's own field, not the column.
+        if file.rel.as_str() != "sim/entity_store/invulnerability.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+            && file.rel.as_str() != "sim/building_art_state.rs"
+        {
+            for accessor in [
+                "fn invulnerability(",
+                "fn invulnerability_at(",
+                "fn invulnerability_slot_at(",
+                "fn set_invulnerability(",
+                "fn invulnerability_mut_if(",
+                "fn apply_invulnerability(",
+                "fn techno_iron_curtain(",
+                "fn ares_write_curtain_timer(",
+                "fn ares_curtain_time_left(",
             ] {
                 assert!(
                     !production.contains(accessor),

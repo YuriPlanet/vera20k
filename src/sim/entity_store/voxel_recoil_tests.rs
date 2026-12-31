@@ -55,6 +55,7 @@ fn store_with(recoil: Option<Box<VoxelRecoil>>) -> EntityStore {
         GameEntity::test_default(ID, "T", "French", 10, 10),
         HotRow::constructed(0, 100),
         recoil,
+        None,
     );
     store
 }
