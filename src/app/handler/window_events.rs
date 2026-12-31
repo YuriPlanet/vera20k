@@ -1407,9 +1407,12 @@ impl App {
             ..
         } = event
             && event.state.is_pressed()
+            && state.platform.modifiers.live().control_key()
+            && state.platform.modifiers.live().alt_key()
             && crate::app::cheat_panel_runtime::viewer_gifts_available(
                 state.frontend.chrome.screen(),
                 state.match_state.cheat_admission_facts(),
+                &state.match_state.sim_runtime,
             )
             && state.match_state.cheat_panel_mut().dashboard_shortcut(
                 state.platform.modifiers.live(),

@@ -85,10 +85,27 @@ pub fn admitted(
     settings.skirmish_cheats() && offline_play(screen, facts)
 }
 
-pub fn viewer_gifts_available(screen: &GameScreen, facts: AdmissionFacts) -> bool {
+fn viewer_gifts_session(screen: &GameScreen, facts: AdmissionFacts) -> bool {
     crate::app::cheat_panel::streamer::SUPPORTED
         && facts.session_mode == SessionMode::Skirmish
         && offline_play(screen, facts)
+}
+
+/// Check the player's seat before enabling the menu or consuming the shortcut.
+/// The trainer context is still disabled before a player's first opt-in.
+pub fn viewer_gifts_available(screen: &GameScreen, facts: AdmissionFacts, host: &SimHost) -> bool {
+    viewer_gifts_session(screen, facts)
+        && host.runtime().is_some_and(|rt| {
+            let sim = &rt.simulation;
+            let session = sim.session();
+            !session.execution_topology().is_lockstep()
+                && session
+                    .active_player_view_house()
+                    .and_then(|owner| sim.houses().get(&owner))
+                    .is_some_and(|h| {
+                        !h.is_defeated() && h.is_controlled_by_human(session.rule_policy())
+                    })
+        })
 }
 
 fn offline_play(screen: &GameScreen, facts: AdmissionFacts) -> bool {
@@ -165,8 +182,9 @@ fn sync_sim_and_drain(
         sync_rpc_endpoint_snapshot(panel, cheat_rpc);
     }
     let gifts_requested = settings.viewer_gifts() || panel.gifts_for_match();
+    // During a lent tick the seat is checked once the live simulation is back.
     let stream_allowed =
-        gifts_requested && viewer_gifts_available(screen, facts) && !spectator_map_view;
+        gifts_requested && viewer_gifts_session(screen, facts) && !spectator_map_view;
     if !stream_allowed {
         if (facts.scenario_exiting || facts.frame_stopped)
             && facts.session_mode == SessionMode::Skirmish
@@ -234,8 +252,13 @@ fn sync_sim_and_drain(
     let trainer_ready = sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.trainer_available());
-    if stream_allowed && !trainer_ready {
-        // A defeat can retire the local house before the exit banner.
+    if stream_allowed
+        && !trainer_ready
+        && sim_runtime
+            .runtime()
+            .is_some_and(|rt| rt.simulation.local_player_defeated())
+    {
+        // Defeat can precede the exit banner. Handing over a base ends the series.
         panel.freeze_audience();
     }
     let show_cheats = panel_admitted && trainer_ready;
@@ -1919,12 +1942,13 @@ mod tests {
     #[test]
     fn viewer_gifts_menu_and_shortcut_only_admit_a_playable_offline_skirmish() {
         let base = base_facts();
-        let available = |facts| viewer_gifts_available(&GameScreen::InGame, facts);
+        let (host, _) = test_host_with_human_house();
+        let available = |facts| viewer_gifts_available(&GameScreen::InGame, facts, &host);
         assert_eq!(
             available(base),
             crate::app::cheat_panel::streamer::SUPPORTED
         );
-        assert!(!viewer_gifts_available(&GameScreen::Loading, base));
+        assert!(!viewer_gifts_available(&GameScreen::Loading, base, &host));
         for session_mode in [
             SessionMode::Campaign,
             SessionMode::Lan,
@@ -2137,6 +2161,44 @@ mod tests {
         let mut host = SimHost::without_drivers_for_test();
         host.install(Some(SimRuntime::from_simulation(sim)));
         (host, owner)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn viewer_gifts_require_a_living_local_player_even_in_an_offline_match() {
+        let available =
+            |host: &SimHost| viewer_gifts_available(&GameScreen::InGame, base_facts(), host);
+        let (mut host, owner) = test_host_with_human_house();
+        assert!(available(&host));
+        host.write_sim(SimWrite::Debug)
+            .unwrap()
+            .simulation
+            .session_mut_for_test()
+            .install_observer_houses_for_test(vec![owner]);
+        assert!(!available(&host));
+        host.write_sim(SimWrite::Debug)
+            .unwrap()
+            .simulation
+            .session_mut_for_test()
+            .install_observer_houses_for_test(Vec::new());
+        assert!(available(&host));
+        host.write_sim(SimWrite::Debug)
+            .unwrap()
+            .simulation
+            .houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .seat_stand_in_for_test();
+        assert!(!available(&host));
+        let (mut host, owner) = test_host_with_human_house();
+        host.write_sim(SimWrite::Debug)
+            .unwrap()
+            .simulation
+            .houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .set_is_defeated_for_test(true);
+        assert!(!available(&host));
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

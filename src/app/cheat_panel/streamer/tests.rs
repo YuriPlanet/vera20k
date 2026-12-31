@@ -788,6 +788,24 @@ fn viewer_gifts_audience_switching_cannot_repeat_free_units_or_redirect_earlier_
 }
 
 #[test]
+fn viewer_gifts_returning_to_play_cannot_revive_a_superseded_audience_series() {
+    let mut panel = streamer_match();
+    panel.open_gifts_for_match();
+    panel.data.stream_button(Button::Mode(Mode::Audience));
+    panel.refresh_gift_guide();
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    panel.freeze_audience();
+    assert!(panel.ending_audience.is_some());
+    panel.set_admitted(false);
+    panel.set_admitted(true);
+    panel.allow_streamer(true);
+    assert!(panel.take_dashboard_request());
+    assert!(!panel.data.streamer.live && panel.data.streamer.feed.is_none());
+    assert!(panel.take_audience().is_none());
+}
+
+#[test]
 fn viewer_gifts_only_the_same_live_duel_can_resume_and_queues_do_not_cross_rounds() {
     let mut panel = streamer_match();
     panel.open_gifts_for_match();

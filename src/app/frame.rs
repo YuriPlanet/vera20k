@@ -848,6 +848,7 @@ impl App {
                         && crate::app::cheat_panel_runtime::viewer_gifts_available(
                             state.frontend.chrome.screen(),
                             facts,
+                            sim_runtime,
                         )
                 })
             } else {

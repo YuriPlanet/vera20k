@@ -739,6 +739,7 @@ impl App {
             let gifts = crate::app::cheat_panel_runtime::viewer_gifts_available(
                 frontend.chrome.screen(),
                 match_state.cheat_admission_facts(),
+                &match_state.sim_runtime,
             );
             match_state.menus.set_pause_menu_viewer_gifts(gifts);
             match_state

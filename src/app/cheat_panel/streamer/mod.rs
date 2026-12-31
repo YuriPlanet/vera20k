@@ -820,6 +820,10 @@ impl CheatPanelState {
         if self.data.streamer.available == enabled {
             return;
         }
+        if enabled {
+            // A newly admitted dashboard supersedes any earlier suspended series.
+            self.ending_audience = None;
+        }
         self.data.streamer = Streamer {
             available: enabled,
             ..Streamer::default()
