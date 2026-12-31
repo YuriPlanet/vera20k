@@ -556,7 +556,7 @@ fn other_houses_and_buildings_keep_the_bases_own_search() {
         );
     }
     let (sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
-    for name in ["POWR", "WEAP", "REFN", "PILL", "DEPOT"] {
+    for name in ["POWR", "WEAP", "REFN", "PILL"] {
         assert_eq!(
             tech_site(&sim, &rules, owner, rules.object(name).unwrap()),
             None,
@@ -2260,4 +2260,26 @@ fn an_oversized_build_radius_only_searches_the_map() {
         admits(&sim, &rules, owner, lab, (i32::from(site.0), i32::from(site.1))),
         Some(site)
     );
+}
+
+#[test]
+fn aircraft_production_and_land_service_use_open_rear_sites() {
+    let rules = tech_rules_with_extra(false,
+        "[BuildingTypes]\n16=STRIP\n17=PAD\n18=WORKS\n\
+         [STRIP]\nStrength=600\nFactory=AircraftType\n[PAD]\nStrength=500\nUnitReload=yes\n\
+         [WORKS]\nStrength=600\nUnitRepair=yes\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    for name in ["STRIP", "PAD", "WORKS", "DEPOT"] {
+        let mut ty = rules.object(name).unwrap().clone();
+        let at = tech_site(&sim, &rules, owner, &ty).expect(name);
+        assert!(at.0 < 41, "{name} at {at:?}");
+        assert!(!is_tech_building(&ty));
+        ty.naval = true;
+        assert!(tech_site(&sim, &rules, owner, &ty).is_none());
+    }
+    let mut former = rules.object("WORKS").unwrap().clone();
+    former.unit_repair = false;
+    former.power = 200;
+    assert!(tech_site(&sim, &rules, owner, &former).is_none());
 }

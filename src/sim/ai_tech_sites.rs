@@ -1279,7 +1279,14 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         && !ty.refinery && ty.factory_type().is_none() && ty.building_upgrade().host().is_none()
         && crate::sim::superweapon::type_super_weapons(ty)
             .any(|name| !crate::sim::commander_bridge::commander_takes_paradrop(rules,name));
-    if !is_tech_building(ty) && !strategic {
+    // The runway and repair apron need the same rearward search as a
+    // tech building, with open approaches for returning units.
+    let service = tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
+        && !ty.wall && !ty.gate && !ty.naval && !ty.construction_yard
+        && !ty.refinery && ty.building_upgrade().host().is_none()
+        && (ty.unit_repair || ty.unit_reload
+            || ty.factory_type() == Some(crate::rules::object_type::FactoryType::AircraftType));
+    if !is_tech_building(ty) && !strategic && !service {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
             && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
             && let Some(site) = missile_cover(test, &brain.memory)
@@ -1295,7 +1302,7 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     if !tuning.tech_siting {
         return None;
     }
-    let walls = tuning.tech_walls && !ty.cloning;
+    let walls = tuning.tech_walls && !ty.cloning && !service;
     let scene = read_scene(test)?;
     let size = foundation_size(ty);
     let build_anywhere =
