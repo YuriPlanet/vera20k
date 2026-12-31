@@ -1303,7 +1303,7 @@ impl Simulation {
 /// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
 /// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
 /// already controlled.
-pub(crate) fn can_be_perma_mind_controlled(
+pub fn can_be_perma_mind_controlled(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,

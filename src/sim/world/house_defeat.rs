@@ -1746,7 +1746,7 @@ pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<I
 /// `missing_side_matches_negative_one_house`,
 /// `tools/garrison_oracle/allegiance.json`). `HouseState::side_index` is
 /// not asked: its fallbacks name a side for a country without one.
-pub(crate) fn house_type_is_civilian(
+pub fn house_type_is_civilian(
     interner: &StringInterner,
     houses: &Houses,
     house: InternedId,

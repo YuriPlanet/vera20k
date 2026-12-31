@@ -314,6 +314,9 @@ pub(super) fn pull_back(
         .iter()
         .filter_map(|(&id, o)| {
             let actor = view.unit(id)?;
+            if orders.held(id) && o.kind == ENTER && view.frame.saturating_sub(o.frame) < 900 {
+                return Some(o.target);
+            }
             if actor.kind != Kind::Air { return None; }
             let bay = jet_repair::reserved_bay(o, view.frame)?;
             if let Some(cost) = view.unit(bay).and_then(|b| bill(actor, b)) {

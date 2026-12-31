@@ -4402,7 +4402,7 @@ pub(crate) fn undeploy_building(
     .unwrap_or(false)
 }
 
-pub(crate) fn can_undeploy_building_runtime(
+pub fn can_undeploy_building_runtime(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,

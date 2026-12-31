@@ -3,13 +3,23 @@
 //! Frame-local line commands use the existing selection, Display, projection
 //! and surface A/Z owners. There is no bracket raster or retained state here.
 
+use crate::app::presentation::teammate_cursor_marks::TeammateSelection;
 use crate::app::presentation::world::PresentationMatch;
-#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::render::surface_line::{SurfaceLine, SurfaceLineBlend};
 use crate::util::lepton::absolute_leptons_to_screen;
 use crate::util::native_x87::adjust_for_z_standard;
 use std::collections::BTreeMap;
+
+/// VERA: the box, in leptons, the building's bracket lines draw around a unit
+/// a teammate has selected; gamemd has no bracket for units.
+const TEAMMATE_INFANTRY_BOX: [i32; 3] = [112, 112, 150];
+const TEAMMATE_UNIT_BOX: [i32; 3] = [288, 288, 176];
+
+/// How much nearer than a building's the lines of a unit's box are, in screen
+/// rows. A building's lie 14 rows behind the ground they stand on, which hides
+/// its lower corners; a unit's box is too small to do without them.
+const TEAMMATE_UNIT_NEARER: i32 = 32;
 
 /// Tactical 6D913C/6D9153 submits both before this parent's body.
 /// The separate retained Display sweep 6D9789 repeats extras.
@@ -18,6 +28,10 @@ pub(crate) struct BuildingBracketLines {
     pub behind: Vec<SurfaceLine>,
     pub extras: Vec<SurfaceLine>,
 }
+
+/// The stub's share of its edge: a quarter, and a third around a unit.
+const BUILDING_STUB: i32 = 4;
+const TEAMMATE_UNIT_STUB: i32 = 3;
 
 /// Quarter-stub arithmetic shared by `6F5EF0` and the three inline Extras
 /// stubs: wrap in world leptons before signed division. Higher-Z endpoint
@@ -28,9 +42,14 @@ fn push_stub(
     toward: [i32; 3],
     camera: [i32; 2],
     color: u16,
+    share: i32,
 ) {
-    let quarter: [i32; 3] =
-        std::array::from_fn(|axis| corner[axis].wrapping_mul(3).wrapping_add(toward[axis]) / 4);
+    let quarter: [i32; 3] = std::array::from_fn(|axis| {
+        corner[axis]
+            .wrapping_mul(share - 1)
+            .wrapping_add(toward[axis])
+            / share
+    });
     let (from, to) = if corner[2] > quarter[2] {
         (corner, quarter)
     } else {
@@ -64,8 +83,67 @@ fn push_corner(
     camera: [i32; 2],
     color: u16,
 ) {
-    push_stub(lines, from, to, camera, color);
-    push_stub(lines, to, from, camera, color);
+    push_stub(lines, from, to, camera, color, BUILDING_STUB);
+    push_stub(lines, to, from, camera, color, BUILDING_STUB);
+}
+
+/// The box's eight corners, four above and four below.
+fn box_corners(center: [i32; 3], dimensions: [i32; 3]) -> ([[i32; 3]; 4], [[i32; 3]; 4]) {
+    let half_width = dimensions[0] / 2;
+    let half_height = dimensions[1] / 2;
+    let x0 = center[0].wrapping_sub(half_width);
+    let x1 = center[0].wrapping_add(half_width);
+    let y0 = center[1].wrapping_sub(half_height);
+    let y1 = center[1].wrapping_add(half_height);
+    let ground = [
+        [x0, y0, center[2]],
+        [x1, y0, center[2]],
+        [x0, y1, center[2]],
+        [x1, y1, center[2]],
+    ];
+    let roof = ground.map(|p| [p[0], p[1], p[2].wrapping_add(dimensions[2])]);
+    (ground, roof)
+}
+
+/// VERA: the building's bracket look around a unit, with all eight corners:
+/// the far edges before the unit's body, the near ones over it.
+fn unit_bracket_lines(
+    center: [i32; 3],
+    dimensions: [i32; 3],
+    camera: [i32; 2],
+    color: u16,
+) -> BuildingBracketLines {
+    let (ground, roof) = box_corners(center, dimensions);
+    let mut out = BuildingBracketLines::default();
+    let behind = [
+        (ground[0], roof[0]),
+        (ground[0], ground[1]),
+        (ground[0], ground[2]),
+        (roof[0], roof[2]),
+        (roof[0], roof[1]),
+    ];
+    let extras = [
+        (ground[3], ground[2]),
+        (ground[3], ground[1]),
+        (ground[2], roof[2]),
+        (ground[1], roof[1]),
+        (ground[3], roof[3]),
+        (roof[1], roof[3]),
+        (roof[2], roof[3]),
+    ];
+    for (lines, edges) in [
+        (&mut out.behind, behind.as_slice()),
+        (&mut out.extras, extras.as_slice()),
+    ] {
+        for &(from, to) in edges {
+            push_stub(lines, from, to, camera, color, TEAMMATE_UNIT_STUB);
+            push_stub(lines, to, from, camera, color, TEAMMATE_UNIT_STUB);
+        }
+        for line in lines {
+            line.z_adjust = line.z_adjust.map(|z| z.wrapping_sub(TEAMMATE_UNIT_NEARER));
+        }
+    }
+    out
 }
 
 /// DrawBehind @0x006F60D0 / selected-Building DrawExtras 6F539C..6F59FD.
@@ -80,19 +158,7 @@ pub(super) fn building_bracket_lines(
     camera: [i32; 2],
     color: u16,
 ) -> BuildingBracketLines {
-    let half_width = dimensions[0] / 2;
-    let half_height = dimensions[1] / 2;
-    let x0 = center[0].wrapping_sub(half_width);
-    let x1 = center[0].wrapping_add(half_width);
-    let y0 = center[1].wrapping_sub(half_height);
-    let y1 = center[1].wrapping_add(half_height);
-    let ground = [
-        [x0, y0, center[2]],
-        [x1, y0, center[2]],
-        [x0, y1, center[2]],
-        [x1, y1, center[2]],
-    ];
-    let roof = ground.map(|p| [p[0], p[1], p[2].wrapping_add(dimensions[2])]);
+    let (ground, roof) = box_corners(center, dimensions);
     let mut out = BuildingBracketLines {
         behind: Vec::with_capacity(10),
         extras: Vec::with_capacity(11),
@@ -118,7 +184,7 @@ pub(super) fn building_bracket_lines(
         push_corner(&mut out.extras, from, to, camera, color);
     }
     for (from, to) in [(ground[3], roof[3]), (roof[1], roof[3]), (roof[2], roof[3])] {
-        push_stub(&mut out.extras, from, to, camera, color);
+        push_stub(&mut out.extras, from, to, camera, color, BUILDING_STUB);
     }
     out
 }
@@ -136,6 +202,7 @@ pub(crate) fn build_selection_bracket_lines(
     camera: [i32; 2],
     palette: [u16; 2],
     parents: impl IntoIterator<Item = u64>,
+    teammates: &TeammateSelection,
 ) -> BTreeMap<u64, BuildingBracketLines> {
     let Some(sim) = match_state
         .sim_runtime
@@ -156,8 +223,12 @@ pub(crate) fn build_selection_bracket_lines(
     parents
         .into_iter()
         .filter_map(|id| frame.object(id))
-        .filter(|e| e.category().is_structure() && e.selected)
         .filter_map(|e| {
+            let building = e.category().is_structure();
+            let teammate = teammates.tint_of(e.stable_id());
+            if teammate.is_none() && !(building && e.selected) {
+                return None;
+            }
             let object = rules.object(sim.interner().resolve(e.type_ref()))?;
             // Phobos `HealthBar.Hide=` also suppresses the selected-building
             // bracket (`0x6D9134` returns before `DrawSelectBox`).
@@ -167,14 +238,32 @@ pub(crate) fn build_selection_bracket_lines(
             // `ground_pose::object_get_coords` and
             // `air_movement::queried_flight_height` (GetHeight), captured.
             let center = e.hud.center();
-            let color = palette[usize::from(e.place.flight_height < -4)];
-            let correction = crate::render::locomotor_visual::building_terrain_correction(
-                i32::from(e.position.z() as i8),
-                frame.high_terrain_lift(),
-            );
-            let mut lines = building_bracket_lines(
+            let color = match teammate {
+                Some(tint) => crate::render::native_surface_format::RGB565
+                    .pack_rgb8(tint.map(|channel| (channel * 255.0).round() as u8)),
+                None => palette[usize::from(e.place.flight_height < -4)],
+            };
+            let correction = if building {
+                crate::render::locomotor_visual::building_terrain_correction(
+                    i32::from(e.position.z() as i8),
+                    frame.high_terrain_lift(),
+                )
+            } else {
+                0
+            };
+            let dimensions = match e.category() {
+                EntityCategory::Structure => rules.building_dimensions(object),
+                EntityCategory::Infantry => TEAMMATE_INFANTRY_BOX,
+                _ => TEAMMATE_UNIT_BOX,
+            };
+            let bracket_lines = if building {
+                building_bracket_lines
+            } else {
+                unit_bracket_lines
+            };
+            let mut lines = bracket_lines(
                 [center.x, center.y, center.z],
-                rules.building_dimensions(object),
+                dimensions,
                 [camera[0], camera[1].wrapping_add(correction)],
                 color,
             );
@@ -225,6 +314,35 @@ mod tests {
                 .as_u64()
                 .unwrap() as u16,
         )
+    }
+
+    #[test]
+    fn a_teammates_unit_box_encloses_the_unit_on_every_side() {
+        for (dimensions, width) in [(TEAMMATE_INFANTRY_BOX, 24..32), (TEAMMATE_UNIT_BOX, 62..72)] {
+            let lines = unit_bracket_lines([5_120, 5_120, 0], dimensions, [0, 0], 7);
+            let points: Vec<[i32; 2]> = lines
+                .behind
+                .iter()
+                .chain(&lines.extras)
+                .flat_map(|line| [line.from, line.to])
+                .collect();
+            let span = |axis: usize| {
+                let values = points.iter().map(|point| point[axis]);
+                (values.clone().min().unwrap(), values.max().unwrap())
+            };
+            let (x, y) = absolute_leptons_to_screen(5_120, 5_120, 0);
+            let ((left, right), (top, bottom)) = (span(0), span(1));
+            assert!(
+                width.contains(&(right - left)),
+                "{dimensions:?}: {left}..{right}"
+            );
+            assert!(((left + right) / 2 - x as i32).abs() <= 1);
+            assert!(top < y as i32 - 15 && bottom > y as i32);
+            // Every line passes the ground's own depth, a row per screen row.
+            for line in lines.behind.iter().chain(&lines.extras) {
+                assert!(line.z_adjust.iter().all(|&z| z < 0), "{line:?}");
+            }
+        }
     }
 
     /// This regression first failed on the old live reduced emitter. Native

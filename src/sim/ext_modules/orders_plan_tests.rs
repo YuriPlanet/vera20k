@@ -494,6 +494,7 @@ fn queue_order_refuses_campaign_player_control_house() {
         name: None,
         orders: &mut orders,
         rules_ini: None,
+        read_batch: None,
     };
     let status = host
         .queue_order(
@@ -634,8 +635,8 @@ fn order_succeeded_is_unknown_to_ordinary_modules() {
     assert_eq!((known, status), (false, Status::Unsupported));
 }
 
-/// Adds an outcome recorder for `kind`; `bind` is the actor for a `Commanded`
-/// subscription (its event scope is object).
+/// Adds an outcome recorder for `kind`; `bind` narrows a subject-bearing
+/// StandardPlayer subscription to an actor.
 fn add_outcome_recorder(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -839,6 +840,76 @@ fn actor_successes_keep_commanded_only() {
             .any(|record| record.kind == EVENT_ORDER_SUCCEEDED),
         "actor commands have no global success receipt"
     );
+}
+
+#[test]
+fn commanded_object_and_type_bindings_do_not_widen_after_unbind_or_despawn() {
+    let rules = rules();
+    let (mut sim, [a, b, aircraft]) = outcome_arena(&rules);
+    let owner = sim.houses().order()[0];
+    let house = add_outcome_recorder(&mut sim, &rules, EVENT_COMMANDED, 0x140, None);
+    let actor = add_outcome_recorder(&mut sim, &rules, EVENT_COMMANDED, 0x141, Some(a));
+    let typed = add_outcome_recorder(&mut sim, &rules, EVENT_COMMANDED, 0x142, None);
+    let ty = super::super::type_ref(
+        vera20k_wasm_ext::NAME_TECHNO_TYPE,
+        rules.type_handle("MTNK").expect("tank type").0,
+    );
+    sim.with_module_host(&rules, OUTCOME_SEAT, |host| {
+        assert_eq!(host.trigger_bind(typed, ty).unwrap(), Status::Ok);
+        // Object + type match must not deliver the same trigger twice.
+        assert_eq!(host.trigger_bind(typed, a as i64).unwrap(), Status::Ok);
+    });
+    let emit = |sim: &mut Simulation, unit| {
+        let cmd = CommandEnvelope::new(
+            owner,
+            0,
+            Command::Move { entity_id: unit, target_rx: 10, target_ry: 12 },
+        );
+        sim.raise_module_command_outcome_impl(
+            &rules, &mut FrameEffects::default(), CommandSender::Player(None), &cmd, Ok(()),
+        );
+        outcome_records(sim).iter().map(|r| (r.trigger, r.holder, r.subject)).collect::<Vec<_>>()
+    };
+    assert_eq!(emit(&mut sim, b), vec![(house, 0, b as i64), (typed, b as i64, b as i64)]);
+    assert_eq!(emit(&mut sim, a), vec![
+        (house, 0, a as i64), (actor, a as i64, a as i64), (typed, a as i64, a as i64),
+    ]);
+    assert_eq!(emit(&mut sim, aircraft), vec![(house, 0, aircraft as i64)]);
+    sim.with_module_host(&rules, OUTCOME_SEAT, |host| {
+        assert_eq!(host.trigger_unbind(actor, a as i64).unwrap(), Status::Ok);
+        assert_eq!(host.trigger_unbind(typed, ty).unwrap(), Status::Ok);
+    });
+    assert_eq!(emit(&mut sim, b), vec![(house, 0, b as i64)]);
+    assert_eq!(emit(&mut sim, a), vec![(house, 0, a as i64), (typed, a as i64, a as i64)]);
+    sim.despawn_entity_for_test(a);
+    // The native uninit removes the last direct binding, not its narrow scope.
+    assert_eq!(emit(&mut sim, b), vec![(house, 0, b as i64)]);
+    sim.with_module_host(&rules, OUTCOME_SEAT, |host| {
+        assert_eq!(host.trigger_bind(actor, b as i64).unwrap(), Status::Ok);
+    });
+    assert_eq!(emit(&mut sim, b), vec![(house, 0, b as i64), (actor, b as i64, b as i64)]);
+}
+
+#[test]
+fn standard_command_receipts_cannot_be_bound_to_an_actor() {
+    let rules = rules();
+    let (mut sim, [a, ..]) = outcome_arena(&rules);
+    sim.with_module_host(&rules, OUTCOME_SEAT, |host| {
+        let (receipt, status) = host.create_trigger(&outcome_recorder(EVENT_ORDER_SUCCEEDED, 0x150)).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(host.trigger_bind(receipt, a as i64).unwrap(), Status::Refused);
+
+        let mut mixed = outcome_recorder(EVENT_COMMANDED, 0x151);
+        mixed.events.extend(outcome_recorder(EVENT_ORDER_SUCCEEDED, 0x152).events);
+        let (mixed, status) = host.create_trigger(&mixed).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(host.trigger_bind(mixed, a as i64).unwrap(), Status::Refused);
+        // A failed attempt to unbind a never-bound subject subscription does
+        // not change its original house-wide mode.
+        let (subject, status) = host.create_trigger(&outcome_recorder(EVENT_COMMANDED, 0x153)).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(host.trigger_unbind(subject, a as i64).unwrap(), Status::NotFound);
+    });
 }
 
 #[test]

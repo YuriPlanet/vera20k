@@ -152,7 +152,8 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
-pub(crate) use targeting::ares_house_relation;
+pub use protect::techno_affected;
+pub use targeting::ares_house_relation;
 #[cfg(any(test, feature = "test-support"))]
 pub use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
@@ -957,6 +958,12 @@ impl SuperWeaponInstance {
         self.charge_owner
     }
 
+    /// How many per-building secondary charges this Super currently tracks
+    /// (VERA's Superweapon Limit); zero in stock games.
+    pub fn building_charge_count(&self) -> usize {
+        self.building_charges.len()
+    }
+
     /// Whether a launch from the left support powers bar names its building
     /// (VERA's `SuperBuildingPlaceRecord`, 0x35). With one building the stock
     /// SPECIAL_PLACE (0x12) fires that building's shot. With more, the charge
@@ -1219,6 +1226,12 @@ impl SuperWeaponInstance {
     /// `SuperClass+0x62`, the Chronosphere's source cell.
     pub fn chrono_cell(&self) -> (u16, u16) {
         self.chrono_cell
+    }
+
+    /// Install a fixture source cell for ChronoSourceCell tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_chrono_cell_for_test(&mut self, cell: (u16, u16)) {
+        self.chrono_cell = cell;
     }
 
     /// `SuperClass+0x68`, the ChronoPlacement anim the Super holds.
@@ -3899,6 +3912,15 @@ pub(crate) fn spy_grant_super(
 }
 
 impl crate::sim::world::Simulation {
+    /// Initialize a house's superweapon instances from the native constructor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn construct_house_supers_for_test(&mut self, rules: &RuleSet, owner: InternedId) {
+        construct_house_supers(
+            &mut self.interner, &mut self.native_unique_ids, &mut self.super_weapons,
+            self.session.binary_frame(), rules, owner, false,
+        );
+    }
+
     /// [`trigger_grant_super`] of `type_id` to `owner` in this world.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_grant_super_for_test(

@@ -6486,7 +6486,7 @@ impl Simulation {
                 && !effect.residual.destroy_anim.anims.is_empty()
             {
                 if effect.residual.destroy_anim.random {
-                    let index = self.main_rng.next_range_i32_inclusive(
+                    let index = self.scenario_rng.next_range_i32_inclusive(
                         0,
                         effect.residual.destroy_anim.anims.len() as i32 - 1,
                     ) as usize;
@@ -6615,7 +6615,7 @@ impl Simulation {
                 // `Hit` uses `RandomRanged(0, maxValue)` (inclusive); a roll
                 // past the last band leaves `index = 0` as in upstream.
                 let roll = i64::from(
-                    self.main_rng
+                    self.scenario_rng
                         .next_range_i32_inclusive(0, max_value.min(i64::from(i32::MAX)) as i32),
                 );
                 let mut cursor = 0i64;
@@ -6630,7 +6630,7 @@ impl Simulation {
                 }
                 let chance = view.chances.get(index).copied().unwrap_or(1.0);
                 if chance > 0.0
-                    && kratos_bingo(&mut self.main_rng, chance)
+                    && kratos_bingo(&mut self.scenario_rng, chance)
                     && !gifts[index].is_empty()
                     && !gifts[index].eq_ignore_ascii_case("none")
                 {
@@ -6654,7 +6654,7 @@ impl Simulation {
                         break 'fixed;
                     }
                     if kratos_bingo(
-                        &mut self.main_rng,
+                        &mut self.scenario_rng,
                         view.chances.get(index).copied().unwrap_or(1.0),
                     ) {
                         selected.push(gift.clone());
@@ -6744,7 +6744,7 @@ impl Simulation {
                 if let Some(terrain) = terrain {
                     for _ in 0..offsets.len() {
                         let index = self
-                            .main_rng
+                            .scenario_rng
                             .next_range_i32_inclusive(0, offsets.len() as i32 - 1)
                             as usize;
                         let (ox, oy) = offsets[index];
