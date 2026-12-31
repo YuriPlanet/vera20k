@@ -456,13 +456,17 @@ unsafe fn write_minidump_to(
     process_id: u32,
     exception_param: *mut c_void,
 ) -> (i32, u32, u32, u64) {
+    let mut rich_failure = None;
     for (pass, flags) in [MINIDUMP_RICH_FLAGS, MINIDUMP_COMPACT_FLAGS]
         .into_iter()
         .enumerate()
     {
         let file = match unsafe { open_plain_file_handle(wide_path, GENERIC_WRITE, true) } {
             Ok(file) => file,
-            Err(error) => return (-1, flags, error, 0),
+            Err(error) => {
+                let (flags, error) = rich_failure.unwrap_or((flags, error));
+                return (-1, flags, error, 0);
+            }
         };
         let ok = unsafe {
             MiniDumpWriteDump(
@@ -489,11 +493,14 @@ unsafe fn write_minidump_to(
             unsafe {
                 let _ = DeleteFileW(wide_path.as_ptr());
             }
-            // The rich pass follows pointers into memory that other threads may
-            // free meanwhile (ERROR_PARTIAL_COPY); the compact pass reads less.
+            // The rich pass sometimes fails with ERROR_PARTIAL_COPY. The
+            // compact pass reads much less memory, so it can still succeed; if
+            // it does not, the first error is the one worth reporting.
             if pass == 0 {
+                rich_failure = Some((flags, error));
                 continue;
             }
+            let (flags, error) = rich_failure.unwrap_or((flags, error));
             return (-1, flags, error, 0);
         }
         if sized && size as u64 > super::MAX_MINIDUMP_BYTES {
