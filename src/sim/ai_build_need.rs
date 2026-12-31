@@ -18,9 +18,8 @@
 //! cannot pay even then, sends everything to hunt ([`manage_build_queue`]).
 //!
 //! VERA: a computer that plays for a player who may come back
-//! ([`HouseState::player_may_return`]) doesn't give their base up. It sells
-//! only when that brings the rebuild ([`brings_rebuild`]), never a
-//! Construction Yard, and sends nothing to hunt.
+//! ([`HouseState::player_may_return`]) doesn't give their base up for it
+//! ([`rebuild_for_player`]).
 //!
 //! Draws: none of their own; `AI_Choose_Building` draws as ported, and
 //! All_To_Hunt's damage through ReceiveDamage. Timers: each sale starts the
@@ -73,7 +72,9 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::ai_base_building::{choose_building, find_node, node_building, node_satisfied};
+use crate::sim::ai_base_building::{
+    choose_building, find_node, node_building, node_satisfied, supplies_prerequisite,
+};
 use crate::sim::ai_buildable::{
     first_buildable_from_array, first_owner_compatible, first_owner_compatible_harvester,
 };
@@ -88,7 +89,9 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
-use crate::sim::production::{SellOrder, can_sell_building, sell_back, techno_refund};
+use crate::sim::production::{
+    SellOrder, can_sell_building, owns_prerequisites, sell_back, techno_refund,
+};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::begin_wall_sale;
 use crate::sim::world::cost_of;
@@ -596,11 +599,12 @@ pub(crate) fn manage_build_queue(
     let (Rebuild::Harvester(object) | Rebuild::Refinery(object) | Rebuild::WarFactory(object)) =
         rebuild;
     let price = cost_of(&sim.interner, &sim.houses, owner, object, rules);
-    let held = sim
+    if sim
         .houses
         .get(&owner)
-        .is_some_and(HouseState::player_may_return);
-    if held && !brings_rebuild(sim, rules, owner, rebuild, price) {
+        .is_some_and(HouseState::player_may_return)
+    {
+        rebuild_for_player(sim, rules, owner, rebuild, price, registry, effects);
         return;
     }
 
@@ -624,7 +628,7 @@ pub(crate) fn manage_build_queue(
         }
         index -= 1;
     };
-    let lost = (paid
+    if paid
         && !restart_production(
             sim,
             rules,
@@ -633,65 +637,102 @@ pub(crate) fn manage_build_queue(
             sale.slot_zero,
             registry,
             effects,
-        ))
-        || index <= 0;
-    if lost && !held {
+        )
+    {
+        crate::sim::house_strategy::all_to_hunt(sim, rules, owner, registry, effects);
+        return;
+    }
+    if index <= 0 {
         crate::sim::house_strategy::all_to_hunt(sim, rules, owner, registry, effects);
     }
 }
 
-/// VERA: whether selling what need not stay ([`stays`]) brings house `owner`
-/// its `rebuild` at `price`. A building takes the yard as well, which is the
-/// plan's first entry.
-fn brings_rebuild(
-    sim: &Simulation,
+/// VERA: [`manage_build_queue`] for a base its player may come back to. From
+/// the end of the plan it picks what the base can do without ([`can_spare`])
+/// until that pays for the rebuild. It sells nothing when it never does, or
+/// when the base can't build it: a building takes the yard, the plan's first
+/// entry, and either order what its `Prerequisite=` asks for.
+fn rebuild_for_player(
+    sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
     rebuild: Rebuild<'_>,
     price: i32,
-) -> bool {
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) {
     let house = &sim.houses[&owner];
     let nodes = house.base_plan().nodes();
     let building = |node: &BasePlanNode| node_building(&sim.substrate, owner, node);
-    if !matches!(rebuild, Rebuild::Harvester(_)) && nodes.first().and_then(building).is_none() {
-        return false;
+    let (wanted, placeable) = match rebuild {
+        Rebuild::Harvester(harvester) => (harvester, true),
+        Rebuild::Refinery(wanted) | Rebuild::WarFactory(wanted) => {
+            (wanted, nodes.first().and_then(building).is_some())
+        }
+    };
+    let entities = &sim.substrate.entities;
+    if !placeable || !owns_prerequisites(entities, &sim.interner, rules, house, wanted) {
+        return;
     }
-    let refunds = nodes
-        .iter()
-        .filter_map(building)
-        .filter(|&id| {
-            !stays(sim, rules, owner, id) && (rules.ra2() || can_sell_building(sim, rules, id))
-        })
-        .filter_map(|id| {
-            techno_refund(
-                &sim.substrate.entities,
+    let mut balance = house.economy().credits();
+    let mut sold = Vec::new();
+    for id in nodes.iter().rev().filter_map(building) {
+        if balance > price {
+            break;
+        }
+        if can_spare(sim, rules, id, wanted)
+            && let Some(refund) = techno_refund(
+                entities,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
                 rules,
                 id,
             )
-        });
-    refunds.fold(house.economy().credits(), i32::saturating_add) > price
+        {
+            balance = balance.saturating_add(refund);
+            sold.push(id);
+        }
+    }
+    if balance <= price {
+        return;
+    }
+    for id in sold {
+        sell_back(sim, rules, id, SellOrder::Computer, registry, effects);
+    }
+    restart_production(sim, rules, owner, rebuild, None, registry, effects);
 }
 
-/// VERA: whether house `owner`'s sale leaves building `id` alone: a manned
-/// Battle Bunker, and the yard of a base its player may come back to.
-fn stays(sim: &Simulation, rules: &RuleSet, owner: InternedId, id: u64) -> bool {
-    crate::sim::house_strategy::keeps_manned_bunker(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        &sim.type_tech_levels,
-        rules,
-        id,
-    ) || (sim.houses[&owner].player_may_return()
-        && sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|building| sim.object_type(building.type_ref(), rules))
-            .is_some_and(|object| object.construction_yard))
+/// VERA: whether a base can do without building `id` while it waits for its
+/// player, and it can be sold. It lives on its yards, power plants, refineries
+/// and war factories, and an order for `wanted` may ask for more.
+fn can_spare(sim: &Simulation, rules: &RuleSet, id: u64, wanted: &ObjectType) -> bool {
+    let Some(object) = sim
+        .substrate
+        .entities
+        .get(id)
+        .and_then(|building| sim.object_type(building.type_ref(), rules))
+    else {
+        return false;
+    };
+    let vital = object.construction_yard
+        || object.power > 0
+        || object.resource_destination
+        || object.weapons_factory
+        || wanted
+            .prerequisite
+            .iter()
+            .any(|&entry| supplies_prerequisite(rules, object.base_plan_type_index, entry));
+    !vital
+        && can_sell_building(sim, rules, id)
+        && !crate::sim::house_strategy::keeps_manned_bunker(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            &sim.type_tech_levels,
+            rules,
+            id,
+        )
 }
 
 /// What original RA2's Manage_Build_Queue (game.exe `0x004E90F0..0x004E928B`)
@@ -758,8 +799,17 @@ fn sell_node(
     let node = sim.houses[&owner].base_plan().nodes()[index];
     let building = node_building(&sim.substrate, owner, &node);
     // The fallback for a satisfied wall node also removes it from the
-    // plan. What stays must keep its node and earn no refund.
-    if building.is_some_and(|id| stays(sim, rules, owner, id)) {
+    // plan. A protected bunker must keep its node and earn no refund.
+    if building.is_some_and(|id| {
+        crate::sim::house_strategy::keeps_manned_bunker(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            &sim.type_tech_levels,
+            rules,
+            id,
+        )
+    }) {
         return;
     }
     if let Some(id) = building.filter(|&id| rules.ra2() || can_sell_building(sim, rules, id)) {

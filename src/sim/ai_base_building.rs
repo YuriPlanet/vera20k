@@ -811,7 +811,8 @@ pub(crate) fn redundant_tech(
         })
 }
 
-fn supplies_prerequisite(
+/// Whether a building of plan type `site` meets a `Prerequisite=` entry.
+pub(crate) fn supplies_prerequisite(
     rules: &RuleSet,
     site: i32,
     entry: crate::rules::prerequisite::Prerequisite,

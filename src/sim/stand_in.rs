@@ -31,8 +31,9 @@
 //! enemies.
 //!
 //! A computer that can't go on sells its base and throws all it has into one
-//! last attack. It never gives up a base its player may come back to
-//! ([`HouseState::player_may_return`]), and never sells its Construction Yard.
+//! last attack. It never does so with a base its player may come back to
+//! ([`HouseState::player_may_return`]). For a refinery or a miner it sells what
+//! that base can do without, if that pays for it, and otherwise it holds out.
 //!
 //! [`HouseState::is_player_seat`]: crate::sim::house_state::HouseState::is_player_seat
 

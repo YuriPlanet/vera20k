@@ -18,7 +18,12 @@ const BARRACKS: (u16, u16) = (9, 9);
 const GUN: (u16, u16) = (12, 5);
 
 fn rules() -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(
+    rules_with("")
+}
+
+/// [`rules`] with these sections on top.
+fn rules_with(sections: &str) -> RuleSet {
+    let mut ini = IniFile::from_str(
         "[General]\nHarvesterUnit=HARV\nAIExtraRefineries=0,0,0\nAISlaveMinerNumber=1,1,1\n\
          AlliedBaseDefenseCounts=3,3,3\nSovietBaseDefenseCounts=0,0,0\nThirdBaseDefenseCounts=0,0,0\n\
          [AI]\nBuildConst=CON\nBuildPower=POW\nBuildRefinery=REF\nBuildBarracks=BAR\nBuildWeapons=WEAP\n\
@@ -41,8 +46,9 @@ fn rules() -> RuleSet {
          [TECH]\nOwner=Americans\nStrength=100\nAIBuildThis=no\n\
          [GUN]\nOwner=Americans\nStrength=100\nCost=600\nIsBaseDefense=yes\nAIBuildThis=yes\nTechLevel=1\n\
          [Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\n",
-    ))
-    .expect("stand-in rules")
+    );
+    ini.merge(&IniFile::from_str(sections));
+    RuleSet::from_ini(&ini).expect("stand-in rules")
 }
 
 /// Ann and Bob against Cat, in the game of the player at `seat`. Ann has two
@@ -90,17 +96,40 @@ fn game(rules: &RuleSet, mode: ScenarioGameMode, seat: usize) -> (Simulation, [I
     (sim, houses)
 }
 
-/// [`rules`] by which Ann's buildings can be sold.
+/// [`rules`] by which a base lives on miners and its buildings can be sold.
 fn rules_with_sales() -> RuleSet {
-    let mut rules = rules();
-    for kind in ["CON", "POW", "BAR", "GUN"] {
+    let mut rules = rules_with(
+        "[HARV]\nCost=1400\nResourceGatherer=yes\nPrerequisite=WEAP,REF\nTechLevel=1\nSpeed=4\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n[POW]\nPower=100\n\
+         [REF]\nResourceDestination=yes\nPrerequisite=POW\n\
+         [WEAP]\nWeaponsFactory=yes\nFactory=UnitType\n",
+    );
+    for kind in ["CON", "POW", "REF", "BAR", "WEAP", "GUN"] {
         rules.set_buildup_control_for_test(kind, [0, 17, 3]);
     }
     rules
 }
 
-fn standing(sim: &Simulation, house: InternedId) -> usize {
-    sim.houses[&house].base_projection().buildings().len()
+/// What stands in a base, by name.
+fn standing(sim: &Simulation, house: InternedId) -> String {
+    let buildings = sim.houses[&house].base_projection().buildings();
+    let mut kinds: Vec<&str> = buildings
+        .iter()
+        .map(|&id| sim.substrate.entities.get(id).unwrap().type_ref())
+        .map(|kind| sim.interner.resolve(kind))
+        .collect();
+    kinds.sort_unstable();
+    kinds.join(" ")
+}
+
+/// Whether one of the House's factories has a `kind` in production.
+fn builds(sim: &Simulation, house: InternedId, kind: &str) -> bool {
+    let factories = sim.production.factories().iter_insertion_ordered();
+    factories.into_iter().any(|factory| {
+        let object = factory.object();
+        factory.owner() == house
+            && object.is_some_and(|object| sim.interner.resolve(object.type_id) == kind)
+    })
 }
 
 /// Whether the computer has sent everything it had to one last attack.
@@ -635,7 +664,7 @@ fn a_handed_over_base_without_a_factory_stands() {
         for _ in 0..200 {
             frame(&mut sim, &rules, &[]);
         }
-        assert_eq!(standing(&sim, ann), 4, "{level:?}");
+        assert_eq!(standing(&sim, ann), "BAR GUN POW POW", "{level:?}");
         assert!(!hunting(&sim, ann), "{level:?}");
     }
     let house = sim.houses.get_mut(&ann).unwrap();
@@ -643,7 +672,7 @@ fn a_handed_over_base_without_a_factory_stands() {
     for _ in 0..200 {
         frame(&mut sim, &rules, &[]);
     }
-    assert_eq!(standing(&sim, ann), 0, "its own base it gives up");
+    assert_eq!(standing(&sim, ann), "", "its own base it gives up");
     assert!(hunting(&sim, ann));
 }
 
@@ -1083,36 +1112,51 @@ fn a_base_beaten_meanwhile_is_not_announced() {
     }
 }
 
-/// A computer that can't pay for the refinery it needs sells its base for it,
-/// the yard included, and attacks with the rest if that isn't enough. For a
-/// player who may come back it sells only what brings the refinery, and keeps
-/// the yard. When their time is over it plays as ever.
+/// A computer that can't pay for the refinery or the miner it needs sells its
+/// base for it, the yard included, and attacks with the rest if that isn't
+/// enough. For a player who may come back it sells only what the base can do
+/// without, and only if that pays. When their time is over it plays as ever.
 #[test]
 fn a_poor_base_waits_for_its_player() {
     let rules = rules_with_sales();
-    // The plants and the gun bring 300 each and the barracks 250. A refinery
-    // takes more than 2000.
-    for (credits, kept) in [(850, 5), (900, 1), (1_500, 3)] {
+    // The gun brings 300 and the barracks 250. A refinery takes a power plant
+    // and more than 2000, a miner for the base that has one more than 1400.
+    for (powered, mines, credits, left) in [
+        (true, false, 1_450, "BAR CON GUN POW POW"),
+        (true, false, 1_500, "CON POW POW"),
+        (true, false, 1_750, "BAR CON POW POW"),
+        (true, true, 850, "BAR CON GUN POW POW REF WEAP"),
+        (true, true, 900, "CON POW POW REF WEAP"),
+        (false, false, 1_750, "BAR CON GUN"),
+    ] {
         let (mut sim, [ann, bob, cat]) = online(&rules, 1);
+        if mines {
+            sim.spawn_object("REF", "Ann", 8, 9, 0, &rules).unwrap();
+            sim.spawn_object("WEAP", "Ann", 12, 9, 0, &rules).unwrap();
+        }
+        if !powered {
+            for plant in sim.houses[&ann].base_projection().buildings()[3..].to_vec() {
+                sim.despawn_entity_for_test(plant);
+            }
+        }
+        let waits = standing(&sim, ann) == left;
         let house = sim.houses.get_mut(&ann).unwrap();
         house.economy_mut().set_credits_for_test(credits);
         frame(&mut sim, &rules, &[]);
         let leaves = leaving_for_now(&sim);
         frame(&mut sim, &rules, &[(ann, leaves)]);
         play_on(&mut sim, &rules, 30, &[bob, cat]);
-        assert_eq!(standing(&sim, ann), kept, "{credits} credits");
+        assert_eq!(standing(&sim, ann), left, "{credits} credits");
         assert_eq!(planned(&sim, &rules, ann, "CON"), [(cell(YARD), true)]);
         assert!(!hunting(&sim, ann));
-        let refinery = rules.building_type_index("REF").unwrap();
-        let chosen = sim.houses[&ann].ai_production().building_choice();
-        assert_eq!(chosen == refinery, kept < 5, "{credits} credits");
-
-        if kept == 5 {
+        if waits {
             let gone = Command::RemovePlayer { source: 0 };
             frame(&mut sim, &rules, &[(ann, gone)]);
             play_on(&mut sim, &rules, 30, &[bob, cat]);
-            assert_eq!(standing(&sim, ann), 0);
-            assert!(hunting(&sim, ann));
+            assert_ne!(standing(&sim, ann), left, "it is the computer's own");
+        } else {
+            let wanted = if mines { "HARV" } else { "REF" };
+            assert!(builds(&sim, ann, wanted), "it orders what it sold them for");
         }
     }
 }

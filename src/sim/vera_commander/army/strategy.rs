@@ -604,19 +604,21 @@ mod tests {
     }
 
     /// Overrun, a commander spends its own base on a last stand. It holds the
-    /// one it plays for a player who may come back.
+    /// one it plays for a player who may come back. One that was seated after
+    /// the losses, and starts from their count, sees no collapse in them.
     #[test]
     fn next_gen_holds_a_base_its_player_may_come_back_to() {
-        use super::super::tests::huts_view;
+        use super::super::tests::{engineer_at, huts_view};
         use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
         use crate::sim::house_state::MatchStatistics;
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=400\nCost=2000\nSpeed=5\nPrimary=GUN\n\
              [GUN]\nDamage=100\nROF=60\nRange=6\nProjectile=SHOT\nWarhead=AP\n[SHOT]\nAG=yes\n\
-             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [BuildingTypes]\n0=YARD\n[YARD]\nConstructionYard=yes\nStrength=1000\nCost=3000\n",
         ))
         .unwrap();
-        for held in [false, true] {
+        for (held, lost_before) in [(false, 0), (true, 0), (false, 4)] {
             let mut sim = rival_arena(&rules, 37);
             sim.intern_rule_type_ids(&rules);
             let [owner, rival] =
@@ -626,6 +628,7 @@ mod tests {
                 house.seat_stand_in_for_test();
             }
             house.set_stats_for_test(MatchStatistics::from_totals_for_test(0, 0, 0, 4, 0));
+            house.economy_mut().set_credits_for_test(2000);
             let profiles = Profiles::new(sim.interner(), &rules);
             let raiders = (0..5).map(|id| Seen {
                 id,
@@ -638,10 +641,16 @@ mod tests {
                 cargo: Vec::new(),
                 invulnerable: false,
             });
-            let mut view = huts_view(5000, Vec::new(), Vec::new());
+            let yard = Own {
+                kind: Kind::Building,
+                type_id: sim.interner().get("YARD").unwrap(),
+                ..engineer_at(10, (10, 10))
+            };
+            let mut view = huts_view(5000, vec![yard], Vec::new());
             view.owner = owner;
             view.seen = raiders.collect();
             let mut state = ArmyState::default();
+            state.strategy.losses = lost_before;
             for frame in [5000, 5000 + CONFIRM_LOSS] {
                 view.frame = frame;
                 assess(
@@ -655,7 +664,8 @@ mod tests {
                     &mut Vec::new(),
                 );
             }
-            assert_eq!(state.strategy.approach == Approach::LastStand, !held);
+            let fell = state.strategy.approach == Approach::LastStand;
+            assert_eq!(fell, !held && lost_before == 0);
         }
     }
 
