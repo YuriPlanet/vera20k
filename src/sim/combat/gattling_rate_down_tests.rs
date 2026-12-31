@@ -25,11 +25,11 @@ fn rules_with(phobos_general: bool, extra: &str) -> RuleSet {
 }
 
 fn gattling_state(sim: &Simulation, id: u64) -> GattlingState {
-    *sim.substrate.entities.get(id).unwrap().gattling()
+    *sim.substrate.entities.gattling(id)
 }
 
 fn set_gattling_state(sim: &mut Simulation, id: u64, state: GattlingState) {
-    *sim.substrate.entities.get_mut(id).unwrap().gattling_mut() = state;
+    sim.substrate.entities.set_gattling(id, state);
 }
 
 #[test]

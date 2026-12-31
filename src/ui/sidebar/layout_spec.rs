@@ -385,6 +385,63 @@ impl SidebarChromeLayoutSpec {
         self.parts.contains(&Some(part))
     }
 
+    /// Resolve the single-row 6-tab bay geometry `(tab_x, tab_y, pitch)` inside
+    /// `side1.shp` (`SidebarPart::Middle`) when the layout is compatible with
+    /// single-row 6-tab mode.
+    ///
+    /// Returns `None` (causing atlas synthesis, live sidebar drawing, hit
+    /// rects, and in-game pause/modal shells to fall back consistently to
+    /// native 4-tab mode) when:
+    /// - any of the four native tabs is non-finite or not on the same
+    ///   horizontal row (`|y - y0| >= 1.0`),
+    /// - the four native tabs are not strictly ordered left-to-right with a
+    ///   uniform positive pitch (`step >= 8.0` and `|step - pitch| <= 1.0`), or
+    /// - the combined `Tabs + Buildings` origin inside `Middle` is negative on
+    ///   either axis (preventing unsigned clamping misalignment against
+    ///   [`Self::six_tab_rects`]).
+    pub fn six_tab_bay_origin_and_pitch(&self) -> Option<(u32, u32, u32)> {
+        let tabs = SidebarPart::TABS.map(|part| self.place(part));
+        if !tabs.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
+            return None;
+        }
+        let base_y = tabs[0][1];
+        if !tabs[1..].iter().all(|p| (p[1] - base_y).abs() < 1.0) {
+            return None;
+        }
+        let pitch_f = tabs[1][0] - tabs[0][0];
+        if pitch_f < 8.0 {
+            return None;
+        }
+        for pair in tabs.windows(2) {
+            let step = pair[1][0] - pair[0][0];
+            if step < 8.0 || (step - pitch_f).abs() > 1.0 {
+                return None;
+            }
+        }
+        let tabs_origin = self.place(SidebarPart::Tabs);
+        if !tabs_origin[0].is_finite() || !tabs_origin[1].is_finite() {
+            return None;
+        }
+        let eff_x = tabs_origin[0] + tabs[0][0];
+        let eff_y = tabs_origin[1] + tabs[0][1];
+        if eff_x < 0.0 || eff_y < 0.0 {
+            return None;
+        }
+        Some((
+            eff_x.round() as u32,
+            eff_y.round() as u32,
+            pitch_f.round() as u32,
+        ))
+    }
+
+    /// Whether the native tab bay supports single-row 6-tab mode: all four
+    /// native tabs sit on one horizontal row in strictly increasing uniform
+    /// left-to-right order, and their combined `Tabs + Buildings` origin inside
+    /// `Middle` is non-negative.
+    pub fn has_horizontal_tabs(&self) -> bool {
+        self.six_tab_bay_origin_and_pitch().is_some()
+    }
+
     /// Option A single-row 6-tab button rects spanning the native 4-tab bay
     /// without changing the sidebar's 168px width or overlapping Repair/Sell.
     pub fn six_tab_rects(
@@ -487,5 +544,143 @@ mod tests {
         let mut spec = stock;
         spec.apply_player_columns(2);
         assert_eq!(spec, stock);
+    }
+
+    #[test]
+    fn has_horizontal_tabs_distinguishes_horizontal_and_vertical_tab_rows() {
+        let with_tabs = |tabs_origin: [f32; 2], places: [[f32; 2]; 4]| {
+            let mut spec = SidebarChromeLayoutSpec::stock();
+            spec.part_places[SidebarPart::Tabs as usize] = tabs_origin;
+            for (part, place) in SidebarPart::TABS.into_iter().zip(places) {
+                spec.part_places[part as usize] = place;
+            }
+            spec
+        };
+
+        // Original GDI and Nod tables across all three stock themes.
+        for theme in [SidebarTheme::Allied, SidebarTheme::Soviet, SidebarTheme::Yuri] {
+            for gdi in [true, false] {
+                let spec = SidebarChromeLayoutSpec::for_theme_and_positions(theme, gdi);
+                assert!(spec.has_horizontal_tabs(), "{theme:?} gdi={gdi}");
+                let expected = if gdi { (26, 39, 29) } else { (20, 39, 32) };
+                assert_eq!(spec.six_tab_bay_origin_and_pitch(), Some(expected));
+            }
+        }
+
+        // Valid custom horizontal layout (shifted positive origin, custom pitch).
+        let custom_ok = with_tabs(
+            [12.0, 44.0],
+            [[2.0, 1.0], [32.0, 1.0], [62.0, 1.0], [92.0, 1.0]],
+        );
+        assert_eq!(custom_ok.six_tab_bay_origin_and_pitch(), Some((14, 45, 30)));
+        assert!(custom_ok.has_horizontal_tabs());
+
+        // Vertical tab column.
+        let vertical = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [0.0, 30.0], [0.0, 60.0], [0.0, 90.0]],
+        );
+        assert!(!vertical.has_horizontal_tabs());
+
+        // 2x2 grid: first two tabs look horizontal, but Infantry & Vehicles sit on row 2.
+        let grid_2x2 = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [32.0, 0.0], [0.0, 28.0], [32.0, 28.0]],
+        );
+        assert!(!grid_2x2.has_horizontal_tabs());
+
+        // 3rd or 4th tab offset off the horizontal row.
+        let third_off_row = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [32.0, 0.0], [64.0, 2.0], [96.0, 0.0]],
+        );
+        assert!(!third_off_row.has_horizontal_tabs());
+        let fourth_off_row = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [32.0, 0.0], [64.0, 0.0], [96.0, -2.0]],
+        );
+        assert!(!fourth_off_row.has_horizontal_tabs());
+
+        // Overlapping, reversed, out-of-order, or irregularly spaced tabs.
+        let overlapping = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [32.0, 0.0], [32.0, 0.0], [64.0, 0.0]],
+        );
+        assert!(!overlapping.has_horizontal_tabs());
+        let tiny_pitch_overlap = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [4.0, 0.0], [8.0, 0.0], [12.0, 0.0]],
+        );
+        assert!(!tiny_pitch_overlap.has_horizontal_tabs());
+        let reversed = with_tabs(
+            [20.0, 39.0],
+            [[96.0, 0.0], [64.0, 0.0], [32.0, 0.0], [0.0, 0.0]],
+        );
+        assert!(!reversed.has_horizontal_tabs());
+        let swapped = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [32.0, 0.0], [16.0, 0.0], [64.0, 0.0]],
+        );
+        assert!(!swapped.has_horizontal_tabs());
+        let irregular = with_tabs(
+            [20.0, 39.0],
+            [[0.0, 0.0], [20.0, 0.0], [70.0, 0.0], [90.0, 0.0]],
+        );
+        assert!(!irregular.has_horizontal_tabs());
+    }
+
+    #[test]
+    fn six_tab_bay_origin_handles_negative_zero_and_cancelling_offsets() {
+        let row = |x0: f32, y0: f32, pitch: f32| {
+            [
+                [x0, y0],
+                [x0 + pitch, y0],
+                [x0 + pitch * 2.0, y0],
+                [x0 + pitch * 3.0, y0],
+            ]
+        };
+        let with_origin = |tabs_origin: [f32; 2], places: [[f32; 2]; 4]| {
+            let mut spec = SidebarChromeLayoutSpec::stock();
+            spec.part_places[SidebarPart::Tabs as usize] = tabs_origin;
+            for (part, place) in SidebarPart::TABS.into_iter().zip(places) {
+                spec.part_places[part as usize] = place;
+            }
+            spec
+        };
+
+        // Negative effective X (e.g. Tabs X=-4, Buildings X=0) falls back to 4 tabs
+        // instead of silently clamping background synthesis to 0.
+        let neg_x = with_origin([-4.0, 39.0], row(0.0, 0.0, 32.0));
+        assert_eq!(neg_x.six_tab_bay_origin_and_pitch(), None);
+        assert!(!neg_x.has_horizontal_tabs());
+
+        // Negative effective Y falls back to 4 tabs.
+        let neg_y = with_origin([20.0, -2.0], row(0.0, 0.0, 32.0));
+        assert_eq!(neg_y.six_tab_bay_origin_and_pitch(), None);
+        assert!(!neg_y.has_horizontal_tabs());
+
+        // Net-negative combined offset (Tabs +2, Buildings -5 -> -3) falls back.
+        let net_neg = with_origin([2.0, 39.0], row(-5.0, 0.0, 32.0));
+        assert_eq!(net_neg.six_tab_bay_origin_and_pitch(), None);
+
+        // Zero combined origin is valid and aligns identically with `six_tab_rects`.
+        let zero = with_origin([0.0, 0.0], row(0.0, 0.0, 32.0));
+        assert_eq!(zero.six_tab_bay_origin_and_pitch(), Some((0, 0, 32)));
+        let zero_rects = zero.six_tab_rects(zero.place(SidebarPart::Tabs), Some([32.0, 28.0]));
+        assert_eq!((zero_rects[0].x, zero_rects[0].y), (0.0, 0.0));
+
+        // Cancelling negative offsets (`Tabs X=-4, Buildings X=+4` -> 0; `Tabs X=20, Buildings X=-4` -> 16;
+        // `Tabs Y=-2, Buildings Y=+5` -> 3) stay valid and match `six_tab_rects`.
+        for (tabs_origin, bldg_origin, expected) in [
+            ([-4.0, 39.0], [4.0, 0.0], (0u32, 39u32, 32u32)),
+            ([20.0, 39.0], [-4.0, 0.0], (16, 39, 32)),
+            ([20.0, -2.0], [0.0, 5.0], (20, 3, 32)),
+        ] {
+            let spec = with_origin(tabs_origin, row(bldg_origin[0], bldg_origin[1], 32.0));
+            assert_eq!(spec.six_tab_bay_origin_and_pitch(), Some(expected));
+            let rects = spec.six_tab_rects(spec.place(SidebarPart::Tabs), Some([32.0, 28.0]));
+            assert_eq!(rects[0].x.round() as u32, expected.0);
+            assert_eq!(rects[0].y.round() as u32, expected.1);
+        }
     }
 }

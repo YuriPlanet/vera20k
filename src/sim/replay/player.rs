@@ -77,6 +77,27 @@ pub struct ReplayTick {
     pub scenario_services: Vec<RecordedServiceInput>,
 }
 
+/// Informational provenance of a recording. This is never a playback
+/// requirement and does not affect simulation hashes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayMetadata {
+    pub game_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vera20k_commit: Option<String>,
+}
+
+impl ReplayMetadata {
+    pub fn current() -> Self {
+        Self {
+            game_version: crate::util::version::GAME_VERSION.to_owned(),
+            vera20k_commit: option_env!("VERA20K_COMMIT")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        }
+    }
+}
+
 /// Rich Rust-only command/hash log used by tests and diagnostics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayLog {
@@ -85,6 +106,8 @@ pub struct ReplayLog {
     #[serde(skip)]
     pub(super) archive: Option<std::sync::Arc<dyn ReplayArchive>>,
     pub header: ReplayHeader,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ReplayMetadata>,
     /// Present only for a self-contained, freshly constructed authored match.
     /// Diagnostic segments without a fresh launch record commands and hashes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,6 +272,12 @@ pub struct ReplayStartup {
     /// Map marks influence both the initial hash and later random draws.
     #[serde(default)]
     direct_map_smudges: bool,
+    /// Older recorded routes assumed crate cells blocked computer infantry.
+    #[serde(default)]
+    commander_crate_entry: bool,
+    /// Older starts and saved games retain the animation types they recorded.
+    #[serde(default)]
+    damaged_weather_effects: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -330,6 +359,10 @@ impl ReplayStartup {
 
     pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
+    }
+
+    pub fn legacy_weather_control(&self) -> bool {
+        !self.damaged_weather_effects
     }
 
     pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
@@ -457,6 +490,8 @@ impl ReplayStartup {
             checkpoint: None,
             per_house_starting_armies: true,
             direct_map_smudges: true,
+            commander_crate_entry: true,
+            damaged_weather_effects: true,
             room_inis: None,
             phobos_setting,
             vera_commander_slots: match launch {
@@ -525,6 +560,7 @@ impl ReplayStartup {
             "the loaded match does not run as a normal match"
         );
         sim.resume_action_recording()?;
+        start.commander_crate_entry = true;
         start.checkpoint = Some(ReplayCheckpoint::with_actions(sim.recording_boundary()?)?);
         start.every_frame_network = every_frame_network;
         start.saved_loads += 1;
@@ -753,6 +789,7 @@ impl ReplayLog {
         });
         startup.validate_header(&self.header)?;
         let mut log = Self::new(self.header.clone());
+        log.metadata = self.metadata.clone();
         log.startup = Some(Box::new(startup));
         log.finish(sim);
         Ok(log)
@@ -768,6 +805,7 @@ impl ReplayLog {
         Self {
             archive: None,
             header,
+            metadata: None,
             startup: None,
             ticks: Vec::new(),
             initial_scenario_services: Vec::new(),
@@ -970,6 +1008,8 @@ pub struct ReplayVerification {
 #[derive(Clone)]
 pub struct ReplayNetworkBoundary {
     pub checksum: crate::sim::command_queue::FrameChecksumState,
+    /// Whether the match dispatched its commands on every frame. A LAN match
+    /// did on its send frames only, which its session's timing tells.
     pub every_frame_network: bool,
 }
 
@@ -977,16 +1017,29 @@ impl crate::sim::world::NetworkCommandBoundary for ReplayNetworkBoundary {
     fn exchange_commands(
         &mut self,
         context: crate::sim::world::NetworkQueueContext,
-        _queues: &mut crate::sim::world::NetworkCommandQueues<'_>,
+        queues: &mut crate::sim::world::NetworkCommandQueues<'_>,
     ) -> std::result::Result<
         Option<crate::sim::world::NetworkQueuePass>,
         crate::sim::world::NetworkCommandError,
     > {
-        Ok(self.every_frame_network.then_some(if context.frame == 0 {
-            crate::sim::world::NetworkQueuePass::SkipDispatch
+        // The recorded commands name their own frames. But VERA AI and the
+        // modules give their orders with the dispatch, so playback leaves out
+        // the frames the match left out. The recorded TIMING events move them
+        // as they did then.
+        let send_rate = if self.every_frame_network {
+            1
+        } else if let Some(timing) = queues.timing() {
+            u32::from(timing.frame_send_rate().get())
         } else {
-            crate::sim::world::NetworkQueuePass::Dispatch
-        }))
+            return Ok(None);
+        };
+        Ok(Some(
+            if context.frame != 0 && context.frame.is_multiple_of(send_rate) {
+                crate::sim::world::NetworkQueuePass::Dispatch
+            } else {
+                crate::sim::world::NetworkQueuePass::SkipDispatch
+            },
+        ))
     }
 
     fn record_frame_checksum(&mut self, frame: u32, checksum: u32) {
@@ -1049,7 +1102,41 @@ impl SkirmishCheckpoint {
     }
 
     pub fn begin_recording(&self) -> ReplayLog {
-        self.log.clone()
+        let mut segment = self.log.clone();
+        segment.metadata = Some(ReplayMetadata::current());
+        segment
+    }
+}
+
+#[cfg(all(test, tests_sim_snapshot))]
+#[test]
+fn checkpoint_recording_identifies_the_build_recording_the_new_segment() {
+    let mut checkpoint = SkirmishCheckpoint {
+        origin: crate::sim::runtime::SimRuntime::from_simulation(Simulation::new()),
+        log: ReplayLog::new(ReplayHeader {
+            pixel_conversion_bounds: Default::default(),
+            version: REPLAY_VERSION,
+            tick_hz: 45,
+            seed: 7,
+            map_name: "Test.map".to_owned(),
+            rules_hash: 17,
+        }),
+        bytes: Vec::new(),
+        tick: 0,
+        hash: 0,
+    };
+    for original in [
+        None,
+        Some(ReplayMetadata {
+            game_version: "previous-build".to_owned(),
+            vera20k_commit: None,
+        }),
+    ] {
+        checkpoint.log.metadata = original.clone();
+        let recording = checkpoint.begin_recording();
+        assert_eq!(recording.metadata, Some(ReplayMetadata::current()));
+        assert_eq!(checkpoint.log.metadata, original);
+        assert_eq!(recording.header.rules_hash, checkpoint.log.header.rules_hash);
     }
 }
 
@@ -1179,7 +1266,7 @@ impl ReplayPlayback {
                 sim.ext_modules().status().is_empty(),
                 "live extension in computer replay"
             );
-            sim.play_computer_inputs()?;
+            sim.play_computer_inputs_with_crate_entry(startup.commander_crate_entry)?;
         }
         if startup.checkpoint.is_some() {
             anyhow::ensure!(

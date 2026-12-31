@@ -174,11 +174,7 @@ pub(crate) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target_rx, target_ry, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
     let Some(cell) = drop_cell(
         playfield_bounds,
         playfield_size_height,

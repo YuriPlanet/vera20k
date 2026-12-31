@@ -149,7 +149,7 @@ fn grounded_ramp_reveal_commits_native_height_before_occupation() {
             // An infantryman's bits come from InfantryClass::Unlimbo, which
             // skips a man placed more than a deck above the ground
             // (`0x0051E0F6..0x0051E10E`), not from his Mark.
-            let marked = deck && (category == EntityCategory::Unit || expected_z <= 52 + 416);
+            let marked = deck && (category.is_unit() || expected_z <= 52 + 416);
             assert_eq!(
                 sim.substrate.raw_cell_occupation.deck_bits(2, 2) != 0,
                 marked,
@@ -362,7 +362,7 @@ fn drive_ship_slope_production_spawn_unlimbo_snaps_without_manual_rocking_state(
         // production constructor and Reveal, with no preloaded exact pose.
         assert_eq!(entity.position.exact_z_leptons(), Some(native_z));
         assert!(
-            entity.rocking().is_none(),
+            sim.substrate.entities.rocking(stable_id).is_none(),
             "slope state is not manually injected"
         );
         assert_eq!(

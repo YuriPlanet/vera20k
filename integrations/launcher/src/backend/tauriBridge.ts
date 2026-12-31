@@ -123,6 +123,7 @@ export interface LauncherConfig {
   uiLang?: UiLang | string | null;
   translateLang: string;
   activeMod: string | null;
+  originalGame?: boolean;
   customMapsDir: string | null;
   hideOnLaunch: boolean;
   lobbyUrl?: string;
@@ -480,6 +481,8 @@ export interface EngineExitEvent {
   durationSeconds: number;
   frames: number;
   watch: boolean;
+  /** The player left the match for now, and can reconnect to it. */
+  canReturn?: boolean;
   logTail: string | null;
   runDir: string;
 }
@@ -651,6 +654,11 @@ export async function listLocalMaps(
     ra2Dir,
     customMapsDir,
   });
+}
+
+export async function importMod(veraBin: string | null, directory: boolean): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>('import_mod', { veraBin, directory });
 }
 
 export async function listLocalMods(veraBin: string | null): Promise<LocalModCatalog | null> {

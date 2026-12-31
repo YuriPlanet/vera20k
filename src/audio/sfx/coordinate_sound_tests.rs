@@ -47,6 +47,7 @@ pub(super) fn gain(label: &str, sound: &str, registry: &SoundRegistry) -> Option
         origin_x: view[0].as_i64().unwrap() as f32,
         origin_y: view[1].as_i64().unwrap() as f32 + world_row_origin,
         zoom: 1.0,
+        distance_sound: false,
     };
     let source = source();
     let (x, y) = listener.client_point(source.screen_x, source.screen_y);

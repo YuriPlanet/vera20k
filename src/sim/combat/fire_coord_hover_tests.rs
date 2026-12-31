@@ -102,18 +102,24 @@ fn a_hover_fires_through_its_draw_matrix() {
 
     let mut rocking = crate::sim::rocking::RockingState::default();
     rocking.set_angles_native_for_test([0.25, -0.1]);
-    sim.substrate
-        .entities
-        .get_mut(robo)
-        .unwrap()
-        .set_rocking(Some(rocking));
+    assert!(
+        sim.substrate
+            .entities
+            .set_rocking_for_test(robo, Some(rocking))
+    );
     let tilted = muzzle(&sim, &rules, robo);
     assert_ne!(tilted, level);
     assert_eq!(tilted, as_drive(&mut sim, &rules, robo, 0));
 
-    let entity = sim.substrate.entities.get_mut(robo).unwrap();
-    entity.set_rocking(None);
-    entity.locomotor.as_mut().unwrap().power_off();
+    assert!(sim.substrate.entities.set_rocking_for_test(robo, None));
+    sim.substrate
+        .entities
+        .get_mut(robo)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .power_off();
     {
         let cells = sim
             .map

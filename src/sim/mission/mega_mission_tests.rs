@@ -163,7 +163,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         category,
         0,
         0,
-        category != EntityCategory::Infantry,
+        !category.is_infantry(),
     );
     entity_hot
         .mission_mut_for_test()
@@ -182,7 +182,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         EntityCategory::Unit => LocomotorKind::Drive,
         _ => LocomotorKind::Walk,
     });
-    if category == EntityCategory::Unit {
+    if category.is_unit() {
         assert!(locomotor.install_drive_state_for_test(Some(Default::default())));
     }
     entity.locomotor = Some(locomotor);
@@ -496,17 +496,16 @@ fn failed_destination_arrival_scan_without_a_target_write_keeps_rate_down_state(
     {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         *entity.seldom.mega_mission = MegaMission::attack_move(Some(TargetKind::Cell(20, 20)));
-        *entity.gattling_mut() = GattlingState::from_fields(2, 100, false);
-        entity
-            .gattling_mut()
-            .set_rate_down_state_for_test(3, true, 77);
     }
+    let mut state = GattlingState::from_fields(2, 100, false);
+    state.set_rate_down_state_for_test(3, true, 77);
+    sim.substrate.entities.set_gattling(id, state);
     assert!(sim.substrate.entities.attack_target_of(id).is_none());
 
     sim.foot_arrival_target_handler(id, &rules, &mut ObjectAiCtx::default());
 
     assert!(sim.substrate.entities.attack_target_of(id).is_none());
-    let state = *sim.substrate.entities.get(id).unwrap().gattling();
+    let state = *sim.substrate.entities.gattling(id);
     assert_eq!(
         (
             state.stage(),

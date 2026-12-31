@@ -113,14 +113,15 @@ impl Simulation {
 
 /// `0x0046DA70`/`0x0049B7E0`: one row per House that is not
 /// `MultiplayPassive` (or a seated lobby observer) and is human (`+0x1EC`,
-/// `0x0050B730` in GameMode != 0), in `Houses[]` order.
+/// `0x0050B730` in GameMode != 0), in `Houses[]` order. VERA: a player's
+/// House keeps its row while the computer plays it.
 pub fn cooperative_score_rows(
     houses: &Houses,
     session: &ScenarioSession,
 ) -> Vec<CooperativeScoreRow> {
     houses
         .in_order()
-        .filter(|house| is_non_observer_house(house, session) && house.is_human())
+        .filter(|house| is_non_observer_house(house, session) && house.is_player_seat())
         .map(|house| {
             let stats = house.stats();
             CooperativeScoreRow {

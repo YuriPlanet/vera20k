@@ -120,6 +120,7 @@ pub(crate) fn facing_rests(
             hull_destination: None,
             turret_destination_is_idle_return: true,
             held: None,
+            halted: false,
         },
         rot,
         binary_frame,
@@ -196,6 +197,9 @@ fn apply_native_steps(
             barrel.set_rot(rot);
             barrel.set(raw_destination, binary_frame);
         }
+    }
+    if update.halted {
+        return initial_latch;
     }
     // 2. arm A's aim `Set` (`0x00736A89`) — before the latch store.
     if let Some(desired) = update.turret_destination

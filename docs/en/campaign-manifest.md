@@ -108,13 +108,13 @@ Put the series under `campaigns/<series>/` in the game folder or the active mod.
 
 1. Host a LAN room. The mode list includes installed campaigns and custom series. For installed missions, select the campaign and map directly. No `campaign.ini` or map extraction is needed.
 2. Pick the stage and difficulty. **Shared faction** gives everyone control of `[Basic] Player`. For a stage with roles, choose the same role for several players to share its faction and grants. A `+` marks a role another player holds. The room fills unused roles first, then assigns extra players to the first role. Check the assignments before starting.
-3. Start when the room is ready. A missing role, mismatched files or a player count outside the stage limits keeps the match from starting.
+3. Start when the room is ready. A missing role, mismatched files or a player count outside the stage limits keeps the match from starting. If a start is called off before the mission begins, for example because one PC could not load it, the room comes back on the same stage with the same difficulty and carried-over state. The host can then start it again.
 
 Internet rooms require a WOL lobby advertising `campaign_rooms` and forwarding the campaign options at admission, at start and to watchers. Use LAN if the Internet lobby reports that campaign rooms are unavailable. [Networking reference](Networking.md#multiplayer-campaign-rooms)
 
 A role can acquire tactical authority over other Houses. An author can add a read-only briefing and role overview to the in-game **Diplomacy** button. The **Role** column is for players. Connection-level watchers have no role and do not count against stage capacity. If the host has seated spectators in the regular lobby rows, clear those rows before starting the campaign. Use the lobby’s **Watch** action where it is available.
 
-An in-game cutscene can hold the match until the players reach the same point. At the result screen, **Retry** starts the stage from its entry record. **Other route** cycles through the available destinations. **Continue** votes for the displayed destination and carries the outgoing stage’s selected state. Every player in the result vote must choose the same action. Watchers can leave during the vote.
+An in-game cutscene can hold the match until the players reach the same point. Online, when a player loses the connection, the others wait about half a minute and then go on, and that player catches up once they are back. At the result screen, **Retry** starts the stage from its entry record. **Other route** cycles through the available destinations. **Continue** votes for the displayed destination and carries the outgoing stage’s selected state. Every player in the result vote must choose the same action; online, a player who has lost the connection is not waited for. Watchers can leave during the vote.
 
 ## Replay a played stage
 

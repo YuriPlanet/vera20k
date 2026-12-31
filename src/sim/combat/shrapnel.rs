@@ -137,7 +137,7 @@ pub(super) fn emit_projectile_shrapnel(
     ) {
         Some(crate::sim::occupancy::CellObjectMember::Entity(id)) => {
             match world.substrate.entities.get(id) {
-                Some(object) if object.category() == EntityCategory::Structure => {
+                Some(object) if object.category().is_structure() => {
                     initial_target_building = affects_buildings.then_some(id);
                     affects_buildings
                 }
@@ -371,7 +371,7 @@ pub(super) fn emit_projectile_shrapnel(
                 let Some(target) = world.substrate.entities.get(id) else {
                     continue;
                 };
-                let is_building = target.category() == EntityCategory::Structure;
+                let is_building = target.category().is_structure();
                 if is_building {
                     // `Hooks.cpp:297-305`: never the emission's own building
                     // head, and not a building another child already hit when

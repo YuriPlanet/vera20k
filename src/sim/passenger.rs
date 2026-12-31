@@ -81,7 +81,6 @@ pub use departure::{depart_cargo_head_at_for_test, reveal_unloaded_passenger};
 
 use vera20k_wasm_ext_abi::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -797,7 +796,7 @@ fn assaulter_admitted(
 /// [`can_dock_occupier_garrison`] by id, as `CanBeOccupiedBy`'s callers that
 /// pass `this` when it is infantry and NULL otherwise (which it refuses):
 /// `FootClass::EnterBattleBunker` and `InfantryClass::PerCellProcess`.
-pub(crate) fn building_can_be_occupied_by(
+pub fn building_can_be_occupied_by(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -814,7 +813,7 @@ pub(crate) fn building_can_be_occupied_by(
     else {
         return false;
     };
-    if infantry.category() != EntityCategory::Infantry {
+    if !infantry.category().is_infantry() {
         return false;
     }
     let (Some(building_core), Some(building_mission)) = (
@@ -905,6 +904,36 @@ impl BoardingArm {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoardingPreAdd {
+    None,
+    NoQueueEnter,
+}
+
+/// Like board_passenger, but after Limbo/OnBridge cleanup and before
+/// AddPassenger it performs Phobos DoEnterNow's destination and pending-entry
+/// cleanup (0x51A21B / 0x73A6D1).
+pub(crate) fn board_passenger_for_no_queue_enter(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    pax_id: u64,
+    carrier_id: u64,
+    arm: BoardingArm,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    board_passenger_with_pre_add(
+        sim,
+        rules,
+        pax_id,
+        carrier_id,
+        arm,
+        registry,
+        effects,
+        BoardingPreAdd::NoQueueEnter,
+    )
+}
+
 /// The admission an arm runs once its carrier said yes; its gates belong to
 /// the class arrival (`sim::movement::per_cell`):
 /// - every arm but the Infantry building one clears the ArchiveTarget
@@ -938,6 +967,29 @@ pub fn board_passenger(
     arm: BoardingArm,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
+) -> bool {
+    board_passenger_with_pre_add(
+        sim,
+        rules,
+        pax_id,
+        carrier_id,
+        arm,
+        registry,
+        effects,
+        BoardingPreAdd::None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn board_passenger_with_pre_add(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    pax_id: u64,
+    carrier_id: u64,
+    arm: BoardingArm,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+    pre_add: BoardingPreAdd,
 ) -> bool {
     let Some(pax_size) = sim.substrate.entities.get(pax_id).map(|pax| {
         sim.object_type(pax.type_ref(), rules)
@@ -994,11 +1046,9 @@ pub fn board_passenger(
         // Infantry `0x0051A2B0..0x0051A2BE` and `0x0051A40E..0x0051A41C`,
         // Unit `0x0073A29E..0x0073A2B1` and `0x0073A6FC..0x0073A70F`.
         pax_mission.clear_ai_counter();
-        if let Some(gattling) = pax.gattling_if_stored_mut() {
-            gattling.set_value(0);
-            gattling.set_stage(0);
-        }
     }
+    // Value + stage, after the (entity, mission) borrow drops.
+    sim.substrate.entities.clear_gattling_stage_value(pax_id);
     // `0x0051A2DA`, `0x0051A438`, `0x0073A2CD`, `0x0073A72B`.
     if let Some(controller) = sim
         .substrate
@@ -1066,6 +1116,15 @@ pub fn board_passenger(
         && let Some(status) = sim.substrate.entities.status_mut(pax_id)
     {
         status.on_bridge_mut().store(false);
+    }
+    if pre_add == BoardingPreAdd::NoQueueEnter {
+        if !sim.planning_has_remaining_nodes(pax_id) {
+            sim.assign_null_destination(pax_id, rules);
+        }
+        if let Some(passenger) = sim.substrate.entities.get_mut(pax_id) {
+            passenger.clear_pending_entry();
+        }
+        sim.apply_call_follow_ups(rules, context.effects());
     }
     //4733A0 repeats the head's virtual Limbo before its unconditional
     //prepend.
@@ -1214,7 +1273,7 @@ pub fn add_garrison_occupant(
         .substrate
         .entities
         .get(building_id)
-        .is_some_and(|building| building.category() == EntityCategory::Structure)
+        .is_some_and(|building| building.category().is_structure())
     {
         return Ok(false);
     }
@@ -1304,7 +1363,7 @@ pub(crate) fn receive_gunner(
         return;
     };
     // Aircraft/Foot bind this virtual slot to the 4DE750 stub.
-    if transport.category() != crate::map::entities::EntityCategory::Unit || !object.gunner {
+    if !transport.category().is_unit() || !object.gunner {
         return;
     }
     let Some(rearm_timer) = substrate.entities.rearm_timer(pax_id) else {
@@ -1462,7 +1521,7 @@ pub(crate) fn remove_gunner(
         return;
     };
     // Aircraft/Foot bind this virtual slot to the 4DE760 stub.
-    if transport.category() != EntityCategory::Unit || !object.gunner {
+    if !transport.category().is_unit() || !object.gunner {
         return;
     }
     // 746502..746528 samples the IFV before transfer/LetGo. The receiving
@@ -1752,7 +1811,7 @@ pub(crate) fn uses_civilian_garrison_ownership(
     building: &GameEntity,
     object: &ObjectType,
 ) -> bool {
-    building.category() == EntityCategory::Structure
+    building.category().is_structure()
         && object.can_be_occupied
         && levels.get(object) == -1
 }

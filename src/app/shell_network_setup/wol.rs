@@ -1414,6 +1414,22 @@ pub(super) fn negotiated(
     }
 }
 
+/// A start that failed before its match began ends in its setup, which stays
+/// open: the connection verify closes and the setup can be edited and started
+/// again. The room hears its host's settings once more where the start's final
+/// ones differ from them: in the Random picks it drew, or in Auto-ready
+/// ([`NetworkSetupProtocol::take_ready_reask`]).
+pub fn undo_start(protocol: &mut NetworkSetupProtocol, session: &mut MatchSession) {
+    protocol.wol_verify = None;
+    protocol.locked = false;
+    protocol.set_start_phase(super::StartPhase::Idle);
+    let random_again = session.undo_wol_start();
+    let reask = protocol.take_ready_reask();
+    if session.host() && (random_again || reask) {
+        protocol.requests.push(NetworkSetupRequest::PublishOptions);
+    }
+}
+
 /// Whether the mismatch box's OK was acknowledged (`0x007759E0`): the caller
 /// runs the abort (`shell_wol::start_aborted`) when `true`.
 pub fn mismatch_ok(protocol: Option<&NetworkSetupProtocol>) -> bool {

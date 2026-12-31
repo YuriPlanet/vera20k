@@ -1,6 +1,6 @@
 //! Terrain cell storage the presentation copy of the world keeps in step by
 //! copying only the chunks a write changed (docs/en/sim-thread.md,
-//! [`ChunkedVec`]).
+//! [`SharedChunks`]).
 //!
 //! `CellClass::RecalcAttributes @ 0x0047D2B0` runs whenever an object marks
 //! or leaves a cell, and almost always derives the attributes the cell
@@ -18,7 +18,7 @@ use super::ResolvedTerrainCell;
 use crate::map::bridge_facts::{BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL};
 use crate::rules::terrain_rules::LandType;
 use crate::util::lookup_hash::LookupMap;
-use crate::util::synced::ChunkedVec;
+use crate::util::synced::SharedChunks;
 
 /// Bridge flag mask covering every flag that can alter cliff or bridge-deck
 /// height checks in line-of-fire and range queries.
@@ -182,7 +182,7 @@ struct PictureTerrain {
     keys: Vec<u32>,
     variants: Vec<ResolvedTerrainCell>,
     positioned: Vec<OnceLock<Box<ResolvedTerrainCell>>>,
-    expanded: OnceLock<ChunkedVec<ResolvedTerrainCell>>,
+    expanded: OnceLock<SharedChunks<ResolvedTerrainCell>>,
 }
 
 /// Only needed during the two ordered map sweeps. Recalculation borrows a
@@ -235,7 +235,7 @@ impl PictureTerrain {
         }
     }
 
-    fn pack(cells: &ChunkedVec<ResolvedTerrainCell>, width: u16) -> Option<Self> {
+    fn pack(cells: &SharedChunks<ResolvedTerrainCell>, width: u16) -> Option<Self> {
         let width = usize::from(width);
         if width == 0 || cells.is_empty() {
             return None;
@@ -292,9 +292,9 @@ impl PictureTerrain {
 
     // Preserve the ordinary whole-grid and mutation contracts for uncommon
     // callers. Rendering itself has no need to reconstruct this array.
-    fn expand(&self) -> ChunkedVec<ResolvedTerrainCell> {
+    fn expand(&self) -> SharedChunks<ResolvedTerrainCell> {
         log::info!("Expanding map picture terrain for a full grid query");
-        let mut cells = ChunkedVec::new();
+        let mut cells = SharedChunks::new();
         for i in 0..self.keys.len() {
             cells.push(self.decode(i));
         }
@@ -306,7 +306,7 @@ impl PictureTerrain {
 pub struct TerrainCells {
     picture: Option<Box<PictureTerrain>>,
     loading: Option<Box<PictureLoad>>,
-    cells: ChunkedVec<ResolvedTerrainCell>,
+    cells: SharedChunks<ResolvedTerrainCell>,
     /// Dense 8-byte hot column kept in sync with `cells` outside active shadows.
     hot: Vec<HotTerrainCell>,
     /// Maintained whole-grid summary valid whenever `hot_fast_valid` is true.
@@ -330,7 +330,7 @@ pub struct TerrainCells {
 impl Default for TerrainCells {
     fn default() -> Self {
         Self {
-            cells: ChunkedVec::new(),
+            cells: SharedChunks::new(),
             hot: Vec::new(),
             summary: TerrainSummary::EMPTY,
             picture: None,
@@ -349,7 +349,7 @@ impl TerrainCells {
         Self::from_chunks(cells.into())
     }
 
-    pub(super) fn from_chunks(cells: ChunkedVec<ResolvedTerrainCell>) -> Self {
+    pub(super) fn from_chunks(cells: SharedChunks<ResolvedTerrainCell>) -> Self {
         let mut hot = Vec::with_capacity(cells.len());
         let mut summary = TerrainSummary::EMPTY;
         for cell in &cells {
@@ -656,7 +656,7 @@ impl TerrainCells {
     }
 
     /// Every cell, for whole-grid readers; never inside a shadowed recalc.
-    pub(super) fn all(&self) -> &ChunkedVec<ResolvedTerrainCell> {
+    pub(super) fn all(&self) -> &SharedChunks<ResolvedTerrainCell> {
         debug_assert!(self.shadow.is_none(), "whole-grid read inside a recalc");
         match &self.picture {
             Some(picture) => picture.expanded.get_or_init(|| picture.expand()),
@@ -666,7 +666,7 @@ impl TerrainCells {
 
     /// Every cell, for whole-grid writers; never inside a shadowed recalc.
     /// A write still copies only the chunk it lands in.
-    pub(super) fn all_mut(&mut self) -> &mut ChunkedVec<ResolvedTerrainCell> {
+    pub(super) fn all_mut(&mut self) -> &mut SharedChunks<ResolvedTerrainCell> {
         self.thaw();
         debug_assert!(self.shadow.is_none(), "whole-grid write inside a recalc");
         self.recalc_noop_memo.clear();

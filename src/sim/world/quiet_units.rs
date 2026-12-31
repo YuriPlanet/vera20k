@@ -19,14 +19,12 @@
 //! earlier in the same turn makes the later ones run as before. Each names
 //! this module where it asks.
 //!
-//! Only Units are marked, and only where no extension's unsorted per-visit
-//! steps can run ([`Simulation::extension_steps_unsorted`]). Idle sleeping's
-//! switch turns it on and off
+//! Only Units are marked, and only those no extension's per-visit step can
+//! act on ([`extension_ai_acts`]). Idle sleeping's switch turns it on and off
 //! ([`Simulation::sleep_idle_objects`]). A debug build checks [`quiet_candidate`] at the
 //! start of every quiet turn.
 
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::{EntityStore, RestState as Rest};
@@ -75,7 +73,7 @@ pub(super) fn quiet_candidate(
         || !status.is_object_alive()
         || status.in_limbo()
         || status.is_dying()
-        || entity.active_tube().is_some()
+        || entities.active_tube_at(slot).is_some()
         || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
         || spawn_managers.get(entity.stable_id()).is_some()
@@ -157,7 +155,7 @@ pub(super) fn rests(
     rules: &RuleSet,
     bombed: bool,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         // The body counter again: the unit does not walk, so the move sound
         // sees no change, and it holds no move sound to count down.
         && !crate::sim::movement::motion_query::is_moving_now(
@@ -172,16 +170,16 @@ pub(super) fn rests(
         // Both drain steps.
         && entity.drain.is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
-        && entity
-            .invulnerability()
+        && entities
+            .invulnerability_at(slot)
             .is_none_or(|curtain| !curtain.updates(frame as i32))
         // The promotion sample, rocking, recoil and the door clock.
         && !entity.veterancy.rank_changed()
-        && !crate::sim::rocking::updates(entity)
-        && !entity.voxel_recoil_moves()
+        && !entities.rocking_updates_at(slot)
+        && !entities.voxel_recoil_moves_at(slot)
         && entity.door_rests()
         // The Behind indicator off a hiding cell.
-        && entity.behind_anim().is_none()
+        && entities.rare_links_at(slot).behind_anim.is_none()
         // ObjectClass::AI's fall block, the locomotor's admission and
         // FootClass::AI's fall edge.
         && !entity.is_falling_down()

@@ -57,6 +57,7 @@ mod store_tests;
 
 pub use self::harvest_mission::mission_harvest;
 pub(crate) use self::miner_system::extract_bale;
+pub use self::miner_system::on_harvest_field;
 pub(crate) use self::refinery_dock::{
     clear_unload_anim_for_destination, clear_unload_latch, drain_first_slot, mission_unload,
     pay_refinery_owner, per_cell_release_dock_contact,

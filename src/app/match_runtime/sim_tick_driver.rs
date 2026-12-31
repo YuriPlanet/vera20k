@@ -87,7 +87,9 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
         }
     };
     let active = &mut state.match_state;
-    // Only a replay the player can watch is offered to the caller.
+// Only a replay the player can watch is offered to the caller.
+    // `write_replay_log` records the written file (including `.json`
+    // fallback segments) as the crash-dialog replay reference.
     write_replay_log(&mut active.match_diagnostics, session_tick)
         .filter(|path| crate::app::recent_replays::is_packed(path))
 }
@@ -1239,9 +1241,25 @@ fn advance_in_game_runtime_mode(
         decision.tick_lane = TickLane::Ordinary;
         decision.admitted_by_pacer = matches!(mode, RuntimeAdvanceMode::WallClock { .. });
     }
+    let mut replay_steps = 1;
     if replaying {
         let can_advance = state.match_state.match_diagnostics.playback_can_advance();
         decision.run_sim &= can_advance;
+        if decision.run_sim
+            && decision.admitted_by_pacer
+            && !frame_stepping
+            && !resume_wait
+            && matches!(mode, RuntimeAdvanceMode::WallClock { .. })
+        {
+            replay_steps = state.match_state.match_diagnostics.replay_frames_due();
+            if replay_steps == 0 {
+                state
+                    .platform
+                    .frame_pacer
+                    .record_admitted_frame(frame_start_ms);
+                decision.run_sim = false;
+            }
+        }
         decision.frames_running &= can_advance;
         decision.tactical_mutation = false;
         // Camera remains available when the last recorded frame is frozen.
@@ -1374,7 +1392,7 @@ fn advance_in_game_runtime_mode(
         let now = crate::util::time::Instant::now();
         // Online, the relay's frontier and the online pacer admit the next
         // frame (the catch-up loop in `App::service_match_runtime`).
-        let another_pass_follows = match state
+        let (another_pass_follows, online_frame_first) = match state
             .match_state
             .live_network
             .as_ref()
@@ -1382,26 +1400,32 @@ fn advance_in_game_runtime_mode(
         {
             // A frame step has cleared its request above; it ticks inline
             // whatever this answers.
-            Some(live) => state.match_state.sim_runtime.runtime().is_some_and(|rt| {
-                let next_frame = rt.simulation.session().binary_frame().wrapping_add(1);
-                pacer.another_online_pass_follows(
-                    now,
-                    next_frame,
-                    live.committed_frontier(),
-                    online_pacing_inputs(
-                        &state.platform,
-                        &state.diag.frame_step,
-                        &state.match_state,
+            Some(live) => (
+                false,
+                state.match_state.sim_runtime.runtime().is_some_and(|rt| {
+                    let next_frame = rt.simulation.session().binary_frame().wrapping_add(1);
+                    pacer.another_online_frame_first(
+                        now,
                         next_frame,
-                        wall_ms,
-                    ),
-                )
-            }),
-            None => pacer.another_pass_follows(
-                now,
-                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-                game_speed,
-                network_fps,
+                        live.committed_frontier(),
+                        online_pacing_inputs(
+                            &state.platform,
+                            &state.diag.frame_step,
+                            &state.match_state,
+                            next_frame,
+                            wall_ms,
+                        ),
+                    )
+                }),
+            ),
+            None => (
+                pacer.another_pass_follows(
+                    now,
+                    crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+                    game_speed,
+                    network_fps,
+                ),
+                false,
             ),
         };
         let inline = frame_ticks_inline(
@@ -1411,6 +1435,7 @@ fn advance_in_game_runtime_mode(
             super::sim_host::sim_thread_always(),
             hashes_state,
             another_pass_follows,
+            online_frame_first,
             state.match_state.sim_runtime.lend_cost(),
             pacer.expected_frame_cost(),
         );
@@ -1423,8 +1448,9 @@ fn advance_in_game_runtime_mode(
         } else {
             CatchUpPass::None
         };
-        let debug_frames = if !frame_stepping
-            && !replaying
+        let debug_frames = if replaying {
+            replay_steps.saturating_sub(1)
+        } else if !frame_stepping
             && debug_speed_allowed(
                 state.match_state.session_mode(),
                 state.match_state.live_network.is_some(),
@@ -1444,6 +1470,14 @@ fn advance_in_game_runtime_mode(
         // Debug speed runs further frames in this paced pass, each through
         // the same frame transaction; the pacer interval is unchanged.
         for frame in 1..=debug_frames {
+            if replaying
+                && !state
+                    .match_state
+                    .match_diagnostics
+                    .playback_can_advance()
+            {
+                break;
+            }
             // A stopped frame's world must not run again.
             if state.match_state.control.frame_stopped()
                 || state.match_state.scenario_outcome.is_some()
@@ -2116,7 +2150,7 @@ pub(crate) fn online_pacing_inputs(
 ) -> Option<super::frame_pacer::OnlinePacingInputs> {
     let live = match_state.live_network.as_ref()?;
     let session = match_state.sim_runtime.runtime()?.simulation.session();
-    if match_state.paused()
+    if match_state.paused_besides_menus()
         || crate::app::state::focus_freeze_active(platform, match_state)
         || session.scenario_paused()
         || match_state.match_diagnostics.is_replay_playback()
@@ -2565,6 +2599,40 @@ fn advance_one_simulation_frame(
     );
     let session_mode = state.match_state.session_mode();
     let other_local_pause = state.match_state.local_paused();
+    // Tell the player that the Copilot stopped by itself: the last message
+    // on the screen would otherwise still say it is on.
+    if let Some(reason) = state.match_state.sim_runtime.take_copilot_fault() {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        let mut sounds = crate::app::ui_sound::UiSounds::default();
+        crate::app::input::messages::post_module_message(
+            &mut state.match_state.message_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            ),
+            &state.strings,
+            &mut sounds,
+            &format!("Copilot OFF: {reason} — manual control"),
+            None,
+        );
+        crate::app::ui_sound::play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+    }
     let rules_owner = state.process_assets.native_rules();
     let initial_save = if !resuming && tick_lane == TickLane::Ordinary {
         crate::app::persistence::commands::prepare_initial_campaign_save(
@@ -2597,7 +2665,16 @@ fn advance_one_simulation_frame(
         .begin_frame_eva_audio(eva_compensation, eva_now_ms);
     let prefix_eva_text = Vec::new();
     let fps_panel_shown = state.renderer.performance_overlay.is_visible();
-    let observing_commands = state.match_state.match_diagnostics.observes_commands();
+    let certified_lan = state.match_state.live_network.as_ref().is_some_and(|live|
+        live.automation_policy().is_some() && !live.restoring_match() && !live.watching());
+    if replaying || watcher_catching_up || (state.match_state.live_network.is_some() && !certified_lan) {
+        state.match_state.sim_runtime.stop_copilot();
+        if let Some(live)=state.match_state.live_network.as_mut().filter(|live|live.automation_policy().is_some()) {
+            live.retire_automation_authority();
+        }
+    }
+    let copilot_active = state.match_state.sim_runtime.copilot_active();
+    let observing_commands = state.match_state.match_diagnostics.observes_commands() || copilot_active;
     // docs/en/sim-thread.md: a network frame lent to the simulation thread runs
     // there up to Queue_AI. Restoring players and catching-up watchers replay
     // many frames per pass inline without lending or copying the world.
@@ -2616,14 +2693,14 @@ fn advance_one_simulation_frame(
             .is_some_and(|live| !live.restoring_match());
     // docs/en/sim-thread.md: a frame that can run without the lent client
     // owners takes what it reads from them now and records its writes.
-    let deferred = (queue_handoff
+    let deferred = (!copilot_active && (queue_handoff
         || super::deferred_effects::DeferredClientEffects::applies(
             &state.match_state.sim_runtime,
             state.match_state.live_network.is_some(),
             replaying,
             observing_commands,
             initial_save.is_some(),
-        ))
+        )))
     .then(|| {
         super::deferred_effects::DeferredClientEffects::take(
             state.match_state.input.planning().active(),
@@ -2662,12 +2739,8 @@ fn advance_one_simulation_frame(
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
     );
-    let parts = if threaded {
-        state.match_state.sim_runtime.lend_parts()
-    } else {
-        state.match_state.sim_runtime.tick_parts()
-    };
-    let Some((rt, frame_checksums)) = parts else {
+    let parts = state.match_state.sim_runtime.frame_parts_with_copilot(threaded);
+    let Some((rt, frame_checksums, copilot)) = parts else {
         return threaded_finished.unwrap_or(false);
     };
     let sim = &mut rt.simulation;
@@ -2703,6 +2776,14 @@ fn advance_one_simulation_frame(
     // Delay-zero AnimClass construction can emit StartSound during the
     // final map-load sweep. Keep it until this first tactical drain;
     // `drain(..)` below still consumes every event exactly once.
+    // The local Copilot's orders follow the player's own input of this frame.
+    if copilot.active() && !threaded && !replaying && !resuming && tick_lane == TickLane::Ordinary {
+        let selected = crate::app::input::dispatch::selected_stable_ids_in_order(
+            Some(sim), Some(&rt.resources.rules), state.match_state.input.selection_order(),
+            state.match_state.input.selection_order_pending()).into_iter().collect();
+        let manual_busy=other_local_pause || state.match_state.input.planning().active();
+        copilot.before_frame(sim, &rt.resources.rules, selected, manual_busy);
+    }
     // A lent frame takes its due commands on the simulation thread, after
     // its frame is published: taken here, the published world would have a
     // selection or control group neither queued nor applied.
@@ -2714,12 +2795,14 @@ fn advance_one_simulation_frame(
     // Recorded whether or not a client is attached: the history ring
     // backfills a dashboard that connects mid-match.
     // A lent tick spends them on the simulation thread, the unreported
-    // part before its cost is timed and the rest inside it.
-    if !threaded {
+    // part before its cost is timed and the rest inside it. A resumed one
+    // spent them before it stopped.
+    let spends_here = !threaded && !resuming;
+    if spends_here {
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.unreported);
     }
     let advance_started = crate::util::time::Instant::now();
-    if !threaded {
+    if spends_here {
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.tick);
     }
     let production_sidebar = state
@@ -2876,13 +2959,14 @@ fn advance_one_simulation_frame(
             .match_diagnostics
             .playback_and_observations_mut();
         let mut observations = observations;
-        let observing_commands = observations.is_some();
+        let observing_commands = observations.is_some() || copilot.active();
         let mut command_applied = |sim: &crate::sim::world::Simulation,
                                    record: &crate::sim::command::CommandRecord,
                                    applied: bool| {
             if let Some(log) = observations.as_deref_mut() {
                 log.record(sim, record, applied);
             }
+            copilot.observe_native(sim, record, applied);
         };
         let active_tab = crate::app::persistence::commands::saved_active_tab(
             state.match_state.match_presentation.sidebar().active_tab(),
@@ -3046,6 +3130,7 @@ fn advance_one_simulation_frame(
             }
         }
     };
+    copilot.finish_frame(output.tick.frame_committed);
     // The thread's part of a handed-off frame counted its cost; the exchange
     // adds no second sample.
     let tick_cost = (resume != FrameResume::QueueHandoff).then(|| advance_started.elapsed());
@@ -3158,6 +3243,10 @@ fn finish_threaded_output(
         .platform
         .frame_pacer
         .record_frame_cost(tick_cost, true);
+    state
+        .match_state
+        .network_quality
+        .record_lent_tick(tick_cost);
     state.external_launch.count_cost(Sample::Tick {
         took: tick_cost,
         lent: true,
@@ -3953,6 +4042,51 @@ fn finish_simulation_frame(
                         .gadgets_mut()
                         .reopen_command_bar_at_match_end(match_decided);
                 }
+                LifecycleOutput::HouseHandedOver { owner, now } => {
+                    state.match_state.sim_runtime.stop_copilot_of(owner);
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    );
+                    let mut sounds = UiSounds::default();
+                    // A leaver's own line comes first.
+                    super::network_match_driver::drain_departures(
+                        &state.platform,
+                        &state.renderer,
+                        &state.diag,
+                        &state.frontend,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.strings,
+                        &mut sounds,
+                        &state.settings,
+                    );
+                    super::network_match_driver::post_hand_over(
+                        &state.platform,
+                        &state.renderer,
+                        &state.diag,
+                        &state.frontend,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.strings,
+                        &mut sounds,
+                        &state.settings,
+                        owner,
+                        now,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                }
                 LifecycleOutput::SidebarConstructionOption { .. }
                 | LifecycleOutput::SidebarRecalculated { .. }
                 | LifecycleOutput::ProductionBeginAttempted { .. }
@@ -4297,6 +4431,7 @@ fn finish_simulation_frame(
             state.platform.redraw_gate.picture_interval(),
             crate::util::time::Instant::now(),
             super::frame_pacer::wall_clock_ms(),
+            state.match_state.match_diagnostics.motion_ticks(),
         );
     }
     // VERA relation colours follow the frame's alliances: an alliance made or

@@ -29,7 +29,6 @@ use crate::app::match_audio::{MatchAudioState, QuietSound};
 use crate::app::match_diagnostics::MatchDiagnosticsState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
 use crate::net::live_commands::LiveCommandSession;
 use crate::rules::object_type::{FactoryType, ObjectCategory};
 use crate::rules::ruleset::RuleSet;
@@ -172,7 +171,7 @@ fn factory_kind(
     let (entity, core) = sim.entities().get_with_core(id)?;
     if !core.is_alive()
         || !control.can_manage_primary_house(entity.owner(), owner)
-        || entity.category() != EntityCategory::Structure
+        || !entity.category().is_structure()
     {
         return None;
     }

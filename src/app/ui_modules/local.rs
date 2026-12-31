@@ -22,7 +22,7 @@
 //! events; at most [`MAX_PENDING_EVENTS`] wait, newer ones beyond that are
 //! dropped (a module that stopped taking them must not grow memory).
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use vera20k_wasm_ext::client::{
     CLIENT_CAMERA, CLIENT_CURSOR, CLIENT_FRAME_EVENTS, CLIENT_SETTINGS, REF_KIND_CLIENT_GLOBAL,
@@ -182,23 +182,23 @@ struct MessageWindow {
 
 /// Per-match local client state.
 pub(crate) struct LocalState {
-    /// Each source's hotkeys; the ID is the index.
-    hotkeys: [Vec<Hotkey>; Source::COUNT],
+    /// Each slot origin's hotkeys; the ID is the index.
+    hotkeys: BTreeMap<super::SlotOrigin, Vec<Hotkey>>,
     /// Every encoded key a game command is bound to, the always-owned keys
     /// included ([`Self::set_game_keys`]).
     game_keys: BTreeSet<u16>,
     /// The local selection last observed, sorted.
     selection: Vec<u64>,
-    /// Events waiting for each source's module.
-    pending: [VecDeque<ClientEvent>; Source::COUNT],
-    /// Which client sources have a loaded, live slot draining `pending`.
-    /// Unloaded or retired sources drop pushed events without buffering.
-    active: [bool; Source::COUNT],
-    /// The last frame each unit got a client order in, per source.
-    unit_orders: [HashMap<u64, u32>; Source::COUNT],
-    /// The frames of the house-wide client orders of the current window, per source.
-    house_orders: [VecDeque<u32>; Source::COUNT],
-    messages: [MessageWindow; Source::COUNT],
+    /// Events waiting for each slot origin's module.
+    pending: BTreeMap<super::SlotOrigin, VecDeque<ClientEvent>>,
+    /// Which slot origins have a loaded, live slot draining `pending`.
+    /// Unloaded or retired origins drop pushed events without buffering.
+    active: BTreeMap<super::SlotOrigin, bool>,
+    /// The last frame each unit got a client order in, per origin.
+    unit_orders: BTreeMap<super::SlotOrigin, HashMap<u64, u32>>,
+    /// The frames of the house-wide client orders of the current window, per origin.
+    house_orders: BTreeMap<super::SlotOrigin, VecDeque<u32>>,
+    messages: BTreeMap<super::SlotOrigin, MessageWindow>,
     /// A replay plays: its command stream is the recording's, so orders and
     /// messages are `Refused` ([`Self::set_playback`]).
     playback: bool,
@@ -222,15 +222,22 @@ pub(crate) struct LocalState {
 
 impl LocalState {
     pub(crate) fn new() -> Self {
+        let active = [
+            (super::SlotOrigin::Mod(0), true),
+            (super::SlotOrigin::Map, true),
+            (super::SlotOrigin::Player, true),
+        ]
+        .into_iter()
+        .collect();
         Self {
-            hotkeys: std::array::from_fn(|_| Vec::new()),
+            hotkeys: BTreeMap::new(),
             game_keys: GAME_OWNED_KEYS.into_iter().collect(),
             selection: Vec::new(),
-            pending: std::array::from_fn(|_| VecDeque::new()),
-            active: [true; Source::COUNT],
-            unit_orders: std::array::from_fn(|_| HashMap::new()),
-            house_orders: std::array::from_fn(|_| VecDeque::new()),
-            messages: std::array::from_fn(|_| MessageWindow::default()),
+            pending: BTreeMap::new(),
+            active,
+            unit_orders: BTreeMap::new(),
+            house_orders: BTreeMap::new(),
+            messages: BTreeMap::new(),
             playback: false,
             input_orders: 0,
             placement: None,
@@ -242,24 +249,40 @@ impl LocalState {
 
     /// Records which client sources have live loaded slots, clearing queues
     /// for any unloaded source so events never accumulate unread.
+    #[cfg(test)]
     pub(crate) fn set_active_sources(&mut self, active: [bool; Source::COUNT]) {
-        self.active = active;
-        for source in Source::ALL {
-            if !active[source as usize] {
-                self.pending[source as usize].clear();
-            }
+        let origins: Vec<super::SlotOrigin> = Source::ALL
+            .into_iter()
+            .filter(|&s| active[s as usize])
+            .map(super::SlotOrigin::of_source)
+            .collect();
+        self.set_active_origins(&origins);
+    }
+
+    /// Records which client slot origins have live loaded slots.
+    pub(crate) fn set_active_origins(&mut self, origins: &[super::SlotOrigin]) {
+        self.active.clear();
+        for &origin in origins {
+            self.active.insert(origin, true);
         }
+        self.pending.retain(|origin, _| self.active.contains_key(origin));
     }
 
     /// Stops queuing events for a retired or unloaded source and drops its
     /// unread backlog, registered hotkeys, and rate-limit state.
+    #[cfg(test)]
     pub(crate) fn deactivate(&mut self, source: Source) {
-        self.active[source as usize] = false;
-        self.pending[source as usize].clear();
-        self.hotkeys[source as usize].clear();
-        self.unit_orders[source as usize].clear();
-        self.house_orders[source as usize].clear();
-        self.messages[source as usize].sent.clear();
+        self.deactivate_origin(super::SlotOrigin::of_source(source));
+    }
+
+    /// Stops queuing events for a retired or unloaded slot origin.
+    pub(crate) fn deactivate_origin(&mut self, origin: super::SlotOrigin) {
+        self.active.insert(origin, false);
+        self.pending.remove(&origin);
+        self.hotkeys.remove(&origin);
+        self.unit_orders.remove(&origin);
+        self.house_orders.remove(&origin);
+        self.messages.remove(&origin);
     }
 
     /// Drops tracked in-flight client orders (catch-up or frame rewind).
@@ -282,11 +305,36 @@ impl LocalState {
 
     /// `client_action` (appendix 5.4).
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn action(
         &mut self,
         effects: &mut LocalEffects,
         view: &ClientView<'_>,
         source: Source,
+        kind: i32,
+        target: i64,
+        params: &ActionParams,
+        text: &str,
+        extra: &[u8],
+    ) -> Result<Status, Invalid> {
+        self.action_for_origin(
+            effects,
+            view,
+            super::SlotOrigin::of_source(source),
+            kind,
+            target,
+            params,
+            text,
+            extra,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "mirrors action with SlotOrigin")]
+    pub(crate) fn action_for_origin(
+        &mut self,
+        effects: &mut LocalEffects,
+        view: &ClientView<'_>,
+        origin: super::SlotOrigin,
         kind: i32,
         target: i64,
         params: &ActionParams,
@@ -388,7 +436,7 @@ impl LocalState {
             client_action::REGISTER_HOTKEY => {
                 let key = std::str::from_utf8(extra)
                     .map_err(|_| Invalid("RegisterHotkey: the key is not UTF-8".into()))?;
-                self.register_hotkey(source, text, key)?
+                self.register_hotkey_for_origin(origin, text, key)?
             }
             client_action::BEGIN_PLACEMENT => {
                 if self.playback || view.viewer.spectator {
@@ -410,9 +458,19 @@ impl LocalState {
     /// default `key` text. A key the game owns, or one no key name
     /// matches, registers the hotkey without a key and answers `Refused`;
     /// an empty key registers it without a key and answers `Ok`.
+    #[cfg(test)]
     fn register_hotkey(
         &mut self,
         source: Source,
+        name: &str,
+        key: &str,
+    ) -> Result<Status, Invalid> {
+        self.register_hotkey_for_origin(super::SlotOrigin::of_source(source), name, key)
+    }
+
+    fn register_hotkey_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
         name: &str,
         key: &str,
     ) -> Result<Status, Invalid> {
@@ -426,7 +484,7 @@ impl LocalState {
                 _ => (None, Status::Refused),
             },
         };
-        let hotkeys = &mut self.hotkeys[source as usize];
+        let hotkeys = self.hotkeys.entry(origin).or_default();
         match hotkeys
             .iter()
             .position(|hotkey| hotkey.name.eq_ignore_ascii_case(name))
@@ -491,10 +549,16 @@ impl LocalState {
 
     /// `client_lookup(Hotkey, name)`: this source's hotkey, ASCII
     /// case-insensitive.
+    #[cfg(test)]
     pub(crate) fn hotkey_id(&self, source: Source, name: &str) -> (i32, Status) {
-        match self.hotkeys[source as usize]
-            .iter()
-            .position(|hotkey| hotkey.name.eq_ignore_ascii_case(name))
+        self.hotkey_id_for_origin(super::SlotOrigin::of_source(source), name)
+    }
+
+    pub(crate) fn hotkey_id_for_origin(&self, origin: super::SlotOrigin, name: &str) -> (i32, Status) {
+        match self
+            .hotkeys
+            .get(&origin)
+            .and_then(|list| list.iter().position(|h| h.name.eq_ignore_ascii_case(name)))
         {
             Some(index) => (index as i32, Status::Ok),
             None => (-1, Status::NotFound),
@@ -513,17 +577,23 @@ impl LocalState {
             return false;
         }
         let mut fired = false;
-        for source in Source::ALL {
-            let ids: Vec<i32> = self.hotkeys[source as usize]
-                .iter()
-                .enumerate()
-                .filter(|(_, hotkey)| hotkey.key == Some(key))
-                .map(|(id, _)| id as i32)
-                .collect();
+        let origins: Vec<super::SlotOrigin> = self.hotkeys.keys().copied().collect();
+        for origin in origins {
+            let ids: Vec<i32> = self
+                .hotkeys
+                .get(&origin)
+                .map(|list| {
+                    list.iter()
+                        .enumerate()
+                        .filter(|(_, hotkey)| hotkey.key == Some(key))
+                        .map(|(id, _)| id as i32)
+                        .collect()
+                })
+                .unwrap_or_default();
             for id in ids {
                 fired = true;
-                self.push(
-                    source,
+                self.push_origin(
+                    origin,
                     ClientEvent {
                         kind: client_event::HOTKEY,
                         source: Source::Mod,
@@ -682,12 +752,23 @@ impl LocalState {
     /// What a click on a module's button orders is the player's input, as
     /// a click on the native sidebar is. Player co-pilots (`Source::Player`)
     /// are private automation modules and never receive this exemption.
+    #[cfg(test)]
     pub(crate) fn begin_input(&mut self, source: Source, events: &[ClientEvent], clicks: usize) {
-        if source == Source::Player {
+        self.begin_input_for_origin(super::SlotOrigin::of_source(source), events, clicks);
+    }
+
+    pub(crate) fn begin_input_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
+        events: &[ClientEvent],
+        clicks: usize,
+    ) {
+        if origin.is_player() {
             self.input_orders = 0;
             return;
         }
-        let hotkeys = &self.hotkeys[source as usize];
+        let empty = Vec::new();
+        let hotkeys = self.hotkeys.get(&origin).unwrap_or(&empty);
         let mut keys: Vec<u16> = events
             .iter()
             .filter(|event| event.kind == client_event::HOTKEY)
@@ -714,6 +795,7 @@ impl LocalState {
     /// limits. Either way checked like `order` ([`check_client_order`]: the
     /// command table, only this player's units) and queued as the player
     /// commands it becomes.
+    #[cfg(test)]
     pub(crate) fn send_order(
         &mut self,
         effects: &mut LocalEffects,
@@ -722,10 +804,27 @@ impl LocalState {
         automation_allowed: bool,
         order: &Order,
     ) -> Result<Status, Invalid> {
+        self.send_order_for_origin(
+            effects,
+            view,
+            super::SlotOrigin::of_source(source),
+            automation_allowed,
+            order,
+        )
+    }
+
+    pub(crate) fn send_order_for_origin(
+        &mut self,
+        effects: &mut LocalEffects,
+        view: &ClientView<'_>,
+        origin: super::SlotOrigin,
+        automation_allowed: bool,
+        order: &Order,
+    ) -> Result<Status, Invalid> {
         if self.playback || view.viewer.spectator || view.viewer.house == 0 {
             return Ok(Status::Refused);
         }
-        let input = source != Source::Player && self.input_orders > 0;
+        let input = !origin.is_player() && self.input_orders > 0;
         if !input && !automation_allowed {
             return Ok(Status::Refused);
         }
@@ -746,7 +845,7 @@ impl LocalState {
             return Ok(Status::Gone);
         }
         let now = sim.session().binary_frame();
-        if !input && !self.order_allowed(source, now, checked.house_wide(), checked.units()) {
+        if !input && !self.order_allowed_for_origin(origin, now, checked.house_wide(), checked.units()) {
             return Ok(Status::Refused);
         }
         let Some(commands) = checked.commands(sim, rules) else {
@@ -755,7 +854,7 @@ impl LocalState {
         if input {
             self.input_orders -= 1;
         } else {
-            self.record_order(source, now, checked.house_wide(), checked.units());
+            self.record_order_for_origin(origin, now, checked.house_wide(), checked.units());
         }
         let tracked = commands.into_iter().map(|command| {
             let order = command_request(
@@ -769,7 +868,7 @@ impl LocalState {
                 &command,
             )
             .map(|request| TrackedOrderCommand {
-                source,
+                source: origin.abi_source(),
                 house: view.viewer.house,
                 frame: now,
                 request,
@@ -782,9 +881,20 @@ impl LocalState {
 
     /// Whether an order from `source` at frame `now` stays within RFC 15.4's
     /// client order limits; forgets what fell out of the window.
+    #[cfg(test)]
     fn order_allowed(&mut self, source: Source, now: u32, house_wide: bool, units: &[u64]) -> bool {
-        let unit_orders = &mut self.unit_orders[source as usize];
-        let house_orders = &mut self.house_orders[source as usize];
+        self.order_allowed_for_origin(super::SlotOrigin::of_source(source), now, house_wide, units)
+    }
+
+    fn order_allowed_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
+        now: u32,
+        house_wide: bool,
+        units: &[u64],
+    ) -> bool {
+        let unit_orders = self.unit_orders.entry(origin).or_default();
+        let house_orders = self.house_orders.entry(origin).or_default();
         // A frame counter that went back (a loaded game) starts over.
         unit_orders.retain(|_, frame| *frame <= now && now - *frame < RATE_WINDOW);
         prune_window(house_orders, now);
@@ -795,11 +905,22 @@ impl LocalState {
         }
     }
 
+    #[cfg(test)]
     fn record_order(&mut self, source: Source, now: u32, house_wide: bool, units: &[u64]) {
+        self.record_order_for_origin(super::SlotOrigin::of_source(source), now, house_wide, units);
+    }
+
+    fn record_order_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
+        now: u32,
+        house_wide: bool,
+        units: &[u64],
+    ) {
         if house_wide {
-            self.house_orders[source as usize].push_back(now);
+            self.house_orders.entry(origin).or_default().push_back(now);
         }
-        let unit_orders = &mut self.unit_orders[source as usize];
+        let unit_orders = self.unit_orders.entry(origin).or_default();
         for &unit in units {
             unit_orders.insert(unit, now);
         }
@@ -809,6 +930,7 @@ impl LocalState {
     /// spectators, over 96 bytes, and over 2 a frame or 16 in 15 frames for
     /// this source; otherwise `Command::ModuleMessage` for the command
     /// stream (the engine fills in the sender house).
+    #[cfg(test)]
     pub(crate) fn send_message(
         &mut self,
         effects: &mut LocalEffects,
@@ -817,13 +939,34 @@ impl LocalState {
         message_frame: u32,
         data: &[u8],
     ) -> Result<Status, Invalid> {
+        let origin = super::SlotOrigin::of_source(source);
+        let rules_layer = matches!(origin, super::SlotOrigin::Mod(_)).then_some(0);
+        self.send_message_for_origin(
+            effects,
+            view,
+            origin,
+            rules_layer,
+            message_frame,
+            data,
+        )
+    }
+
+    pub(crate) fn send_message_for_origin(
+        &mut self,
+        effects: &mut LocalEffects,
+        view: &ClientView<'_>,
+        origin: super::SlotOrigin,
+        rules_layer: Option<u8>,
+        message_frame: u32,
+        data: &[u8],
+    ) -> Result<Status, Invalid> {
         if self.playback {
             return Ok(Status::Refused);
         }
-        Ok(self.message(effects, view.viewer, message_frame, source, data))
+        Ok(self.message_for_origin(effects, view.viewer, message_frame, origin, rules_layer, data))
     }
 
-    /// [`Self::send_message`] at frame `now`.
+    #[cfg(test)]
     fn message(
         &mut self,
         effects: &mut LocalEffects,
@@ -832,19 +975,33 @@ impl LocalState {
         source: Source,
         data: &[u8],
     ) -> Status {
-        if source == Source::Player
-            || viewer.spectator
-            || viewer.house == 0
-            || data.len() > MAX_MESSAGE_BYTES
-        {
+        let origin = super::SlotOrigin::of_source(source);
+        let rules_layer = matches!(origin, super::SlotOrigin::Mod(_)).then_some(0);
+        self.message_for_origin(effects, viewer, now, origin, rules_layer, data)
+    }
+
+    /// [`Self::send_message_for_origin`] at frame `now`.
+    pub(super) fn message_for_origin(
+        &mut self,
+        effects: &mut LocalEffects,
+        viewer: Viewer,
+        now: u32,
+        origin: super::SlotOrigin,
+        rules_layer: Option<u8>,
+        data: &[u8],
+    ) -> Status {
+        let Some(wire_source) = origin.message_wire_source(rules_layer) else {
+            return Status::Refused;
+        };
+        if viewer.spectator || viewer.house == 0 || data.len() > MAX_MESSAGE_BYTES {
             return Status::Refused;
         }
-        if !self.try_message_slot(source, now, || true) {
+        if !self.try_message_slot_for_origin(origin, now, || true) {
             return Status::Refused;
         }
         effects.commands.push(QueuedClientCommand {
             command: Command::ModuleMessage {
-                source: source as u8,
+                source: wire_source,
                 data: data.to_vec(),
             },
             order: None,
@@ -858,7 +1015,16 @@ impl LocalState {
         now: u32,
         send: impl FnOnce() -> bool,
     ) -> bool {
-        let window = &mut self.messages[source as usize];
+        self.try_message_slot_for_origin(super::SlotOrigin::of_source(source), now, send)
+    }
+
+    pub(super) fn try_message_slot_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
+        now: u32,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        let window = self.messages.entry(origin).or_default();
         prune_window(&mut window.sent, now);
         let sent = window.sent.iter().filter(|frame| **frame == now).count();
         if sent >= MESSAGES_PER_FRAME || window.sent.len() >= MESSAGES_PER_WINDOW || !send() {
@@ -871,8 +1037,19 @@ impl LocalState {
     /// The frame's `Hotkey`, `SelectionChanged`, `Notify` and `SimEvent`
     /// events for `source`'s module, after what `out` already holds, up to
     /// [`CLIENT_FRAME_EVENTS`] in all; the rest wait for the next frame.
+    #[cfg(test)]
     pub(crate) fn take_events(&mut self, source: Source, out: &mut Vec<ClientEvent>) {
-        let pending = &mut self.pending[source as usize];
+        self.take_events_for_origin(super::SlotOrigin::of_source(source), out);
+    }
+
+    pub(crate) fn take_events_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
+        out: &mut Vec<ClientEvent>,
+    ) {
+        let Some(pending) = self.pending.get_mut(&origin) else {
+            return;
+        };
         let room = CLIENT_FRAME_EVENTS
             .saturating_sub(out.len())
             .min(pending.len());
@@ -880,21 +1057,30 @@ impl LocalState {
     }
 
     fn push(&mut self, source: Source, event: ClientEvent) {
-        if !self.active[source as usize] {
+        self.push_origin(super::SlotOrigin::of_source(source), event);
+    }
+
+    fn push_origin(&mut self, origin: super::SlotOrigin, event: ClientEvent) {
+        if !self.active.get(&origin).copied().unwrap_or(false) {
             return;
         }
-        let pending = &mut self.pending[source as usize];
+        let pending = self.pending.entry(origin).or_default();
         if pending.len() >= MAX_PENDING_EVENTS {
-            log::warn!("ui.wasm {source:?}: client event backlog full, event dropped");
+            log::warn!("ui.wasm {origin:?}: client event backlog full, event dropped");
             return;
         }
         pending.push_back(event);
     }
 
     fn push_all(&mut self, event: ClientEvent) {
-        self.push(Source::Mod, event.clone());
-        self.push(Source::Map, event.clone());
-        self.push(Source::Player, event);
+        let origins: Vec<super::SlotOrigin> = self
+            .active
+            .iter()
+            .filter_map(|(&origin, &on)| on.then_some(origin))
+            .collect();
+        for origin in origins {
+            self.push_origin(origin, event.clone());
+        }
     }
 }
 
@@ -2197,23 +2383,25 @@ mod tests {
 
     #[test]
     fn inactive_and_deactivated_sources_drop_events_without_backlog() {
+        use super::super::SlotOrigin;
         let mut local = LocalState::new();
         local.set_active_sources([true, false, false]);
         local.observe_selection(&[1]);
-        assert_eq!(local.pending[Source::Mod as usize].len(), 1);
-        assert!(local.pending[Source::Map as usize].is_empty());
-        assert!(local.pending[Source::Player as usize].is_empty());
+        assert_eq!(local.pending.get(&SlotOrigin::Mod(0)).map_or(0, VecDeque::len), 1);
+        assert!(local.pending.get(&SlotOrigin::Map).is_none_or(VecDeque::is_empty));
+        assert!(local.pending.get(&SlotOrigin::Player).is_none_or(VecDeque::is_empty));
 
         // Deactivating a previously active source clears its pending queue
         // and drops future events.
         local.deactivate(Source::Mod);
-        assert!(local.pending[Source::Mod as usize].is_empty());
+        assert!(local.pending.get(&SlotOrigin::Mod(0)).is_none_or(VecDeque::is_empty));
         local.observe_selection(&[1, 2]);
-        assert!(local.pending[Source::Mod as usize].is_empty());
+        assert!(local.pending.get(&SlotOrigin::Mod(0)).is_none_or(VecDeque::is_empty));
     }
 
     #[test]
     fn deactivated_source_releases_hotkeys_so_key_down_no_longer_consumes_them() {
+        use super::super::SlotOrigin;
         let mut local = LocalState::new();
         assert_eq!(
             local.register_hotkey(Source::Player, "cp_toggle", "Ctrl+Alt+K"),
@@ -2224,19 +2412,19 @@ mod tests {
             Ok(Status::Ok)
         );
         assert!(local.key_down("Ctrl+Alt+K"));
-        assert_eq!(local.pending[Source::Player as usize].len(), 1);
+        assert_eq!(local.pending.get(&SlotOrigin::Player).map_or(0, VecDeque::len), 1);
 
         local.deactivate(Source::Player);
-        assert!(local.pending[Source::Player as usize].is_empty());
+        assert!(local.pending.get(&SlotOrigin::Player).is_none_or(VecDeque::is_empty));
         assert_eq!(local.hotkey_id(Source::Player, "cp_toggle"), (-1, Status::NotFound));
         assert!(
             !local.key_down("Ctrl+Alt+K"),
             "deactivated source's hotkeys must not continue swallowing keys"
         );
-        assert!(local.pending[Source::Player as usize].is_empty());
+        assert!(local.pending.get(&SlotOrigin::Player).is_none_or(VecDeque::is_empty));
         // Other active sources keep their hotkeys intact.
         assert!(local.key_down("Ctrl+Alt+J"));
-        assert_eq!(local.pending[Source::Mod as usize].len(), 1);
+        assert_eq!(local.pending.get(&SlotOrigin::Mod(0)).map_or(0, VecDeque::len), 1);
     }
 
     #[test]

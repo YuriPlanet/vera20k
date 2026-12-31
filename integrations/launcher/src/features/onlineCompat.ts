@@ -764,6 +764,7 @@ export async function computeStagingDigestHex(startStaging: unknown): Promise<st
 
 const KNOWN_BOOLEAN_HOST_RULES = new Set([
   'unit_rebalance',
+  'dropship_loadout',
   'fix_original_bugs',
   'retail_pathfinding',
   'automation_allowed',

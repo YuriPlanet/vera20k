@@ -135,6 +135,10 @@ impl ParasiteState {
         self.suppression.remaining(frame as i32) != 0
     }
 
+    pub fn frames_until_bite(&self, frame: u32) -> i32 {
+        self.damage.remaining(frame as i32).max(0)
+    }
+
     pub fn damage_due(&self, frame: u32) -> bool {
         self.damage.expired(frame as i32)
     }

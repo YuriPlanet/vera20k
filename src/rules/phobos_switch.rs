@@ -84,7 +84,9 @@
 //! `[AudioVisual] RadialIndicatorVisibility`), the ready-to-next-mission
 //! moving check (`[General] ReadyToNextMission.MovingCheck`), building
 //! waypoints (`[General] BuildingWaypoints`), cloning power
-//! (a BuildingType's `Cloning.Powered`) and the building burst charge
+//! (a BuildingType's `Cloning.Powered`), cloning initial health (a TechnoType's
+//! `InitialStrength` and a BuildingType's `InitialStrength.Cloning`) and the
+//! building burst charge
 //! (a BuildingType ART's `IsAnimDelayedBurst`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
 //! `DestroyAnim.Random`), the optional

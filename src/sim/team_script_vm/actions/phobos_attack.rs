@@ -583,7 +583,7 @@ impl SimTeamPhobosAttack for Simulation {
             let Some(entity) = self.entities().get(member) else {
                 continue;
             };
-            if entity.category() != crate::map::entities::EntityCategory::Aircraft {
+            if !entity.category().is_aircraft() {
                 continue;
             }
             self.team_member_clear_target(member, rules);

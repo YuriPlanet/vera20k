@@ -7,7 +7,8 @@
 //! | `Revealed` | the viewpoint house's revealed map (`FogState::is_cell_revealed`) |
 //! | `Waypoint` | the lowest waypoint the map sets on the cell (`ScenarioSession::waypoint_at`, an index of the Scenario waypoint table), -1 for none |
 //! | `Cell` | the cell's own reference; read through a waypoint reference, the waypoint's cell |
-//! | `Placeable` | `production::is_within_build_area` (Display4A8EB0's proximity) and `build_site::can_place_building_at` (BuildingTypeClass::CanPlaceAt `0x00464AC0`) for the viewpoint house and the query's TechnoType at this cell as the foundation's top left; 0 for a type that is not a building. Only in `find` with a type, else `Unsupported` |
+//! | `Placeable` | `production::is_within_build_area` (Display4A8EB0's proximity) and `build_site::can_place_building_at` (BuildingTypeClass::CanPlaceAt `0x00464AC0`) for the viewpoint house and the query's TechnoType at this cell as the foundation's top left; 0 for a type that is not a building. Only in `find` with a type, else `Unsupported`. A StandardPlayer bot gets `KnownPlaceable`'s answer instead |
+//! | `KnownPlaceable` | the same question for a StandardPlayer bot, over ground its house has in sight (`placeable_gate`): a footprint that is not wholly in sight is HIDDEN; missing terrain, path-grid, overlay or playfield data is `Unsupported`; the ground must be walkable and in the playfield, near its own or a visible allied building, and clear. Anything standing there blocks, seen or not |
 //! | `Difficulty` | the trigger difficulty (`Simulation::trigger_difficulty`), the index the `TriggerDef.difficulty` mask uses |
 //! | `MissionTimer`, `MissionTimerRunning` | the scenario countdown (TAction 23..27): frames left, also while stopped, and whether it runs |
 //! | `AmbientLight` | the scenario lighting's current ambient level |
@@ -23,20 +24,26 @@
 //! - Global `GameMode` (a string) answers `Unsupported`: string IDs are not
 //!   kept yet.
 //! - A cell `find` with an owner answers `Unsupported`; its type serves only
-//!   `Placeable`.
+//!   `Placeable` / `KnownPlaceable`.
 //! - `Zone.<MovementZone>` reads the cell's own (ground) zone: a bridge deck
 //!   cell answers the zone below it, not the deck's.
 //! - `Obstructed` leaves out trees and other terrain objects, units and
 //!   impassable land (`Passable.<SpeedType>` reads the land).
 
-use vera20k_wasm_ext::{Area, FindPage, Invalid, NAME_OVERLAY, NAME_TECHNO_TYPE, Query, Status};
+use vera20k_wasm_ext::{
+    Area, ClauseSubject, FindPage, Invalid, NAME_OVERLAY, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Query,
+    Status, property_name,
+};
 
+use super::client_reads::HIDDEN;
 use super::{Reader, Ref, View, cell_ref, decode_ref, techno_type, type_ref};
 use crate::map::resolved_terrain::{ResolvedTerrainCell, overlay_reduced_zone_type, zone_class};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
-use crate::rules::object_type::ObjectCategory;
+use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayId;
 use crate::sim::bridge_state::ordinary;
+use crate::sim::game_entity::GameEntityRuntime;
+use crate::sim::intern::InternedId;
 use crate::sim::bridge_state::ramp_repair::Family;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::trigger_runtime::trigger_difficulty;
@@ -143,6 +150,7 @@ impl Reader<'_> {
                 Err(status) => return (0, status),
             },
             "Placeable" => return self.placeable(x, y, view),
+            "KnownPlaceable" => return self.placeable_gate(x, y, view, true),
             "BridgeDeck" => bridge_deck(cell, overlay().and_then(|o| o.overlay_id)),
             "Obstructed" => {
                 let building = self
@@ -238,6 +246,258 @@ impl Reader<'_> {
         (i64::from(placeable), Status::Ok)
     }
 
+    /// Whether `house` knows the building at a build-area cell: its own, or
+    /// one it sees undisguised. An unknown ally lends no build area.
+    fn placement_occupant_known(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+        status: crate::sim::entity_store::HotStatus,
+        house: InternedId,
+    ) -> bool {
+        if entity.owner() == house {
+            return true;
+        }
+        if !crate::sim::world::object_seen_by(
+            self.interner,
+            self.session,
+            self.houses,
+            self.fog.simulation_sight(house),
+            self.alliances,
+            self.resolved_terrain,
+            self.rules,
+            entity,
+            status,
+        ) {
+            return false;
+        }
+        // A disguise hides whose object this is.
+        !entity.is_disguised_to(
+            house,
+            Some(self.fog),
+            Some(self.alliances),
+            self.interner,
+        )
+    }
+
+    /// Safe build-area proximity: only own providers or currently visible
+    /// non-disguised allied providers are consulted (the provider predicate
+    /// still applies its own BuildOffAlly/BaseNormal rules). Hidden providers
+    /// are skipped, which can only deny conservatively, never claim placement.
+    fn placement_build_area_admits(
+        &self,
+        x: u16,
+        y: u16,
+        ty: &ObjectType,
+        house: InternedId,
+        owner: InternedId,
+    ) -> bool {
+        use crate::sim::movement::locomotor::MovementLayer;
+        if crate::sim::cheats::placement_build_anywhere(
+            self.session, self.debug_tools, self.houses, owner,
+        ) {
+            return true;
+        }
+        let adjacent = ty.adjacent;
+        if adjacent < 0 {
+            return false;
+        }
+        let (width, height) = ty.foundation.dimensions();
+        let placed = (x, y, width, height);
+        let has_mobile = self.rules.has_mobile_base_normal();
+        for slot in self.entities.live_slots() {
+            let category = slot.category();
+            if !category.is_structure() && !has_mobile {
+                continue;
+            }
+            let status = slot.status();
+            if status.is_dying() || status.in_limbo() {
+                continue;
+            }
+            let Some(entity) = slot.entity() else {
+                continue;
+            };
+            if entity.owner() != owner && !self.placement_occupant_known(entity, status, house) {
+                continue;
+            }
+            let Some(existing) = crate::sim::world::entity_object_type(
+                self.interner,
+                entity,
+                self.rules,
+            ) else {
+                continue;
+            };
+            if !crate::sim::production::entity_provides_build_area_for_owner(
+                entity,
+                status,
+                existing,
+                self.interner,
+                self.session,
+                self.alliances,
+                self.rules,
+                owner,
+            ) {
+                continue;
+            }
+            if !category.is_structure() {
+                let cell = (entity.position.rx(), entity.position.ry());
+                if crate::sim::production::cell_in_build_area_ring(placed, cell, adjacent) {
+                    return true;
+                }
+                continue;
+            }
+            for cell in crate::sim::occupancy::entity_occupancy_cells(entity) {
+                if crate::sim::production::cell_in_build_area_ring(placed, cell, adjacent)
+                    && self.occupancy.first_building_on_layer(
+                        cell.0,
+                        cell.1,
+                        MovementLayer::Ground,
+                    ) == Some(entity.stable_id())
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// `KnownPlaceable`, and `Placeable` for a StandardPlayer bot: whether
+    /// the viewpoint house may place the query type with its foundation
+    /// top-left at (`x`, `y`), over ground it has in sight. A footprint that
+    /// is not wholly in sight is HIDDEN before anything on it is read;
+    /// missing terrain, path-grid, overlay or playfield data is Unsupported.
+    ///
+    /// On ground in sight anything standing there blocks, as for a player
+    /// placing the building. A unit the house cannot see or that wears a
+    /// disguise must answer like any other: a different answer would tell the
+    /// bot that such a unit is there.
+    pub(super) fn placeable_gate(
+        &self,
+        x: u16,
+        y: u16,
+        view: View,
+        require_build_area: bool,
+    ) -> (i64, Status) {
+        let Some(id) = view.placing else {
+            return (0, Status::Unsupported);
+        };
+        let house = match self.viewpoint(view) {
+            Ok(house) => house,
+            Err(status) => return (0, status),
+        };
+        let Some(object) = i32::try_from(id)
+            .ok()
+            .and_then(|id| techno_type(self.rules, id))
+        else {
+            return (0, Status::NotFound);
+        };
+        if object.category != ObjectCategory::Building {
+            return (0, Status::Ok);
+        }
+        let Some(terrain) = self.resolved_terrain else {
+            return (0, Status::Unsupported);
+        };
+        let mut cells = Vec::new();
+        for (dx, dy) in object.foundation.cell_offsets() {
+            let cx = i32::from(x) + i32::from(dx);
+            let cy = i32::from(y) + i32::from(dy);
+            let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
+                return (0, Status::NotFound);
+            };
+            if terrain.cell(cx, cy).is_none() {
+                return (0, Status::NotFound);
+            }
+            let fog = self.fog;
+            if fog.width() == 0 || fog.height() == 0 {
+                return (0, Status::Unsupported);
+            }
+            if cx >= fog.width() || cy >= fog.height() {
+                // The map cell exists (checked above) but this viewer has no
+                // current fog-buffer entry for it: treat as unseen, never as an
+                // off-map safe cell.
+                return HIDDEN;
+            }
+            // Never `is_cell_visible` here: it adds the longer sight this
+            // machine draws for its own player, so the answer would differ
+            // between the machines of a network game.
+            let current_only =
+                crate::sim::world::effective_fog_of_war(self.session, self.houses, Some(house));
+            if !fog
+                .simulation_sight(house)
+                .shows_objects_at(cx, cy, current_only, Some(terrain))
+            {
+                return HIDDEN;
+            }
+            cells.push((cx, cy));
+        }
+        let Some(path_grid) = self.path_grid else {
+            return (0, Status::Unsupported);
+        };
+        if self.overlay_grid.is_none() {
+            return (0, Status::Unsupported);
+        }
+        let Some(bounds) = self.playfield_bounds else {
+            return (0, Status::Unsupported);
+        };
+        for &(cx, cy) in &cells {
+            let inside = crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(cx), i32::from(cy)),
+                Some(bounds),
+                Some(terrain),
+            );
+            if !inside || !path_grid.is_walkable(cx, cy) {
+                return (0, Status::Ok);
+            }
+        }
+        if require_build_area && !self.placement_build_area_admits(x, y, object, house, house) {
+            return (0, Status::Ok);
+        }
+        if object.place_anywhere {
+            return (1, Status::Ok);
+        }
+        if (x, y) == (0, 0) {
+            return (0, Status::Ok);
+        }
+        let clear = crate::sim::build_site::preview_known_building_footprint(
+            self.playfield_bounds, self.object_placement_scope_depth,
+            self.occupancy, self.raw_occupation, self.entities, self.interner,
+            self.terrain_objects, self.session, self.debug_tools, self.houses,
+            terrain, self.overlay_grid, self.rules, self.overlay_registry,
+            object, house, &cells,
+        );
+        (i64::from(clear), Status::Ok)
+    }
+
+    /// Safe `ClearForDeploy`: native deploy origin from the queried unit cell and
+    /// building foundation (foundation wider/taller than 2 shifts NW one cell),
+    /// then the same clear-to-build gate over ground in sight, without
+    /// build-area. Cells out of sight HIDDEN, missing authority Unsupported,
+    /// off-map deploy origin 0. Conservative preview only; full native MCV
+    /// deploy admission remains HOOK.
+    pub(super) fn clear_for_deploy_gate(&self, x: u16, y: u16, view: View) -> (i64, Status) {
+        let Some(id) = view.placing else {
+            return (0, Status::Unsupported);
+        };
+        let Some(object) = i32::try_from(id)
+            .ok()
+            .and_then(|id| techno_type(self.rules, id))
+        else {
+            return (0, Status::NotFound);
+        };
+        if object.category != ObjectCategory::Building {
+            return (0, Status::Ok);
+        }
+        let (width, height) = object.foundation.dimensions();
+        let (ox, oy) = if width > 2 || height > 2 {
+            (x.wrapping_sub(1), y.wrapping_sub(1))
+        } else {
+            (x, y)
+        };
+        match self.placeable_gate(ox, oy, view, false) {
+            (_, Status::NotFound) => (0, Status::Ok),
+            other => other,
+        }
+    }
+
     /// A global rules reference property (appendix 7.8).
     pub(super) fn global_property(&self, name: &str) -> (i64, Status) {
         let session = self.session;
@@ -270,17 +530,39 @@ impl Reader<'_> {
         if query.owner != 0 {
             return Ok((FindPage::default(), Status::Unsupported));
         }
+        let mut super_weapon_query = false;
         match decode_ref(query.type_ref)? {
             None => {}
             Some(Ref::Type {
                 kind: NAME_TECHNO_TYPE,
                 id,
             }) if i32::try_from(id).is_ok_and(|id| techno_type(self.rules, id).is_some()) => {}
+            Some(Ref::Type {
+                kind: NAME_SUPER_WEAPON,
+                ..
+            }) => super_weapon_query = true,
             Some(_) => {
                 return Err(Invalid(format!(
-                    "{:#x} is not a TechnoType for a Cells query",
+                    "{:#x} is not a TechnoType or SuperWeapon type for a Cells query",
                     query.type_ref
                 )));
+            }
+        }
+        if super_weapon_query {
+            // A SuperWeapon TypeRef on a Cells query is a typed parameter for the
+            // append-only SuperTargetAdmits property only; it never reinterprets
+            // existing cell property semantics.
+            for clause in &query.clauses {
+                if !matches!(
+                    clause.subject,
+                    ClauseSubject::Property(prop)
+                        if property_name(prop) == Some("SuperTargetAdmits")
+                ) {
+                    return Err(Invalid(
+                        "SuperWeapon Cells query only supports SuperTargetAdmits property clauses"
+                            .to_owned(),
+                    ));
+                }
             }
         }
         let Some(terrain) = self.resolved_terrain else {

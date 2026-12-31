@@ -42,6 +42,8 @@ pub enum Signal {
         boundary: u64,
         tick: u64,
     },
+    /// Ended the mission for everyone when a hold lasted too long. Games no
+    /// longer send it: they go on (`narrative_sync`).
     NarrativeAbort {
         boundary: u64,
         tick: u64,

@@ -83,7 +83,7 @@ fn intersect(a: [i32; 4], b: [i32; 4]) -> Option<[i32; 4]> {
     (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
 }
 
-fn quad(rect: [i32; 4], tint: [f32; 3], camera: [f32; 2]) -> SpriteInstance {
+pub(super) fn quad(rect: [i32; 4], tint: [f32; 3], camera: [f32; 2]) -> SpriteInstance {
     SpriteInstance {
         position: [rect[0] as f32 + camera[0], rect[1] as f32 + camera[1]],
         size: [rect[2] as f32, rect[3] as f32],

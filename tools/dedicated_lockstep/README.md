@@ -42,7 +42,7 @@ by the operator. Keep invitations and local profiles private. The host
 generates a new signing key in memory for each match and passes it only
 to its relay child.
 
-Build **both** binaries from the updated checkout; the old relay lacks local status telemetry and the old Windows client lacks isolated profile locking:
+Build **both** binaries from the updated checkout; the old relay lacks local status telemetry (on Windows it also loses some of the players' packets), and the old Windows client lacks isolated profile locking:
 
 ```powershell
 python -m tools.cargo_run -- build --profile fast -p vera20k-relay --bin vera20k-relay

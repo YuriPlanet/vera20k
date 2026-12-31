@@ -991,7 +991,12 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
             &mut expected_rng,
         )
         .unwrap();
-        crate::sim::aircraft::tick_aircraft_missions(&mut sim, &rules);
+        crate::sim::aircraft::dispatch_mission(
+            &mut sim,
+            plane_id,
+            &rules,
+            &mut crate::sim::world::ObjectAiCtx::default(),
+        );
         assert_eq!(
             sim.scenario_rng.logical_state(),
             expected_rng.logical_state()

@@ -10,7 +10,6 @@
 //! active-object order. Only the owner sees which units are in the blast
 //! after earlier impacts have killed, moved or spawned units.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -176,7 +175,7 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         ProjectileTarget::Entity(target) => view
             .entities
             .get(target)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft),
+            .is_some_and(|entity| entity.category().is_aircraft()),
         _ => false,
     };
 
@@ -1138,16 +1137,13 @@ mod tests {
                 .expect("spawn neighbor");
             let mut ic_timer = crate::sim::timer::CdTimer::default();
             ic_timer.start(0, 100);
-            sim.substrate
-                .entities
-                .get_mut(ic_unit)
-                .expect("ic entity")
-                .set_invulnerability(Some(
-                    crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
-                        ic_timer,
-                        crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
-                    ),
-                ));
+            sim.substrate.entities.set_invulnerability(
+                ic_unit,
+                Some(crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
+                    ic_timer,
+                    crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+                )),
+            );
             mutate(&mut sim, ic_unit);
             let wh = sim.interner.intern("SplashWH");
             let mut ic_ev = crate::sim::combat::EntityDamageEvent::area(
