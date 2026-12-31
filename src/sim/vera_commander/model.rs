@@ -802,6 +802,21 @@ impl Profile {
                 Some(spawns) => (spawns.aa, spawns.ag),
                 None => reach_of(weapon, rules),
             };
+            // Disguise selection consumes the shot without dealing its
+            // nominal damage. Do not extend the range of the real weapon.
+            if warhead.makes_disguise {
+                use crate::sim::projectile::{
+                    SpecialDetonationAction, SpecialDetonationFlags, SpecialDetonationTarget,
+                    projectile_special_detonation_action,
+                };
+                if projectile_special_detonation_action(
+                    SpecialDetonationFlags::of(warhead),
+                    SpecialDetonationTarget::default(),
+                ) == SpecialDetonationAction::MakesDisguise
+                {
+                    continue;
+                }
+            }
             let rof = i64::from(weapon.rof.max(1));
             let mut rate = match &spawns {
                 Some(spawns) => spawns.rate,

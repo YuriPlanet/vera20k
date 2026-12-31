@@ -236,7 +236,7 @@ fn danger_near(view: &View, profiles: &Profiles, c: Cell, margin: i32) -> bool {
     view.contacts().any(|u| {
         let d = distance_sq(c, u.cell);
         profiles.get(u.type_id).is_some_and(|p| {
-            !p.flies
+            !p.flies && p.hits_land && !p.only_submerged
                 && ((p.crusher && d <= 10 * 10)
                     || (p.hits_ground() && d <= (p.ground_range.clamp(0, 120) + 5 + margin).pow(2)))
         }) || (u.kind.building() && !u.cargo.is_empty() && d <= 15 * 15)
@@ -1133,6 +1133,75 @@ RechargeTime=5
     fn workers_need_no_training_or_move_orders() {
         run_conversion(true, true);
     }
+    #[test]
+    fn the_camp_uses_the_real_land_weapon_not_the_disguise_tool() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]
+0=Americans
+1=Russians
+[Warheads]
+0=Mask
+1=Shell
+[Mask]
+MakesDisguise=yes
+Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
+[Shell]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+[Selector]
+Damage=1
+ROF=100
+Range=-2
+Projectile=Ball
+Warhead=Mask
+[Gun]
+Damage=50
+ROF=20
+Range=5
+Projectile=Ball
+Warhead=Shell
+[Ball]
+AG=yes
+[InfantryTypes]
+0=ACTOR
+1=RIFLE
+[ACTOR]
+Primary=Selector
+Strength=100
+Speed=4
+[RIFLE]
+Primary=Selector
+Secondary=Gun
+Strength=100
+Speed=4
+[VehicleTypes]
+0=TORPEDO
+[TORPEDO]
+Naval=yes
+LandTargeting=1
+Primary=Gun
+Strength=300
+Speed=6
+",
+        )).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 5, 80);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let profile = |key| profiles.get(sim.interner().get(key).unwrap()).unwrap();
+        assert!(!profile("ACTOR").hits_ground());
+        assert_eq!(profile("RIFLE").ground_range, 5);
+        assert!(profile("TORPEDO").hits_ground());
+        sim.spawn_object("RIFLE", "Russians", 12, 12, 0, &rules).unwrap();
+        for (name, x) in [("ACTOR", 18), ("TORPEDO", 19), ("RIFLE", 52)] {
+            let id = sim.spawn_object(name, "Americans", x, 18, 0, &rules).unwrap();
+            let view = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+            assert!(view.contacts().any(|u| u.id == id));
+            assert!(!threatened(&view, &profiles, (18, 18)));
+            assert_eq!(threatened(&view, &profiles, (50, 18)), name == "RIFLE");
+        }
+    }
+
     #[test]
     fn only_nearby_ground_threats_displace_the_camp() {
         let rules = fixture();
