@@ -925,7 +925,24 @@ impl ModStrings {
                         );
                         return None;
                     }
-                    Some((entry.key(), entry.text))
+                    // A mod cannot relabel the controls that give it network
+                    // access or replace the room's local invitation notices.
+                    let key = entry.key();
+                    if matches!(
+                        key.as_str(),
+                        "VERA:COPYADDRESS"
+                            | "VERA:COPYADDRESSTOOLTIP"
+                            | "VERA:CONNECTUSINGTRANSPORT"
+                            | "VERA:CONNECTUSINGTRANSPORTTOOLTIP"
+                            | "VERA:LANMODOFFER"
+                            | "VERA:LANMODPREPARING"
+                            | "VERA:LANMODREADY"
+                            | "VERA:LANMODFAILED"
+                            | "VERA:LANMODINUSE"
+                    ) {
+                        return None;
+                    }
+                    Some((key, entry.text))
                 })
                 .collect();
             log::info!("{name}: {} labels", labels.len());
@@ -1909,6 +1926,18 @@ mod tests {
             csf.text("MSG:PLANNINGMODEHETEROSEL"),
             "所有选择部队必须于相同路径点路线"
         );
+    }
+
+    #[test]
+    fn mods_cannot_replace_the_network_access_prompt_or_actions() {
+        let catalog = thai_with_mod_strings(&[
+            ("strings.ini", "[Strings]\nVERA:CopyAddress=custom\nVERA:LanModOffer=custom\n"),
+            ("strings.th.ini", "[Strings]\nvera:connectusingtransport=custom\nVERA:ChooseMap=custom\n"),
+        ]);
+        for key in ["VERA:CopyAddress", "VERA:LanModOffer", "VERA:ConnectUsingTransport"] {
+            assert!(catalog_text(&catalog, key).is_none());
+        }
+        assert_eq!(catalog_text(&catalog, "VERA:ChooseMap").as_deref(), Some("custom"));
     }
 
     /// A mod can rename VERA's own labels too, including counted labels.

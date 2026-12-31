@@ -4,6 +4,7 @@
 //! supplies the crate center after selection, removal and replacement, and
 //! plays the arm's EVA line and sound.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 use crate::sim::houses::Houses;
@@ -50,7 +51,7 @@ pub(crate) fn apply_speed_crate(
         // Original vtable+2C: Unit7F5C70->746E20 returns1,
         // Aircraft7E22A4->41C180 returns2, Infantry7EB058->523340 returns15.
         // RTTI3 is AircraftType7E2868->41CFB0, never a GameEntity/Foot.
-        if !rules.ares() && entity.category() == EntityCategory::Aircraft {
+        if !rules.ares() && entity.category().is_aircraft() {
             continue;
         }
         let accepted = match limit {
@@ -221,7 +222,7 @@ mod tests {
                     Some(crate::sim::world::display_layers::DisplayLayer::GROUND),
                 );
                 let expected =
-                    !already_upgraded && (rules.ares() || category != EntityCategory::Aircraft);
+                    !already_upgraded && (rules.ares() || !category.is_aircraft());
                 let slot = super::super::pickup::multiplayer_eligible_slot(
                     &sim.substrate.entities,
                     &sim.interner,

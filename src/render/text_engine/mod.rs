@@ -20,6 +20,9 @@
 //! grid ([`pixels`]), so a glyph off that grid, squeezed narrower or shrunk
 //! still lights whole pixels.
 //! Noto prefers the bundled faces and rasterizes their coverage at display size.
+//! While VERA's HD art draws the interface ([`crate::render::hd_switch::interface`])
+//! Classic text drawn larger than native has smooth outlines instead ([`smooth`]):
+//! the same letters in the same places.
 //!
 //! Presentation only: nothing here reaches the simulation.
 
@@ -27,7 +30,9 @@ mod atlas;
 mod fnt_fill;
 pub mod fnt_font;
 pub mod fonts;
+mod letters;
 mod pixels;
+mod smooth;
 pub mod web_fonts;
 
 use std::borrow::Cow;
@@ -73,11 +78,6 @@ impl Fit {
 
     fn width(self) -> f32 {
         FIT_STEPS[usize::from(self.0)]
-    }
-
-    /// Each width the steps narrow text to, as designed first.
-    fn widths() -> impl Iterator<Item = f32> {
-        FIT_STEPS.into_iter()
     }
 }
 
@@ -134,6 +134,9 @@ struct FontSlot {
     /// native grid: glyph 0 is native's missing-glyph stand-in. The bundled
     /// fonts' glyphs draw through [`pixels`] instead.
     original: bool,
+    /// Narrow faces have a compact shaping table. The actual glyph comes
+    /// from these pixel rectangles on its first atlas miss.
+    narrow: Option<(Arc<fnt_font::FaceSource>, f32)>,
 }
 
 /// The engine: fonts, cached layouts and the glyph atlas.
@@ -158,9 +161,12 @@ pub struct TextEngine {
     /// GAME.FNT's family at each width a [`Fit`] narrows to, as designed
     /// first ([`fnt_font`]).
     original_families: Vec<(f32, String)>,
+    original_source: Option<Arc<fnt_font::FaceSource>>,
     /// GAME.FNT's slot and the glyph each of its code points draws with.
     original_slot: Option<u16>,
     noto: bool,
+    /// Whether the last frame's text had smooth outlines for VERA's HD art.
+    hd: bool,
     layouts: HashMap<(u32, Fit, bool), HashMap<String, Arc<ShapedText>>>,
     cached_layouts: usize,
     atlas: GlyphAtlas,
@@ -230,8 +236,10 @@ impl TextEngine {
             arrivals_seen: 0,
             font_folder,
             original_families: Vec::new(),
+            original_source: None,
             original_slot: None,
             noto: false,
+            hd: false,
             layouts: HashMap::new(),
             cached_layouts: 0,
             atlas: GlyphAtlas::new(gpu),
@@ -335,6 +343,7 @@ impl TextEngine {
                     index,
                     baseline_shift,
                     original,
+                    narrow: None,
                 });
                 self.slot_of.insert((blob.id(), index), slot);
             }
@@ -346,14 +355,35 @@ impl TextEngine {
     pub fn set_original_font(&mut self, font: fnt_font::FntFont) {
         let first_slot = self.slots.len() as u16;
         self.original_families.clear();
-        for (width, data) in font.faces {
-            let families = self.register(Blob::new(Arc::new(data)), 0.0, true);
-            if let Some(family) = families.into_iter().next() {
-                self.original_families.push((width, family));
-            }
-        }
+        self.original_source = Some(Arc::new(font.source));
+        self.ensure_original_width(Fit::NONE);
         self.original_slot = (usize::from(first_slot) < self.slots.len()).then_some(first_slot);
         self.clear_layouts();
+    }
+
+    /// The full-width face owns the original slot. Narrow faces use the
+    /// same glyph order and rounding, and only occupy slots once requested.
+    fn ensure_original_width(&mut self, fit: Fit) {
+        let Some(source) = &self.original_source else {
+            return;
+        };
+        let width = fit.width();
+        if self.original_families.iter().any(|&(w, _)| w == width) {
+            return;
+        }
+        let narrow = (fit != Fit::NONE).then(|| (Arc::clone(source), width));
+        let data = source.face(width, narrow.is_some());
+        let first = self.slots.len();
+        let families = self.register(Blob::new(Arc::new(data)), 0.0, true);
+        for slot in &mut self.slots[first..] {
+            slot.narrow = narrow.clone();
+        }
+        if let Some(family) = families.into_iter().next() {
+            self.original_families.push((width, family));
+            if self.original_families.len() == FIT_STEPS.len() {
+                self.original_source = None;
+            }
+        }
     }
 
     /// Read the interface language (`i18n::interface_language`) again when
@@ -404,6 +434,11 @@ impl TextEngine {
     }
 
     pub fn begin_frame(&mut self, gpu: Option<(&wgpu::Device, &BatchRenderer)>) {
+        // Batches kept from the frames before hold the other glyphs.
+        let hd = crate::render::hd_switch::interface();
+        if std::mem::replace(&mut self.hd, hd) != hd {
+            self.atlas.renew_epoch();
+        }
         self.atlas.begin_frame(gpu);
     }
 
@@ -437,6 +472,9 @@ impl TextEngine {
             self.fetch_fonts_for(text);
             // A font read from the languages folder has already come.
             self.add_fetched_fonts();
+        }
+        if !text.is_empty() && fit != Fit::NONE {
+            self.ensure_original_width(fit);
         }
         crate::render::text_audit::laid_out(text);
         let shaped = Arc::new(self.shape_uncached(text, max_width, fit, bold));
@@ -716,11 +754,13 @@ impl TextEngine {
         tint: [f32; 3],
     ) -> Option<SpriteInstance> {
         let (whole_x, subpixel) = split_subpixel(pen[0]);
+        let smooth = self.noto && !self.slots[usize::from(font)].original;
         let key = GlyphKey {
             font,
             coords,
             glyph: id,
-            smooth: self.noto && !self.slots[usize::from(font)].original,
+            smooth,
+            hd: !smooth && pixel_size > native_size * 1.01 && crate::render::hd_switch::interface(),
             size: (pixel_size * SIZE_STEPS).round() as u32,
             subpixel,
             native: (native_size * SIZE_STEPS).round() as u32,
@@ -759,8 +799,25 @@ impl TextEngine {
     /// `key`'s native pixels scaled to its size ([`pixels`]) and where they
     /// hang from the pen, or `None` for a glyph with no pixels.
     fn render_glyph(&mut self, key: GlyphKey) -> Option<RasterGlyph> {
+        // GAME.FNT's faces hold the same glyphs, each narrowed to a width: a
+        // smooth one is the glyph as designed, squeezed.
         let slot = &self.slots[usize::from(key.font)];
-        let font = swash::FontRef::from_index(slot.data.as_ref(), slot.index as usize)?;
+        let designed = self
+            .original_slot
+            .zip(slot.narrow.as_ref().map(|&(_, width)| width))
+            .filter(|_| key.hd);
+        let (font_slot, width) = designed.unwrap_or((key.font, 1.0));
+        let slot = &self.slots[usize::from(font_slot)];
+        let narrow;
+        let (font, glyph) = if let Some((source, width)) = &slot.narrow {
+            narrow = source.raster_face(*width, key.glyph)?;
+            (swash::FontRef::from_index(&narrow, 0)?, 0)
+        } else {
+            (
+                swash::FontRef::from_index(slot.data.as_ref(), slot.index as usize)?,
+                key.glyph,
+            )
+        };
         let subpixel = f32::from(key.subpixel) / f32::from(SUBPIXEL_STEPS);
         if key.smooth {
             use swash::scale::{Render, Source};
@@ -772,7 +829,7 @@ impl TextEngine {
                 .build();
             let image = Render::new(&[Source::Outline])
                 .offset(swash::zeno::Vector::new(subpixel, 0.0))
-                .render(&mut scaler, key.glyph)?;
+                .render(&mut scaler, glyph)?;
             return Some(RasterGlyph {
                 size: [image.placement.width, image.placement.height],
                 offset: [image.placement.left, -image.placement.top],
@@ -786,8 +843,21 @@ impl TextEngine {
             .normalized_coords(self.coords[usize::from(key.coords)].iter())
             .build();
         let phase = [key.phase & 0xF, key.phase >> 4].map(|p| f32::from(p) / PHASE_STEPS);
-        let lit = pixels::of_outline(&scaler.scale_outline(key.glyph)?, phase);
-        pixels::scaled(&lit, key.size as f32 / key.native as f32, subpixel)
+        let outline = scaler.scale_outline(glyph)?;
+        let scale = key.size as f32 / key.native as f32;
+        if key.hd {
+            let letter = if slot.original {
+                let mut letter = smooth::letter(&pixels::of_outline(&outline, [0.0; 2]));
+                if key.native == (fonts::LATIN_SIZE * SIZE_STEPS).round() as u32 {
+                    smooth::sharpen_tops(&mut letter, scale);
+                }
+                letter
+            } else {
+                pixels::segments(&outline)
+            };
+            return smooth::filled(&smooth::scaled(letter, width, phase, scale, subpixel));
+        }
+        pixels::scaled(&pixels::of_outline(&outline, phase), scale, subpixel)
     }
 
     /// GAME.FNT's outline font's slot.
@@ -956,6 +1026,90 @@ mod tests {
         assert!(glyphs.iter().all(|g| g.font == original && g.id != 0));
         let alpha = draw(&mut engine, text, 1.0, 200, 24);
         assert!(alpha.contains(&255) && alpha.iter().all(|&a| a == 0 || a == 255));
+    }
+
+    #[test]
+    fn original_font_builds_each_width_on_demand_in_any_order() {
+        let mut engine = TextEngine::without_fnt(None);
+        let original = engine.original_slot();
+        assert_eq!(engine.original_families.len(), 1);
+        let label = "Units ready";
+        let plain = engine.shape(label, 0, Fit::NONE);
+        let tight = engine.shape(label, 0, Fit::TIGHTEST);
+        assert_eq!(engine.original_families.len(), 2);
+        assert!(engine.original_source.is_some());
+        let again = engine.shape(label, 0, Fit::TIGHTEST);
+        assert!(Arc::ptr_eq(&tight, &again));
+        let middle = engine.shape(label, 0, Fit::NONE.tighter().unwrap());
+        assert!(tight.width() < middle.width() && middle.width() < plain.width());
+        assert_eq!(engine.original_slot(), original);
+        assert_eq!(engine.original_families.len(), FIT_STEPS.len());
+        assert!(engine.original_source.is_none());
+    }
+
+    #[test]
+    fn narrow_faces_match_complete_contours_for_layout_and_raster() {
+        let mut compact = TextEngine::without_fnt(None);
+        let mut reference = TextEngine::without_fnt(None);
+        let source = reference.original_source.take().unwrap();
+        for fit in [Fit::NONE.tighter().unwrap(), Fit::TIGHTEST] {
+            let width = fit.width();
+            let data = source.face(width, false);
+            let families = reference.register(Blob::new(Arc::new(data)), 0.0, true);
+            reference
+                .original_families
+                .push((width, families[0].clone()));
+            for text in ["Ready 12 / West", "Ünità 1: ÁÉ Ç", "ABC 12 研究"] {
+                let a = compact.shape(text, 58, fit);
+                let b = reference.shape(text, 58, fit);
+                assert_eq!(a.width(), b.width());
+                assert_eq!(a.lines.len(), b.lines.len());
+                for (left, right) in a.lines.iter().zip(&b.lines) {
+                    assert_eq!((left.start, left.end), (right.start, right.end));
+                    let positions = |line: &ShapedLine| {
+                        line.glyphs
+                            .iter()
+                            .map(|g| (g.id, g.x, g.y))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(positions(left), positions(right));
+                }
+                for scale in [1.0, 1.25, 2.0] {
+                    assert_eq!(
+                        draw_fit(&mut compact, text, fit, scale, 420, 60),
+                        draw_fit(&mut reference, text, fit, scale, 420, 60)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hd_narrow_face_smooths_from_the_designed_glyph() {
+        let mut engine = TextEngine::without_fnt(None);
+        // Request the tightest face before the middle one so slot order does
+        // not match FIT_STEPS.
+        let tight = engine.shape("R", 0, Fit::TIGHTEST);
+        let plain = engine.shape("R", 0, Fit::NONE);
+        let key = |glyph: &ShapedGlyph| GlyphKey {
+            font: glyph.font,
+            coords: glyph.coords,
+            glyph: glyph.id,
+            smooth: false,
+            hd: true,
+            size: (glyph.size * 2.0 * SIZE_STEPS).round() as u32,
+            subpixel: 0,
+            native: (glyph.size * SIZE_STEPS).round() as u32,
+            phase: 0,
+        };
+        let tight_glyph = engine
+            .render_glyph(key(&tight.lines[0].glyphs[0]))
+            .expect("smooth narrow glyph");
+        let plain_glyph = engine
+            .render_glyph(key(&plain.lines[0].glyphs[0]))
+            .expect("smooth full-width glyph");
+        assert!(tight_glyph.size[0] < plain_glyph.size[0]);
+        assert!(tight_glyph.alpha.iter().any(|&a| (1..255).contains(&a)));
     }
 
     #[test]

@@ -113,6 +113,7 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
             camera: cam.camera_pos,
             size: size.map(|n| n as f32),
             ignore_visibility: true,
+            teammate_tint: None,
         },
         HealthBarMode::Vanilla,
     );
@@ -358,6 +359,7 @@ fn native_self_heal_draw_fault_order() {
                 camera: [-380.0, 400.0],
                 size: [160.0, 120.0],
                 ignore_visibility: true,
+                teammate_tint: None,
             },
             HealthBarMode::Vanilla,
         );
@@ -1041,7 +1043,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 let object = rules.object(name).expect("native actor type");
                 let type_ref = sim.intern(name);
                 let actor_category = EntityCategory::from(object.category);
-                row_has_building |= actor_category == EntityCategory::Structure;
+                row_has_building |= actor_category.is_structure();
                 let xyz: [i32; 3] =
                     std::array::from_fn(|i| actor["location"][i].as_i64().unwrap() as i32);
                 let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
@@ -1175,7 +1177,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 }
                 if object.passengers > 0 || object.max_number_occupants > 0 {
                     use crate::sim::passenger::{PassengerCargo, PassengerRole};
-                    let is_garrison = actor_category == EntityCategory::Structure
+                    let is_garrison = actor_category.is_structure()
                         && object.can_be_occupied
                         && !object.absorbs_passengers();
                     let capacity = if is_garrison {
@@ -1473,6 +1475,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         camera: cam.camera_pos,
                         size: size.map(|x| x as f32),
                         ignore_visibility: false,
+                        teammate_tint: None,
                     },
                     HealthBarMode::Vanilla,
                 );
@@ -1720,7 +1723,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                 }
                 let draw = display.object_draw(id, SpriteEncoding::Plain).unwrap();
-                let mut parent = if actor_category == EntityCategory::Structure {
+                let mut parent = if actor_category.is_structure() {
                     OwnedPlannedObject::building(draw, vec![])
                 } else {
                     OwnedPlannedObject::object(draw, vec![])
@@ -1964,7 +1967,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 font.as_ref().map(|font| font.atlas()),
                 &layer,
             );
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 if row["name"] == "healthy_a127" {
                     use super::draw_plan_lowering::{ObjectExtrasRun, ObjectLayerPass};
                     let mut fenced = ObjectLayerPass::default();
@@ -1994,6 +1997,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             rank_insignia: None,
                             background: *background,
                             shield_background: None,
+                            teammate_bar: None,
                             fills: fills.clone(),
                             scale: scale.clone(),
                             group_rectangles: 0..0,
@@ -2419,6 +2423,7 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
                     camera: cam.camera_pos,
                     size: size.map(|n| n as f32),
                     ignore_visibility: true,
+                    teammate_tint: None,
                 },
                 HealthBarMode::Vanilla,
             );

@@ -231,9 +231,17 @@ pub(crate) fn build_bridge_body_instances_inner_with_smooth(
         } else {
             PaletteLight::cell_with_tint(lighting_grid, (rx, ry), |light| light.bottom_scalar)
         };
+        let draw = CellBodyDraw {
+            atlas: if spr.page == 1 {
+                CellBodyAtlas::Bridge4x
+            } else {
+                CellBodyAtlas::Bridge
+            },
+            render_z: HIGH_BRIDGE_BODY_DRAW.render_z,
+        };
         out.push(CellBody {
             cell: (rx, ry),
-            draw: HIGH_BRIDGE_BODY_DRAW,
+            draw,
             instance: SpriteInstance {
                 position: [body_x, body_y],
                 size: spr.pixel_size,
@@ -699,6 +707,7 @@ mod tests {
                 offset_y: -7.0,
                 draw_point_offset: [0; 2],
                 extended: false,
+                page: 0,
             },
             building: OverlaySpriteEntry {
                 uv_origin: [0.0; 2],
@@ -708,6 +717,7 @@ mod tests {
                 offset_y: 1.0,
                 draw_point_offset: [0; 2],
                 extended: false,
+                page: 0,
             },
         };
         let emit = |grid: &crate::sim::overlay_grid::OverlayGrid, viewport: [f32; 4]| {
@@ -822,6 +832,7 @@ mod tests {
                             offset_y: 0.0,
                             draw_point_offset: [0; 2],
                             extended: false,
+                            page: 0,
                         },
                     )
                 })
@@ -907,6 +918,7 @@ mod tests {
                     offset_y: 0.0,
                     draw_point_offset: [0; 2],
                     extended: false,
+                    page: 0,
                 },
                 frames: Default::default(),
             };
@@ -1007,6 +1019,7 @@ mod tests {
             offset_y: -150.0,
             draw_point_offset: [0; 2],
             extended: false,
+            page: 0,
         });
         let names = BTreeMap::from([(0x18, "BRIDGE1".into()), (0x19, "BRIDGE2".into())]);
         let [cam_x, cam_y, sw, sh] = [0.0, 0.0, 600.0, 400.0];
@@ -1140,6 +1153,7 @@ mod tests {
                 offset_y: 0.0,
                 draw_point_offset: [0; 2],
                 extended: false,
+                page: 0,
             },
             body_queries: std::cell::RefCell::new(Vec::new()),
             shadow_queries: std::cell::RefCell::new(Vec::new()),

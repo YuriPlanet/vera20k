@@ -71,10 +71,11 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
         &rules,
         host,
         obj,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             host,
             world.substrate.entities.mission(1).unwrap_or_default(),
             obj,
+            world.substrate.entities.gattling(1).stage(),
         ),
         Some(&TargetFacts::Cell {
             land_type: 0,
@@ -307,10 +308,12 @@ fn a_cargo_rider_has_no_controlled_transport_house() {
     ))
     .unwrap();
     assert!(
-        sync_rules
-            .object("CARRIER")
-            .unwrap()
-            .passengers_sync_owner(&sync_rules)
+        sync_rules.phobos_globals.passengers_sync_owner
+            && sync_rules
+                .object("CARRIER")
+                .unwrap()
+                .passengers_sync_owner()
+                .is_none()
     );
     assert_eq!(
         controlled_transport_house(&sim.substrate.entities, &sync_rules, &sim.interner, rider),

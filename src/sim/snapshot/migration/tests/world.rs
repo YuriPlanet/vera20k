@@ -194,16 +194,23 @@ fn old_tunnel_cursor_may_wait_at_the_exit_but_not_pass_it() {
 
 #[test]
 fn named_conversion_keeps_bytes_after_the_snapshot() {
-    let mut source =
-        crate::test_fixture::bytes("tools/save_compatibility/fixtures/main-5c39b4800.sav").to_vec();
-    // This writer kept the managers in the envelope, so its own bytes end with
-    // the snapshot.
-    let tail = b"state the runtime resets when a player loads";
-    source.extend_from_slice(tail);
-    let converted = migrate_named(source, "converted").unwrap();
-    let (_, remainder) =
-        save_codec::deserialize_with_remainder::<GameSnapshot>(&converted).unwrap();
-    assert_eq!(remainder, tail);
+    crate::test_fixture::on_game_stack(|| {
+        let mut source =
+            crate::test_fixture::bytes("tools/save_compatibility/fixtures/main-5c39b4800.sav")
+                .to_vec();
+        // This writer kept the managers in the envelope, so its own bytes end with
+        // the snapshot.
+        let tail = b"state the runtime resets when a player loads";
+        source.extend_from_slice(tail);
+        let converted = migrate_named(source, "converted").unwrap();
+        let header = GameSnapshot::read_metadata(&converted).unwrap();
+        assert_eq!(header.layout, CURRENT);
+        assert_eq!(header.description, "converted");
+        assert_eq!(header.build_version, crate::util::version::GAME_VERSION);
+        let (_, remainder) =
+            save_codec::deserialize_with_remainder::<GameSnapshot>(&converted).unwrap();
+        assert_eq!(remainder, tail);
+    });
 }
 
 #[test]
@@ -273,15 +280,23 @@ fn terrain_radar_color_converts_with_empty_commander_team_state() {
         previous_layout(PHOBOS_TERRAIN_RADAR_COLOR).expect("the terrain-radar-color writer");
     let empty = CommanderState::default();
     let old = save_codec::serialize_previous(&empty, &previous).unwrap();
-    let current = save_codec::serialize(&empty).unwrap();
-    assert_eq!(current.len(), old.len() + 2);
+    // Compare the two adjacent writers directly. Later army fields add
+    // bytes inside the commander, before the two absent team options.
+    let team = previous_layout(VERA_TEAM_COMMAND).unwrap();
+    let with_team = save_codec::serialize_previous(&empty, &team).unwrap();
+    assert_eq!(with_team, [old.as_slice(), &[0, 0]].concat());
     let mut missing = Vec::new();
     let (restored, rest): (CommanderState, _) =
         save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
-    assert_eq!(missing.len(), 1);
-    assert_eq!(missing[0].1, &[0, 0]);
+    assert!(missing.ends_with(&[(old.len(), &[0, 0][..]), (old.len(), &[0][..])]));
     assert_eq!(restored.team, TeamCoordState::default());
+    assert_eq!(restored, empty);
+    let mut converted = old;
+    for &(at, bytes) in missing.iter().rev() {
+        converted.splice(at..at, bytes.iter().copied());
+    }
+    assert_eq!(converted, save_codec::serialize(&empty).unwrap());
 
     crate::test_fixture::on_game_stack(|| {
         let mut bytes = crate::test_fixture::bytes(
@@ -468,27 +483,33 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         let original_len = bytes.len();
         migrate(&mut bytes).unwrap();
         assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
-        // Four empty lengths for attached routines, warhead animations,
-        // additional planning charges and the start of the match's replay,
-        // plus the radar color's four
-        // Option fields over this fixture's saved terrain types and cells, plus
+        // Five empty lengths for attached routines, warhead animations,
+        // additional planning charges, the start of the match's replay and
+        // charges planted on ice. This fixture has no shots in flight.
+        // Add the radar color's four Option fields over its saved terrain types and cells,
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
-        // two zeroed parasite rules scalars, and the one-byte `None` tags for
+        // six-byte unreached Phobos InitialStrength pass state on that type,
+        // the two zeroed parasite rules scalars, and the one-byte `None` tags for
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH).
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus the
+        // empty transport reloader passenger list, the empty Kratos AE type
+        // catalog's `Some` tag and constructor value, the empty build-version
+        // string added to the snapshot header, and a House with no computer in
+        // a player's place, no player sign and Computer Takeover off.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
             original_len
-                + 4 * EMPTY_MAP.len()
+                + 5 * EMPTY_MAP.len()
                 + 9
                 + 12
                 + PARASITE_DEFAULT_READ.len()
                 + JUMPJET_DEFAULT_READ.len()
+                + PHOBOS_INITIAL_STRENGTH_DEFAULT_READ.len()
                 + 2
                 + 2 * NONE_OPTION.len()
                 + save_codec::serialize(&loadouts).unwrap().len()
@@ -496,6 +517,12 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + NONE_OPTION.len()
                 + 3 * EMPTY_MAP.len()
+                + 8
+                + KRATOS_AE_CATALOG_DEFAULT.len()
+                + NONE_OPTION.len()
+                + EMPTY_MAP.len()
+                + 1
+                + EMPTY_MAP.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
@@ -582,7 +609,7 @@ fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
     // with a following field so a misplaced fill cannot pass unnoticed.
     let batch = (Some(PathBatch::default()), 729_u64);
     let current = save_codec::serialize(&batch).unwrap();
-    for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 3), (ASTAR_CORRIDOR, 1)] {
+    for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 5), (ASTAR_CORRIDOR, 3)] {
         let previous = previous_layout(writer).unwrap();
         let old = save_codec::serialize_previous(&batch, &previous).unwrap();
         assert_eq!(current.len(), old.len() + fields * EMPTY_MAP.len());
@@ -1115,57 +1142,61 @@ fn previous_factory_completion_bytes_migrate_without_a_factory_error() {
 
 #[test]
 fn migration_leaves_unsupported_and_invalid_snapshots_byte_exact() {
-    let wrong_layout = V0_3_8_AND_0_3_9 ^ 1;
-    let mut bytes = save_codec::serialize(&GameSnapshotPreamble {
-        product_magic: SNAPSHOT_PRODUCT_MAGIC,
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-        layout: wrong_layout,
-    })
-    .unwrap();
-    let original = bytes.clone();
-    let error = migrate(&mut bytes).unwrap_err();
-    assert_eq!(bytes, original);
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != CURRENT {
-        assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
-        return;
-    }
-    assert!(matches!(error, MigrationError::UnsupportedSource(layout) if layout == wrong_layout));
+    crate::test_fixture::on_game_stack(|| {
+        let wrong_layout = V0_3_8_AND_0_3_9 ^ 1;
+        let mut bytes = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout: wrong_layout,
+        })
+        .unwrap();
+        let original = bytes.clone();
+        let error = migrate(&mut bytes).unwrap_err();
+        assert_eq!(bytes, original);
+        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != CURRENT {
+            assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
+            return;
+        }
+        assert!(
+            matches!(error, MigrationError::UnsupportedSource(layout) if layout == wrong_layout)
+        );
 
-    // The empty world as the v0.3.8 writer wrote it, without the fields
-    // that writer lacked.
-    let current = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "migration", 0);
-    let snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
-    let mut bytes =
-        save_codec::serialize_previous(&snapshot, &previous_layout(V0_3_8_AND_0_3_9).unwrap())
-            .unwrap();
-    let old_preamble = save_codec::serialize(&GameSnapshotPreamble {
-        product_magic: SNAPSHOT_PRODUCT_MAGIC,
-        envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-        layout: V0_3_8_AND_0_3_9,
-    })
-    .unwrap();
-    bytes[..old_preamble.len()].copy_from_slice(&old_preamble);
-    let before = bytes.clone();
-    assert!(supports(&GameSnapshot::read_metadata(&before).unwrap()));
-    let error = migrate(&mut bytes).err();
-    assert!(
-        matches!(
-            error,
-            Some(MigrationError::HeaderOrState(
-                SnapshotError::MissingScenarioResources
-            ))
-        ),
-        "{error:?}"
-    );
-    assert_eq!(bytes, before);
+        // The empty world as the v0.3.8 writer wrote it, without the fields
+        // that writer lacked.
+        let current = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "migration", 0);
+        let snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+        let mut bytes =
+            save_codec::serialize_previous(&snapshot, &previous_layout(V0_3_8_AND_0_3_9).unwrap())
+                .unwrap();
+        let old_preamble = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout: V0_3_8_AND_0_3_9,
+        })
+        .unwrap();
+        bytes[..old_preamble.len()].copy_from_slice(&old_preamble);
+        let before = bytes.clone();
+        assert!(supports(&GameSnapshot::read_metadata(&before).unwrap()));
+        let error = migrate(&mut bytes).err();
+        assert!(
+            matches!(
+                error,
+                Some(MigrationError::HeaderOrState(
+                    SnapshotError::MissingScenarioResources
+                ))
+            ),
+            "{error:?}"
+        );
+        assert_eq!(bytes, before);
 
-    bytes.push(0);
-    let before = bytes.clone();
-    assert!(matches!(
-        migrate(&mut bytes),
-        Err(MigrationError::TrailingBytes)
-    ));
-    assert_eq!(bytes, before);
+        bytes.push(0);
+        let before = bytes.clone();
+        assert!(matches!(
+            migrate(&mut bytes),
+            Err(MigrationError::TrailingBytes)
+        ));
+        assert_eq!(bytes, before);
+    });
 }
 
 #[test]
@@ -1254,6 +1285,36 @@ fn vera_seat_saves_empty_and_active_searches_and_resumes_brutal_without_strategy
 }
 
 #[test]
+fn older_armies_keep_the_wave_and_start_without_coordinated_assaults() {
+    use crate::sim::commander_state::{ArmyState, FrontOrder};
+
+    let mut army = ArmyState {
+        wave: vec![17, 23],
+        retreat_frame: 900,
+        relief: vec![34],
+        ..Default::default()
+    };
+    let previous = previous_layout(0x8FD1_415D).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+
+    army.fronts.push(FrontOrder {
+        target: 61,
+        goal: (72, 40),
+        stage: (56, 48),
+        units: vec![17, 23],
+        since: 1_000,
+        launch: Some(1_120),
+    });
+    army.front_retry = 2_000;
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+#[test]
 fn an_older_brutal_vera_house_keeps_its_team_ai() {
     use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, vera_ai::AiProfile};
     use crate::sim::house_state::{HouseDifficulty, HouseState};
@@ -1295,7 +1356,8 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
     // before the policy; the House's limbo counters and the MultipleFactory
     // slot counters follow in its tracking, then the plants its base
     // restricts, its two 32-byte stores, VERA's 16-byte AI building tail and
-    // its length byte, and the two Phobos force fields.
+    // its length byte, the two Phobos force fields, and the player a computer
+    // stands in for.
     let widths: Vec<(usize, usize)> = added
         .iter()
         .map(|&(offset, fill)| (offset, fill.len()))
@@ -1313,10 +1375,11 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
         (_, 1),
         (_, 1),
         (_, 1),
+        (_, 1),
     ] = widths.as_slice()
     else {
         panic!(
-            "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail and the two Phobos force fields: {widths:?}"
+            "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail, the two Phobos force fields and its stand-in: {widths:?}"
         );
     };
     // The preceding byte was the external controller's ownership flag.
@@ -1397,14 +1460,19 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + 8 + 1 + 4 + 4 + 1 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, and the absent kratos_aircraft_attitude option add their wire bytes"
+        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 1 + 2 + 1,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option, the absent original passenger owner, the cloak generator field and the rearm re-cloak flag add their wire bytes"
     );
 
     let mut missing = Vec::new();
     let (restored, rest) =
         save_codec::deserialize_previous::<GameEntity>(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
+    assert_eq!(
+        restored.building.gap_generator.cloak_field(),
+        Default::default(),
+        "older entities start without a field"
+    );
     assert_eq!(
         restored.charge_turret_state_for_test(),
         (42, CdTimer::default()),
@@ -1423,6 +1491,12 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     assert!(
         missing.iter().any(|&(_, fill)| fill == &[0][..]),
         "the FireOnce latch conversion emits a zero fill"
+    );
+    assert!(
+        missing
+            .iter()
+            .any(|&(_, fill)| fill == KRATOS_AE_STATE_DEFAULT),
+        "the empty Kratos AE state conversion emits its identity fill"
     );
     let fill = missing
         .iter()
@@ -1738,5 +1812,263 @@ fn an_anim_converts_with_phobos_attach_defaults() {
                 .map(|(_, anim)| anim),
             Some(&anim)
         );
+    });
+}
+
+/// The Kratos AttachEffect writer adds per-object AE state, anim visibility,
+/// anim translucency and the processed AE type catalog. Every earlier world
+/// reads the identity state and an empty `Some(KratosAeCatalog)`.
+#[test]
+fn kratos_attach_effect_converts_empty_defaults_from_aircraft_attitude_writer() {
+    use crate::rules::kratos_attach_effect::KratosAeCatalog;
+    use crate::sim::kratos_attach_effect::KratosAeState;
+
+    assert_eq!(
+        save_codec::serialize(&KratosAeState::default()).unwrap(),
+        KRATOS_AE_STATE_DEFAULT
+    );
+    assert_eq!(
+        save_codec::serialize(&Some(KratosAeCatalog::default())).unwrap(),
+        KRATOS_AE_CATALOG_DEFAULT
+    );
+    let previous = previous_layout(0xE752_322A).expect("the aircraft-attitude writer");
+    for (owner, field, bytes) in [
+        ("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+        ("AnimObject", "kratos_visibility", &[0][..]),
+        ("AnimDrawRuntime", "kratos_translucent", &[0][..]),
+        (
+            "NativeRulesRegistryState",
+            "kratos_attach_effect_types",
+            KRATOS_AE_CATALOG_DEFAULT,
+        ),
+    ] {
+        assert!(
+            lacks(&previous, owner, field),
+            "an older world lacks {owner}.{field}"
+        );
+        assert_eq!(
+            fill(&previous, owner, field),
+            Some(bytes),
+            "the conversion fills {owner}.{field} with its constructor default"
+        );
+    }
+    crate::test_fixture::on_game_stack(|| {
+        let mut bytes = crate::test_fixture::bytes(
+            "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
+        )
+        .to_vec();
+        migrate(&mut bytes).unwrap();
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
+        let snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+        assert!(
+            snapshot
+                .sim
+                .entities()
+                .iter_sorted()
+                .all(|(_, entity)| entity.kratos_attach_effects().is_empty())
+        );
+    });
+}
+
+#[test]
+fn older_reports_keep_their_orders_without_a_staged_approach_time() {
+    use crate::sim::commander_state::{Mode, TeamCoordState, TeamReport};
+
+    let mut team = TeamCoordState {
+        report: Some(TeamReport {
+            frame: 4280,
+            front_score: 350,
+            mode: Mode::Advance,
+            mode_frame: 4200,
+            advancing: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let previous = previous_layout(0x8BDD_67F2).unwrap();
+    let old = save_codec::serialize_previous(&team, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<TeamCoordState>(&old, previous, &mut Vec::new())
+            .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, team);
+    team.report.as_mut().unwrap().approach_time = Some(((42, 31), 900));
+    let active = save_codec::serialize(&team).unwrap();
+    assert_eq!(
+        save_codec::deserialize::<TeamCoordState>(&active).unwrap(),
+        team
+    );
+}
+
+#[test]
+fn older_armies_keep_the_first_hunt_and_start_without_a_second_flank() {
+    use crate::sim::commander_state::{ArmyState, Hunt};
+
+    let mut army = ArmyState {
+        hunt: Some(Hunt {
+            units: vec![17, 21],
+            target: 41,
+            cell: (20, 32),
+            frame: 1050,
+        }),
+        hunt_fails: vec![((22, 11), 900)],
+        ..Default::default()
+    };
+    let previous = previous_layout(0xAD06_FA87).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.far_flank = Some(Hunt {
+        units: vec![25, 27],
+        target: 66,
+        cell: (62, 52),
+        frame: 1050,
+    });
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+#[test]
+fn older_commanders_keep_their_building_choice_without_an_outpost_reservation() {
+    use crate::sim::commander_state::{CommanderState, OutpostRefinery};
+
+    let mut state = CommanderState {
+        wanted_building: Some(12),
+        site_retry_frame: 2400,
+        ..Default::default()
+    };
+    // Check both the older commander and the branch that added bot policies.
+    for writer in [0x8C18_31BE, 0xB57C_11A3] {
+        let previous = previous_layout(writer).unwrap();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<CommanderState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(restored, state);
+    }
+    state.outpost_refinery = Some(OutpostRefinery {
+        goal: (52, 42),
+        product: Some(101),
+        since: 1800,
+    });
+    let branch = previous_layout(0x9FEA_2C02).unwrap();
+    let reserved = save_codec::serialize_previous(&state, &branch).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<CommanderState>(&reserved, branch, &mut Vec::new())
+            .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, state);
+    let active = save_codec::serialize(&state).unwrap();
+    assert_eq!(
+        save_codec::deserialize::<CommanderState>(&active).unwrap(),
+        state
+    );
+}
+
+#[test]
+fn older_armies_keep_landing_history_without_a_reserved_engineer_ride() {
+    use crate::sim::commander_state::{ArmyState, TechRide};
+
+    let mut army = ArmyState {
+        drop_fails: vec![((49, 33), 700)],
+        ..Default::default()
+    };
+    let previous = previous_layout(0x9DF2_FFC9).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.tech_ride = Some(TechRide {
+        carrier: 23,
+        engineer: 17,
+        target: 66,
+        since: 1000,
+        loaded: true,
+        returning: true,
+    });
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+#[test]
+fn older_armies_keep_their_transports_without_new_passenger_raids() {
+    use crate::sim::commander_state::{ArmyState, Insertion, TechRide};
+
+    let mut army = ArmyState {
+        tech_ride: Some(TechRide {
+            carrier: 17,
+            engineer: 21,
+            target: 99,
+            since: 600,
+            loaded: true,
+            returning: false,
+        }),
+        ..Default::default()
+    };
+    let previous = previous_layout(0x8C1D_CCA7).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.spy_goals.insert(13, 28);
+    army.insertion_retry = 840;
+    army.insertions.push(Insertion {
+        passenger: 13,
+        carrier: 77,
+        target: 28,
+        spy: true,
+        since: 180,
+        boarded: true,
+        turning: Some((32, 26)),
+        released: None,
+        captor: None,
+    });
+    army.insertions.push(Insertion {
+        passenger: 18,
+        carrier: 78,
+        target: 37,
+        since: 180,
+        boarded: true,
+        released: Some(780),
+        captor: Some(4),
+        ..Default::default()
+    });
+    let previous = previous_layout(0xC301_EB3F).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (migrated, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(migrated, army);
+    army.note_engineer_capture(37, 18, 4, 790);
+    assert_eq!(army.pending_sales.get(&37), Some(&790));
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+/// Both branches froze the same empty map. Their player saves should
+/// become identical after conversion, including the merged writer's save.
+#[test]
+fn the_cloak_generator_and_main_saves_converge() {
+    use crate::sim::snapshot::frozen_saves;
+
+    crate::test_fixture::on_game_stack(|| {
+        let merged = "C0F5D3D6";
+        let convert = |name: &str| {
+            let bytes = frozen_saves::decoded(name);
+            if GameSnapshot::read_preamble(&bytes).unwrap().layout == CURRENT {
+                bytes
+            } else {
+                migrate_named(bytes, merged).unwrap()
+            }
+        };
+        let expected = convert(merged);
+        for source in ["EA5B103E", "AF2F5E5F"] {
+            assert!(convert(source) == expected, "conversion from {source}");
+        }
     });
 }

@@ -1396,13 +1396,30 @@ fn recorded_uploads_reach_the_passes_after_them_frame_after_frame() {
     let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
     let mut pool = InstanceBufferPool::new();
-    // The left half; the right half from more instances than the pool's first
-    // buffer holds; the left half again, from a reused chunk.
-    for (left, count) in [(0, 1), (8, 65), (0, 1)] {
+    // The first growth keeps an identical prefix. Its markers must survive
+    // buffer replacement and later changes to just the middle quad.
+    let mut instances = [sprite([-32.0, 0.0], [2.0, 4.0], 0.0); 65];
+    instances[0] = sprite([0.0, 0.0], [2.0, 4.0], 0.0);
+    instances[63] = sprite([14.0, 0.0], [2.0, 4.0], 0.0);
+    instances[64] = sprite([7.0, 0.0], [2.0, 4.0], 0.0);
+    for (left, count, queued) in [
+        (2, 64, false),
+        (2, 65, false),
+        (10, 65, false),
+        (2, 65, true),
+        (2, 1, false),
+        (10, 65, false),
+        (10, 64, true),
+    ] {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let instance = sprite([left as f32, 0.0], [8.0, 4.0], 0.0);
-        pool.record_uploads(&gpu.device, &mut encoder)
-            .upload("recorded", &vec![instance; count]);
+        instances[32] = sprite([left as f32, 0.0], [4.0, 4.0], 0.0);
+        let visible = &instances[..count];
+        if queued {
+            pool.upload_on_device(&gpu.device, &gpu.queue, "recorded", visible);
+        } else {
+            pool.record_uploads(&gpu.device, &mut encoder)
+                .upload("recorded", visible);
+        }
         clear(
             &mut encoder,
             &cv,
@@ -1422,8 +1439,18 @@ fn recorded_uploads_reach_the_passes_after_them_frame_after_frame() {
             .iter()
             .map(|pixel| *pixel != [0, 0, 0, 255])
             .collect();
-        let expected: Vec<bool> = (0..16).map(|x| (left..left + 8).contains(&x)).collect();
-        assert_eq!(painted, expected, "instances drawn from x {left}");
+        let expected: Vec<bool> = (0..16)
+            .map(|x| {
+                x < 2
+                    || (count > 32 && (left..left + 4).contains(&x))
+                    || (count > 63 && x >= 14)
+                    || (count > 64 && (7..9).contains(&x))
+            })
+            .collect();
+        assert_eq!(
+            painted, expected,
+            "x {left}, count {count}, queued {queued}"
+        );
     }
 }
 

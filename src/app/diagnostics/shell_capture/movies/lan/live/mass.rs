@@ -603,7 +603,7 @@ fn local_combatants(
             entity.owner() == owner
                 && core.is_alive()
                 && !core.status().in_limbo()
-                && entity.category() != crate::map::entities::EntityCategory::Structure
+                && !entity.category().is_structure()
                 && sim
                     .interner()
                     .object_type(entity.type_ref(), rules)

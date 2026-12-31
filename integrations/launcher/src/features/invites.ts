@@ -205,9 +205,7 @@ export interface DiscordPresenceSnapshot {
   inQuickMatchQueue: boolean;
   qmStartedEpochSec: number | null;
   inRoom: boolean;
-  roomName: string;
   roomMapName: string;
-  roomPartyId: string;
   roomPlayers: number;
   roomMaxPlayers: number;
   onlineConnected: boolean;
@@ -215,9 +213,7 @@ export interface DiscordPresenceSnapshot {
 }
 
 export function computeDiscordPresence(snap: DiscordPresenceSnapshot): DiscordPresencePayload {
-  const largeText = snap.activeMod
-    ? `VERA20k — Mod: ${snap.activeMod}`
-    : "VERA20k — Yuri's Revenge";
+  const largeText = 'VERA20K';
 
   if (snap.running) {
     const startSec = Math.floor(snap.running.startedEpochMs / 1000);
@@ -260,10 +256,13 @@ export function computeDiscordPresence(snap: DiscordPresenceSnapshot): DiscordPr
   if (snap.inRoom) {
     const cur = Math.max(1, snap.roomPlayers);
     const max = Math.max(cur, snap.roomMaxPlayers || cur);
+    const title = snap.roomMapName.trim();
+    const publicTitle = !title || hasControlChars(title) ||
+      /[\\/\u202a-\u202e\u2066-\u2069]|\.(map|mpr|mmx|yro|yrm|ini|sed)\b/i.test(title)
+      ? 'Custom Map' : title;
     return {
-      details: `In Lobby — ${snap.roomMapName || 'Custom Map'}`,
-      state: snap.roomName || 'Multiplayer Room',
-      partyId: snap.roomPartyId || 'vera20k-room',
+      details: `In Lobby — ${publicTitle}`,
+      state: 'Multiplayer Room',
       partySize: cur,
       partyMax: max,
       largeImage: 'vera20k',
@@ -282,7 +281,7 @@ export function computeDiscordPresence(snap: DiscordPresenceSnapshot): DiscordPr
 
   return {
     details: 'In Launcher',
-    state: snap.activeMod ? `Mod: ${snap.activeMod}` : "Yuri's Revenge",
+    state: snap.activeMod ? 'Mod selected' : "Yuri's Revenge",
     largeImage: 'vera20k',
     largeText,
   };

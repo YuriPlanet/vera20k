@@ -67,11 +67,13 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Gebäudetypauswahl](phobos-building-type-selectable.md)
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode` global und im Client sowie `WeaponGroupAsN` je Fahrzeug)
 - [Infanterie-Auto-Deploy](phobos-infantry-auto-deploy.md)
+- [Startleben und Klon-Leben](phobos-initial-strength.md) (`InitialStrength` an TechnoTypes und `InitialStrength.Cloning` an BuildingTypes)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md)
 - [Fallschirme pro Typ](phobos-drop-pod.md)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` und `MissileSpawnAttackCell`)
 - [Unterdrückung von Turm- und Rohr-Rückstoß](phobos-turret-recoil.md) (`TurretRecoil.Suppress` an einer Waffe)
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` und pro Sprengkopf `CombatLightDetailLevel`, `CombatLightDetailLevel.CheckColored`, `CombatLightChance` und `CLIsBlack`)
+- [Dropship-Beladung](phobos-dropship-loadout.md) (`[Basic] DropshipLoadout.*`, Aktion 901)
 
 <a id="supported-extensions"></a>
 ## Unterstützte Erweiterungen
@@ -82,17 +84,23 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Benutzerdefinierte Pip-Größen und -Frames](phobos-pip-scale.md)
 - [CurleyShuffle je Flugzeugtyp](phobos-aircraft-curley-shuffle.md) (nullable `CurleyShuffle` eines AircraftType überschreibt den globalen Positionswechsel zwischen Angriffspässen)
 - [Platzierung von Signalen](phobos-beacon-placement.md)
+- Eine Einheit, die die Karte lebend verlässt, etwa ein Schiff im Griff eines Riesenkraken oder ein Flugzeug, das auf seinem Träger landet, gilt nur als außer Sicht (Hook `0x5F530B`): Einheiten desselben Hauses und solche, deren Haus dort Sensoren hat, behalten sie als Ziel
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
+- Rampenneigung: Fahrzeuge liegen auf den vier geraden Rampen flacher (21 statt 29 Grad), wie schon auf den gewöhnlichen Eckrampen. Ihre Mündungen sowie Gas, Trümmer und Geschosse, die von einer solchen Rampe abprallen, folgen demselben Winkel
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
+- Infanterie in einem Gebäude bewertet ihre Ziele allein nach `OccupyWeaponRange=` und nicht nach der Reichweite ihrer Waffe; nähere Ziele werden dadurch bevorzugt (Hook `0x70CF6F`). Wie weit sie feuern kann, bleibt gleich
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
+- Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
+- Jumpjet-Neigung: Ein gelandetes Jumpjet-Fahrzeug neigt sich mit dem Hang, auf dem es steht, und schwankt, wenn eine Explosion es erschüttert. Die Startpunkte seiner Schüsse folgen. Beim Absturz rollt und nickt es weiterhin nur mit `TiltCrashJumpjet=yes`
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)
 - [Ziel beim Bewegen beibehalten](phobos-keep-target-on-move.md)
 - [Sprengkopfanimationen](phobos-warhead-animation.md)
 - [Sprengkopf-Auslösebedingungen](phobos-warhead-trigger-conditions.md) (Gesundheitsgrenzen, Rang, neutrale Ziele und `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
+- Eine Einheit, die bereits abstürzt oder sinkt, tut das auch in dem Frame weiter, in dem ein direkter Strahlungstreffer ihr die letzte Gesundheit nimmt (Hook `0x4D7431`)
 - [Shields](phobos-shields.md) (Schadensabsorption, Schildleiste, Schildtönung, Bruch, Respawn und Selbstheilung)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animiertes Gelände und Zerstörungseffekte](phobos-terrain-animation.md) (`IsAnimated` für Nicht-Spawner, `AnimationLength`, `DestroyAnim` und `DestroySound`)
@@ -108,6 +116,9 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Placement preview](phobos-placement-preview.md) (Aufbau von Kunstwerken und Rastertransluzenz beim Platzieren)
 - [Benutzerdefinierte Insignien](phobos-custom-insignia.md) (`[InsigniaTypes]`, Formen und Frames pro Typ, Turm-/Passagiervarianten und Zeichnungsversätze)
 - [Sturzanfallschaden](phobos-falling-damage.md) (`FallingDownDamage` für Brückenstürze, mit Land-/Wasservarianten und EMP)
+- Explosionen an Brücken: Flächenschaden und das Schwanken, das er auslöst, treffen im Explosionsradius Einheiten auf und unter einer hohen Brücke. Das Original trifft nur die Seite, auf der das Geschoss explodierte
+- Explosionen und tief fliegende Einheiten: Eine Einheit, die gerade abhebt oder landet, nimmt von einer Explosion über dem Boden einmal Schaden. Das Original kann sie zweimal treffen, als Flieger und als Einheit in ihrer Zelle
+- Torpedos am Ufer: Ein Geschoss mit `Level=yes`, das das Wasser verlässt, explodiert einen Schritt später als im Original, also etwas weiter an Land (Hook `0x468C86`)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` für KI-GI-ähnliche Infanterie)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` ändert die Munition eines Fahrzeugtyps beim abgeschlossenen Entfalten oder Einfalten)
 - [Fallschirme pro Typ](phobos-drop-pod.md) (`DropPod.*` überschreibt Flug, Landung, Waffe und Aussehen, samt `HitLandOnly`)
@@ -119,6 +130,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [DestroyAnim-Auswahl](phobos-destroy-anim-random.md) (`DestroyAnim.Random` wählt die Todesanimation eines zerstörten Fahrzeugs nach Richtung oder mit einem Scenario-Zug)
 - [Reparaturschrittkosten](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` teilt die Kosten eines Reparaturschritts auf die gebrochene `Strength / RepairStep`-Zahl)
 - [Prüfung vor der nächsten Mission](phobos-ready-to-next-mission-moving-check.md) (`ReadyToNextMission.MovingCheck` lässt eine bewegte Einheit ihre nächste Mission annehmen)
+- [Stopp-Befehl](phobos-stop-order.md) (Stopp beendet Angriffsbewegung, Gebietswache und das Feuer einer Entfaltungswaffe; Flugzeuge und Jumpjets zögern nicht mehr)
 - [Gebäude-Salven, Wegpunkte und Klonstrom](phobos-building-firing-waypoints.md) (`IsAnimDelayedBurst`, `BuildingWaypoints` und `Cloning.Powered`)
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md) (Gebäude in die Warteschlange stellen und nach der Platzierung mit dem nächsten beginnen)
@@ -140,10 +152,14 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Chronosphäre: Teleport und Bewegung](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, Funkenpositionen am Gebäude, Vor-/Nachverzögerungen, Warp-Animationslisten pro Typ und Teleport-Verzögerungsschlüssel)
 - [Eigene Ausrückzelle für Kasernen](phobos-barracks-exit-cell.md) (`BarracksExitCell` je Gebäudetyp ersetzt die originalen bevorzugten Zellversätze und setzt `ExitCoord` auf die gewählte Dockzelle)
 - [Eigentümerwechsel der Funkverbindung](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` global und je Gebäudetyp steuert, ob ein Gebäude seine angedockten und verbundenen Einheiten beim Eigentümerwechsel mitnimmt)
+- [Ein- und Aussteigen ohne Warteschlange](phobos-no-queue-enter-unload.md) (`NoQueueUpToEnter`/`NoQueueUpToUnload` lassen Passagiere Transporter oder Absorber ohne die originale Warteschlange betreten und verlassen)
+- [Befehle einer übernommenen Einheit](phobos-captive-orders.md) (eine per Gedankenkontrolle übernommene Einheit setzt ihre Angriffsbewegung fort)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` leert und tötet die Kinder eines abgeschalteten Spawners; `MissileSpawnAttackCell` zielt auf die Zelle des Ziels)
+- V3-Raketenwerfer, Dreadnoughts, Boomer und Flugzeugträger neben einer hohen Brücke: Bei einem Angriffsbefehl fahren sie auf eine Zelle abseits der Brücke und feuern. Im Original bleiben sie stehen
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Eiserner Vorhang und Kraftfeld: Organik, Tönung und Übernahme beim Entfalten](phobos-invulnerability.md) (`IronCurtain.*` und `ForceShield.*` in `[CombatDamage]`, `[AudioVisual]` und TechnoTypes)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)
+- Trigger-Aktion 506: Ein Kartentrigger löst eine Superwaffe an einem Wegpunkt aus, auch für ein Haus, das sie nicht besitzt. Die Parameter sind die Nummer der Superwaffe, das Haus (`-1` ein zufälliger Spieler, `-2` das neutrale Haus, `-3` ein zufälliger menschlicher Spieler) und der Wegpunkt
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` für kriechende und nicht kriechende Infanterie)
 - [Sekundärfeuer-Sequenzen nur an Land](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` hält `SecondaryFire`/`SecondaryProne` vom Wasser)
 - [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` für jeden Gebäudetyp)
@@ -169,12 +185,16 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Überrollneigung und -verlangsamung](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` und `SkipCrushSlowdown`)
 - [Airburst, Splits und Shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` und `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` pro Sprengkopf und weltweit)
+- [Tarnen während Nachladen und in Reichweite](phobos-recloak-reload.md) (U-Boote, Delfine und Riesenkraken tauchen auch während eines Angriffs wieder ab: Eine Waffe mit `DecloakToFire=no` hält den Schützen weder beim Nachladen noch durch ein Ziel in Reichweite sichtbar. Das Boomer-U-Boot tut das mit seinen Torpedos. Ein Geschoss im Flug zählt weiter für einen Schützen, der sich inzwischen tarnt)
 - [Screen-Shake nur lokal](phobos-local-screen-shake.md) (`ShakeIsLocal` pro Sprengkopf und weltweit)
 - [Trümmeranimationen und -grenzen für Sprengköpfe](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` und `DebrisMinimums` pro Sprengkopf sowie global `Debris.Conventional`)
 - [Kippamplituden für Sprengköpfe](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` und `Rocker.AmplitudeOverride` pro Sprengkopf)
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md) (neun nullbare `Jumpjet*`-Tasten pro Sprengkopf, angewendet beim Jumpjet-Anheben der Magnetron-Art)
+- Ein Fahrzeug, das ein Magnetron anhebt, hört auf zu entladen und steht vom Moment des Anhebens bis zum ersten Frame seines Flugs nicht mehr auf seinem Feld und seiner Brücke (Hook `0x710352`). Dieser Frame setzt es wieder auf das Feld, bei einer Brücke unter sie, und beim Steigen verlässt es das Feld wie ohne Phobos
+- Ein Infanterist, der an der Tür eines Transporters oder eines Gebäudes mit `Tunnel=` abgewiesen wird, geht ab seinem nächsten Frame weg (Hook `0x51D45B`). Im Original geht er sofort los. Dabei kann er an der Tür stehen bleiben, und das Feld, zu dem er gehen sollte, bleibt als besetzt markiert. Ein Soldat mit Jumpjet oder Teleporter bleibt in beiden Fällen an der Tür stehen
 - [Parasiten-Grapple und Partikel-Overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` und `Parasite.CullingTarget`, global und pro Sprengkopf)
 - [Temporal-Schaden und Psychedelic-Stapelung](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` und `Psychedelic.StackingMode`, global und pro Sprengkopf)
+- [Chrono-Legionäre in einer Kampffestung](phobos-temporal-psychedelic.md) (`OpenToppedWarpDistance=` reicht bis zum Rand eines Gebäudes statt bis zu seiner Mitte und lässt die Höhe außer Acht)
 - [Frachtflugzeug-Flag](phobos-is-a-loaner.md) (`IsALoaner` pro AircraftType ersetzt die Originalentscheidung bei UnLimbo)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` und `AirstrikeLineColor` pro TechnoType und die Zeilentiefenkorrektur)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` Katalog, Sprengkopf- und TechnoType-Anhängelisten, Stat-Multiplikatoren, Tönung, Ablegebedingungen, Waffen ablaufen/vergelten/reflektieren und die waffenseitigen Tore)
@@ -195,7 +215,9 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual]` und pro Sprengkopf `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, dazu `CombatLightChance` und `CLIsBlack`)
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
 - [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)
+- [Gedankenkontroll-Verstärkungen, benutzerdefinierte Überlast und Umwandlungs-Reset](phobos-mind-control.md) (`MindControlRangeLimit`, `MindControlSize`, `MindControl.IgnoreSize`, `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`, Warhead `MindControl.Anim`, `Overload.*` und `Convert.ResetMindControl`)
 - [Nonprovocative-Warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- Flugabwehr auf Brücken: Eine Einheit auf einer hohen Brücke kann Flugzeuge über derselben Brücke beschießen. Das Original verweigert den Schuss
 - [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 - [Feuer-Kinderanimationen und Trümmer-Wasseraufprall](phobos-anim-fire-and-water.md) (`SmallFire*`/`LargeFire*` für `Scorch=`/`Flamer=`, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent` sowie `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` und `ExtraShadow`)
 - [Animationswaffen, Schaden und Anhängen](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos-`Damage.*`-Schlüssel, `AttachedAnimPosition=` und `Layer.UseObjectLayer=`)
@@ -203,6 +225,8 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Animationspaletten und Beleuchtung](phobos-anim-palette.md) (`AltPalette` Besitzer-/Standardschema, `NO_REMAP` und Nebelschicht, Vorrang des Zellzeichners, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, Gebäudeslots und `TheaterPalette=`)
 - [Tiled-Animationsabstand und -ausrichtung](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` und der Tiled-`CustomPalette=`-Palettenhook)
 - [Transparenz getarnter Anhänge und Keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, Keyframes für `Translucency`/`Translucency.Cloaked`, verzögerte `Absolute=`-Auflösung, Gebäudeslot-Frames und Interpolation)
+- [Transportpassagiere, offene Feuerluken und geteilte Munition](phobos-transport-passengers.md) (`PassengerDeletion.*`, Overrides für `OpenTopped.*`/`OpenTransport.*`, `Ammo.Shared*`, `Passengers.SyncOwner*` und `ReloadInTransport`)
+- [Ein Ivan im Transporter behält seine Bomben](ares-ivan-bomb-abductor.md) (wer einsteigt, bekommt die Abschüsse weiter gutgeschrieben; kein Schlüssel)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz
@@ -238,6 +262,7 @@ Die hier portierten Funktionen stammen aus:
 - GDI/NOD-Positionen in der Seitenleiste – **Belonit**.
 - Automatischer Einsatz der Infanterie – **TaranDahl**.
 - Fliegen-Wobble-Schalter (`FlyNoWobbles`) – **Noble_Fish**.
+- Dropship-Beladung (nicht zusammengeführter PR 2270) – **FS-21**.
 - Zentrierter Pausenmenü-Hintergrund – **Starkku**.
 - Nicht fest codiertes Timer-Blinkfarbschema – **Starkku**.
 - Semantische Aliase für den Locomotor (`Locomotor=Drive` und dergleichen) – **Belonit**.

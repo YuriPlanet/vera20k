@@ -28,8 +28,7 @@ impl ShouldBeDead {
 /// Phobos `FootExt::IsOwnerChangeFromRevertOnExit` (`Ext/Foot/Body.h:27`):
 /// held only across the owner change a transport exit's revert makes
 /// (`Ext/Techno/Hooks.Transport.cpp:115-117`), which the AutoDeath
-/// owner-change hook reads (`Ext/House/Hooks.cpp:225`). Set only around a
-/// foot transport's exit revert (`sim::passenger::departure`).
+/// owner-change hook reads (`Ext/House/Hooks.cpp:225`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct RevertOnExitLatch {
@@ -42,10 +41,14 @@ impl RevertOnExitLatch {
         self.held
     }
 
-    /// Phobos `FootExt::IsOwnerChangeFromRevertOnExit` around a transport
-    /// exit's `SetOwningHouse(original, false)` (`Hooks.Transport.cpp:115-117`).
-    pub fn record_owner_change(&mut self, held: bool) {
-        self.held = held;
+    /// Enter the exit-revert owner change (`Hooks.Transport.cpp:115-117`).
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
+    /// Leave the exit-revert owner change.
+    pub fn release(&mut self) {
+        self.held = false;
     }
 
     /// A fixture for the two consumers of the transport-exit revert.

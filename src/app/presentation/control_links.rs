@@ -16,6 +16,7 @@ pub(crate) fn prepare(
     colors: &HouseColorMap,
     wall_ms: u32,
     view: TacticalViewport,
+    sight: Option<super::instances::MatchEffectSight<'_>>,
 ) -> std::collections::HashMap<u64, Vec<SurfaceStroke>> {
     // Tactical6D47A6/6D47CB visits a Techno's manager, then its controller's.
     // Opaque repeated draws at this frame's fixed clock are idempotent: keep
@@ -38,8 +39,6 @@ pub(crate) fn prepare(
     let mut managers: Vec<_> = last_visit.into_iter().collect();
     managers.sort_unstable_by_key(|&(_, (rank, _))| rank);
     let viewer = sim.session().current_house();
-    #[cfg(not(feature = "phobos"))]
-    let _ = viewer;
     let mut by_entity: std::collections::HashMap<u64, Vec<SurfaceStroke>> =
         std::collections::HashMap::new();
     for (controller, (_, after_entity)) in managers {
@@ -51,10 +50,12 @@ pub(crate) fn prepare(
             .object(controller)
             .map_or(&[][..], |controller| controller.hud.capture_links());
         for &link in links {
+            if sight.is_some_and(|sight| !sight.shows_link(link.from, link.to)) {
+                continue;
+            }
             // Phobos `CaptureManagerClass_DrawLinkToVictim`: compare the
             // controller type's `MindControlLink.VisibleToHouse=` with the
             // local player's house (CurrentPlayer).
-            #[cfg(feature = "phobos")]
             if let Some(viewer) = viewer
                 && !crate::sim::combat::can_target_house(
                     link.visible_to,

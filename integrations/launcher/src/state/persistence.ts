@@ -100,13 +100,16 @@ let skirmishPersistTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function persistConfig(): Promise<void> {
   return saveConfig({
-    veraBin: state.engine.veraBin,
+    // A preference save during startup must preserve the existing path
+    // without making it available for launches before verification.
+    veraBin: state.engine.veraBin ?? state.engine.restoringVeraBin,
     ra2Dir: state.engine.ra2Dir,
     playerName: state.user.name,
     avatarId: state.user.avatarId,
     uiLang: state.savedUiLang,
     translateLang: state.translateLang,
     activeMod: state.user.activeMod,
+    originalGame: state.user.originalGame,
     customMapsDir: state.engine.customMapsDir,
     hideOnLaunch: state.engine.hideOnLaunch,
     lobbyUrl: state.online.lobbyUrl,

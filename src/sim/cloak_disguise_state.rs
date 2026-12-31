@@ -181,7 +181,7 @@ impl DisguiseRuntime {
     /// arm drop only the flag. An undisguised object is left as it is.
     pub fn clear(&mut self, category: crate::map::entities::EntityCategory) {
         if self.disguised {
-            if category == crate::map::entities::EntityCategory::Unit {
+            if category.is_unit() {
                 self.clear_unit();
             } else {
                 self.disguised = false;
@@ -539,6 +539,13 @@ impl CloakRuntime {
     /// uncloaking.
     pub fn state(&self) -> i32 {
         self.state
+    }
+
+    /// Kratos `AnimationEffect::OnUpdate` (`AnimationEffect.cpp:194..228`)
+    /// treats any non-`Uncloaked` state, including cloaking and uncloaking
+    /// transitions, as cloaked.
+    pub fn is_cloaked_or_changing(&self) -> bool {
+        self.state != 0
     }
 
     /// `CloakProgress +0x224`.

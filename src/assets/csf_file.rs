@@ -40,6 +40,9 @@ const STRING_EXTRA_MAGIC: u32 = 0x5354_5257;
 /// Minimum file size: 24-byte header.
 const MIN_FILE_SIZE: usize = 24;
 
+/// A scenario can supply display text for labels absent from all installed tables.
+pub type ScenarioText = fn(&str) -> Option<String>;
+
 /// Parsed CSF string table.
 ///
 /// Keys are stored uppercased for case-insensitive lookup.
@@ -57,6 +60,7 @@ pub struct CsfFile {
     /// English answers only labels neither has.
     overrides: LookupMap<String, CsfText>,
     fallbacks: LookupMap<String, CsfText>,
+    scenario_text: Option<ScenarioText>,
 }
 
 /// Raw diagnostics retain the existing map semantics. The active Ares table
@@ -158,6 +162,7 @@ impl CsfFile {
             entries: CsfEntries::Raw(entries),
             overrides: LookupMap::default(),
             fallbacks: LookupMap::default(),
+            scenario_text: None,
         })
     }
 
@@ -368,8 +373,13 @@ impl CsfFile {
         })
     }
 
-    /// Native initialized-table lookup. Missing labels are visible, not an
-    /// invitation for each caller to substitute its own English fallback.
+    /// Attach a display fallback for this world. Reloading a language leaves
+    /// the scenario in place. Raw table lookups still report missing keys.
+    pub fn set_scenario_text(&mut self, text: Option<ScenarioText>) {
+        self.scenario_text = text;
+    }
+
+    /// Missing labels remain visible unless this scenario supplies their text.
     /// With Ares, CSF_LoadString_2 (Ares.dll `10060EC0`, hook `0x00734EC2`)
     /// formats the missing text as a dynamic string, which caps it like a
     /// `NOSTR:` text.
@@ -379,6 +389,9 @@ impl CsfFile {
         }
         if let Some(text) = self.lookup_text(key) {
             return Cow::Borrowed(text.value.as_str());
+        }
+        if let Some(text) = self.scenario_text.and_then(|resolve| resolve(key)) {
+            return Cow::Owned(text);
         }
         let missing = format!("MISSING:'{key}'");
         Cow::Owned(match self.entries {

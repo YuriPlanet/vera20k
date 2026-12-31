@@ -166,6 +166,9 @@ pub fn combo_items(
             .collect(),
         SkirmishComboId::CopilotMenu => std::iter::once(SkirmishComboItem::CopilotOff)
             .chain((0..state.copilot_files().len()).map(SkirmishComboItem::CopilotChoice))
+            .chain([SkirmishComboItem::CopilotAutomation(
+                state.automation_allowed(),
+            )])
             .collect(),
     }
 }
@@ -656,6 +659,9 @@ pub fn apply_combo_selection(
         }
         (SkirmishComboId::ProfileMenu, SkirmishComboItem::CustomizeProfiles) => {
             state.menu_pick = Some(super::MenuPick::CustomizeProfiles);
+        }
+        (SkirmishComboId::CopilotMenu, SkirmishComboItem::CopilotAutomation(_)) => {
+            state.menu_pick = Some(super::MenuPick::ToggleAutomation);
         }
         (SkirmishComboId::CopilotMenu, SkirmishComboItem::CopilotOff) => {
             state.menu_pick = Some(super::MenuPick::CopilotOff);

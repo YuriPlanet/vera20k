@@ -47,6 +47,13 @@ impl IceTiles {
         self.ice.contains(&tile)
     }
 
+    /// On maps with staged regrowth, the third family's zero-neighbour
+    /// piece denotes thin ice. Smoothing writes the base for zero open
+    /// sides, so it never creates this piece. It already has ice terrain.
+    pub fn thin_ice_tile(self) -> i32 {
+        self.ice[2].wrapping_add(1)
+    }
+
     /// Offset 0x10, cracked ice.
     pub fn is_cracked(self, tile: i32) -> bool {
         self.ice.iter().any(|&base| tile == base.wrapping_add(0x10))
@@ -67,6 +74,12 @@ impl IceTiles {
     /// (Update_Ice's and Edge 0x51fb30's range).
     pub fn is_edge_piece(self, tile: i32) -> bool {
         self.any_window(tile, 0x11, ICE_SET_TILES)
+    }
+
+    /// Solid ice and mixed ice/water tiles. Only the last tile in
+    /// each family shows open water across the whole diamond.
+    pub fn has_ice_cover(self, tile: i32) -> bool {
+        self.any_window(tile, 0, ICE_SET_TILES - 1)
     }
 
     /// `[WaterSet, WaterSet+14)`.
@@ -159,10 +172,19 @@ impl IceTiles {
 pub(super) struct IceCatalog {
     bundled: bool,
     tiles: IceTiles,
+    // In Snow the GreenTile family is the grainy snow along the coast.
+    bank_snow: Option<(u16, u16)>,
     prototypes: Vec<DynamicTilePrototype>,
 }
 
 impl IceCatalog {
+    /// Static pictures still draw the bundled snow, ice and water together.
+    /// They never replace a tile, so release the simulation's prototypes.
+    pub(super) fn into_picture(mut self) -> Option<Self> {
+        self.prototypes = Vec::new();
+        self.bundled.then_some(self)
+    }
+
     fn prototype(&self, tile: i32) -> Option<&DynamicTilePrototype> {
         let (set, base) = self
             .tiles
@@ -225,6 +247,7 @@ pub(super) fn build_ice_catalog(
     Some(IceCatalog {
         bundled: td.uses_bundled_ice(),
         tiles,
+        bank_snow: td.rmg_tiles.green_tile.zip(td.rmg_tiles.clear_to_green_lat),
         prototypes,
     })
 }
@@ -244,17 +267,115 @@ impl ResolvedTerrainGrid {
         self.ice_catalog.as_ref().map(|catalog| catalog.tiles)
     }
 
+    /// Base tile for the grain on the frozen sheet and the faces of floes.
+    pub fn icy_snow_tile(&self) -> Option<u16> {
+        self.ice_catalog.as_ref()?.bank_snow.map(|(snow, _)| snow)
+    }
+
+    /// The icy ground and its clear-ground transitions use Rough movement.
+    /// Other Rough tiles include exposed rock, dirt and road ends.
+    pub fn is_icy_snow(&self, tile: i32) -> bool {
+        self.ice_catalog
+            .as_ref()
+            .and_then(|c| c.bank_snow)
+            .is_some_and(|(base, lat)| {
+                tile == i32::from(base) || (i32::from(lat)..i32::from(lat) + 16).contains(&tile)
+            })
+    }
+
+    /// A stock shoreline can leave its painted water on the dry half of a
+    /// multi-cell template after the lake is frozen. Use the map's original
+    /// neighbours so a passing ship or a new hole cannot repaint the bank.
+    /// Only the draw tile changes. Shore cells retain their movement rules.
+    pub fn frozen_shore_art(&self, x: u16, y: u16) -> Option<u16> {
+        let catalog = self.ice_catalog.as_ref().filter(|c| c.bundled)?;
+        let tiles = catalog.tiles;
+        let (snow, _) = catalog.bank_snow?;
+        let here = self.draw_attributes(x, y)?;
+        if !tiles.is_shore(here.final_tile_index)
+            || !matches!(
+                LandType::from_index(here.base_land_type),
+                Some(LandType::Beach | LandType::Rough)
+            )
+        {
+            return None;
+        }
+        let source = |dx, dy| {
+            self.draw_attributes(x.wrapping_add_signed(dx), y.wrapping_add_signed(dy))
+                .map_or(IceTiles::DUMMY_TILE, |c| c.source_tile_index)
+        };
+        let mut frozen = false;
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let id = source(dx, dy);
+                if tiles.is_water(id) || tiles.is_edge_piece(id) {
+                    return None;
+                }
+                frozen |= tiles.is_smoothed_family(id);
+            }
+        }
+        if !frozen {
+            return None;
+        }
+        let Some(config) = self
+            .bridge_recalc_catalog
+            .as_ref()
+            .and_then(|c| c.lat_config.as_ref())
+        else {
+            return Some(snow);
+        };
+        let neighbours = [(0, -1), (1, 0), (0, 1), (-1, 0)].map(|(dx, dy)| {
+            let id = source(dx, dy);
+            if tiles.is_smoothed_family(id) {
+                i32::from(snow)
+            } else {
+                id
+            }
+        });
+        u16::try_from(lat::lat_fixed_tile(i32::from(snow), neighbours, config)).ok()
+    }
+
+    /// A ship can cut the destination or one connecting cell when
+    /// moving diagonally. Even an arrival in water can need the latter.
+    /// The ordered movement pass chooses the free side of a corner.
+    pub fn ship_step_touches_ice(&self, from: (u16, u16), to: (u16, u16)) -> bool {
+        let Some(tiles) = self.ice_tiles() else {
+            return false;
+        };
+        let frozen =
+            |x: u16, y: u16| tiles.is_smoothed_family(self.ice_tile_at((x as i16, y as i16)));
+        frozen(to.0, to.1)
+            || (from.0.abs_diff(to.0) == 1
+                && from.1.abs_diff(to.1) == 1
+                && (frozen(from.0, to.1) || frozen(to.0, from.1)))
+    }
+
     /// Tiles the ice chain may write at runtime, for the atlas pre-load;
     /// empty when the map runs no ice.
     pub fn ice_atlas_tiles(&self) -> Vec<u16> {
         self.ice_catalog.as_ref().map_or_else(Vec::new, |catalog| {
-            catalog
+            let mut ids: Vec<_> = catalog
                 .tiles
                 .ice
                 .iter()
                 .flat_map(|&base| (0..ICE_SET_TILES).map(move |offset| base + offset))
                 .filter_map(|tile| u16::try_from(tile).ok())
-                .collect()
+                .collect();
+            // A fully frozen map need not have any ordinary sea in the
+            // initial view. Reserve its six plain 2x2 WaterSet templates
+            // for later openings. The next two contain rocks.
+            if catalog.bundled
+                && let Ok(water) = u16::try_from(catalog.tiles.water)
+            {
+                ids.extend((0..6).filter_map(|i| water.checked_add(i)));
+            }
+            if catalog.bundled
+                && let Some((snow, lat)) = catalog.bank_snow
+            {
+                ids.push(snow);
+                ids.extend((1..16).filter_map(|i| lat.checked_add(i)));
+            }
+            ids
         })
     }
 
@@ -352,9 +473,67 @@ impl ResolvedTerrainGrid {
         self.ice_catalog = Some(IceCatalog {
             bundled: false,
             tiles,
+            bank_snow: None,
             prototypes: (0..3)
                 .flat_map(|_| (0..ICE_SET_TILES).map(prototype))
                 .collect(),
         });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_install_bundled_ice_catalog(&mut self, tiles: IceTiles) {
+        self.test_install_ice_catalog(tiles);
+        self.ice_catalog.as_mut().unwrap().bundled = true;
+    }
+}
+
+#[cfg(all(test, tests_map))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frozen_bank_art_uses_original_ice_and_survives_picture_compaction() {
+        let tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 100,
+            shore: 200,
+        };
+        let mut terrain = test_grid(9, 9, |x, y| {
+            let mut c = test_flat_cell(x, y);
+            if x == 4 {
+                c.source_tile_index = tiles.shore;
+                c.final_tile_index = tiles.shore;
+                c.base_land_type = LandType::Beach.as_index();
+            } else if x == 5 {
+                c.source_tile_index = match y {
+                    0 => tiles.water,
+                    8 => tiles.ice[0] + 18,
+                    _ => tiles.ice[0],
+                };
+                // A ship has just cut a channel along the frozen bank.
+                c.final_tile_index = tiles.ice[0] + 18;
+            }
+            c
+        });
+        terrain.test_install_bundled_ice_catalog(tiles);
+        terrain.ice_catalog.as_mut().unwrap().bank_snow = Some((713, 800));
+        let check = |terrain: &ResolvedTerrainGrid| {
+            assert_eq!(terrain.frozen_shore_art(4, 4), Some(713));
+            assert_eq!(terrain.frozen_shore_art(4, 2), None);
+            assert_eq!(terrain.frozen_shore_art(4, 6), None);
+            assert_eq!(
+                terrain.draw_attributes(4, 4).unwrap().final_tile_index,
+                tiles.shore
+            );
+            assert!(terrain.is_icy_snow(713) && terrain.is_icy_snow(815));
+            assert!(!terrain.is_icy_snow(816));
+            let atlas = terrain.ice_atlas_tiles();
+            assert!(atlas.contains(&713) && (801..816).all(|i| atlas.contains(&i)));
+        };
+        check(&terrain);
+        terrain.freeze_map_picture();
+        assert!(terrain.is_picture());
+        assert!(terrain.ice_catalog.as_ref().unwrap().prototypes.is_empty());
+        check(&terrain);
     }
 }

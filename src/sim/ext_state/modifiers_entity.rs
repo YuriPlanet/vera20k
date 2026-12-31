@@ -55,8 +55,8 @@ impl GameEntity {
     }
 
     /// The module `SpeedMultiplier` alone, 1.0 without one: the factor Fly,
-    /// Jumpjet and Rocket movement apply to their type speed, which no
-    /// Phobos stage reaches (see the module documentation).
+    /// Jumpjet and Rocket movement apply to their type speed, where Phobos'
+    /// `0x4DB218` stage does not reach (see the module documentation).
     pub fn module_speed_factor(&self) -> f64 {
         self.with_module_modifiers(Stat::Speed, 1.0)
     }
@@ -155,6 +155,21 @@ impl GameEntity {
     /// Whether this object is immune per `bit` of `ImmunityFlags`: `native`,
     /// the gate's own answer, unless a module override sets the mask.
     pub fn module_immune(&self, bit: Immunity, native: bool) -> bool {
+        // Kratos `Immune` effects (ImmuneEffect.cpp / TechnoExt immunity hooks)
+        // extend the object's own immunity with the folded flags.
+        if let Some(immune) = self.kratos_ae_stats().immune.as_ref() {
+            let kratos = match bit {
+                Immunity::MindControl | Immunity::Berserk => immune.psionics,
+                Immunity::Radiation => immune.radiation,
+                Immunity::Poison => immune.poison,
+                Immunity::Psychic => immune.psionic_weapons,
+                Immunity::Chrono => immune.temporal,
+                Immunity::Emp => immune.emp,
+            };
+            if kratos {
+                return true;
+            }
+        }
         match self
             .module_terms()
             .and_then(|terms| terms.stat(Stat::Immunity).replace())

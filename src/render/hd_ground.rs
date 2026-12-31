@@ -1,8 +1,8 @@
 //! VERA's HD art ground: the map's ground drawn from seamless materials laid
 //! over the whole map, with the tiles as its plan.
 //!
-//! VERA-only presentation extension, part of HD art (`[VERA] HdArt=`,
-//! `render::hd_switch`, off by default). A 60x30 tile, however far it is
+//! VERA-only presentation extension, part of HD art (`[VERA] HdArtWithPack=`,
+//! `render::hd_switch`, on by default). A 60x30 tile, however far it is
 //! upscaled, repeats every cell. Here a pack's `ground` folder says of every
 //! tile which materials it shows where (grass, sand, earth, paving, water)
 //! and how lit it is, and the ground draw's fragment (`hd_ground.wgsl`, after

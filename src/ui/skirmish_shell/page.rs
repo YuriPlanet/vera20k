@@ -948,8 +948,15 @@ pub fn hover_target(
         && let Some(list) = gui.popup().and_then(|node| gui.combo_drop_down(node))
         && let Some(row) = list.popup.row_at(x, y)
     {
-        let item = combo_items(state, maps, open.id).get(row).copied();
-        return item.map(|item| Target::ComboItem { id: open.id, item });
+        let item = combo_items(state, maps, open.id).get(row).copied()?;
+        // The stock colour names describe fixed slots. Use the combo's
+        // general help when the mod chooses the swatches and their order.
+        if let SkirmishComboItem::Color(priority) = item
+            && state.lobby_colors().display_color(priority as i32).is_some()
+        {
+            return Some(Target::ComboFace(open.id));
+        }
+        return Some(Target::ComboItem { id: open.id, item });
     }
     let node = gui
         .hovered()
@@ -1384,26 +1391,45 @@ mod tests {
     }
 
     #[test]
-    fn copilot_menu_stays_hidden_in_simple_and_full_even_when_installed() {
+    fn copilot_menu_shows_only_while_a_copilot_can_give_orders() {
         use crate::util::play_profiles::MenuPlan;
 
         let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
         let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
         let mut state = SkirmishShellState::default();
 
-        // Hidden when no co-pilots exist.
-        assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
-        assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
-
-        // Stays hidden in both Advanced and Basic even when co-pilots are installed or saved.
-        state.set_copilots(
-            vec!["autoplay_copilot.wasm".into()],
-            "autoplay_copilot.wasm".into(),
-        );
-        for plan in [MenuPlan::full(), MenuPlan::simple()] {
-            state.set_menu_plan(plan);
+        // Hidden unless one is installed, picked and allowed to give orders.
+        let file = "autoplay_copilot.wasm";
+        let installed = || vec![file.to_owned()];
+        for (files, selected, allowed) in [
+            (vec![], "", false),
+            (vec![], "", true),
+            (vec![], file, true),
+            (installed(), "", true),
+            (installed(), file, false),
+        ] {
+            state.set_copilots(files, selected.into(), allowed);
             assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
             assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
+        }
+
+        state.set_copilots(installed(), "AutoPlay_Copilot.wasm".into(), true);
+        for plan in [MenuPlan::full(), MenuPlan::simple()] {
+            state.set_menu_plan(plan);
+            for page in [&layout, &wide] {
+                let pilot = rect(&state, page, &[], COPILOT_MENU).unwrap();
+                assert!(pilot.y + pilot.h <= page.status_help.y);
+                for id in [TEAM_MENU, SEAT_MENU, PROFILE_MENU] {
+                    if let Some(tool) = rect(&state, page, &[], id) {
+                        assert!(
+                            tool.x + tool.w <= pilot.x
+                                || pilot.x + pilot.w <= tool.x
+                                || tool.y + tool.h <= pilot.y
+                                || pilot.y + pilot.h <= tool.y
+                        );
+                    }
+                }
+            }
             assert_eq!(
                 rect(&state, &layout, &[], PROFILE_MENU),
                 layout.statics.get(PROFILE_MENU)

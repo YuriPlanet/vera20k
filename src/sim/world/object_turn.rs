@@ -39,7 +39,7 @@ use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_path_request_runs;
 use crate::sim::movement::infantry_action::infantry_crash_impact;
-use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::locomotor_owner::foot_ai_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::process_mech_head;
 use crate::sim::movement::run_walk_boundary;
@@ -129,13 +129,14 @@ impl PassScratchState {
 fn tube_active(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
 ) -> bool {
     !status.is_dying()
         && matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
         )
-        && entity.active_tube().is_some()
+        && active_tube.is_some()
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -260,6 +261,11 @@ impl LocomotorProcess {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_admitted(&self) -> bool {
+        self.admitted
+    }
+
     fn admitted() -> Self {
         Self {
             admitted: true,
@@ -277,10 +283,11 @@ fn frozen_for_movement(
     rules: &RuleSet,
 ) -> bool {
     rules.kratos()
-        && entities
-            .get(stable_id)
-            .and_then(|entity| entity_object_type(interner, entity, rules))
-            .is_some_and(|object| object.kratos_freeze().frozen())
+        && entities.get(stable_id).is_some_and(|entity| {
+            entity.kratos_ae_frozen()
+                || entity_object_type(interner, entity, rules)
+                    .is_some_and(|object| object.kratos_freeze().frozen())
+        })
 }
 
 /// InfantryAI51BCB2..51BDCF, after the complete FootAI visit: an idle
@@ -313,7 +320,7 @@ fn scatter_idle_infantry_from_building(
         return Ok(());
     };
     let status = hot.status();
-    if infantry.category() != EntityCategory::Infantry
+    if !infantry.category().is_infantry()
         || !status.is_object_alive()
         || status.in_limbo()
         || !matches!(
@@ -425,11 +432,31 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
+        // A quiet unit is not falling (`world::quiet_units`).
+        let falling = !self.quiet(stable_id)
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| entity.is_falling_down());
+        if falling {
+            return Ok(LocomotorProcess::default());
+        }
+        self.process_active_locomotor_now(stable_id, rules, ctx)
+    }
+
+    /// The Process call itself, which `InfantryClass::Scatter` also makes
+    /// (`0x0051D478`) without FootClass::AI's falling test: a soldier on his
+    /// parachute then plans his step, though he takes none before he lands.
+    pub(crate) fn process_active_locomotor_now(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        ctx: &mut techno_ai::ObjectAiCtx<'_>,
+    ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let overlay_registry = ctx.overlay_registry;
         use crate::rules::locomotor_type::LocomotorKind;
-        // A quiet unit is not falling (`world::quiet_units`).
-        let quiet = self.quiet(stable_id);
         let admitted =
             self.substrate
                 .entities
@@ -437,8 +464,7 @@ impl Simulation {
                 .and_then(|(entity, status)| {
                     let sinking = entity.sinking().is_active();
                     entity.locomotor.as_ref().and_then(|locomotor| {
-                        (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                            .then(|| locomotor.active_kind())
+                        (!sinking && !status.in_limbo()).then(|| locomotor.active_kind())
                     })
                 });
         let Some(kind) = admitted else {
@@ -612,37 +638,13 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return Ok(process);
         };
-        if entity.category() == EntityCategory::Infantry {
+        if entity.category().is_infantry() {
             // The Infantry notice keeps the infantryman: its class AI runs on
-            // to the sequencer and locomotion actions.
-            self.substrate.aircraft_tracker_remove(stable_id);
-            infantry_crash_impact(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &mut self.houses,
-                &mut self.map,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                stable_id,
-                rules,
-                effects,
-            );
-            self.apply_call_follow_ups(rules, effects);
+            // to the sequencer and locomotion actions. A Jumpjet's Process has
+            // given it already.
+            if !jumpjet {
+                self.crashed_soldier_impact(stable_id, rules, effects);
+            }
             return Ok(process);
         }
         // The impact UnInits the object; `FootClass::AI` returns on the
@@ -656,6 +658,43 @@ impl Simulation {
         }
         process.ended = true;
         Ok(process)
+    }
+
+    /// The impact notice of a crashed flying soldier (`0x0054D095`).
+    pub(in crate::sim::world) fn crashed_soldier_impact(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        effects: &mut super::FrameEffects<'_>,
+    ) {
+        self.substrate.aircraft_tracker_remove(stable_id);
+        infantry_crash_impact(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &*self.team_script_vm,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            stable_id,
+            rules,
+            effects,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
 
     /// Teleport Process (`0x007192F0`): the warp and its arrival. A
@@ -938,7 +977,13 @@ impl Simulation {
             .substrate
             .entities
             .get_with_status(stable_id)
-            .is_some_and(|(entity, status)| tube_active(entity, status))
+            .is_some_and(|(entity, status)| {
+                tube_active(
+                    entity,
+                    status,
+                    self.substrate.entities.active_tube(stable_id),
+                )
+            })
         {
             return self
                 .tube_object_turn(
@@ -1651,6 +1696,7 @@ impl Simulation {
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
+        self.substrate.occupancy.clear_expired_links();
         // Bind types and refresh the map before any worker takes a
         // read-only view. No new names or cell changes land during planning.
         self.interner.cover_types(rules);
@@ -1680,7 +1726,10 @@ impl Simulation {
                 .houses
                 .keys()
                 .copied()
-                .filter(|&house| owner_is_human(&self.session, &self.houses, house))
+                .filter(|&house| {
+                    owner_is_human(&self.session, &self.houses, house)
+                        || self.houses[&house].is_player_seat()
+                })
                 .chain([current])
                 // A module seat's map answers its module's decisions during
                 // the pass (`Visible`, `Revealed`).
@@ -1883,7 +1932,7 @@ impl Simulation {
                                 note,
                                 category,
                             ) {
-                                if category == EntityCategory::Infantry {
+                                if category.is_infantry() {
                                     if let Some(candidate) =
                                         super::parallel_ai::counted_infantry_candidate(
                                             &mut self.substrate.entities,
@@ -2503,7 +2552,7 @@ impl Simulation {
         if let Some(batch) = self.path_batch.as_mut() {
             use crate::sim::mission::{MissionId, MissionType};
             let now = self.session.binary_frame();
-            let moves = batch.formation_moves(
+            let mut moves = batch.formation_moves(
                 &self.substrate.entities,
                 &self.substrate.occupancy,
                 self.map.path_grid.as_deref(),
@@ -2511,11 +2560,29 @@ impl Simulation {
                 now,
                 rules,
             );
+            // Backing out comes last, over a correction for the same vehicle.
+            moves.extend(batch.back_out_moves(
+                &self.substrate.entities,
+                &self.substrate.occupancy,
+                self.map.path_grid.as_deref(),
+                self.map.zone_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                &*self.team_script_vm,
+                &self.house_alliances,
+                &self.interner,
+                now,
+                rules,
+            ));
             for (id, target) in moves {
                 if self.set_unit_destination(id, target, rules, false, effects)
-                    && let Some((_, mission)) = self.substrate.entities.get_mut_with_mission(id)
-                    && mission.effective().known() == Some(MissionType::Guard)
+                    && let Some((unit, mission)) = self.substrate.entities.get_mut_with_mission(id)
+                    && let Some(idle @ (MissionType::Guard | MissionType::AreaGuard)) =
+                        mission.effective().known()
                 {
+                    // Or it would go back to guard the spot it waited at.
+                    if idle == MissionType::AreaGuard {
+                        unit.set_archive_target(None);
+                    }
                     mission.assign_transition(MissionId::from_known(MissionType::Move), now);
                 }
             }
@@ -2625,7 +2692,11 @@ fn visit_live_object(
             // count would skip, so he wakes and takes it
             // (`parallel_ai::counted_infantry_candidate`).
             if matches!(stage, TurnStage::PreMovement { .. })
-                && sim.substrate.entities.category_of(stable_id) == Some(EntityCategory::Infantry)
+                && sim
+                    .substrate
+                    .entities
+                    .category_of(stable_id)
+                    .is_some_and(|c| c.is_infantry())
                 && sim.substrate.entities.sleeps_until(stable_id).is_some()
             {
                 sim.substrate.entities.wake(stable_id);
@@ -2789,8 +2860,13 @@ impl Simulation {
                         let quiet = sim.substrate.entities.is_quiet_at(slot);
                         let status = sim.substrate.entities.status_at(slot);
                         (
-                            !quiet && tube_active(entity, status),
-                            entity.category() == EntityCategory::Structure,
+                            !quiet
+                                && tube_active(
+                                    entity,
+                                    status,
+                                    sim.substrate.entities.active_tube_at(slot),
+                                ),
+                            entity.category().is_structure(),
                             quiet,
                         )
                     });
@@ -2849,7 +2925,7 @@ impl Simulation {
                 if dying
                     || (foot
                         && !status.is_object_alive()
-                        && (!tube_active_at_entry || entity.category() == EntityCategory::Unit))
+                        && (!tube_active_at_entry || entity.category().is_unit()))
                 {
                     // Foot4DA53E..548 reloads Object+90 after TechnoAI and returns
                     // before locomotor Process when false. Health and the Rust dying
@@ -2969,6 +3045,7 @@ impl Simulation {
                 // Foot4DA554..629 runs before movement and before the class's fire
                 // suffix. A field created by a later Logic slot cannot hit this Foot
                 // retroactively. Complete its receiver/lifecycle callbacks now.
+                let mut foot_ai_ended = false;
                 if !tube_active_at_entry
                     && let Some(dose) = foot_radiation_dose(
                         &sim.receiver_fixture,
@@ -2981,17 +3058,21 @@ impl Simulation {
                         rules,
                         stable_id,
                     )
-                    && let Some(receipt) = apply_radiation(
+                {
+                    // A direct Phobos kill skips this step even if the
+                    // unit stays active to play its death animation.
+                    foot_ai_ended = apply_radiation(
                         sim,
                         rules,
                         stable_id,
                         dose,
                         overlay_registry,
                         &mut object_ctx.effects,
-                    )
-                {
-                    outcome.destroyed_structure |= receipt.structure_destroyed;
-                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                        |receipt| {
+                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                        },
+                    );
                 }
                 // Foot4DA62F reloads Object+90 after the synchronous receiver.
                 if !tube_active_at_entry
@@ -3009,7 +3090,7 @@ impl Simulation {
                     return Ok(outcome);
                 }
 
-                if !tube_active_at_entry {
+                if !tube_active_at_entry && !foot_ai_ended {
                     // Foot4DA63B..670 precedes the high-flight sight block and
                     // Process. Cruise crossing itself has no PerCell promotion.
                     promote_balloon_playfield_membership_before_process(
@@ -3061,11 +3142,15 @@ impl Simulation {
                 // finish inline here because they bypass FootClass::AI.
                 if matches!(stage, TurnStage::PreMovement { .. }) && !tube_active_at_entry {
                     if let Some(slot) = sim.substrate.entities.slot_of(stable_id) {
-                        outcome.suspended = Some(movement::parallel_pass::MoveCandidate::new(
+                        let mut candidate = movement::parallel_pass::MoveCandidate::new(
                             stable_id,
                             slot,
                             entered_quiet,
-                        ));
+                        );
+                        if foot_ai_ended {
+                            candidate.finish(false, false);
+                        }
+                        outcome.suspended = Some(candidate);
                     }
                     return Ok(outcome);
                 }
@@ -3116,6 +3201,8 @@ impl Simulation {
                         per_cell_ran: tube.per_cell_ran,
                         ..LocomotorProcess::default()
                     }
+                } else if foot_ai_ended {
+                    LocomotorProcess::default()
                 } else {
                     sim.process_active_locomotor(stable_id, rules, object_ctx)?
                 };
@@ -3175,6 +3262,16 @@ impl Simulation {
         };
         let quiet = |sim: &Simulation| entered_quiet && sim.quiet(stable_id);
         'post: {
+            // Phobos 0x4DA8A0: NoQueueUpToEnter fast boarding / NearbyLocation
+            // after the foot's locomotor process and before its tail.
+            if sim.no_queue_after_locomotor_enter(stable_id, rules, &mut object_ctx.effects) {
+                // The passenger was limboed into the transport this tick.
+                // Phobos's hook returns to the native Foot tail; VERA stops
+                // here so edge-sound, scatter, piggyback and weapon tails do
+                // not run against a newly limboed entity (documented residual
+                // in phobos-no-queue-enter-unload.md).
+                break 'post;
+            }
             sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
 
             // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.
@@ -3188,17 +3285,17 @@ impl Simulation {
             sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // FootClass::AI 0x004DAE5F..0x004DAEC3: the active IPiggyback ends
             // when its Is_Ok_To_End allows.
-            try_end_piggyback(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.substrate.miners,
+            foot_ai_end_piggyback(
+                &mut sim.scenario_rng,
+                &mut sim.substrate,
                 &sim.interner,
                 &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
+                &sim.map.resolved_terrain,
                 sim.session.binary_frame(),
                 stable_id,
                 rules,
             );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // Foot4DAECA clears the transient draw lift after piggyback callbacks,
             // before the warp-in/pending-entry predicate and ParasiteAI.
             sim.substrate.entities.clear_ion_blast_lift(stable_id);
@@ -3240,7 +3337,7 @@ impl Simulation {
             let current = sim.substrate.entities.get_with_status(stable_id);
             let category = current.map(|(entity, _)| entity.category());
             let mut alive = current.is_some_and(|(_, status)| status.is_object_alive());
-            if category == Some(EntityCategory::Aircraft) && !alive {
+            if category.is_some_and(|c| c.is_aircraft()) && !alive {
                 break 'post;
             }
             // Only a sinking hull can run callbacks between the two alive checks.
@@ -3258,12 +3355,12 @@ impl Simulation {
             // Vehicles killed during movement, sinking, or parasite updates
             // exit the turn before firing, visceroid, reload, door, repair-seek,
             // and refinery-pad tail steps.
-            if category == Some(EntityCategory::Unit) && !alive {
+            if category.is_some_and(|c| c.is_unit()) && !alive {
                 break 'post;
             }
             // Aircraft414ED0..414F42 emits after sinking, before the off-map
             // removal below. Its independent child survives that removal.
-            if category == Some(EntityCategory::Aircraft) {
+            if category.is_some_and(|c| c.is_aircraft()) {
                 emit_aircraft_trailer(
                     sim.object_placement_scope_depth(),
                     &mut sim.substrate,
@@ -3298,22 +3395,27 @@ impl Simulation {
             // cancellation, its second Ready/Commence, Fear, firing51BF59,
             // sequencer51BF6A and locomotion actions51BF7B. Inline FireAt
             // consequences join the dynamic Logic suffix before its next slot.
-            let infantry = category == Some(EntityCategory::Infantry);
+            let infantry = category.is_some_and(|c| c.is_infantry());
             if infantry {
                 // Installed Ares InfantryClass_Update_Reload10047980 replaces
                 // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
                 // The shared Techno owner supplies count/clock semantics; the
                 // Unit-only MobileFire pause is deliberately not used here.
+                let frame = sim.session.binary_frame() as i32;
                 if rules.ares()
-                    && let Some((entity, _)) = sim
+                    && sim
                         .substrate
                         .entities
-                        .get_mut_if_with_status(stable_id, |_, status| {
-                            status.is_object_alive() && !status.in_limbo()
-                        })
-                    && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
+                        .get_with_status(stable_id)
+                        .is_some_and(|(_, status)| status.is_object_alive() && !status.in_limbo())
                 {
-                    entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares());
+                    crate::sim::transport_reloaders::reload_techno_ammo_with_shared(
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        rules,
+                        stable_id,
+                        frame,
+                    );
                 }
                 //51BCA4..51BDCF follows the entire FootAI, including Process and
                 // its tails. A successful Scatter invokes Process a second time
@@ -3357,7 +3459,7 @@ impl Simulation {
             }
             // AircraftClass::AI after FootClass::AI: past the map's edge the
             // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
-            if category == Some(EntityCategory::Aircraft) {
+            if category.is_some_and(|c| c.is_aircraft()) {
                 if remove_aircraft_off_map(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
@@ -3481,27 +3583,22 @@ impl Simulation {
                 // no corresponding ordinary Reload dispatch here. The native
                 // post-Foot alive gate precedes firing; no second gate is added.
                 let now = sim.session.binary_frame() as i32;
-                if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
-                    entity.category() == EntityCategory::Unit
-                        && sim
-                            .interner
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|obj| {
-                                entity.reload_unit_ammo_writes(
-                                    obj,
-                                    now,
-                                    crate::sim::movement::motion_query::is_moving,
-                                )
-                            })
-                }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
-                {
-                    entity
-                        .reload_unit_ammo(
-                            obj,
-                            sim.session.binary_frame() as i32,
-                            rules.ares(),
-                            crate::sim::movement::motion_query::is_moving,
-                        )
+                let unit_reload_writes =
+                    sim.substrate.entities.get(stable_id).is_some_and(|entity| {
+                        entity.category().is_unit()
+                            && sim
+                                .interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|obj| {
+                                    entity.reload_unit_ammo_writes(
+                                        obj,
+                                        now,
+                                        crate::sim::movement::motion_query::is_moving,
+                                    )
+                                })
+                    });
+                if unit_reload_writes {
+                    sim.reload_unit_ammo_with_shared(stable_id, rules, now)
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),
@@ -3516,7 +3613,7 @@ impl Simulation {
                     .entities
                     .get_with_core_and_mission(stable_id)
                     .and_then(|(entity, _, mission)| {
-                        if entity.category() != EntityCategory::Unit
+                        if !entity.category().is_unit()
                             || matches!(
                                 entity.door_phase(),
                                 crate::sim::door::DoorPhase::ClosedStable
@@ -3587,7 +3684,7 @@ impl Simulation {
                 );
                 sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             }
-            if category == Some(EntityCategory::Aircraft) {
+            if category.is_some_and(|c| c.is_aircraft()) {
                 aircraft_crash_smoke(
                     sim.object_placement_scope_depth(),
                     &mut sim.substrate,

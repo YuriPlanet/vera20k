@@ -454,8 +454,7 @@ fn vanish_self(
     };
     let coords =
         crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
-    let structure_with_bunker = entity.category()
-        == crate::map::entities::EntityCategory::Structure
+    let structure_with_bunker = entity.category().is_structure()
         && entity.bunker.occupant().is_some();
     if let Some(type_name) = crate::sim::anim_class::pick_random_anim_type(
         interner,
@@ -509,7 +508,7 @@ fn sell_self(
     id: u64,
 ) -> bool {
     let sellable = substrate.entities.get(id).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Structure
+        entity.category().is_structure()
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| rules.has_buildup(&object.id))
@@ -599,7 +598,7 @@ fn kill_self_in_limbo(
     // books below run before the exit is applied: the limbo-tracking one is
     // a Building's, which takes no exit, and the power one only marks the
     // House for its next assessment, which the exit does not read.
-    if category != crate::map::entities::EntityCategory::Structure {
+    if !category.is_structure() {
         call_follow_ups.push(CallFollowUp::ParasiteExit { owner: id });
     }
     // `:730-737`: a limboed Building is not truly in limbo, so its
@@ -607,7 +606,7 @@ fn kill_self_in_limbo(
     // `RemoveFromLimboTracking` owner `sim::superweapon::limbo` uses for a
     // delivered building. A `!Insignificant && !DontScore` type never
     // entered the count in the first place.
-    if category == crate::map::entities::EntityCategory::Structure
+    if category.is_structure()
         && counts_tracking
         && let Some(house) = houses.get_mut(&owner)
     {
@@ -648,7 +647,7 @@ fn kill_self_in_limbo(
     // transport first.
     if let Some(transport) = transport
         && entities.get(transport).is_some_and(|entity| {
-            entity.category() != crate::map::entities::EntityCategory::Structure
+            !entity.category().is_structure()
         })
     {
         call_follow_ups.push(CallFollowUp::GunnerHandOff {

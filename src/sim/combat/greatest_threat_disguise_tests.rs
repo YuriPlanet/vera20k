@@ -129,6 +129,125 @@ fn a_retail_mirage_shot_starts_its_blink_for_its_weapons_fake_blink_time() {
     );
 }
 
+fn guard_target(sim: &mut Simulation, rules: &RuleSet, rhino: u64) -> Option<u64> {
+    greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        rhino,
+        ScanMission::Guard,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id)
+}
+
+#[test]
+fn vera_uses_only_the_live_blink_for_guard_and_return_fire() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let pick = |sim: &mut Simulation, rhino| guard_target(sim, rules, rhino);
+
+    for (profile, human, reacts) in [
+        (AiProfile::Adaptive, false, true),
+        (AiProfile::Original, false, false),
+        (AiProfile::Vera, false, false),
+        (AiProfile::Adaptive, true, false),
+    ] {
+        let (mut sim, mirage, rhino) = scene(rules, "Americans");
+        let owner = sim.interner.get("Russians").unwrap();
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_is_human_for_test(human);
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(profile, rules, 0, 0);
+        let returns_fire = |s: &Simulation| {
+            crate::sim::combat::combat_targeting::should_retaliate_from_substrate(
+                &s.substrate,
+                &s.bombs,
+                &s.interner,
+                &s.terrain_objects,
+                &s.session,
+                &s.fog,
+                &s.house_alliances,
+                &s.active_wave_links,
+                &*s.team_script_vm,
+                &s.houses,
+                &s.map,
+                &s.power_states,
+                rules,
+                rhino,
+                mirage,
+            )
+        };
+        assert!(!returns_fire(&sim));
+        assert_eq!(pick(&mut sim, rhino), None);
+        blink(&mut sim, mirage, 5);
+        sim.session.set_binary_frame_for_test(104);
+        sim.scenario_rng = SimRng::answering(0, 99, 99);
+        assert_eq!(returns_fire(&sim), reacts, "{profile:?} human={human}");
+        assert_eq!(pick(&mut sim, rhino), reacts.then_some(mirage));
+        let target = sim.substrate.entities.get(mirage).unwrap();
+        assert!(target.is_disguised_to(owner, None, None, &sim.interner));
+        let mut lost = sim
+            .interner
+            .object_type(target.type_ref(), rules)
+            .unwrap()
+            .clone();
+        lost.id = "StandIn".into();
+        assert_eq!(
+            crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                sim.houses.get(&owner),
+                human,
+                target,
+                &lost,
+                104,
+            ),
+            reacts
+        );
+        lost.disguise_when_still = false;
+        assert!(!crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+            sim.houses.get(&owner),
+            human,
+            target,
+            &lost,
+            104,
+        ));
+        sim.session.set_binary_frame_for_test(105);
+        assert!(!returns_fire(&sim));
+        assert_eq!(pick(&mut sim, rhino), None);
+        let moving = crate::sim::movement::DriveLocomotionRuntime::default()
+            .with_destination_for_test(Some(crate::sim::components::DriveCoord::cell(16, 20, 0)));
+        assert!(sim.substrate.entities.get_mut(mirage).unwrap()
+            .locomotor.as_mut().unwrap().install_drive_state_for_test(Some(moving)));
+        assert_eq!(returns_fire(&sim), reacts);
+        assert_eq!(pick(&mut sim, rhino), reacts.then_some(mirage));
+
+    }
+}
+
 /// Without a running blink a disguised Mirage is refused without a draw. While
 /// it blinks, a computer attacker draws once on the Scenario stream and takes
 /// the Mirage when the draw is at most its Normal entry (5).
@@ -138,35 +257,7 @@ fn a_computer_attacker_sees_a_blinking_mirage_only_on_its_detection_roll() {
         return;
     };
     let rules = &retail.rules;
-    let pick = |sim: &mut Simulation, rhino| {
-        greatest_threat_represented(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.bombs,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            rules,
-            None,
-            rhino,
-            ScanMission::Guard,
-            None,
-        )
-        .and_then(crate::sim::combat::TargetKind::object_id)
-    };
+    let pick = |sim: &mut Simulation, rhino| guard_target(sim, rules, rhino);
 
     let (mut sim, _, rhino) = scene(rules, "Americans");
     let before = sim.scenario_rng.logical_state();

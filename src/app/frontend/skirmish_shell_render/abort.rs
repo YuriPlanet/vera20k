@@ -20,7 +20,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::ui::game_screen::GameScreen;
-use crate::ui::shell::abort::{AbortButton, QUESTION, QUESTION_LABEL};
+use crate::ui::shell::abort::{AbortButton, NOTE, QUESTION, QUESTION_LABEL};
 use crate::ui::shell::controller::DialogController;
 
 pub fn render_abort_shell(
@@ -53,6 +53,7 @@ pub fn render_abort_shell(
     )
     .expect("active B6 geometry");
     let secondary = layout.secondary_kind;
+    let for_now = menus.abort_for_now();
     let frame = super::in_game_shell::paint_dialog(
         platform,
         renderer,
@@ -75,6 +76,9 @@ pub fn render_abort_shell(
                 let (key, fallback) = match AbortButton::from_id(id) {
                     Some(button) => button.label(secondary),
                     None if id == QUESTION => QUESTION_LABEL,
+                    None if id == NOTE => {
+                        return for_now.map(|left_to| crate::i18n::tr(left_to.label()));
+                    }
                     None => return None,
                 };
                 Some(strings.label(key, fallback))
@@ -85,12 +89,13 @@ pub fn render_abort_shell(
                 text_of: Some(&text_of),
                 ..Default::default()
             };
-            // Resume 686 is the lower button; 712 shows only where the mode
-            // gives it a rect.
+            // Resume 686 is the lower button; 712 and the note show only where
+            // the match gives them a rect.
             let ids = [
                 AbortButton::Leave.id(),
                 AbortButton::Secondary.id(),
                 QUESTION,
+                NOTE,
             ];
             paint.nodes(ime, bit_font, shell_art, dialogs, rules, strings, ui, &ids, style);
         },

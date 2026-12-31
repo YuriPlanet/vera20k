@@ -45,91 +45,6 @@ pub enum DepartureRoute {
     DeathEscape,
 }
 
-/// Phobos `Passengers.SyncOwner.RevertOnExit` effective for a foot transport.
-fn transport_sync_owner_revert(sim: &Simulation, rules: &RuleSet, transport_id: u64) -> bool {
-    rules.phobos()
-        && sim
-            .substrate
-            .entities
-            .get(transport_id)
-            .is_some_and(|transport| {
-                transport.category() != crate::map::entities::EntityCategory::Structure
-                    && sim
-                        .object_type(transport.type_ref(), rules)
-                        .is_some_and(|object| {
-                            object.passengers_sync_owner(rules)
-                                && object.passengers_sync_owner_revert_on_exit(rules)
-                        })
-            })
-}
-
-/// Return one passenger to `FootExt::OriginalPassengerOwner`
-/// (`Hooks.Transport.cpp:111-118` and `:125-145`). `exit_latch` is set only
-/// around the transport-exit call (`:115-117`).
-fn revert_passenger_to_original_owner(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    passenger_id: u64,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-    exit_latch: bool,
-) {
-    let Some(original) = sim
-        .substrate
-        .entities
-        .get(passenger_id)
-        .and_then(|passenger| passenger.seldom.phobos_original_passenger_owner)
-    else {
-        return;
-    };
-    let current = sim
-        .substrate
-        .entities
-        .get(passenger_id)
-        .map(|passenger| passenger.owner());
-    if current == Some(original) {
-        return;
-    }
-    if exit_latch && let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
-        passenger
-            .seldom
-            .phobos_revert_on_exit_latch
-            .record_owner_change(true);
-    }
-    sim.change_owner_with_rules(passenger_id, original, rules, registry, effects);
-    if exit_latch && let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
-        passenger
-            .seldom
-            .phobos_revert_on_exit_latch
-            .record_owner_change(false);
-    }
-}
-
-/// `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`,
-/// `Hooks.Transport.cpp:125-145`): return every passenger with a recorded
-/// owner before the dying transport releases or kills its cargo.
-pub(crate) fn revert_dying_transport_passenger_owners(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    transport_id: u64,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-) {
-    if !transport_sync_owner_revert(sim, rules, transport_id) {
-        return;
-    }
-    let passengers: Vec<u64> = sim
-        .substrate
-        .entities
-        .get(transport_id)
-        .and_then(|transport| transport.passenger_role().cargo())
-        .map(|cargo| cargo.passengers().to_vec())
-        .unwrap_or_default();
-    for passenger in passengers {
-        revert_passenger_to_original_owner(sim, rules, passenger, registry, effects, false);
-    }
-}
-
 /// The phase which refused departure, rather than a caller-owned rollback plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DepartureFailure {
@@ -174,7 +89,10 @@ pub fn depart_cargo_head(
     // Phobos `FootClass_LeaveTransport` (`0x4DE722`,
     // `Ext/Techno/Hooks.Transport.cpp:91-122`) runs after
     // `CargoClass::RemoveFirstPassenger` (`0x4DE71D -> 0x473430`) and before
-    // the native Gunner check / `RemoveGunner` call (`0x4DE724..0x4DE742`).
+    // the native Gunner check / `RemoveGunner` call (`0x4DE724..0x4DE742`):
+    // erase reloader entries and revert a SyncOwner passenger to its original
+    // owner before the empty-hold weapon reset below. Building cargo paths
+    // such as Hospital/Absorber do not run that hook.
     if let Some((passenger_id, _)) = removed
         && matches!(
             route,
@@ -183,9 +101,15 @@ pub fn depart_cargo_head(
                 | DepartureRoute::Paradrop
                 | DepartureRoute::DeathEscape
         )
-        && transport_sync_owner_revert(sim, rules, transport_id)
+        && sim
+            .substrate
+            .entities
+            .get(transport_id)
+            .is_some_and(|transport| {
+                transport.category() != crate::map::entities::EntityCategory::Structure
+            })
     {
-        revert_passenger_to_original_owner(sim, rules, passenger_id, None, effects, true);
+        sim.leave_transport_hook(rules, transport_id, passenger_id, effects);
     }
     if emptied {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns
@@ -257,6 +181,10 @@ pub fn depart_cargo_head(
             route,
             failure,
         );
+        // The retry calls `CargoClass::AddPassenger` (`0x004733A0`), which
+        // bypasses the Phobos EnterTransport hook at `TechnoClass::AddPassenger`
+        // (`0x71067B`). `FootClass_LeaveTransport` (`0x4DE722`) already removed
+        // any reloader entry, so do not register the passenger again here.
     }
     result
 }

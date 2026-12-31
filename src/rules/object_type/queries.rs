@@ -318,6 +318,13 @@ impl ObjectType {
         &self.kratos_freeze
     }
 
+    /// Kratos AE assignment keys and passenger groups for this type.
+    pub fn kratos_attach_effect(
+        &self,
+    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+        &self.kratos_attach_effect
+    }
+
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     /// While `phobos` is on every port answers from Phobos' `AlternateFLHs`.
     pub fn alternate_fire_flh(&self, port: usize, phobos: bool) -> crate::rules::flh::Flh {
@@ -833,6 +840,18 @@ impl ObjectType {
         &self.building_type_ext
     }
 
+    /// Whether an engineer may enter to repair this building: when Ares is
+    /// active, honors `BuildingTypeExt::EngineerRepairable` (defaulting to
+    /// `Repairable=`); otherwise returns `Repairable=` directly.
+    #[inline]
+    pub fn is_engineer_repairable(&self, ares: bool) -> bool {
+        if ares {
+            self.building_type_ext.engineer_repairable(self.repairable)
+        } else {
+            self.repairable
+        }
+    }
+
     /// BuildingTypeExt `Fake=`, which DrawExtraInfo (Ares 10015F10, hook
     /// 0x70AA60) labels `TXT_FAKE` in place of its other texts.
     pub fn ares_fake(&self) -> bool {
@@ -1086,27 +1105,6 @@ impl ObjectType {
                 .unwrap_or(rules.general.explodes_during_buildup)
     }
 
-    /// Phobos `Passengers.SyncOwner`: the type's value, else `[General]`,
-    /// default false. Only a game with Phobos switched on reads it.
-    pub fn passengers_sync_owner(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
-        rules.phobos()
-            && self
-                .phobos_passengers_sync_owner
-                .unwrap_or(rules.general.passengers_sync_owner)
-    }
-
-    /// Phobos `Passengers.SyncOwner.RevertOnExit`: the type's value, else
-    /// `[General]`, default true. Only a game with Phobos switched on reads it.
-    pub fn passengers_sync_owner_revert_on_exit(
-        &self,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        !rules.phobos()
-            || self
-                .phobos_passengers_sync_owner_revert_on_exit
-                .unwrap_or(rules.general.passengers_sync_owner_revert_on_exit)
-    }
-
     /// Phobos `BuildingTypeExt::SellBuildupLength`: the number of buildup
     /// frames an archive-less `UndeploysInto=` sale plays before it becomes
     /// ready. The stock answer is 23; a game with Phobos off keeps it.
@@ -1135,10 +1133,7 @@ impl ObjectType {
     /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
     /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
     /// switched on reads the key; the stock answer is true.
-    pub fn building_radio_link_sync_owner(
-        &self,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
+    pub fn building_radio_link_sync_owner(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         if !rules.phobos() {
             return true;
         }
@@ -1231,6 +1226,56 @@ impl ObjectType {
         self.phobos_skip_crush_slowdown
             .or(rules.general.skip_crush_slowdown)
             .unwrap_or(false)
+    }
+
+    /// Whether this type takes the Phobos no-queue passenger entry path.
+    /// Buildings use `[General] NoQueueUpToEnter.Buildings` (inheriting
+    /// `NoQueueUpToEnter`) before the type override; every other techno type
+    /// inherits `[General] NoQueueUpToEnter` directly. Ares tunnels are not
+    /// consulted here: the feature leaves tunnel buildings on their stock
+    /// path.
+    pub fn phobos_no_queue_up_to_enter(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_enter_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_enter)
+        } else {
+            general.phobos_no_queue_up_to_enter
+        };
+        self.phobos_no_queue_up_to_enter.unwrap_or(fallback)
+    }
+
+    /// Whether this type takes the Phobos no-queue unloading path. The
+    /// building fallback is `NoQueueUpToUnload.Buildings`, which inherits
+    /// `NoQueueUpToUnload`.
+    pub fn phobos_no_queue_up_to_unload(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_unload_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_unload)
+        } else {
+            general.phobos_no_queue_up_to_unload
+        };
+        self.phobos_no_queue_up_to_unload.unwrap_or(fallback)
+    }
+
+    /// Phobos `NoQueueUpToEnter.BoardDistance`: the transport's square
+    /// lepton boarding radius, inheriting `[General]`'s default 384.
+    pub fn phobos_no_queue_board_distance(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if rules.phobos() {
+            self.phobos_no_queue_up_to_enter_board_distance
+                .unwrap_or(rules.general.phobos_no_queue_up_to_enter_board_distance)
+        } else {
+            384
+        }
     }
 
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
@@ -1402,6 +1447,71 @@ impl ObjectType {
     /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
     pub fn open_transport_damage_multiplier(&self) -> Option<f32> {
         self.open_transport_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::ReloadInTransport`.
+    pub fn reload_in_transport(&self) -> Option<bool> {
+        self.reload_in_transport
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_RangeBonus`.
+    pub fn open_topped_range_bonus(&self) -> Option<i32> {
+        self.open_topped_range_bonus
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_WarpDistance`.
+    pub fn open_topped_warp_distance(&self) -> Option<i32> {
+        self.open_topped_warp_distance
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_IgnoreRangefinding`.
+    pub fn open_topped_ignore_rangefinding(&self) -> Option<bool> {
+        self.open_topped_ignore_rangefinding
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfDeactivated`.
+    pub fn open_topped_allow_firing_if_deactivated(&self) -> Option<bool> {
+        self.open_topped_allow_firing_if_deactivated
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfAttackedByLocomotor`.
+    pub fn open_topped_allow_firing_if_attacked_by_locomotor(&self) -> Option<bool> {
+        self.open_topped_allow_firing_if_attacked_by_locomotor
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_ShareTransportTarget`.
+    pub fn open_topped_share_transport_target(&self) -> Option<bool> {
+        self.open_topped_share_transport_target
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`.
+    pub fn open_topped_decloak_to_fire(&self) -> Option<bool> {
+        self.open_topped_decloak_to_fire
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`.
+    pub fn open_transport_range_bonus(&self) -> Option<i32> {
+        self.open_transport_range_bonus
+    }
+
+    /// Phobos `TechnoTypeExt::Ammo_Shared`.
+    pub fn ammo_shared(&self) -> bool {
+        self.ammo_shared
+    }
+
+    /// Phobos `TechnoTypeExt::Ammo_Shared_Group`, default `-1` (wildcard).
+    pub fn ammo_shared_group(&self) -> i32 {
+        self.ammo_shared_group.unwrap_or(-1)
+    }
+
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner`.
+    pub fn passengers_sync_owner(&self) -> Option<bool> {
+        self.passengers_sync_owner
+    }
+
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner_RevertOnExit`.
+    pub fn passengers_sync_owner_revert_on_exit(&self) -> Option<bool> {
+        self.passengers_sync_owner_revert_on_exit
     }
 
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
@@ -2143,6 +2253,15 @@ impl ObjectType {
         // ctor710FA5=-1. Unknown/empty later reads retain a valid override.
         self.mind_cleared_sound = section
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
+        self.overload_death_sound = section.and_then(|section| {
+            crate::rules::phobos_switch::phobos_read(|| {
+                SoundRegistry::read_nullable_reference(
+                    Some(sounds),
+                    section,
+                    "Overload.DeathSound",
+                )
+            })
+        });
         if self.category == ObjectCategory::Building {
             let wall_cue = |key| {
                 section.and_then(|section| {
@@ -2258,6 +2377,7 @@ impl ObjectType {
             .iter()
             .chain(&self.cloak_sounds)
             .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
+            .chain([&self.overload_death_sound])
             .flatten();
         let airstrike_voices = [false, true]
             .into_iter()
@@ -2712,13 +2832,26 @@ impl ObjectType {
         self.band_selectable_in(false)
     }
 
+    /// [`Self::band_selectable_in`] with an extension hook that makes the
+    /// `0x00465D40` type query answer true (Phobos `BuildingTypeSelectable`);
+    /// Ares `MassSelectable=` (`0x00459C03`) still overrides the result.
+    pub(crate) fn band_selectable_in_with_type_query_hook(
+        &self,
+        per_factory_queues: bool,
+        type_query_hook: bool,
+    ) -> bool {
+        self.building_type_ext.mass_selectable(
+            type_query_hook
+                || self.is_1x1_with_undeploy()
+                || (per_factory_queues && self.has_factory()),
+        )
+    }
+
     /// [`Self::band_selectable`], where VERA's `PerFactoryQueues=yes` makes a
     /// factory (`Factory=`) mass selectable unless `MassSelectable=no` says
     /// otherwise (docs/en/multi-factory-production.md).
     pub fn band_selectable_in(&self, per_factory_queues: bool) -> bool {
-        self.building_type_ext.mass_selectable(
-            self.is_1x1_with_undeploy() || (per_factory_queues && self.has_factory()),
-        )
+        self.band_selectable_in_with_type_query_hook(per_factory_queues, false)
     }
 
     /// The slot the per-class House and HouseType factor getters select by the

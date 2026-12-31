@@ -229,6 +229,8 @@ pub trait TeamRoster: Any + Send + Sync {
     fn member_team_leaving_map(&self, entity_id: u64) -> Option<bool>;
     /// Whether the member's team is loadable; `None` outside a team.
     fn member_team_loadable(&self, entity_id: u64) -> Option<bool>;
+    /// Whether the member's team has `target` as its focus.
+    fn member_team_focuses(&self, entity_id: u64, target: TargetKind) -> bool;
     /// The member's team's TeamType.
     fn member_team_type(&self, entity_id: u64) -> Option<TeamTypeDefinition>;
     /// The team an object rejoins after its parasite lets go (`+0x434`).

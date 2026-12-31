@@ -1,8 +1,7 @@
 //! Base expansion and coastal MCV relocation (`ExpandBases=yes`).
 //!
-//! Stateless and deterministic: reads the live map, ore fields, water zones,
-//! and standing Construction Yards each think without adding fields to
-//! [`super::ArmyState`] or [`crate::sim::vera_commander::CommanderState`].
+//! Survey the live map, ore fields, water zones and standing yards each turn.
+//! The commander keeps the refinery reservation for an arriving expansion.
 //!
 //! Two jobs:
 //! 1. **Coastal Naval Yard relocation**: when the enemy cannot be reached by
@@ -46,7 +45,7 @@ const HOME_ORE_LOW_CELLS: u32 = 60;
 pub(crate) const EARLY_EXPAND_FRAME: u32 = 7_200;
 pub(crate) const EARLY_EXPAND_ARMY: i64 = 3_000;
 pub(crate) const EARLY_EXPAND_RAID_FRAMES: u32 = 1_200;
-const EARLY_EXPAND_YARDS: usize = 3;
+pub(crate) const EARLY_EXPAND_YARDS: usize = 3;
 /// Minimum distance in cells from existing yards/refineries for a remote ore field.
 const REMOTE_ORE_MIN_DIST: i32 = 26;
 /// Minimum live ore cells within radius 10 for a remote field to be worth expanding to.
@@ -186,6 +185,13 @@ pub(crate) fn yard_can_build_naval(sim: &Simulation, rules: &RuleSet, owner: Int
         return false;
     }
     crate::sim::commander_bridge::naval_base_placement(sim, rules, owner).is_some()
+}
+
+// A land bridge does not solve repeated failures to place the first shipyard.
+fn blocked_shipyard(sim: &Simulation, rules: &RuleSet, view: &View) -> bool {
+    sim.houses().get(&view.owner).is_some_and(|h| h.base_plan().nodes().iter().any(|n|
+        !n.filled && n.retry_count >= 2 && rules.building_type_at(n.type_or_control)
+            .is_some_and(|ty| ty.naval && ty.factory_type().is_some())))
 }
 
 /// Counts live ore (`LandType::Tiberium`) cells within `radius` cells of `center`.
@@ -618,19 +624,39 @@ pub(crate) fn coastal_mcv_site(
     best_matching.or(best_any).map(|(_, y, x)| (x, y))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum OreRoute {
+    Land(Option<Reach>),
+    Landed(Reach),
+    Ferry { home: Reach, hover: Reach, through_walls: Option<Reach> },
+}
+
+// Once the craft leaves, the MCV's own land component identifies a
+// landing. A mainland yard or rival across the water still cannot serve it.
+fn ground_route(sim: &Simulation, view: &View, profiles: &Profiles, reach: Option<Reach>) -> OreRoute {
+    if let Some(r) = reach {
+        let mut yards = view.own.iter().filter(|u|
+            profiles.get(u.type_id).is_some_and(|p| p.construction_yard)).peekable();
+        if yards.peek().is_some() && !yards.any(|u| reaches(sim, r, u.cell, 4)) {
+            return OreRoute::Landed(r);
+        }
+    }
+    OreRoute::Land(reach)
+}
+
 /// Finds the best safe, reachable remote ore field and returns a deployable
 /// cell right beside it (`4..=10` cells from the ore center).
 #[allow(
     clippy::too_many_arguments,
     reason = "explicit world inputs keep the ore expansion search stateless and deterministic"
 )]
-pub(crate) fn expansion_ore_site(
+pub(super) fn expansion_ore_site(
     sim: &Simulation,
     view: &View,
     memory: &Memory,
     rules: &RuleSet,
     state: &ArmyState,
-    reach: Option<Reach>,
+    route: OreRoute,
     mcv_id: Option<u64>,
     building_ty: &ObjectType,
     enemy_home: Option<(u16, u16)>,
@@ -661,8 +687,29 @@ pub(crate) fn expansion_ore_site(
     // harvester and bridge planners use the same remaining bales.
     let mut best: Option<(i32, u16, u16)> = None;
     for &ore_cell in &state.ore {
+        // Select the travel mode before ranking. A nearer mainland field
+        // must not hide a separate island, or count as serving one.
+        let reach = match route {
+            OreRoute::Land(reach) => reach,
+            OreRoute::Landed(r) => {
+                if !reaches(sim, r, ore_cell, 0) {
+                    continue;
+                }
+                Some(r)
+            }
+            OreRoute::Ferry { home, hover, through_walls } => {
+                let Some(land) = reach_at(sim, MovementZone::Normal, ore_cell) else { continue };
+                if land == home || through_walls.is_some_and(|r| reaches(sim, r, ore_cell, 0))
+                    || !reaches(sim, hover, ore_cell, 0)
+                {
+                    continue;
+                }
+                Some(land)
+            }
+        };
         if own_anchors.iter().any(|&anchor| {
             distance_sq(ore_cell, anchor) < REMOTE_ORE_MIN_DIST * REMOTE_ORE_MIN_DIST
+                && (matches!(route, OreRoute::Land(_)) || reach.is_some_and(|r| reaches(sim, r, anchor, 3)))
         }) {
             continue;
         }
@@ -675,15 +722,19 @@ pub(crate) fn expansion_ore_site(
             continue;
         }
         let enemy_near = memory.objects.values().any(|obj| {
+            let distance = distance_sq(obj.cell, ore_cell);
             obj.building
-                && distance_sq(obj.cell, ore_cell)
-                    < EXPAND_ENEMY_CLEARANCE * EXPAND_ENEMY_CLEARANCE
+                && distance < EXPAND_ENEMY_CLEARANCE * EXPAND_ENEMY_CLEARANCE
+                && (matches!(route, OreRoute::Land(_))
+                    || (!obj.lost && reach.is_some_and(|r| reaches(sim, r, obj.cell, 3))))
         });
         if enemy_near {
             continue;
         }
         let home_d = distance_sq(ore_cell, view.base_center);
-        if let Some(enemy) = enemy_home {
+        if let Some(enemy) = enemy_home
+            && matches!(route, OreRoute::Land(_))
+        {
             let enemy_d = distance_sq(ore_cell, enemy);
             if i64::from(home_d) * 3 > i64::from(enemy_d) * 4 {
                 continue;
@@ -719,10 +770,89 @@ pub(crate) fn expansion_ore_site(
         if let Some(site) =
             yard_site(sim, rules, reach, mcv_id, building_ty, ore_cell, 4..=10, refinery)
         {
+            if !matches!(route, OreRoute::Land(_))
+                && (matches!(route, OreRoute::Ferry { hover, .. } if !reaches(sim, hover, site, 0))
+                    || !reach.is_some_and(|r| reaches(sim, r, site, 0))
+                    || view.contacts().any(|e| (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
+                        && distance_sq(e.cell, site) <= 144))
+            {
+                continue;
+            }
             best = Some((home_d, site.1, site.0));
         }
     }
     best.map(|(_, y, x)| (x, y))
+}
+
+/// Return the planned yard site only on the last leg of an ore expansion.
+pub(crate) fn arriving(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    state: &ArmyState,
+) -> Option<(u16, u16)> {
+    view.own.iter().find_map(|unit| {
+        if unit.in_team || !matches!(unit.kind, Kind::Mcv | Kind::Transport) {
+            return None;
+        }
+        let order = state.orders.get(&unit.id)?;
+        if order.kind != super::MOVE {
+            return None;
+        }
+        let goal = super::decode_cell_key(order.target);
+        if distance_sq(unit.cell, goal) > 12 * 12 {
+            return None;
+        }
+        // New orders take effect after this decision. On later turns use the
+        // live destination, regardless of how long the crossing has taken.
+        if order.frame > view.frame
+            || (order.frame < view.frame
+                && sim.entities().get(unit.id)?.navigation.nav_com()
+                    != Some(crate::sim::components::NavTargetRef::cell(goal.0, goal.1)))
+        {
+            return None;
+        }
+        if unit.kind == Kind::Transport {
+            return super::island_ore::aboard(sim, profiles, unit)
+                .then(|| super::island_ore::site(sim, rules, view, memory, state))
+                .flatten()
+                .filter(|&site| final_leg(unit.cell, goal, site));
+        }
+        let yard = mcv_deploy_building(sim, rules, unit.type_id)?;
+        let reach = reach_of(sim, profiles, unit);
+        let enemy = enemy_home_hint(sim, rules, view, memory);
+        expansion_ore_site(
+            sim,
+            view,
+            memory,
+            rules,
+            state,
+            ground_route(sim, view, profiles, reach),
+            Some(unit.id),
+            yard,
+            enemy,
+        )
+        .filter(|&site| final_leg(unit.cell, goal, site))
+    })
+}
+
+// The field already passed the distance check against standing yards.
+// Its deployment cell may be closer to home than the field itself.
+fn final_leg(cell: (u16, u16), goal: (u16, u16), site: (u16, u16)) -> bool {
+    distance_sq(cell, site) <= 12 * 12 && distance_sq(goal, site) <= 4
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn advance_refinery_waits_for_the_final_leg_to_the_actual_yard_site() {
+    let site = (32, 10);
+    assert!(!final_leg((12, 10), (15, 10), site));
+    assert!(!final_leg((19, 10), (32, 10), site));
+    assert!(!final_leg((21, 10), (24, 10), site));
+    assert!(final_leg((20, 10), (32, 10), site));
+    assert!(final_leg((31, 10), (32, 10), site));
 }
 
 /// Best estimate of the enemy base location from remembered buildings or start places.
@@ -806,12 +936,72 @@ pub(crate) fn wants_early_expansion_mcv(
         memory,
         rules,
         state,
-        reach,
+        OreRoute::Land(reach),
         None,
         building_ty,
         enemy_home,
     )
     .is_some()
+}
+
+/// Grinders named by this vehicle, directly or in a prerequisite group.
+fn mcv_grinders<'a>(
+    rules: &'a RuleSet,
+    mcv: &'a ObjectType,
+    include_groups: bool,
+) -> impl Iterator<Item = &'a ObjectType> {
+    use crate::rules::prerequisite::Prerequisite;
+    super::super::mcv_prerequisite_lists(rules, mcv)
+        .flatten()
+        .filter(move |entry| include_groups || matches!(entry, Prerequisite::Building(_)))
+        .flat_map(|&entry| super::super::prerequisite_buildings(rules, entry))
+        .filter_map(|index| rules.building_type_at(index))
+        .filter(|building| building.grinding)
+}
+
+fn ready_for_inland_expansion(sim: &Simulation, rules: &RuleSet, view: &View) -> bool {
+    let Some(mcv) = super::super::house_mcv(sim, rules, view.owner) else {
+        return false;
+    };
+    let mut grinders = mcv_grinders(rules, mcv, true).peekable();
+    if grinders.peek().is_none() {
+        return false;
+    }
+    // Keep planning the other prerequisites once a matching grinder
+    // stands. An alternative can also unlock the vehicle without one.
+    grinders.any(|building| {
+        sim.interner().get(&building.id).is_some_and(|id| {
+            view.own.iter().any(|unit| unit.kind.building() && unit.type_id == id)
+        })
+    }) || crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner)
+        .can_build(sim, rules, mcv)
+}
+
+fn inland_anchor(sim: &Simulation, rules: &RuleSet, view: &View) -> Option<(u16, u16)> {
+    view.own
+        .iter()
+        .filter(|u| {
+            u.kind.building()
+                && sim
+                    .interner()
+                    .object_type(u.type_id, rules)
+                    .is_some_and(|ty| ty.construction_yard)
+        })
+        .min_by_key(|u| u.id)
+        .map(|u| u.cell)
+}
+
+fn inland_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    building_ty: &ObjectType,
+    reach: Option<Reach>,
+    mcv: Option<u64>,
+    yard: (u16, u16),
+) -> Option<(u16, u16)> {
+    deployable_mcv_cell(sim, rules, reach, mcv, building_ty, yard, 12, 20)
+        .filter(|&at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))
 }
 
 /// Whether the commander wants to train an extra MCV from its War Factory
@@ -845,15 +1035,27 @@ pub(crate) fn wants_expansion_mcv(
     };
     let reach = reach_at(sim, MovementZone::Normal, view.base_center);
 
+    // Slave Miners can move, but they do not extend a crowded build area.
+    if tuning.next_gen && slave_miner_economy && money >= 6000 && own_army_value >= 4000
+        && view.own.iter().filter(|u| u.kind.building()).count() >= 10
+        && ready_for_inland_expansion(sim, rules, view)
+        && let Some(yard) = inland_anchor(sim, rules, view)
+        && inland_site(sim, rules, view, building_ty,
+            reach_at(sim, MovementZone::Normal, yard), None, yard).is_some()
+    {
+        return true;
+    }
+
     // 1. Coastal MCV: enemy is across water, no Naval Yard yet, standing yard
     //    cannot reach water, and a reachable coastal deploy site exists
     //    (`ShoreCheck=`: and no way by land to the enemy can be opened; with
     //    `RepairableReach=` its land reach already counts walls and bridges).
-    if !land_reach
-        && naval_yards == 0
-        && !yard_can_build_naval(sim, rules, view.owner)
+    let blocked = tuning.next_gen && money >= 6000 && own_army_value >= 4000
+        && blocked_shipyard(sim, rules, view);
+    if naval_yards == 0
+        && (blocked || !land_reach && !yard_can_build_naval(sim, rules, view.owner))
         && (money >= 2_000 || view.frame >= 3_000)
-        && (!tuning.shore_check
+        && (blocked || !tuning.shore_check
             || tuning.repairable_reach
             || enemy_home.is_some_and(|home| !land_way_can_open(sim, view, view.base_center, home)))
         && coastal_mcv_site(
@@ -901,7 +1103,7 @@ pub(crate) fn wants_expansion_mcv(
                 memory,
                 rules,
                 state,
-                reach,
+                OreRoute::Land(reach),
                 None,
                 building_ty,
                 enemy_home,
@@ -912,6 +1114,19 @@ pub(crate) fn wants_expansion_mcv(
         }
     }
     false
+}
+
+// Anchor the extension to a standing yard. The house center can drift
+// when mobile refineries deploy and pack up during the drive.
+fn inland_stop(
+    yard: (u16, u16),
+    here: (u16, u16),
+    prior: Option<(u16, u16)>,
+    usable: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    [Some(here), prior].into_iter().flatten().find(|&site| {
+        (12 * 12..=20 * 20).contains(&distance_sq(yard, site)) && usable(site)
+    })
 }
 
 /// Steers owned MCVs to coastal or remote-ore deploy sites and deploys them
@@ -950,7 +1165,7 @@ pub(super) fn manage_mcv(
     let mcvs: Vec<&Own> = view
         .own
         .iter()
-        .filter(|object| object.kind == Kind::Mcv && !object.in_team && !orders.held(object.id))
+        .filter(|object| object.kind == Kind::Mcv && !object.in_team && !object.docked && !orders.held(object.id))
         .collect();
     let naval_yards = view
         .own
@@ -964,6 +1179,8 @@ pub(super) fn manage_mcv(
         .count();
     let needs_coastal_yard =
         !land_reach && naval_yards == 0 && !yard_can_build_naval(sim, rules, view.owner);
+    let retry_coast = tuning.next_gen && !needs_coastal_yard && naval_yards == 0
+        && !yards.is_empty() && blocked_shipyard(sim, rules, view);
 
     let has_buildings = view.own.iter().any(|object| object.kind.building());
 
@@ -975,9 +1192,42 @@ pub(super) fn manage_mcv(
         let reach = reach_of(sim, profiles, mcv);
         let lifted = LiftedUnit::of(sim, mcv.id);
         let can_here = can_deploy_at(sim, rules, building_ty, mcv.cell, Some(&lifted));
+        // A failed shore search must leave the regular expansion plan intact.
+        let needs_coastal_yard = needs_coastal_yard || (retry_coast
+            && coastal_mcv_site(sim, view, rules, reach, Some(mcv.id), building_ty,
+                mcv.cell, 45, enemy_home, tuning.shore_check).is_some());
         let here_reaches_water = shipyard_footprint(sim, rules, view.owner)
             .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());
         let mut ore_trip = false;
+        let inland = || {
+            if yards.is_empty() || !tuning.next_gen {
+                return None;
+            }
+            let vehicle = sim.interner().object_type(mcv.type_id, rules)?;
+            // A shared group can also contain a conventional lab. Only
+            // extend the mobile-refinery policy to groups in that economy.
+            let mobile = view.own.iter().any(|unit| {
+                profiles.get(unit.type_id).is_some_and(|p| {
+                    p.mobile_refinery || p.deploys_into_refinery
+                })
+            });
+            if mcv_grinders(rules, vehicle, mobile).next().is_none() {
+                return None;
+            }
+            let yard = inland_anchor(sim, rules, view)?;
+            // A route turn is also an acceptable stop if it meets every
+            // extension requirement. Otherwise recompute from the fixed yard.
+            let prior = state.orders.get(&mcv.id)
+                .filter(|o| o.kind == super::MOVE && view.frame.saturating_sub(o.frame) < 900)
+                .map(|o| super::decode_cell_key(o.target));
+            let safe = |site| !view.contacts().any(|e| distance_sq(e.cell, site) < 12 * 12);
+            inland_stop(yard, mcv.cell, prior, |site| {
+                safe(site) && reach.is_none_or(|r| reaches(sim, r, site, 0))
+                    && can_deploy_at(sim, rules, building_ty, site, Some(&lifted))
+            }).or_else(|| {
+                inland_site(sim, rules, view, building_ty, reach, Some(mcv.id), yard)
+            })
+        };
         let (dest, reason) = if needs_coastal_yard {
             if yards.is_empty() && !has_buildings && can_here && here_reaches_water {
                 (Some(mcv.cell), "coastal naval yard")
@@ -1027,17 +1277,21 @@ pub(super) fn manage_mcv(
                         "home base rebuild",
                     )
                 } else {
-                    (None, "")
+                    ore_trip = true;
+                    (inland(), "extend build area")
                 }
             }
         } else if !yards.is_empty() {
-            if let Some(site) = expansion_ore_site(
+            if let Some(site) = inland() {
+                ore_trip = true;
+                (Some(site), "extend build area")
+            } else if let Some(site) = expansion_ore_site(
                 sim,
                 view,
                 memory,
                 rules,
                 state,
-                reach,
+                ground_route(sim, view, profiles, reach),
                 Some(mcv.id),
                 building_ty,
                 enemy_home,

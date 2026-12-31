@@ -105,6 +105,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+vera20k-wasm-net = { path = "../../../crates/wasm-net" }
 ureq = { version = "3.5", default-features = false, features = ["rustls", "json", "platform-verifier"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
@@ -125,6 +126,7 @@ vera20k-app-match = { path = "../match_layer", features = ["test-support"] }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
 tempfile = "=3.27.0"
+wat = "1"
 
 [lints]
 workspace = true

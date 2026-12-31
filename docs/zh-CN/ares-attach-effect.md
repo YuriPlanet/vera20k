@@ -32,7 +32,7 @@ Remove `6F6AC9 -> 1004B140 -> 100588E0` 销毁所持动画，并且仅在向量�
 
 该功能还保留已安装 Ares 的速度补给箱类别门：Speed1 在测试永久基准后直接跳到 481D52，绕过原版的飞机排除。Speed2 拒绝 WhatAmI3——原版 vtable 将其识别为 AircraftType 而非 Aircraft2。因此受支持的地面显示 Foot Actor（Unit1、Aircraft2 与 Infantry15）共用 Ares 的基准准入。没有 Ares 的游戏保留两条原有的飞机排除。生产代码中的一张小类别/基准表同时校验两份配置；这次准入检查并不推出飞机飞行速度或自然补给箱可达性的等价。
 
-现有的 `current_type_speed`/Foot 取值函数按其原有的阵营、截断、FASTER 与速度分数顺序消费有效乘数。Drive/Ship、Walk、Hover、移动就绪与目标提前量都已共用该取值函数；没有一处再次乘 AttachEffect。折叠经现有的确定性算术所有者保留原生有序 x87 状态，直到存入 binary64。当前 Rust 的 Fly、Jumpjet 与 Rocket 运动不读这个 Foot 取值函数。它们的附着速度消费行为仍未被这条 Drive 链证明；该源码观察不能证明原生不需要这类支持。
+现有的 `current_type_speed`/Foot 取值函数按其原有的阵营、截断、FASTER 与速度分数顺序消费有效乘数。Drive/Ship、Walk、Hover、移动就绪与目标提前量都已共用该取值函数；没有一处再次乘 AttachEffect。折叠经现有的确定性算术所有者保留原生有序 x87 状态，直到存入 binary64。当前 Rust 的 Fly、Jumpjet 与 Rocket 运动不读这个 Foot 取值函数；开启 Phobos 时，Fly（`0x4CDA78`）与 Jumpjet（`0x54D138`）自行应用同样的系数。未开启时，它们的附着速度消费行为仍未被这条 Drive 链证明；该源码观察不能证明原生不需要这类支持。
 
 [四份原生速度历史](../../tools/rules_oracle/ares_attach_speed.json)覆盖刷新/到期、先前已有速度补给箱、减速时拾取补给箱后重复拒绝与 DiscardOnEntry，以及与中性附着共存。其[生成脚本](../../tools/rules_oracle/ares_attach_speed.py)复用现有的原生探针，执行真实的读取器、汇总、补给箱钩与公共 Foot 取值函数。这些历史与保留的六份中性历史分开执行；断言输出投影不会重跑，也不会从 Rust 推导数值基准。[元数据](../../tools/rules_oracle/ares_attach_speed.meta.json)记录原生标识与给定的世界边界。
 

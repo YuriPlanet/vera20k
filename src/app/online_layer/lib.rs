@@ -52,10 +52,10 @@ pub mod app {
     // Lower client layers re-exported at their exact `crate::app::...` paths.
     pub use vera20k_app_leaf::app::{
         PlatformState, app_bundle, audio_runtime, config, diagnostics, external_launch,
-        map_library, map_picture, maps, mod_files, mods, movie_playback, process_assets,
-        process_exit, process_random, recent_replays, renderer_state, restart, rmg_prep,
-        saved_games_page, scenario_catalog, shell_route, shell_rules, startup, state, strings,
-        types, ui_sound, web_link, worker,
+        map_library, map_picture, maps, mod_files, mods, movie_playback, os_clipboard,
+        process_assets, process_exit, process_random, recent_replays, renderer_state, restart,
+        rmg_prep, saved_games_page, scenario_catalog, shell_route, shell_rules, startup, state,
+        strings, types, ui_sound, web_link, worker,
     };
     #[cfg(any(
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),

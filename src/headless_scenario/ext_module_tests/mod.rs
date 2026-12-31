@@ -19,6 +19,9 @@ mod combat_api_tests;
 #[path = "ext_modules_control_tests.rs"]
 mod control_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
+#[path = "copilot_host_tests.rs"]
+mod copilot_host_tests;
+#[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_death_tests.rs"]
 mod death_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
@@ -57,6 +60,9 @@ mod production_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_random_tests.rs"]
 mod random_tests;
+#[cfg(all(test, tests_sim_ext_modules))]
+#[path = "skylyn_scale_tests.rs"]
+mod skylyn_scale_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_tests.rs"]
 pub(super) mod tests;

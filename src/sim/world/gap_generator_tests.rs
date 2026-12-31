@@ -97,13 +97,13 @@ fn insert(
         status.set_in_playfield_for_test(true);
     }
     // Building Unlimbo's House+0x68 append, which the SpySat scan walks.
-    if kind == EntityCategory::Structure {
+    if kind.is_structure() {
         append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     }
     // Occupancy can discover a Building immediately on a revealed cell, so
     // bind the same Rules that its Type registry lookup requires.
     let _ = sim.mark_entity_put(id, UninitContext::new(rules));
-    if kind == EntityCategory::Structure {
+    if kind.is_structure() {
         // Supply a discovered Building prior for these operational/map controls;
         // the actual campaign discovery admission is tested separately.
         sim.substrate

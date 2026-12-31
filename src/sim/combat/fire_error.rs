@@ -288,6 +288,19 @@ pub struct FirerFacts {
     /// `DisableWeapons`, a Wasm module or the Ares timer). The hook answers
     /// OutOfRange after T32/T33 and before T34.
     pub transporter_weapons_disabled: bool,
+    /// Phobos `OpenTopped.AllowFiringIfDeactivated`: the transport is
+    /// deactivated (`+0x1C8`) and its resolved option disallows firing.
+    pub transporter_deactivated: bool,
+    /// Phobos `OpenTopped.AllowFiringIfAttackedByLocomotor`: whether the
+    /// transport currently holds an `IsAttackedByLocomotor` state (VERA's
+    /// Magnetron lift latch).
+    pub transporter_attacked_by_locomotor: bool,
+    /// Resolved `OpenTopped.AllowFiringIfDeactivated` (default true).
+    pub transporter_allow_firing_if_deactivated: bool,
+    /// Resolved `OpenTopped.AllowFiringIfAttackedByLocomotor` (default true).
+    pub transporter_allow_firing_if_attacked_by_locomotor: bool,
+    /// Resolved `OpenTopped.DecloakToFire` (constructor default false).
+    pub transporter_decloak_to_fire: bool,
     /// `+0x504` and, for a Unit, `+0x6D8` DeathFrameCounter (vt+0x37C).
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
@@ -380,6 +393,11 @@ impl Default for FirerFacts {
             weapons_disabled: false,
             module_weapons_disabled: false,
             transporter_weapons_disabled: false,
+            transporter_deactivated: false,
+            transporter_attacked_by_locomotor: false,
+            transporter_allow_firing_if_deactivated: true,
+            transporter_allow_firing_if_attacked_by_locomotor: true,
+            transporter_decloak_to_fire: false,
             emp_remaining: 0,
             death_frame_counter: -1,
             webbed: false,
@@ -691,6 +709,14 @@ pub trait FireQuery {
     /// query owners that keep no AttachEffect state.
     fn attach_effect_gate(&mut self, _weapon_index: i32) -> bool {
         true
+    }
+    /// Kratos `TechnoClass_CanFire` (`0x6FC339`): the target's folded
+    /// `Immune` block refuses the weapon (`TechnoStatus::OnCanFire` for
+    /// `AntiWarheads`/`AcceptWarheads`, `AttachEffect::OnCanFire` for
+    /// Temporal/IsLocomotor). Defaults to allowing for query owners without
+    /// Kratos AttachEffect state.
+    fn kratos_target_refuses_fire(&mut self, _weapon_index: i32) -> bool {
+        false
     }
     /// Building vt+0x408, the occupant count (B1).
     fn occupants(&mut self) -> i32;
@@ -1212,8 +1238,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // Kratos `TechnoClass_CanFire` (`0x6FC339`) `CanFire_CheckWeapon`: the
     // shot waits until the firer's house can pay `NoMoneyNoTalk`; a negative
     // value refuses while the house holds more than its magnitude, and
-    // `DontNeedMoney` skips the test. The AE that can supply the value is not
-    // ported, so only the weapon's own key counts.
+    // `DontNeedMoney` skips the test. The world builder fills in a zero weapon
+    // value from the firer's Kratos `NoMoneyNoTalk` AttachEffect.
     if facts.kratos && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
         let need = i64::from(weapon.no_money_no_talk);
         let money = i64::from(query.available_money());
@@ -1224,6 +1250,14 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         } {
             return Illegal;
         }
+    }
+    // Kratos `TechnoClass_CanFire` (`0x6FC339`, its refusal returns
+    // `0x6FCB7E` = ILLEGAL): the target's `Immune` block refuses a warhead
+    // listed in `AntiWarheads` / absent from `AcceptWarheads`
+    // (`TechnoStatus::OnCanFire`) and a Temporal / IsLocomotor warhead when
+    // the matching immunity is folded (`AttachEffect::OnCanFire`).
+    if facts.kratos && query.kratos_target_refuses_fire(facts.weapon_index) {
+        return Illegal;
     }
     // T22 (IonSensitive) asks `0x0053A130`, which is `XOR AL,AL; RET`.
     let warhead = weapon.warhead.unwrap_or_default();
@@ -1285,21 +1319,41 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     {
         return Illegal;
     }
-    // Phobos `TechnoClass_CanFire_OpenTopped` (`Hooks.Firing.cpp:502`, hook
-    // `0x6FC5C7`): an open-topped passenger cannot fire while the transport's
-    // weapons are disabled. The hook runs after T32/T33 and before T34, so it
-    // answers OutOfRange rather than the earlier Illegal.
-    if firer.in_open_transport && firer.transporter_weapons_disabled && weapon.warhead.is_some() {
-        return Range;
+    // Phobos `TechnoClass_CanFire_OpenTopped` (`Hooks.Firing.cpp:484-532`,
+    // hook `0x6FC5C7`): the checks that replace the tail after T32/T33 and
+    // before T34. The hook runs only for an open-topped passenger whose
+    // transporter pointer is set.
+    if facts.phobos && firer.in_open_transport && firer.transporter != Transporter::None {
+        if firer.transporter_deactivated && !firer.transporter_allow_firing_if_deactivated {
+            return Illegal;
+        }
+        if firer.transporter_weapons_disabled {
+            return Range;
+        }
+        if firer.transporter_attacked_by_locomotor
+            && !firer.transporter_allow_firing_if_attacked_by_locomotor
+        {
+            return Illegal;
+        }
     }
     // T34 `0x006FC5D5`: only Chrono shots join an erase.
     if kind.is_techno() && weapon.warhead.is_some() && target.warped_out && !warhead.temporal {
         return Illegal;
     }
     // T35 `0x006FC606`: a spawner launches from a stable cell, unparalysed,
-    // with a spawn ready. A missing SpawnManager faults natively.
+    // with a spawn ready. A missing SpawnManager faults natively. Beside a
+    // bridge Phobos answers RANGE (hook at `0x006FC617`), so the spawner keeps
+    // its target and drives to another cell, and lets one in the air launch.
     if weapon.spawner {
-        if query.bridge_for_firing() || (class.is_foot() && firer.paralyzed) {
+        if query.bridge_for_firing() {
+            if !facts.phobos {
+                return Cant;
+            }
+            if !query.firer_high_flying() {
+                return Range;
+            }
+        }
+        if class.is_foot() && firer.paralyzed {
             return Cant;
         }
         if firer
@@ -1442,14 +1496,25 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T48 `0x006FCA26`: an aircraft surfaces only from a full cloak.
     // Ares 3.0 TechnoClass_GetWeaponState (1005D2B0, hook 0x6FCA30): a
     // transport that is not uncloaked answers CLOAKED first.
+    // Phobos `0x6FCA26` replaces Ares' `0x6FCA30` transport-cloak hook. With
+    // Phobos on, an open-topped passenger whose transport resolves
+    // `OpenTopped.DecloakToFire=true` skips the whole cloak test (both its
+    // own and Ares' transport check); otherwise it checks only its own cloak
+    // state. With Phobos off, Ares' transport check remains.
+    let transport_decloaks_to_fire = facts.phobos
+        && firer.in_open_transport
+        && firer.transporter != Transporter::None
+        && firer.transporter_decloak_to_fire;
     if facts.ares
+        && !facts.phobos
         && weapon.decloak_to_fire
         && firer.transporter != Transporter::None
         && firer.transporter_cloaked
     {
         return Cloaked;
     }
-    if weapon.decloak_to_fire
+    if !transport_decloaks_to_fire
+        && weapon.decloak_to_fire
         && firer.cloak_state != 0
         && (class != FirerClass::Aircraft || firer.cloak_state == 2)
     {
@@ -1499,8 +1564,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
                 return Illegal;
             }
         }
-        // T58/T59 `0x006FCBE6..0x006FCCAE`: a bridge deck between them.
-        if firer.on_bridge != target.on_bridge {
+        // T58/T59 `0x006FCBE6..0x006FCCAE`: a bridge deck between them. Phobos
+        // skips both for a target in the air (hook at `0x006FCBE6`).
+        if firer.on_bridge != target.on_bridge && !(facts.phobos && high_flying) {
             if bridge_cells_between(query) {
                 return Illegal;
             }

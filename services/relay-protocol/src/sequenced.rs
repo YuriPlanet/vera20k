@@ -38,15 +38,20 @@ const MAX_SOURCE_PENDING: usize = 8;
 /// times as many. Games size their frame buffers from both, so raising either
 /// raises `OLDEST_ADMITTED` (tools/relay_compat.py).
 pub const MAX_FRAME_BATCHES: usize = 32;
-// A loading source that sends nothing this long times out. A multiplayer
-// room cannot start if the timeout leaves only one source.
+// The others wait this long for a loading source that sends nothing, and this
+// long after the room appeared for one that still answers. Then they start
+// without it and its place stays (`OrderingRoom::missing`). A multiplayer room
+// cannot start with only one source.
 const LOADING_SILENCE_MS: u64 = 60_000;
-// Even a loading source that still answers departs once the room is this old.
 const LOADING_LIMIT_MS: u64 = 180_000;
 /// A started source silent this long departs through the stream. A shorter
 /// outage keeps its place for the returning player's replay. The game ends its
 /// own match once it has heard nothing for this long (`SequencedError::Absent`).
 pub const ABSENT_MS: u64 = 600_000;
+// A source the others started without departs if it is still not ready this
+// long after they stopped waiting, however well it answers. One that comes back
+// at the end of its ten minutes has a loading limit's time left.
+const MISSING_LIMIT_MS: u64 = ABSENT_MS + LOADING_LIMIT_MS;
 /// VERA: once started, a source silent this long is named in the other
 /// players' STATUS until it is heard again (README "Silence").
 const SILENT_NOTICE_MS: u64 = 10_000;
@@ -104,11 +109,18 @@ pub(super) const DESYNC_TAIL: usize = DESYNC_ENTRY_BYTES - CANONICAL_HEAD;
 // Consecutive history entries in one datagram, PACK (compaction spec
 // §5.2, `pack.rs`).
 pub(super) const PACK_EVENT: u8 = 12;
+// A PAUSE record after its head: epoch u64, paused u8 and the player u8.
+pub(super) const PAUSE_TAIL: usize = PAUSE_ENTRY_BYTES - CANONICAL_HEAD;
 // A federated control record travels between relays as an entry of this
-// source: a rate change under `RATE_BATCH`, a desync under `DESYNC_BATCH`.
+// source: a rate change under `RATE_BATCH`, a desync under `DESYNC_BATCH`,
+// and a player's speed, pause and resume under the three after them, which
+// only relays that send `federation::controls::CONTROLS_KIND` can read.
 pub(super) const CONTROL_SOURCE: u8 = u8::MAX;
 pub(super) const RATE_BATCH: u64 = u64::MAX;
 pub(super) const DESYNC_BATCH: u64 = u64::MAX - 1;
+pub(super) const SPEED_BATCH: u64 = u64::MAX - 2;
+pub(super) const PAUSE_BATCH: u64 = u64::MAX - 3;
+pub(super) const RESUME_BATCH: u64 = u64::MAX - 4;
 /// Game Speed's frame rates, fastest first: the only rates an ordering
 /// certificate may name. The game's test in `net::lockstep` pins each
 /// selectable speed to one of them.
@@ -696,7 +708,6 @@ pub(super) struct ClientOrdering {
     // own source are that one's, and they set the counter instead of being
     // receipts of what this process sent.
     pub(super) restoring: bool,
-    pub(super) leave: Option<(u64, Vec<u8>)>,
     // Path measurement carried across hop renewals (spec §4.7).
     pub(super) link: crate::link::ClientLink,
 }
@@ -711,7 +722,6 @@ impl ClientOrdering {
             next_batch: 1,
             accepted_through: 0,
             restoring: false,
-            leave: None,
             link: crate::link::ClientLink::new(certificate.tick_hz),
         }
     }
@@ -750,6 +760,7 @@ impl ClientSession {
             return Err(RelayError::Authentication);
         }
         self.ordering = previous.ordering.take();
+        self.leave = previous.leave.take();
         let previous_received = previous.hop_received();
         if let Some(ordering) = self.ordering.as_mut() {
             ordering.link.earlier_hops_received += previous_received;
@@ -920,26 +931,28 @@ impl ClientSession {
         self.encode(CONTROL, &payload, out)
     }
 
+    /// Needs only the hop's session: a player whose match cannot start leaves
+    /// before its first Ready.
     pub(super) fn leave_ordering(&mut self, out: &mut Vec<u8>) -> Result<(), RelayError> {
-        let Some(ordering) = self.ordering.as_ref() else {
-            return Err(RelayError::Unregistered);
-        };
-        if let Some((_, bytes)) = &ordering.leave {
+        if let Some((_, bytes)) = &self.leave {
             out.clone_from(bytes);
             return Ok(());
         }
         // Only this irreversible capability can be sent after readiness or
         // ticket expiry. Cache exact bytes for idempotent terminal retries.
         self.encode(CONTROL, &[LEAVE_REQUEST], out)?;
-        self.ordering
-            .as_mut()
-            .ok_or(RelayError::Unregistered)?
-            .leave = Some((self.sent, out.clone()));
+        self.leave = Some((self.sent, out.clone()));
         Ok(())
     }
 
     pub fn ordering_is_configured(&self) -> bool {
         self.ordering.is_some()
+    }
+
+    /// Whether the relay let this hop in, so that it has a place to leave.
+    /// It stays so while an answer is awaited (`is_ready` does not).
+    pub fn is_admitted(&self) -> bool {
+        self.session.is_some()
     }
 
     /// The last of this source's batches the relay has accepted, from its
@@ -953,12 +966,9 @@ impl ClientSession {
     }
 
     pub(super) fn accepts_ordering_leave_ack(&self, sequence: u64) -> bool {
-        self.ordering.as_ref().is_some_and(|ordering| {
-            ordering
-                .leave
-                .as_ref()
-                .is_some_and(|(sent, _)| *sent == sequence)
-        })
+        self.leave
+            .as_ref()
+            .is_some_and(|(sent, _)| *sent == sequence)
     }
 
     pub(super) fn receive_ordering(&mut self, payload: &[u8]) -> Result<OrderEvent, RelayError> {
@@ -1585,6 +1595,11 @@ struct Source {
     // Last packet from this source that passed authentication and its rate
     // limits, keepalives included, or the latest a federated relay reported.
     heard_ms: u64,
+    // The admission that packet came with, which a source has before its first
+    // Ready binds it to one.
+    heard_from: Option<([u8; 16], u64)>,
+    // When the others stopped waiting for it to load, if they did.
+    given_up_ms: Option<u64>,
 }
 
 /// How far a source runs behind the stream head, from its sampled checksums
@@ -1659,16 +1674,43 @@ struct Pace {
     slowdowns: u32,
     raises: u32,
     speed_changes: u32,
-    // Federated: the coordinator's rate changes for frames after these,
-    // `(frame, rate, source)`, in order, each until its due time passes. A
-    // healed link can deliver several at once.
-    scheduled: VecDeque<(u32, u16, u8)>,
+    // Federated: the coordinator's rate changes for frames after these, in
+    // order, each until its due time passes. A healed link can deliver
+    // several at once.
+    scheduled: VecDeque<ScheduledRate>,
+}
+
+/// A federated rate change: frames after `frame` are due at `rate`.
+#[derive(Clone, Copy)]
+struct ScheduledRate {
+    frame: u32,
+    rate: u16,
+    // VERA: a player's speed, which is also the fastest from there on.
+    ceiling: bool,
 }
 
 impl Pace {
     fn anchor_at(&self, start_ms: u64) -> Option<(u32, u64)> {
         self.anchor
             .map(|(frame, offset)| (frame, start_ms.saturating_add(offset)))
+    }
+
+    /// The last rate change's frame, or 0 before one, and its rate, a
+    /// scheduled one included.
+    fn last_change(&self) -> (u32, u16) {
+        self.scheduled.back().map_or(
+            (self.anchor.map_or(0, |(frame, _)| frame), self.rate),
+            |change| (change.frame, change.rate),
+        )
+    }
+
+    /// The fastest rate once every scheduled change has applied.
+    fn next_ceiling(&self) -> u16 {
+        self.scheduled
+            .iter()
+            .rev()
+            .find(|change| change.ceiling)
+            .map_or(self.ceiling, |change| change.rate)
     }
 
     fn displace(&mut self, paused_for: u64) {
@@ -1748,6 +1790,8 @@ pub(super) struct OrderingRoom {
     paused_at: Option<u64>,
     resumed_at: Option<u64>,
     pause_epoch: u64,
+    // Federated: pauses and speeds decided or asked for.
+    controls: federation::Controls,
     pace: Pace,
     // Merged stream head. A federated relay seals its own sources first, at
     // `sealed`, and merges a frame once every relay has sealed it.
@@ -1809,6 +1853,7 @@ impl OrderingRoom {
             paused_at: None,
             resumed_at: None,
             pause_epoch: 0,
+            controls: federation::Controls::default(),
             pace: Pace {
                 rate: certificate.tick_hz,
                 ceiling: certificate.tick_hz,
@@ -1901,7 +1946,22 @@ impl OrderingRoom {
             && state.admits(principal)
         {
             state.heard_ms = now_ms;
+            state.heard_from = Some(principal);
         }
+    }
+
+    /// Sources the others start or play without: past a loading limit and not
+    /// ready yet. Such a player keeps the place a silent one has during play,
+    /// and a Ready brings them in at any time (README "Missing players").
+    /// None in a federated room, whose start waits for everyone.
+    fn missing(&self) -> u32 {
+        self.sources
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| source.given_up_ms.is_some())
+            .fold(0, |mask, (index, _)| mask | 1 << index)
+            & self.active
+            & !self.ready
     }
 
     pub(super) fn memory(&self) -> usize {
@@ -1936,7 +1996,14 @@ impl OrderingRoom {
     /// varint][next_seq varint][active_sources u32][tick_hz u16]
     /// [start_delay_ms varint][started u8]` (compaction spec §7.3).
     fn status(&self, now_ms: u64) -> Vec<u8> {
-        self.status_of(self.head, self.next_seq, self.active, now_ms)
+        self.status_of(self.head, self.next_seq, self.present(), now_ms)
+    }
+
+    /// The active sources but for those whose own relay reports that they
+    /// left. Their departure is still on its way through the stream, during a
+    /// pause until it ends; a single relay's status drops them at once too.
+    fn present(&self) -> u32 {
+        self.active & !self.controls.gone()
     }
 
     /// `status` with the stream ending at `head` and `next_seq`, `active`
@@ -2037,6 +2104,10 @@ impl OrderingRoom {
             self.paused_at = Some(now_ms);
         } else if let Some(paused_at) = self.paused_at.take() {
             self.resumed_at = Some(now_ms);
+            if self.federated() {
+                // Every relay moved its start when the resume was decided.
+                return Ok(());
+            }
             // Displace wall time instead of generating catch-up frames for the
             // paused interval. The next frame retains its fractional remainder.
             let paused_for = now_ms.saturating_sub(paused_at);
@@ -2070,14 +2141,17 @@ impl OrderingRoom {
     /// pacing ([`Self::continuous_change`]). Pacing switched off or a
     /// federated change still scheduled keeps the rate. A `VO1C` member may
     /// read no rate marker, so under `VO1C` the rate also stays until every
-    /// active source has reported; under `VO2C` every member reads them. Each
-    /// change is a marker after the head's frame end; later frames are due at
-    /// the new rate from its append time.
+    /// active source has reported, but for one the others started without,
+    /// whose Ready must name their build; under `VO2C` every member reads
+    /// them. Each change is a marker after the head's frame end; later frames
+    /// are due at the new rate from its append time.
     fn adjust_pace(&mut self, now_ms: u64, start_ms: u64, federated: bool) {
         if self.certificate.pacing == CertificatePacing::Off
             || !self.pace.scheduled.is_empty()
             || (self.certificate.pacing == CertificatePacing::Legacy
-                && self.active_paces().any(|(_, report)| report.is_none()))
+                && self.active_paces().any(|(source, report)| {
+                    report.is_none() && self.sources[usize::from(source)].given_up_ms.is_none()
+                }))
         {
             return;
         }
@@ -2245,7 +2319,11 @@ impl OrderingRoom {
                 batch_id: RATE_BATCH,
                 opaque: tail,
             });
-            self.pace.scheduled.push_back((frame, rate, source));
+            self.pace.scheduled.push_back(ScheduledRate {
+                frame,
+                rate,
+                ceiling: false,
+            });
         } else {
             let record = Self::encoded_entry(self.next_seq, self.head, RATE_EVENT, &tail);
             if !self.append_records(self.head, vec![record]) {
@@ -2277,7 +2355,12 @@ impl OrderingRoom {
     /// old schedule; later frames are due at the new rate from there. The
     /// schedule counts from the start, so every relay derives the same one.
     fn apply_scheduled_rate(&mut self, now_ms: u64, start: u64) {
-        while let Some(&(frame, rate, _)) = self.pace.scheduled.front() {
+        while let Some(&ScheduledRate {
+            frame,
+            rate,
+            ceiling,
+        }) = self.pace.scheduled.front()
+        {
             let (anchor, offset) = self.pace.anchor.unwrap_or((0, 0));
             let due =
                 offset + u64::from(frame.saturating_sub(anchor)) * 1000 / u64::from(self.pace.rate);
@@ -2285,6 +2368,9 @@ impl OrderingRoom {
                 return;
             }
             self.pace.rate = rate;
+            if ceiling {
+                self.pace.ceiling = rate;
+            }
             self.pace.anchor = Some((frame, due));
             self.pace.scheduled.pop_front();
         }
@@ -2311,29 +2397,27 @@ impl OrderingRoom {
         self.local != self.certificate.sources_mask
     }
 
-    fn supported_pause_sources(&self) -> u32 {
-        if self.federated() {
-            return 0;
-        }
-        self.sources
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| source.pause_supported)
-            .fold(0, |mask, (index, _)| mask | (1 << index))
-    }
-
     /// `[8][supported u32][active u32][request_id varint][epoch varint]
-    /// [paused u8][frame u32]` (compaction spec §7.4).
-    fn pause_status(&self, source: u8) -> Vec<Vec<u8>> {
+    /// [paused u8][frame u32]` (compaction spec §7.4). The request is the
+    /// last this relay holds from `source`, or in a federated match the last
+    /// the coordinator answered.
+    fn pause_status(
+        &mut self,
+        federation: Option<&federation::Federation>,
+        source: u8,
+    ) -> Vec<Vec<u8>> {
         let mut payload = vec![PAUSE_STATUS_EVENT];
-        payload.extend_from_slice(&self.supported_pause_sources().to_le_bytes());
-        payload.extend_from_slice(&self.active.to_le_bytes());
-        varint::write(
+        let supported = self.supported_pause_sources(federation);
+        payload.extend_from_slice(&supported.to_le_bytes());
+        payload.extend_from_slice(&self.present().to_le_bytes());
+        let id = if federation.is_some() {
+            self.told_pause(source)
+        } else {
             self.sources[usize::from(source)]
                 .pause_request
-                .map_or(0, |request| request.id),
-            &mut payload,
-        );
+                .map_or(0, |request| request.id)
+        };
+        varint::write(id, &mut payload);
         varint::write(self.pause_epoch, &mut payload);
         payload.push(u8::from(self.paused_at.is_some()));
         payload.extend_from_slice(&self.head.to_le_bytes());
@@ -2342,6 +2426,7 @@ impl OrderingRoom {
 
     fn control_pause(
         &mut self,
+        federation: Option<&mut federation::Federation>,
         ticket: Ticket,
         payload: &[u8],
         now_ms: u64,
@@ -2366,23 +2451,41 @@ impl OrderingRoom {
             expected_epoch,
             paused: paused != 0,
         };
-        if request.id == 0 {
-            self.sources[usize::from(source)].pause_supported = true;
-            return Ok(self.pause_status(source));
-        }
         let state = &mut self.sources[usize::from(source)];
+        if request.id == 0 {
+            if let Some(federation) = federation {
+                if !state.pause_supported {
+                    federation.controls_changed();
+                }
+                state.pause_supported = true;
+                self.withdraw_requests(source, true);
+                return Ok(self.pause_status(Some(federation), source));
+            }
+            state.pause_supported = true;
+            return Ok(self.pause_status(None, source));
+        }
+        let mut known = false;
         if let Some(previous) = state.pause_request {
             if request.id == previous.id && request != previous {
                 return Ok(error(OrderError::ModifiedRetry, previous.id));
             }
-            if request.id <= previous.id {
-                return Ok(self.pause_status(source));
-            }
+            known = request.id <= previous.id;
         }
-        state.pause_request = Some(request);
+        if !known {
+            state.pause_request = Some(request);
+        }
+        if let Some(federation) = federation {
+            if federation.decides() {
+                self.decide_pause(federation, source, request, now_ms);
+            } else if !known {
+                federation.controls_changed();
+            }
+            return Ok(self.pause_status(Some(federation), source));
+        }
         // Capability agreement belongs to the admitted match principals, not
         // short hop tickets. Each source advertises once its match started.
-        if self.supported_pause_sources() & self.active != self.active
+        if known
+            || self.supported_pause_sources(None) & self.active != self.active
             || self.starts_at.is_none_or(|start| start > now_ms)
             || request.expected_epoch != self.pause_epoch
             || request.paused == self.paused_at.is_some()
@@ -2391,7 +2494,7 @@ impl OrderingRoom {
                     .resumed_at
                     .is_some_and(|at| now_ms.saturating_sub(at) < PAUSE_COOLDOWN_MS))
         {
-            return Ok(self.pause_status(source));
+            return Ok(self.pause_status(None, source));
         }
         if request.paused
             && let Some(journal) = self.journal.as_mut()
@@ -2403,40 +2506,67 @@ impl OrderingRoom {
         if self.storage_failed {
             return Ok(error(OrderError::StorageUnavailable, self.next_seq));
         }
-        Ok(self.pause_status(source))
-    }
-
-    /// VERA: the sources whose games read Speed entries. A federated room
-    /// never changes speed, as it never pauses.
-    fn supported_speed_sources(&self) -> u32 {
-        if self.federated() {
-            return 0;
-        }
-        self.sources
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| source.speed_supported)
-            .fold(0, |mask, (index, _)| mask | (1 << index))
+        Ok(self.pause_status(None, source))
     }
 
     /// `[16][supported u32][active u32][request_id varint][refused u8]`
-    /// (README "Speed"): the last request the relay holds from `source`, and
-    /// why it was refused (0 when it was not).
-    fn speed_status(&self, source: u8) -> Vec<Vec<u8>> {
+    /// (README "Speed"): the last request the relay holds from `source`, or
+    /// in a federated match the last the coordinator answered, and why it was
+    /// refused (0 when it was not).
+    fn speed_status(
+        &mut self,
+        federation: Option<&federation::Federation>,
+        source: u8,
+    ) -> Vec<Vec<u8>> {
         let mut payload = vec![SPEED_STATUS_EVENT];
-        payload.extend_from_slice(&self.supported_speed_sources().to_le_bytes());
-        payload.extend_from_slice(&self.active.to_le_bytes());
-        let request = self
+        let supported = self.supported_speed_sources(federation);
+        payload.extend_from_slice(&supported.to_le_bytes());
+        payload.extend_from_slice(&self.present().to_le_bytes());
+        let (id, refused) = if federation.is_some() {
+            self.told_speed(source)
+        } else {
+            self.sources
+                .get(usize::from(source))
+                .and_then(|source| source.speed_request)
+                .map_or((0, None), |request| (request.id, request.refused))
+        };
+        varint::write(id, &mut payload);
+        payload.push(refused.map_or(0, |refused| refused as u8));
+        vec![payload]
+    }
+
+    /// VERA: why a player's speed request cannot be met now, if it cannot:
+    /// the match has not started or is at its last frame, a player still in
+    /// it takes no speed changes, the rate is none of [`FRAME_RATES`] up to
+    /// the certificate's, the match is paused, or the asker changed it less
+    /// than `SPEED_COOLDOWN_MS` ago.
+    fn speed_refusal(
+        &self,
+        source: u8,
+        frames_per_second: u16,
+        supported: u32,
+        now_ms: u64,
+    ) -> Option<SpeedRefusal> {
+        if self.starts_at.is_none_or(|start| start > now_ms)
+            || supported & self.active != self.active
+            || self.active & (1 << source) == 0
+            || self.head >= self.final_frame()
+            || !FRAME_RATES.contains(&frames_per_second)
+            || frames_per_second > self.certificate.tick_hz
+        {
+            Some(SpeedRefusal::Unavailable)
+        } else if self.paused_at.is_some() || self.controls.stop().is_some() {
+            Some(SpeedRefusal::Paused)
+        } else if self
             .sources
             .get(usize::from(source))
-            .and_then(|source| source.speed_request);
-        varint::write(request.map_or(0, |request| request.id), &mut payload);
-        payload.push(
-            request
-                .and_then(|request| request.refused)
-                .map_or(0, |refused| refused as u8),
-        );
-        vec![payload]
+            .and_then(|state| state.speed_changed_at)
+            .is_some_and(|at| now_ms.saturating_sub(at) < SPEED_COOLDOWN_MS)
+        {
+            Some(SpeedRefusal::Cooldown)
+        } else {
+            None
+        }
     }
 
     /// VERA: a player sets the match's game speed, as gamemd's GAMESPEED
@@ -2451,6 +2581,7 @@ impl OrderingRoom {
     /// The current speed changes nothing and is no refusal.
     fn control_speed(
         &mut self,
+        federation: Option<&mut federation::Federation>,
         ticket: Ticket,
         payload: &[u8],
         now_ms: u64,
@@ -2469,61 +2600,59 @@ impl OrderingRoom {
         if self.active & (1 << source) == 0 {
             return Ok(error(OrderError::Inactive, 0));
         }
-        // What the room lacks for a change, read before the asker's state is
-        // borrowed; a probe (ID 0) returns before it uses them.
-        let final_frame = (MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz)) as u32;
-        let start = self.starts_at.filter(|&start| start <= now_ms);
-        let unavailable = start.is_none()
-            || self.supported_speed_sources() & self.active != self.active
-            || self.head >= final_frame
-            || !FRAME_RATES.contains(&frames_per_second)
-            || frames_per_second > self.certificate.tick_hz;
-        let paused = self.paused_at.is_some();
+        let supported = self.supported_speed_sources(None);
+        let refused = self.speed_refusal(source, frames_per_second, supported, now_ms);
         let Some(state) = self.sources.get_mut(usize::from(source)) else {
             return Ok(error(OrderError::Inactive, 0));
         };
         if id == 0 {
+            if let Some(federation) = federation {
+                if !state.speed_supported {
+                    federation.controls_changed();
+                }
+                state.speed_supported = true;
+                self.withdraw_requests(source, false);
+                return Ok(self.speed_status(Some(federation), source));
+            }
             state.speed_supported = true;
-            return Ok(self.speed_status(source));
+            return Ok(self.speed_status(None, source));
         }
+        let mut known = false;
         if let Some(previous) = state.speed_request {
             if id == previous.id && frames_per_second != previous.frames_per_second {
                 return Ok(error(OrderError::ModifiedRetry, previous.id));
             }
-            if id <= previous.id {
-                return Ok(self.speed_status(source));
-            }
+            known = id <= previous.id;
         }
-        let cooling = state
-            .speed_changed_at
-            .is_some_and(|at| now_ms.saturating_sub(at) < SPEED_COOLDOWN_MS);
-        let refused = if unavailable {
-            Some(SpeedRefusal::Unavailable)
-        } else if paused {
-            Some(SpeedRefusal::Paused)
-        } else if cooling {
-            Some(SpeedRefusal::Cooldown)
-        } else {
-            None
-        };
-        // Held before anything else, so that a retry of the same request is
-        // answered alike.
-        state.speed_request = Some(SpeedRequest {
-            id,
-            frames_per_second,
-            refused,
-        });
-        let Some(start) = start.filter(|_| refused.is_none()) else {
-            return Ok(self.speed_status(source));
+        if !known {
+            // Held before anything else, so that a retry of the same request
+            // is answered alike. A federated match keeps the coordinator's
+            // reason with its answer.
+            state.speed_request = Some(SpeedRequest {
+                id,
+                frames_per_second,
+                refused: refused.filter(|_| federation.is_none()),
+            });
+        }
+        if let Some(federation) = federation {
+            if federation.decides() {
+                self.decide_speed(federation, source, id, frames_per_second, now_ms);
+            } else if !known {
+                federation.controls_changed();
+            }
+            return Ok(self.speed_status(Some(federation), source));
+        }
+        let Some(start) = self.starts_at.filter(|_| !known && refused.is_none()) else {
+            return Ok(self.speed_status(None, source));
         };
         if frames_per_second == self.pace.ceiling {
-            return Ok(self.speed_status(source));
+            return Ok(self.speed_status(None, source));
         }
-        if let Some(journal) = self.journal.as_mut()
-            && !journal.reserve_entries(&[SPEED_ENTRY_BYTES])
-        {
+        if !self.reserve_markers(&[SPEED_ENTRY_BYTES]) {
             // Its retries get the status, which says it was not applied.
-            if let Some(request) = &mut state.speed_request {
+            if let Some(state) = self.sources.get_mut(usize::from(source))
+                && let Some(request) = &mut state.speed_request
+            {
                 request.refused = Some(SpeedRefusal::Unavailable);
             }
             return Ok(error(OrderError::Backpressure, id));
@@ -2544,7 +2673,7 @@ impl OrderingRoom {
         if let Some(state) = self.sources.get_mut(usize::from(source)) {
             state.speed_changed_at = Some(now_ms);
         }
-        Ok(self.speed_status(source))
+        Ok(self.speed_status(None, source))
     }
 
     fn depart(&mut self, source: u8, now_ms: u64) {
@@ -2552,7 +2681,8 @@ impl OrderingRoom {
         if self.active & bit == 0 {
             return;
         }
-        if self.starts_at.is_none() {
+        // The others no longer wait for a missing source, which leaves alone.
+        if self.starts_at.is_none() && self.missing() & bit == 0 {
             if !self.federated() {
                 // An explicit Leave before the start cancels it for every
                 // source, including sources which never reached Ready. Keep an
@@ -2585,7 +2715,7 @@ impl OrderingRoom {
                 batch_id: 0,
                 opaque: if lost { vec![1] } else { Vec::new() },
             });
-        if self.active == 0 && self.paused_at.is_some() {
+        if self.active == 0 && self.paused_at.is_some() && !self.federated() {
             // Both markers were reserved before Pause was accepted. Explicit
             // all-left closes the barrier so the existing departure tail ends.
             if self.append_pause(false, source, now_ms).is_err() {
@@ -2596,17 +2726,18 @@ impl OrderingRoom {
 
     /// A final Ready and a timer tick can arrive in either order. Recheck
     /// all seats here, including those that sent Ready before losing contact.
+    /// Missing sources neither hold the start back nor make it possible.
     fn start_when_ready(&mut self, now_ms: u64) {
         if self.federated() || self.starts_at.is_some() || self.active == 0 {
             return;
         }
+        let awaited = self.active & !self.missing();
         let mut connected = self.sources.iter().enumerate().filter(|(i, source)| {
-            self.active & (1 << i) != 0
-                && now_ms.saturating_sub(source.heard_ms) < LOADING_SILENCE_MS
+            awaited & (1 << i) != 0 && now_ms.saturating_sub(source.heard_ms) < LOADING_SILENCE_MS
         });
         if self.certificate.sources_mask.count_ones() > 1 && connected.nth(1).is_none() {
             self.cancel_loading(now_ms, StartTimeout::Silence);
-        } else if self.ready == self.active {
+        } else if awaited & !self.ready == 0 {
             self.starts_at = Some(now_ms.saturating_add(START_DELAY_MS));
         }
     }
@@ -2616,12 +2747,13 @@ impl OrderingRoom {
         self.cancel(now_ms);
     }
 
-    /// A single relay can let the remaining players start together. With
-    /// only one left, close the attempt just like a Leave before the start.
+    /// A single relay can let the remaining players start together, and keeps
+    /// this one's place ([`Self::missing`]). With only one left, close the
+    /// attempt just like a Leave before the start.
     fn loading_timeout(&mut self, source: u8, silent: u64, now_ms: u64) {
         if self.federated() {
             self.cancel_requested = true;
-        } else if self.active.count_ones() <= 2 {
+        } else if (self.active & !self.missing()).count_ones() <= 2 {
             let reason = if silent >= LOADING_SILENCE_MS {
                 StartTimeout::Silence
             } else {
@@ -2629,22 +2761,32 @@ impl OrderingRoom {
             };
             self.cancel_loading(now_ms, reason);
         } else {
-            self.retire(source, true, now_ms);
+            let state = &mut self.sources[usize::from(source)];
+            state.given_up_ms = Some(now_ms);
+            // Its Ready must name the others' build, so it takes the pauses
+            // and speeds they do, and they need not wait for it to say so.
+            state.pause_supported = true;
+            state.speed_supported = true;
         }
     }
 
-    /// Drop an unready source past its loading limit or a silent player
-    /// during play. A federated startup cannot drop a source alone, so a
-    /// loading source past its limit asks the coordinator to cancel.
+    /// Stop waiting for an unready source past its loading limit, and drop a
+    /// player silent for too long, or a missing one still not ready long after
+    /// that. A federated startup cannot go on without a source, so a loading
+    /// source past its limit asks the coordinator to cancel.
     fn retire_absent(&mut self, now_ms: u64) {
         for source in 0..MAX_PEERS {
             let bit = 1 << source;
             if self.active & self.local & bit == 0 {
                 continue;
             }
-            let silent = now_ms.saturating_sub(self.sources[usize::from(source)].heard_ms);
-            if self.starts_at.is_some() {
-                if silent >= ABSENT_MS {
+            let state = &self.sources[usize::from(source)];
+            let silent = now_ms.saturating_sub(state.heard_ms);
+            let given_up_ms = state.given_up_ms.filter(|_| self.ready & bit == 0);
+            if self.starts_at.is_some() || given_up_ms.is_some() {
+                if silent >= ABSENT_MS
+                    || given_up_ms.is_some_and(|at| now_ms.saturating_sub(at) >= MISSING_LIMIT_MS)
+                {
                     self.retire(source, true, now_ms);
                 }
             } else if self.ready & bit == 0
@@ -2708,7 +2850,9 @@ impl OrderingRoom {
 
     /// VERA: active sources not heard from for `SILENT_NOTICE_MS` since the
     /// start, of those whose silence this relay knows: its own, and those of
-    /// federated relays that report their players' (README "Silence").
+    /// federated relays that report their players' (README "Silence"). A
+    /// missing source is one until its Ready, however well it answers: the
+    /// others see its units stand idle.
     pub(super) fn silent_sources(
         &self,
         federation: Option<&federation::Federation>,
@@ -2717,12 +2861,15 @@ impl OrderingRoom {
         if self.starts_at.is_none_or(|start| start > now_ms) {
             return 0;
         }
-        let known = self.local | federation.map_or(0, federation::Federation::reporting_silence);
+        let known = self.local | federation.map_or(0, |federation| federation.reporting_silence());
+        let missing = self.missing();
         (0..MAX_PEERS)
             .filter(|&source| {
-                self.active & known & (1 << source) != 0
-                    && now_ms.saturating_sub(self.sources[usize::from(source)].heard_ms)
-                        >= SILENT_NOTICE_MS
+                let bit = 1 << source;
+                self.present() & known & bit != 0
+                    && (missing & bit != 0
+                        || now_ms.saturating_sub(self.sources[usize::from(source)].heard_ms)
+                            >= SILENT_NOTICE_MS)
             })
             .fold(0, |mask, source| mask | 1 << source)
     }
@@ -2792,7 +2939,7 @@ impl OrderingRoom {
         } else if source == CONTROL_SOURCE {
             // The coordinator's rate change.
             let rate = u16::from_le_bytes([opaque[0], opaque[1]]);
-            if !admits_rate(self.certificate.tick_hz, self.certificate.pacing, rate) {
+            if !admits_rate(self.pace.next_ceiling(), self.certificate.pacing, rate) {
                 self.storage_failed = true;
                 return;
             }
@@ -2801,7 +2948,11 @@ impl OrderingRoom {
             {
                 self.storage_failed = true;
             }
-            self.pace.scheduled.push_back((frame, rate, opaque[2]));
+            self.pace.scheduled.push_back(ScheduledRate {
+                frame,
+                rate,
+                ceiling: false,
+            });
         } else if batch_id == 0 {
             self.active &= !(1 << source);
         } else {
@@ -2896,7 +3047,8 @@ impl OrderingRoom {
         {
             return;
         }
-        let active = self.active;
+        // A missing player has no world to compare, and never held up another.
+        let active = self.active & !self.missing();
         let reports = self.checksums.entry(frame).or_default();
         if reports.iter().any(|&(reporter, _)| reporter == source) {
             return;
@@ -2946,7 +3098,7 @@ impl OrderingRoom {
         self.desync_found = true;
     }
 
-    fn advance(&mut self, now_ms: u64, federation: Option<&mut federation::Federation>) {
+    fn advance(&mut self, now_ms: u64, mut federation: Option<&mut federation::Federation>) {
         // Before this pass seals anything: every record before the mark was
         // committed by `now_ms`.
         self.watch
@@ -2959,7 +3111,11 @@ impl OrderingRoom {
             return;
         }
         self.retire_absent(now_ms);
-        if self.paused_at.is_some() {
+        // A paused federated relay still merges up to the frame every relay
+        // stops at.
+        if let Some(federation) = federation.as_deref_mut() {
+            self.resume_abandoned(federation, now_ms);
+        } else if self.paused_at.is_some() {
             return;
         }
         let Some(start) = self.starts_at else {
@@ -2976,21 +3132,23 @@ impl OrderingRoom {
         // Frames are sealed a turn at a time, in whole turns from the anchor,
         // so every federated relay seals the same turns. The final frame
         // closes the match whatever its turn.
-        let elapsed = now_ms
-            .saturating_sub(anchor_ms)
-            .saturating_mul(u64::from(self.pace.rate))
-            / 1000;
+        let rate = u64::from(self.pace.rate);
         let turn = u64::from(turn_frames(self.pace.rate));
-        let target = (u64::from(anchor) + elapsed / turn * turn)
-            .min(MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz))
-            as u32;
+        let last = MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz);
+        let due_by = |at: u64| {
+            let elapsed = at.saturating_sub(anchor_ms).saturating_mul(rate) / 1000;
+            (u64::from(anchor) + elapsed / turn * turn).min(last) as u32
+        };
+        let target = due_by(now_ms);
         // Frames past a scheduled change wait for its rate.
         let target = self
             .pace
             .scheduled
             .front()
-            .map_or(target, |&(frame, ..)| target.min(frame));
-        let final_frame = (MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz)) as u32;
+            .map_or(target, |change| target.min(change.frame));
+        let stop = self.controls.stop().unwrap_or(u32::MAX);
+        let target = target.min(stop);
+        let final_frame = self.final_frame();
         if target == final_frame && self.sealed < final_frame {
             for source in 0..MAX_PEERS {
                 if self.active & self.local & (1 << source) != 0 {
@@ -3014,14 +3172,15 @@ impl OrderingRoom {
         };
         // A federated relay contributes its own sources' entries as it seals
         // each frame, and merges only what every relay has sealed.
-        let target = if let Some(federation) = federation {
+        let (target, resumes) = if let Some(federation) = federation {
             while self.sealed < target {
                 self.sealed += 1;
                 for entry in self.pending.get(&self.sealed).into_iter().flatten() {
-                    // Only the coordinator contributes a rate change; the
-                    // others received theirs from it.
+                    // Only the coordinator contributes a control entry; the
+                    // others received theirs from it. A resume went out when
+                    // it was decided.
                     if if entry.source == CONTROL_SOURCE {
-                        federation.is_coordinator()
+                        federation.is_coordinator() && entry.batch_id != RESUME_BATCH
                     } else {
                         self.local & (1 << entry.source) != 0
                     } {
@@ -3034,10 +3193,17 @@ impl OrderingRoom {
                     }
                 }
             }
-            federation.merged_through(self.sealed)
+            // A relay ahead of the coordinator may have sealed past the stop.
+            let merged = federation.merged_through(self.sealed).min(stop);
+            self.controls.release(merged, |late| {
+                now_ms
+                    .checked_sub(late)
+                    .filter(|at| *at >= anchor_ms)
+                    .map_or(0, due_by)
+            })
         } else {
             self.sealed = self.sealed.max(target);
-            self.sealed
+            (self.sealed, false)
         };
         while self.head < target {
             // In-memory protocol fixtures may trim old empty prefixes. A real
@@ -3057,8 +3223,12 @@ impl OrderingRoom {
                 continue;
             }
             let frame = self.head + 1;
+            if !self.merge_resume(now_ms) {
+                return;
+            }
             let mut records = Vec::new();
             let mut controls = Vec::new();
+            let mut paused_by = None;
             if let Some(entries) = self.pending.get_mut(&frame) {
                 // Accepted batches remain executable before their source's
                 // removal at the same boundary; neither is ever rewritten.
@@ -3074,10 +3244,14 @@ impl OrderingRoom {
                 });
                 for entry in entries.iter() {
                     if entry.source == CONTROL_SOURCE {
-                        let kind = if entry.batch_id == DESYNC_BATCH {
-                            DESYNC_EVENT
-                        } else {
-                            RATE_EVENT
+                        let kind = match entry.batch_id {
+                            DESYNC_BATCH => DESYNC_EVENT,
+                            SPEED_BATCH => SPEED_EVENT,
+                            PAUSE_BATCH => {
+                                paused_by = entry.opaque.last().copied();
+                                continue;
+                            }
+                            _ => RATE_EVENT,
                         };
                         controls.push((kind, entry.opaque.clone()));
                     } else if entry.batch_id == 0 {
@@ -3108,12 +3282,11 @@ impl OrderingRoom {
                 FRAME_END_EVENT,
                 &[],
             ));
-            // A federated desync or rate change follows its frame's end on
-            // every relay, as a single relay's marker follows the head's.
-            let desyncs = controls
-                .iter()
-                .filter(|(kind, _)| *kind == DESYNC_EVENT)
-                .count() as u32;
+            // A federated control entry follows its frame's end on every
+            // relay, as a single relay's marker follows the head's.
+            let markers = |of: u8| controls.iter().filter(|(kind, _)| *kind == of).count();
+            let desyncs = markers(DESYNC_EVENT) as u32;
+            let speeds = markers(SPEED_EVENT) as u64;
             for (kind, tail) in controls {
                 records.push(Self::encoded_entry(
                     self.next_seq + records.len() as u64,
@@ -3126,6 +3299,7 @@ impl OrderingRoom {
                 return;
             }
             self.desyncs += desyncs;
+            self.controls.speeds_merged(speeds);
             if let Some(entries) = self.pending.remove(&frame) {
                 for entry in entries {
                     if entry.batch_id != 0 && entry.source != CONTROL_SOURCE {
@@ -3134,10 +3308,29 @@ impl OrderingRoom {
                 }
             }
             self.head = frame;
+            if let Some(source) = paused_by {
+                if self.append_pause(true, source, now_ms).is_err() {
+                    self.storage_failed = true;
+                }
+                if self.storage_failed {
+                    return;
+                }
+            }
+        }
+        // The marker does not wait for the next frame to merge: with another
+        // relay out of reach none does, and the players would be held in a
+        // pause they can neither end nor leave.
+        if resumes && !self.merge_resume(now_ms) {
+            return;
         }
         // A federated match's coordinator decides its rate from every
         // relay's reports; the others follow its rate entries.
-        if coordinator && self.active != 0 && start <= now_ms && self.head < final_frame {
+        if coordinator
+            && self.active != 0
+            && start <= now_ms
+            && self.head < final_frame
+            && self.controls.stop().is_none()
+        {
             self.adjust_pace(now_ms, start, federated);
         }
         // Every source has departed, by Leave, silence past its limit or the
@@ -3224,7 +3417,7 @@ impl OrderingRoom {
     fn push_status_state(&self, now_ms: u64) -> (bool, u32) {
         (
             self.starts_at.is_some_and(|start| start <= now_ms),
-            self.active,
+            self.present(),
         )
     }
 
@@ -3453,8 +3646,15 @@ impl RelayServer {
             else {
                 continue;
             };
-            let superseded = ordering.sources.iter().position(|source| {
-                source.principal.is_some_and(|(player, generation)| {
+            // No Ready bound a missing player, whose last packet names them.
+            let missing = ordering.missing();
+            let superseded = ordering.sources.iter().enumerate().position(|(i, source)| {
+                let known = if missing & (1 << i) == 0 {
+                    source.principal
+                } else {
+                    source.heard_from
+                };
+                known.is_some_and(|(player, generation)| {
                     player == ticket.player && generation < ticket.generation
                 })
             });
@@ -3640,8 +3840,13 @@ impl RelayServer {
             return self.ordering_uplink(message, now, now_ms);
         }
         // Pause and speed requests: what each may append, and its control.
-        type Control =
-            fn(&mut OrderingRoom, Ticket, &[u8], u64) -> Result<Vec<Vec<u8>>, RelayError>;
+        type Control = fn(
+            &mut OrderingRoom,
+            Option<&mut federation::Federation>,
+            Ticket,
+            &[u8],
+            u64,
+        ) -> Result<Vec<Vec<u8>>, RelayError>;
         let control: Option<(usize, Control)> = match payload.first() {
             Some(&PAUSE_REQUEST) => Some((
                 2 * (PAUSE_ENTRY_BYTES + ENTRY_OVERHEAD),
@@ -3668,7 +3873,13 @@ impl RelayServer {
                 .get_mut(&message.ticket.room)
                 .ok_or(RelayError::Unregistered)?;
             let replies = match room.ordering.as_mut() {
-                Some(ordering) => control(ordering, message.ticket, payload, now_ms)?,
+                Some(ordering) => control(
+                    ordering,
+                    room.federation.as_mut(),
+                    message.ticket,
+                    payload,
+                    now_ms,
+                )?,
                 None => error(OrderError::NotConfigured, 0),
             };
             return self.ordering_reply(
@@ -3774,6 +3985,7 @@ impl RelayServer {
                     if let Some(source) = ordering.sources.get_mut(usize::from(peer.ticket.source))
                     {
                         source.heard_ms = peer.link.last_heard_ms;
+                        source.heard_from = Some((peer.ticket.player, peer.ticket.generation));
                     }
                 }
                 ordering
@@ -3789,11 +4001,13 @@ impl RelayServer {
                 // VERA: a loading player's Ready disagrees on the signed match
                 // settings or the initial world. Cancel the start for
                 // everyone now, as its Leave could, instead of letting its
-                // keepalives hold the others until the loading limit drops it
+                // keepalives hold the others until the loading limit passes
                 // and they start without it. A ready source's agreement
-                // stands, so no federated start can be on its way.
+                // stands, so no federated start can be on its way, and nobody
+                // waits for a missing one.
                 let bit = 1 << message.ticket.source;
-                if ordering.starts_at.is_none() && ordering.active & !ordering.ready & bit != 0 {
+                let awaited = ordering.active & !ordering.ready & !ordering.missing();
+                if ordering.starts_at.is_none() && awaited & bit != 0 {
                     ordering.refuse_start(now_ms);
                 }
                 error(OrderError::AgreementMismatch, 0)
