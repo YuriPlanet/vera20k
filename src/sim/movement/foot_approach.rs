@@ -606,6 +606,7 @@ pub(super) fn foot_target_weapon<'r>(
         actor,
         object,
         &combat::combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             actor,
             entities.mission(actor.stable_id()).unwrap_or_default(),
             object,
@@ -1308,7 +1309,7 @@ pub(crate) fn approach_target_is_noop(
     let may_approach = object.can_approach_target
         && actor.drain.target().is_none()
         && actor.bunker.link().installed_in().is_none()
-        && !(actor.passenger_role().in_open_transport() || passive_target);
+        && !(entities.passenger_role(id).in_open_transport() || passive_target);
     if !can_fire
         && (mission == Some(MissionType::Sticky)
             || !may_approach
@@ -1496,7 +1497,7 @@ impl Simulation {
         let may_approach = object.can_approach_target
             && actor.drain.target().is_none()
             && actor.bunker.link().installed_in().is_none()
-            && !(actor.passenger_role().in_open_transport() || passive_target);
+            && !(entities.passenger_role(id).in_open_transport() || passive_target);
         //4D5716..4D57E4: the drop arms ahead of the search. A Sticky mission,
         // or a mover that may not approach off Attack, a human's Area Guard or
         // a computer's Hunt, clears the Target and the destination.
@@ -1531,8 +1532,9 @@ impl Simulation {
             && self
                 .substrate
                 .entities
-                .get(id)
-                .is_some_and(|actor| actor.passenger_role().passenger_count() > 0);
+                .passenger_role(id)
+                .passenger_count()
+                > 0;
         if can_fire && stop_key && in_playfield {
             if !in_limbo && !open_topped_passengers {
                 // Phobos `ApproachTarget.StopWhenInRange` hook at `0x4D5A34`:
@@ -2821,7 +2823,7 @@ fn build_approach_key(
         warhead_ptr,
         drain_active: actor.drain.target().is_some(),
         in_bunker: actor.bunker.link().installed_in().is_some(),
-        in_open_transport: actor.passenger_role().in_open_transport(),
+        in_open_transport: entities.passenger_role(id).in_open_transport(),
         passive_acquired: rules.ares_form()
             && entities.passive_scan(id).is_some_and(|scan| scan.acquired()),
         house_threat_gen,
@@ -3003,7 +3005,7 @@ fn plan_foot_approach_readonly(
     let may_approach = object.can_approach_target
         && actor.drain.target().is_none()
         && actor.bunker.link().installed_in().is_none()
-        && !(actor.passenger_role().in_open_transport() || passive_target);
+        && !(entities.passenger_role(id).in_open_transport() || passive_target);
     if !can_fire
         && (mission == Some(MissionType::Sticky)
             || !may_approach

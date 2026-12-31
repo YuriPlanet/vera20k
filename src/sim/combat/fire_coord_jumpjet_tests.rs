@@ -426,10 +426,7 @@ fn a_jumpjet_that_turned_to_unload_fires_from_its_front() {
             destination: Some(crate::sim::combat::TargetKind::Entity(jet)),
         };
         flight.order(enter, "the rider boards", |sim| {
-            sim.substrate
-                .entities
-                .get(rider)
-                .is_some_and(|rider| rider.passenger_role().is_inside_transport())
+            sim.substrate.entities.passenger_role(rider).is_inside_transport()
         });
         flight.fly_to((16, 10), STATE_GROUND);
         assert_ne!(flight.body_heading(), 0x2000);
@@ -437,8 +434,7 @@ fn a_jumpjet_that_turned_to_unload_fires_from_its_front() {
             Command::UnloadPassengers { transport_id: jet },
             "the rider leaves",
             |sim| {
-                let jet = sim.substrate.entities.get(jet).unwrap();
-                jet.passenger_role().passenger_count() == 0
+                sim.substrate.entities.passenger_role(jet).passenger_count() == 0
             },
         );
         flight.rest();

@@ -144,6 +144,7 @@ pub(super) fn select_weapon<'r>(
                     firer,
                     obj,
                     &combat_weapon::attacker_facts_with_gattling_stage(
+                        entities,
                         firer,
                         firer_mission,
                         obj,
@@ -198,6 +199,7 @@ pub(super) fn select_weapon<'r>(
                 firer,
                 obj,
                 &combat_weapon::attacker_facts_with_gattling_stage(
+                    entities,
                     firer,
                     firer_mission,
                     obj,
@@ -716,6 +718,7 @@ pub(super) fn recheck_infantry_after_action<'r>(
                     actor,
                     obj,
                     &combat_weapon::attacker_facts_with_gattling_stage(
+                        owners.entities,
                         actor,
                         owners.entities.mission_at(slot),
                         obj,
@@ -752,6 +755,7 @@ pub(super) fn recheck_infantry_after_action<'r>(
             actor,
             obj,
             &combat_weapon::attacker_facts_with_gattling_stage(
+                owners.entities,
                 actor,
                 owners.entities.mission_at(slot),
                 obj,

@@ -216,6 +216,7 @@ pub(crate) fn retaliation_weapon_index(
         rules,
         victim_type,
         &attacker_facts_with_gattling_stage(
+            entities,
             victim,
             entities.mission(victim.stable_id()).unwrap_or_default(),
             victim_type,

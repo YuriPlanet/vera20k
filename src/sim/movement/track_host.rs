@@ -1823,8 +1823,10 @@ impl Simulation {
             && !armed
             && entity.is_mission_only()
             && unit_type.is_some_and(|object| object.passengers > 0)
-            && entity
-                .passenger_role()
+            && self
+                .substrate
+                .entities
+                .passenger_role(id)
                 .cargo()
                 .is_some_and(|cargo| !cargo.is_empty())
             && self.team_script_vm.team_for_member(id).is_none();

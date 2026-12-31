@@ -588,7 +588,7 @@ fn kill_self_in_limbo(
     };
     let owner = entity.owner();
     let category = entity.category();
-    let transport = entity.passenger_role().transporter();
+    let transport = entities.passenger_role(id).transporter();
     // `Absorbed` is Techno `+0x439` (`set_infantry_absorber_entry`).
     let absorbed = entity.house_tracking_latches().is_absorbed();
     let type_ref = entity.type_ref();
@@ -728,7 +728,7 @@ pub(crate) fn check_auto_death_owner_change(
             settings.on_owner_change_ignore_revert_on_exit,
             settings.allow_limboed,
             entity.owner(),
-            entity.passenger_role().transporter().is_some(),
+            entities.passenger_role(id).transporter().is_some(),
             entity.seldom.phobos_revert_on_exit_latch.is_held(),
         )
     };

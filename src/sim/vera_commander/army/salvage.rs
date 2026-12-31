@@ -428,7 +428,11 @@ fn neutrals(
                         e.category(),
                         EntityCategory::Infantry | EntityCategory::Unit
                     )
-                    || e.passenger_role().cargo().is_some_and(|c| c.count() != 0)
+                    || sim
+                        .entities()
+                        .passenger_role(e.stable_id())
+                        .cargo()
+                        .is_some_and(|c| c.count() != 0)
                 {
                     return None;
                 }

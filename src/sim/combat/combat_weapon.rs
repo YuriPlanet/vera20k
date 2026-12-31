@@ -512,7 +512,7 @@ pub fn controlled_transport_house(
     interner: &StringInterner,
     rider: &GameEntity,
 ) -> Option<InternedId> {
-    let transport = entities.get(rider.passenger_role().transporter()?)?;
+    let transport = entities.get(entities.passenger_role(rider.stable_id()).transporter()?)?;
     let open_topped = interner
         .object_type(transport.type_ref(), rules)
         .is_some_and(|obj| obj.open_topped);
@@ -719,7 +719,8 @@ pub fn is_armed(
 ) -> bool {
     // Building458DB0 returns true before GetCurrentWeapon for an occupied
     // host, even when the current firing occupant has no weapon.
-    is_occupied(entity, obj) || current_weapon(entity, obj, entities, rules, interner).is_some()
+    is_occupied(entities, entity, obj)
+        || current_weapon(entity, obj, entities, rules, interner).is_some()
 }
 
 /// Aircraft auxiliary+18/41B7F0: the primary projectile selects the attack
@@ -781,7 +782,7 @@ pub(crate) fn open_topped_cargo_range(
     let mut shortest = None;
     // Cargo owns the native head/+30 sequence. Neither limbo nor death
     // filters belong to this reader; boarded passengers are in limbo.
-    for &id in entity.passenger_role().cargo()?.passengers() {
+    for &id in entities.passenger_role(entity.stable_id()).cargo()?.passengers() {
         let Some(passenger) = entities.get(id) else {
             break;
         };
@@ -1629,26 +1630,29 @@ pub fn is_ally_by_object(
 ///   `MissileSpawn=` type is.
 #[inline]
 pub fn attacker_facts(
+    entities: &EntityStore,
     entity: &GameEntity,
     mission: crate::sim::mission::MissionCom,
     obj: &ObjectType,
 ) -> AttackerFacts {
-    attacker_facts_with_gattling_stage(entity, mission, obj, 0)
+    attacker_facts_with_gattling_stage(entities, entity, mission, obj, 0)
 }
 
 /// Build [`AttackerFacts`] with the attacker's gattling stage, read by the
 /// caller from the entity-store gattling column (`EntityStore::gattling`)
-/// before the call: `attacker_facts` takes only a `&GameEntity`, which no
-/// longer owns the column. Callers without a store keep the stage-0
-/// [`attacker_facts`] form.
+/// before the call. The store also answers the passenger-role column
+/// (`open_transport_weapon` / `is_occupied_building`), which the entity no
+/// longer owns.
 #[inline]
 pub fn attacker_facts_with_gattling_stage(
+    entities: &EntityStore,
     entity: &GameEntity,
     mission: crate::sim::mission::MissionCom,
     obj: &ObjectType,
     gattling_stage: i32,
 ) -> AttackerFacts {
     attacker_facts_with_effective_mission_and_gattling_stage(
+        entities,
         entity,
         mission.effective(),
         obj,
@@ -1660,17 +1664,25 @@ pub fn attacker_facts_with_gattling_stage(
 /// effective mission selector without a full [`MissionCom`] copy.
 #[inline]
 pub fn attacker_facts_with_effective_mission(
+    entities: &EntityStore,
     entity: &GameEntity,
     effective_mission: crate::sim::mission::MissionId,
     obj: &ObjectType,
 ) -> AttackerFacts {
-    attacker_facts_with_effective_mission_and_gattling_stage(entity, effective_mission, obj, 0)
+    attacker_facts_with_effective_mission_and_gattling_stage(
+        entities,
+        entity,
+        effective_mission,
+        obj,
+        0,
+    )
 }
 
 /// [`attacker_facts_with_gattling_stage`] for a caller that already carries
 /// the effective mission selector.
 #[inline]
 pub fn attacker_facts_with_effective_mission_and_gattling_stage(
+    entities: &EntityStore,
     entity: &GameEntity,
     effective_mission: crate::sim::mission::MissionId,
     obj: &ObjectType,
@@ -1698,7 +1710,9 @@ pub fn attacker_facts_with_effective_mission_and_gattling_stage(
         current_weapon_number: entity.current_weapon_number(),
         open_transport_weapon: if obj.open_transport_weapon != -1
             && has_attachments
-            && entity.passenger_role().in_open_transport()
+            && entities
+                .passenger_role(entity.stable_id())
+                .in_open_transport()
         {
             Some(obj.open_transport_weapon)
         } else {
@@ -1707,7 +1721,7 @@ pub fn attacker_facts_with_effective_mission_and_gattling_stage(
         gattling_stage,
         deploy_fire_active,
         is_occupied_building: if kind == TechnoKind::Building {
-            is_occupied(entity, obj)
+            is_occupied(entities, entity, obj)
         } else {
             false
         },
@@ -2139,7 +2153,7 @@ fn bunker_air_weapon<'r>(
     interner: &StringInterner,
     armor: Option<ArmorId>,
 ) -> Option<WeaponRecord<'r>> {
-    let occupants = building.passenger_role().occupants();
+    let occupants = entities.passenger_role(building.stable_id()).occupants();
     let ids = occupants.ids();
     // Removing an occupant can leave the saved port past the new end.
     let start = usize::try_from(occupants.fire_index())
@@ -2191,12 +2205,16 @@ fn bunker_air_weapon<'r>(
 /// in RA2 Mode `CanBeOccupied=` alone arms the garrison, with the gun on the
 /// building's own Primary/Secondary ([`ObjectType::occupants_fire`]).
 #[inline]
-pub fn is_occupied(entity: &GameEntity, obj: &ObjectType) -> bool {
+pub fn is_occupied(entities: &EntityStore, entity: &GameEntity, obj: &ObjectType) -> bool {
     entity.category().is_structure()
         && obj.can_be_occupied
         && obj.occupants_fire()
         && entity.has_attachments()
-        && entity.passenger_role().occupants().count() > 0
+        && entities
+            .passenger_role(entity.stable_id())
+            .occupants()
+            .count()
+            > 0
 }
 
 /// `BuildingClass @ 0x00458E00` (vt+0x404): half the shorter side of the
@@ -2241,8 +2259,8 @@ fn occupied_range_crate_factor(building: &GameEntity, entities: Option<&EntitySt
     let Some(entities) = entities else {
         return 1.0;
     };
-    building
-        .passenger_role()
+    entities
+        .passenger_role(building.stable_id())
         .occupants()
         .ids()
         .iter()
@@ -2295,14 +2313,15 @@ pub fn occupied_reach_cells_upgraded(
 /// index is below the occupant count (`+0x694`).
 #[inline]
 pub fn occupant_id_at(
+    entities: &EntityStore,
     entity: &GameEntity,
     obj: &ObjectType,
     fire_index: Option<i32>,
 ) -> Option<u64> {
-    if !is_occupied(entity, obj) {
+    if !is_occupied(entities, entity, obj) {
         return None;
     }
-    let occupants = entity.passenger_role().occupants();
+    let occupants = entities.passenger_role(entity.stable_id()).occupants();
     let index = fire_index.unwrap_or_else(|| occupants.fire_index());
     // Native452742 uses signed DWORD. Unsafe negative/stale slots are not
     // representable object references; do not narrow a valid index to u8.
@@ -2314,18 +2333,26 @@ pub fn occupant_id_at(
 /// (`+0x694`). Past it, none: `BuildingClass::GetWeapon @ 0x004526F0` then
 /// answers the building's own slots, with no wrap.
 #[inline]
-pub fn firing_occupant_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
-    occupant_id_at(entity, obj, None)
+pub fn firing_occupant_id(
+    entities: &EntityStore,
+    entity: &GameEntity,
+    obj: &ObjectType,
+) -> Option<u64> {
+    occupant_id_at(entities, entity, obj, None)
 }
 
 /// NPATCH (#2982, NPExt changelog item 66): the occupant a garrison kill
 /// credits — the rotation slot one step back from the post-advance fire index,
 /// i.e. the shooter. FireAt advanced the index before its bullet killed.
-pub fn garrison_shooter_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
-    if !is_occupied(entity, obj) {
+pub fn garrison_shooter_id(
+    entities: &EntityStore,
+    entity: &GameEntity,
+    obj: &ObjectType,
+) -> Option<u64> {
+    if !is_occupied(entities, entity, obj) {
         return None;
     }
-    let occupants = entity.passenger_role().occupants();
+    let occupants = entities.passenger_role(entity.stable_id()).occupants();
     let count = occupants.ids().len();
     if count == 0 {
         return None;
@@ -2448,7 +2475,7 @@ fn weapon_record_for_armor<'r>(
     armor: impl FnOnce() -> Option<ArmorId>,
 ) -> Option<WeaponRecord<'r>> {
     if index == BUNKER_AIR_WEAPON {
-        return (obj.is_battle_bunker() && is_occupied(entity, obj))
+        return (obj.is_battle_bunker() && is_occupied(entities, entity, obj))
             .then(|| bunker_air_weapon(entity, entities, rules, interner, armor()))
             .flatten();
     }
@@ -2843,10 +2870,15 @@ mod tests {
         let obj = rules.object("TANK").unwrap();
         let mut entity = GameEntity::test_default(1, "TANK", "Americans", 0, 0);
         entity.set_category_for_test(EntityCategory::Unit);
-        let mut attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
+        let entities = EntityStore::default();
+        let mut attacker = attacker_facts(
+            &entities,
+            &entity,
+            crate::sim::mission::MissionCom::default(),
+            obj,
+        );
         // A passenger uses its transport weapon only for a present target.
         attacker.open_transport_weapon = Some(1);
-        let entities = EntityStore::default();
         let interner = crate::sim::intern::test_interner();
         let select = |terrain: &Terrain, target: Option<&TargetKind>| {
             select_weapon_index_against_in_query(

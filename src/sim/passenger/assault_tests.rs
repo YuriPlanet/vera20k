@@ -113,10 +113,9 @@ impl AssaultScene {
         self.sim
             .substrate
             .entities
-            .get(self.bunker)
-            .map_or(0, |bunker| {
-                bunker.passenger_role().occupants().count() as u32
-            })
+            .passenger_role(self.bunker)
+            .occupants()
+            .count() as u32
     }
 
     pub(crate) fn stats(&self, house: &str) -> (u32, u32) {
@@ -149,7 +148,12 @@ fn an_assaulter_kills_the_occupants_of_an_enemy_building() {
     let bunker = sim.substrate.entities.get(scene.bunker).unwrap();
     assert_eq!(sim.interner.resolve(bunker.owner()), "Russians");
     let (boris, boris_status) = sim.substrate.entities.get_with_status(scene.boris).unwrap();
-    assert!(boris_status.is_object_alive() && !boris.passenger_role().is_inside_transport());
+    assert!(boris_status.is_object_alive()
+        && !sim
+            .substrate
+            .entities
+            .passenger_role(scene.boris)
+            .is_inside_transport());
     assert_eq!(boris.category(), EntityCategory::Infantry);
     let splashes = sim
         .substrate

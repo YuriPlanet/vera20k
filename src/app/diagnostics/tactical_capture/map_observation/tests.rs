@@ -555,9 +555,10 @@ fn temporal_snapshots_read_public_owners_without_advancing_state() {
     // A diagnostic fixture exercises independent cargo order and the
     // existing target-head fixture, without modelling gunner callbacks.
     let cargo = sim
-        .entity_mut_for_test(fv)
+        .substrate
+        .entities
+        .passenger_role_mut_for_test(fv)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap();
     cargo.board_forced_chain(&[(cleg, 1.0)]);
@@ -569,7 +570,7 @@ fn temporal_snapshots_read_public_owners_without_advancing_state() {
     victim_entity.set_temporal_for_test(victim_status, TemporalState::warped_by_for_test(cleg));
     let hash = sim.state_hash();
     let rng = sim.rng_state();
-    let snapshot = temporal_observation(sim.entities().get(fv).unwrap());
+    let snapshot = temporal_observation(sim.entities(), sim.entities().get(fv).unwrap());
     assert_eq!(
         snapshot,
         json!({"has_link": false, "warp_target": null, "chain_head": null,
@@ -579,11 +580,11 @@ fn temporal_snapshots_read_public_owners_without_advancing_state() {
     assert_eq!(temporal_sample_count(&snapshot), 3);
     assert_eq!(temporal_sample_count(&Value::Null), 0);
     assert_eq!(
-        temporal_observation(sim.entities().get(cleg).unwrap()),
+        temporal_observation(sim.entities(), sim.entities().get(cleg).unwrap()),
         json!({"has_link": true, "warp_target": null, "chain_head": null,
             "inside_transport": null, "cargo": null})
     );
-    let target = temporal_observation(sim.entities().get(victim).unwrap());
+    let target = temporal_observation(sim.entities(), sim.entities().get(victim).unwrap());
     assert_eq!(target["has_link"], false);
     assert_eq!(target["chain_head"], cleg);
     assert_eq!(sim.state_hash(), hash);

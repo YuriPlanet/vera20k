@@ -295,10 +295,12 @@ pub(crate) fn handle_death(
                 // Phobos `0x702299` returns early for a techno whose
                 // `Transporter` is set; the passenger relation is that field in
                 // VERA, transports and garrisons alike.
-                let transported =
-                    world.substrate.entities.get(dead_id).is_some_and(|entity| {
-                        entity.passenger_role().inside_transport_id().is_some()
-                    });
+                let transported = world
+                    .substrate
+                    .entities
+                    .passenger_role(dead_id)
+                    .inside_transport_id()
+                    .is_some();
                 // Techno702232..70227B jumps to 0x702672 for a low dropped
                 // bomb over water, past the debris, KillPassengers and the
                 // death weapon; ordinary water deaths still run them. The
@@ -756,8 +758,8 @@ fn finish_concrete_death(
         if let Some(transporter) = world
             .substrate
             .entities
-            .get(dead_id)
-            .and_then(|entity| entity.passenger_role().transporter())
+            .passenger_role(dead_id)
+            .transporter()
         {
             remove_gunner(
                 &mut world.substrate,

@@ -2671,6 +2671,7 @@ impl FogState {
 /// non-Infantry object, which native lacks: its start releases the sight
 /// that native's UnInit would.
 pub fn holds_sight(
+    entities: &crate::sim::entity_store::EntityStore,
     entity: &crate::sim::game_entity_state::GameEntity,
     status: crate::sim::entity_store::HotStatus,
     config: &VisionConfig,
@@ -2678,7 +2679,9 @@ pub fn holds_sight(
     !status.is_dying()
         && !status.in_limbo()
         && (!config.require_playfield_membership || status.in_playfield())
-        && !entity.passenger_role().is_inside_transport()
+        && !entities
+            .passenger_role(entity.stable_id())
+            .is_inside_transport()
         && !config.passive_owner(entity.owner())
 }
 

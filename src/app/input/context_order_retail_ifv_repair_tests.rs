@@ -47,22 +47,14 @@ pub fn boarded_ifv(rules: &RuleSet, passenger_type: &str) -> (Simulation, u64, u
     ));
     let grid = sim.path_grid_snapshot().unwrap();
     for _ in 0..240 {
-        if sim
-            .entities()
-            .get(engineer)
-            .unwrap()
-            .passenger_role()
-            .is_inside_transport()
-        {
+        if sim.entities().passenger_role(engineer).is_inside_transport() {
             break;
         }
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
     }
     assert!(
         sim.entities()
-            .get(engineer)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(engineer)
             .inside_transport_id()
             == Some(ifv)
     );

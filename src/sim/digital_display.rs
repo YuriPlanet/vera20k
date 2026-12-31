@@ -91,8 +91,9 @@ pub fn values_for_display(
             (value as i32, object.spawns_number)
         }
         DigitalInfoType::Passengers => (
-            entity
-                .passenger_role()
+            sim.substrate
+                .entities
+                .passenger_role(entity.stable_id())
                 .cargo()
                 .map_or(0, |cargo| cargo.count()) as i32,
             object.passengers,
@@ -130,7 +131,11 @@ pub fn values_for_display(
                 return None;
             }
             (
-                entity.passenger_role().occupants().count(),
+                sim.substrate
+                    .entities
+                    .passenger_role(entity.stable_id())
+                    .occupants()
+                    .count(),
                 i32::try_from(object.max_number_occupants).unwrap_or(i32::MAX),
             )
         }

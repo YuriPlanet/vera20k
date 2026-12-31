@@ -119,10 +119,7 @@ pub(crate) fn eat_passengers(
         }
         return;
     }
-    let Some(cargo) = entities
-        .get(id)
-        .and_then(|entity| entity.passenger_role().cargo())
-    else {
+    let Some(cargo) = entities.passenger_role(id).cargo() else {
         return;
     };
     let passengers = cargo.passengers().to_vec();
@@ -281,8 +278,8 @@ fn delete_passenger(
     // The transport's list splice and `--NumPassengers` happen before every
     // effect below.
     if let Some(cargo) = entities
-        .get_mut(transport)
-        .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+        .get_mut_with_passenger_role(transport)
+        .and_then(|(_, role)| role.cargo_mut())
     {
         cargo.disembark(poor_guy);
     }
@@ -357,8 +354,8 @@ fn delete_passenger(
             settings.soylent_multiplier,
         ));
         let nested = entities
-            .get(poor_guy)
-            .and_then(|passenger| passenger.passenger_role().cargo())
+            .passenger_role(poor_guy)
+            .cargo()
             .map(|cargo| cargo.passengers().to_vec())
             .unwrap_or_default();
         for passenger in nested {

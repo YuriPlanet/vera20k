@@ -12,6 +12,19 @@ use crate::sim::power_system::*;
 
 fn insert_on_map_building(store: &mut EntityStore, (building, hp): (GameEntity, i32)) {
     let id = store.insert(building);
+    finish_on_map_building(store, id, hp);
+}
+
+fn insert_on_map_building_with_passenger_role(
+    store: &mut EntityStore,
+    (building, hp): (GameEntity, i32),
+    role: crate::sim::passenger::PassengerRole,
+) {
+    let id = store.insert_with_passenger_role_for_test(building, role);
+    finish_on_map_building(store, id, hp);
+}
+
+fn finish_on_map_building(store: &mut EntityStore, id: u64, hp: i32) {
     store.health_mut_for_test(id).unwrap().set_for_test(hp);
     let status = store.status_mut_for_test(id).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
@@ -525,9 +538,11 @@ fn original_signed_health_power_corpus_through_owner_recalculation() {
         let mut cargo = crate::sim::passenger::PassengerCargo::new(occupants, 0.0);
         cargo.set_passengers_for_test((0..occupants).map(|i| 100 + u64::from(i)).collect());
         cargo.set_passenger_sizes_for_test(vec![1.0; occupants as usize]);
-        building
-            .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
-        insert_on_map_building(&mut store, (building, building_hp));
+        insert_on_map_building_with_passenger_role(
+            &mut store,
+            (building, building_hp),
+            crate::sim::passenger::PassengerRole::transport(cargo),
+        );
         // Supply existing aggregate output with a signed-HP Power=1 source.
         insert_on_map_building(
             &mut store,

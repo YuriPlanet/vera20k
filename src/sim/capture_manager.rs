@@ -261,7 +261,7 @@ pub fn selected_capture_link_coordinates(
     if entity.capture_manager().is_some() {
         return links;
     }
-    if let Some(cargo) = entity.passenger_role().cargo() {
+    if let Some(cargo) = entities.passenger_role(id).cargo() {
         for passenger in cargo.passengers() {
             links.extend(capture_link_coordinates_inner(
                 entities,
@@ -378,10 +378,7 @@ fn capture_link_coordinates_inner(
 pub(crate) fn outermost_transporter(entities: &EntityStore, id: u64) -> Option<u64> {
     let mut current = id;
     for _ in 0..8 {
-        let Some(next) = entities
-            .get(current)
-            .and_then(|entity| entity.passenger_role().transporter())
-        else {
+        let Some(next) = entities.passenger_role(current).transporter() else {
             break;
         };
         if next == id || entities.get(next).is_none() {

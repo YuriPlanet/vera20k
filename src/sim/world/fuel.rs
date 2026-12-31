@@ -668,7 +668,11 @@ impl Simulation {
             if !status.reachable_in_cell_list(hot.is_alive())
                 || status.is_offline()
                 || status.is_warped_out()
-                || e.passenger_role().is_inside_transport()
+                || self
+                    .substrate
+                    .entities
+                    .passenger_role(id)
+                    .is_inside_transport()
             {
                 if !building && (read(keys.position) > 0 || read(keys.pumping) != 0) {
                     suspended.push(id);

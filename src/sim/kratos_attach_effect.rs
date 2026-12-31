@@ -330,7 +330,7 @@ fn outermost_owner(entities: &EntityStore, start: Option<u64>) -> Option<u64> {
         let Some(entity) = entities.get(current) else {
             return Some(current);
         };
-        if let Some(transport) = entity.passenger_role().inside_transport_id() {
+        if let Some(transport) = entities.passenger_role(current).inside_transport_id() {
             current = transport;
         } else {
             return Some(current);
@@ -345,14 +345,18 @@ fn passenger_ae_modes(
     rules: &RuleSet,
     transport: u64,
 ) -> Vec<i32> {
-    let Some(entity) = entities.get(transport) else {
+    let Some(_entity) = entities.get(transport) else {
         return Vec::new();
     };
     let mut modes = Vec::new();
-    let passengers: Vec<u64> = if let Some(cargo) = entity.passenger_role().cargo() {
+    let passengers: Vec<u64> = if let Some(cargo) = entities.passenger_role(transport).cargo() {
         cargo.passengers().to_vec()
     } else {
-        entity.passenger_role().occupants().ids().to_vec()
+        entities
+            .passenger_role(transport)
+            .occupants()
+            .ids()
+            .to_vec()
     };
     for passenger in passengers {
         if let Some(passenger_entity) = entities.get(passenger)
@@ -1442,8 +1446,8 @@ pub(crate) fn update_entity(
         return actions;
     }
     let in_transport = entities
-        .get(id)
-        .and_then(|entity| entity.passenger_role().inside_transport_id())
+        .passenger_role(id)
+        .inside_transport_id()
         .is_some();
     let mut state = entities
         .get_mut(id)
@@ -3525,9 +3529,7 @@ pub(crate) fn feedback(
     {
         return;
     }
-    let in_transport = entities
-        .get(holder)
-        .and_then(|entity| entity.passenger_role().inside_transport_id());
+    let in_transport = entities.passenger_role(holder).inside_transport_id();
     let outer = outermost_owner(entities, Some(holder)).unwrap_or(holder);
     let target = if in_transport.is_some() {
         outer
@@ -6037,6 +6039,7 @@ impl Simulation {
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         let facts = combat_weapon::attacker_facts(
+            &self.substrate.entities,
             attacker,
             self.substrate.entities.mission_at(slot),
             attacker_obj,
@@ -8723,7 +8726,7 @@ impl Simulation {
         }
         let host_elite = crate::sim::combat::gattling::is_elite(entity);
         let state = entity.kratos_attach_effects().clone();
-        let transporter = entity.passenger_role().transporter();
+        let transporter = self.substrate.entities.passenger_role(holder).transporter();
         let in_transport = transporter.is_some();
         let transport_alternate_flh = transporter.and_then(|transport_id| {
             kratos_transport_alternate_flh(
@@ -9024,8 +9027,8 @@ fn kratos_transport_alternate_flh(
     transport_id: u64,
 ) -> Option<[i32; 3]> {
     let transport = entities.get(transport_id)?;
-    let position = transport
-        .passenger_role()
+    let position = entities
+        .passenger_role(transport_id)
         .cargo()?
         .passengers()
         .iter()

@@ -138,6 +138,7 @@ fn chosen_weapon_for(
         rules,
         object,
         &attacker_facts_with_gattling_stage(
+            &sim.substrate.entities,
             actor,
             sim.substrate
                 .entities

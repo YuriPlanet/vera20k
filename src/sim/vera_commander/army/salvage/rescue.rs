@@ -187,8 +187,7 @@ pub(super) fn transfer<'a>(
     use super::super::super::model::{Part, isqrt};
     let aboard = sim
         .entities()
-        .get(u.id)?
-        .passenger_role()
+        .passenger_role(u.id)
         .cargo()
         .and_then(|cargo| cargo.passengers().last().copied());
     if let Some(id) = aboard {

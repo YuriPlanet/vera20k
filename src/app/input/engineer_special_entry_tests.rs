@@ -124,7 +124,9 @@ fn ordinary_and_planned_hospital_clicks_enter_heal_and_exit_after_save_load() {
                 .get_with_core(actor)
                 .expect("treatment must not consume an engineer");
             let patient_status = patient_core.status();
-            if !entered && patient.passenger_role().inside_transport_id() == Some(hover.stable_id) {
+            if !entered
+                && sim.entities().passenger_role(actor).inside_transport_id() == Some(hover.stable_id)
+            {
                 entered = true;
                 assert!(patient_status.in_limbo());
                 assert!(patient.has_live_contact_with(hover.stable_id));
@@ -142,7 +144,7 @@ fn ordinary_and_planned_hospital_clicks_enter_heal_and_exit_after_save_load() {
                 assert!(sim.rebuild_dynamic_navigation(&rules));
             } else if entered
                 && !patient_status.in_limbo()
-                && patient.passenger_role().inside_transport_id().is_none()
+                && sim.entities().passenger_role(actor).inside_transport_id().is_none()
             {
                 assert_eq!(patient_core.health().current(), 75);
                 left = true;
@@ -159,11 +161,7 @@ fn ordinary_and_planned_hospital_clicks_enter_heal_and_exit_after_save_load() {
             "infantry repair is free"
         );
         assert_eq!(
-            sim.entities()
-                .get(hover.stable_id)
-                .unwrap()
-                .passenger_role()
-                .passenger_count(),
+            sim.entities().passenger_role(hover.stable_id).passenger_count(),
             0
         );
         assert!(sim.planning_paths(owner).is_empty());

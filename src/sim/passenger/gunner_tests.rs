@@ -110,9 +110,7 @@ fn spawn_and_board(sim: &mut Simulation, rules: &RuleSet, passenger_type: &str) 
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
-        if entity(sim, passenger)
-            .passenger_role()
-            .is_inside_transport()
+        if sim.substrate.entities.passenger_role(passenger).is_inside_transport()
         {
             break;
         }
@@ -122,15 +120,20 @@ fn spawn_and_board(sim: &mut Simulation, rules: &RuleSet, passenger_type: &str) 
 }
 
 fn assert_boarded(sim: &Simulation, ifv: u64, passenger: u64) {
-    let cargo = entity(sim, ifv)
-        .passenger_role()
+    let cargo = sim
+        .substrate
+        .entities
+        .passenger_role(ifv)
         .cargo()
         .expect("IFV cargo");
     assert_eq!(cargo.passengers(), [passenger]);
     assert_eq!(cargo.passenger_sizes(), [1.0]);
     assert_eq!(cargo.total_size(), 1);
     let pax = entity(sim, passenger);
-    assert_eq!(pax.passenger_role().inside_transport(), Some((ifv, false)));
+    assert_eq!(
+        sim.substrate.entities.passenger_role(passenger).inside_transport(),
+        Some((ifv, false))
+    );
     assert!(sim.substrate.entities.in_limbo(passenger));
     assert!(!sim.live_object_order_snapshot().contains(&passenger));
 }
@@ -170,12 +173,12 @@ fn unload_at_clear_exit(sim: &mut Simulation, rules: &RuleSet, ifv: u64, passeng
     );
     assert_selection(sim, ifv, (0, 0));
     assert_current_weapon(sim, rules, ifv, "HoverMissile");
-    let cargo = entity(sim, ifv).passenger_role().cargo().unwrap();
+    let cargo = sim.substrate.entities.passenger_role(ifv).cargo().unwrap();
     assert!(cargo.is_empty());
     assert!(cargo.passenger_sizes().is_empty());
     assert_eq!(cargo.total_size(), 0);
     let pax = entity(sim, passenger);
-    assert!(pax.passenger_role().is_none());
+    assert!(sim.substrate.entities.passenger_role(passenger).is_none());
     assert!(!sim.substrate.entities.in_limbo(passenger));
     assert_eq!((pax.position.rx(), pax.position.ry()), exit);
     assert_eq!(
@@ -238,7 +241,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
     let (mut sim, grid) = arena(rules);
     let (ifv, engineer) = spawn_and_board(&mut sim, rules, "ENGINEER");
     let initial_cargo =
-        serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap();
+        serde_json::to_value(sim.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap();
     let boat = sim.spawn_object("LCRF", OWNER, 16, 19, 64, rules).unwrap();
     assert!(crate::sim::passenger::can_enter_transport(
         sim.playfield_bounds(),
@@ -265,17 +268,17 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
     ));
     for _ in 0..600 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
-        if entity(&sim, ifv).passenger_role().is_inside_transport() {
+        if sim.substrate.entities.passenger_role(ifv).is_inside_transport() {
             break;
         }
     }
     assert_eq!(
-        entity(&sim, ifv).passenger_role().inside_transport_id(),
+        sim.substrate.entities.passenger_role(ifv).inside_transport_id(),
         Some(boat)
     );
     assert_boarded(&sim, ifv, engineer);
     assert_selection(&sim, ifv, (1, 2));
-    let outer_cargo = entity(&sim, boat).passenger_role().cargo().unwrap();
+    let outer_cargo = sim.substrate.entities.passenger_role(boat).cargo().unwrap();
     assert_eq!(outer_cargo.passengers(), [ifv]);
     assert_eq!(outer_cargo.total_size(), 3);
 
@@ -285,9 +288,8 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
     dangling
         .substrate
         .entities
-        .get_mut(ifv)
+        .passenger_role_mut_for_test(ifv)
         .unwrap()
-        .passenger_role_mut_for_test()
         .set_inside_transport(u64::MAX, false);
     let error = dangling.restore_after_snapshot_load().unwrap_err();
     assert!(format!("{error:?}").contains("passenger_role.inside"));
@@ -300,7 +302,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
     sim.install_resolved_terrain_for_new_map(terrain_template);
     assert!(sim.rebuild_dynamic_navigation(rules));
     assert_eq!(
-        entity(&sim, ifv).passenger_role().inside_transport_id(),
+        sim.substrate.entities.passenger_role(ifv).inside_transport_id(),
         Some(boat)
     );
     assert_boarded(&sim, ifv, engineer);
@@ -331,12 +333,12 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
         Ok(())
     );
     assert_eq!(
-        entity(&sim, ifv).passenger_role().inside_transport_id(),
+        sim.substrate.entities.passenger_role(ifv).inside_transport_id(),
         None
     );
     assert!(!sim.substrate.entities.in_limbo(ifv));
     assert_eq!(
-        serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap(),
+        serde_json::to_value(sim.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap(),
         initial_cargo
     );
     assert_boarded(&sim, ifv, engineer);
@@ -354,8 +356,10 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
-        if entity(&sim, engineer)
-            .passenger_role()
+        if sim
+            .substrate
+            .entities
+            .passenger_role(engineer)
             .is_inside_transport()
         {
             break;
@@ -384,7 +388,7 @@ fn retail_ifv_boarding_and_departure_retry_keep_one_selection_owner() {
         assert_selection(&sim, ifv, expected);
         assert_current_weapon(&sim, rules, ifv, weapon);
         let before_cargo =
-            serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap();
+            serde_json::to_value(sim.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap();
         assert_eq!(
             depart_cargo_head(
                 &mut sim,
@@ -404,7 +408,7 @@ fn retail_ifv_boarding_and_departure_retry_keep_one_selection_owner() {
         assert_current_weapon(&sim, rules, ifv, weapon);
         assert_boarded(&sim, ifv, passenger);
         assert_eq!(
-            serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap(),
+            serde_json::to_value(sim.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap(),
             before_cargo,
             "{passenger_type}: a refused exit restores exact cargo bookkeeping"
         );
@@ -424,7 +428,7 @@ fn retail_empty_ifv_departure_resets_selection_without_a_passenger() {
         .expect("spawn retail FV");
     assert_selection(&sim, ifv, (0, 0));
     let initial_cargo =
-        serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap();
+        serde_json::to_value(sim.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap();
     for initial in [(0, 0), (2, 1)] {
         // The native Foot4DE710 -> Unit7464E0 null-passenger control resets
         // even an already-empty hold. Select the stale mode with the same
@@ -449,7 +453,7 @@ fn retail_empty_ifv_departure_resets_selection_without_a_passenger() {
         assert_selection(&sim, ifv, (0, 0));
         assert_current_weapon(&sim, rules, ifv, "HoverMissile");
         assert_eq!(
-            serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap(),
+            serde_json::to_value(sim.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap(),
             initial_cargo
         );
     }
@@ -464,7 +468,7 @@ fn retail_boarded_ifv_snapshot_restores_selection_and_cargo_then_unloads() {
     let (mut sim, _) = arena(rules);
     let (ifv, passenger) = spawn_and_board(&mut sim, rules, "ENGINEER");
     assert_selection(&sim, ifv, (1, 2));
-    let cargo = serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap();
+    let cargo = serde_json::to_value(sim.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap();
     let terrain_template = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let bytes = GameSnapshot::save(&sim, 0, 0, "ifv gunner", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("IFV snapshot").sim;
@@ -480,7 +484,7 @@ fn retail_boarded_ifv_snapshot_restores_selection_and_cargo_then_unloads() {
     assert_current_weapon(&restored, rules, ifv, "RepairBullet");
     assert_boarded(&restored, ifv, passenger);
     assert_eq!(
-        serde_json::to_value(entity(&restored, ifv).passenger_role().cargo().unwrap()).unwrap(),
+        serde_json::to_value(restored.substrate.entities.passenger_role(ifv).cargo().unwrap()).unwrap(),
         cargo
     );
     unload_at_clear_exit(&mut restored, rules, ifv, passenger);
@@ -797,7 +801,7 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
         crate::sim::mission::MissionId::NONE,
         "he does not idle"
     );
-    assert!(!pax.passenger_role().is_inside_transport());
+    assert!(!sim.substrate.entities.passenger_role(passenger).is_inside_transport());
 }
 
 #[test]

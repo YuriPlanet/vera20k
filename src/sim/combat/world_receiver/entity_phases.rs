@@ -355,8 +355,8 @@ pub(super) fn retaliation_source(entities: &EntityStore, rules: &RuleSet, attack
     }
     entities
         .get(attacker_id)
-        .filter(|source| source.passenger_role().in_open_transport())
-        .and_then(|source| source.passenger_role().transporter())
+        .filter(|_| entities.passenger_role(attacker_id).in_open_transport())
+        .and_then(|_| entities.passenger_role(attacker_id).transporter())
         .unwrap_or(attacker_id)
 }
 

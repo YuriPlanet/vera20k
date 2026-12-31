@@ -282,6 +282,7 @@ fn attack_voice_request<'a>(
         entity,
         object,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             entity,
             entities.mission_at(slot),
             object,

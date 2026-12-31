@@ -848,7 +848,7 @@ fn recalculate_power_for_owner(
         let mut output_contribution: i32 = obj.power.max(0);
         let extra_output = obj.extra_power.output();
         if obj.absorbs_passengers() && extra_output > 0 {
-            let occupants = entity.passenger_role().cargo().map_or(0, |c| c.count()) as i32;
+            let occupants = entities.passenger_role(id).cargo().map_or(0, |c| c.count()) as i32;
             if occupants > 0 {
                 output_contribution =
                     output_contribution.wrapping_add(extra_output.wrapping_mul(occupants));

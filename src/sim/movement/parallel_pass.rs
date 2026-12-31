@@ -839,8 +839,10 @@ fn can_pure_cross_cell(
         && !status.in_limbo()
         && entity.seldom.tether.partner().is_none()
         && !(view.entry.rules.ares_form() && entity.parasite().eater().is_some())
-        && !entity
-            .passenger_role()
+        && !view
+            .entry
+            .entities
+            .passenger_role(id)
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty())
         && crate::sim::occupancy::cell_list_layer_for_entity(entity, status, view.entry.terrain)
@@ -2235,8 +2237,10 @@ fn compute_track_fresh_accept(
     if cell.0 < 0
         || cell.1 < 0
         || (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
-        || entity
-            .passenger_role()
+        || view
+            .entry
+            .entities
+            .passenger_role(id)
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty())
     {
@@ -2670,8 +2674,10 @@ fn compute_active_track(
     // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
     if (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
-        || entity
-            .passenger_role()
+        || view
+            .entry
+            .entities
+            .passenger_role(id)
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty())
     {

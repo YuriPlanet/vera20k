@@ -130,13 +130,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
             .find(|e| sim.interner().resolve(e.type_ref()) == "CIV1")
             .unwrap()
             .stable_id();
-        let cargo = sim
-            .entities()
-            .get(plane)
-            .unwrap()
-            .passenger_role()
-            .cargo()
-            .unwrap()
+        let cargo = sim.entities().passenger_role(plane).cargo().unwrap()
             .passengers()
             .to_vec();
         assert_eq!(cargo.len(), 2, "Full attaches both members before flight");

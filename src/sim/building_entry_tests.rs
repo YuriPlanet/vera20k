@@ -149,14 +149,14 @@ fn absorb(sim: &mut Simulation, rules: &RuleSet, building: u64, count: usize) {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("absorbed infantry");
+        sim.substrate.entities.set_passenger_role_for_test(
+            id,
+            PassengerRole::inside_for_test(building, false),
+        );
         sim.substrate
             .entities
-            .get_mut(id)
+            .passenger_role_mut_for_test(building)
             .unwrap()
-            .set_passenger_role_for_test(PassengerRole::inside_for_test(building, false));
-        let building = sim.substrate.entities.get_mut(building).unwrap();
-        building
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .board_forced_chain(&[(id, 1.0)]);
@@ -272,8 +272,9 @@ fn install_state(sim: &Simulation, bunker: u64) -> (BunkerState, Option<u64>) {
 }
 
 fn occupants(sim: &Simulation, building: u64) -> Vec<u64> {
-    entity(sim, building)
-        .passenger_role()
+    sim.substrate
+        .entities
+        .passenger_role(building)
         .occupants()
         .ids()
         .to_vec()
@@ -721,8 +722,9 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     let passenger = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
     assert!(seek(&mut sim, &rules, passenger));
     assert!(run_until(&mut sim, &rules, &grid, 300, |sim| {
-        entity(sim, passenger)
-            .passenger_role()
+        sim.substrate
+            .entities
+            .passenger_role(passenger)
             .inside_transport_id()
             == Some(reactor)
     }));
@@ -809,7 +811,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
         block_foot(&mut sim, cell, true);
     }
 
-    let held = serde_json::to_value(entity(&sim, reactor).passenger_role().cargo()).unwrap();
+    let held = serde_json::to_value(sim.substrate.entities.passenger_role(reactor).cargo()).unwrap();
     let health = sim.substrate.entities.health(passenger).unwrap().current();
     let mut expected_rng = sim.scenario_rng.clone();
     expected_rng.next_range_u32_inclusive(0, 2);
@@ -821,13 +823,14 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        serde_json::to_value(entity(&sim, reactor).passenger_role().cargo()).unwrap(),
+        serde_json::to_value(sim.substrate.entities.passenger_role(reactor).cargo()).unwrap(),
         held,
         "the failed search reinserts the popped passenger at the cargo head"
     );
     assert_eq!(
-        entity(&sim, passenger)
-            .passenger_role()
+        sim.substrate
+            .entities
+            .passenger_role(passenger)
             .inside_transport_id(),
         Some(reactor)
     );
@@ -898,8 +901,9 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        entity(&sim, reactor)
-            .passenger_role()
+        sim.substrate
+            .entities
+            .passenger_role(reactor)
             .cargo()
             .unwrap()
             .is_empty()
@@ -961,8 +965,10 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
     let (mut sim, _) = arena(&rules);
     let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
     absorb(&mut sim, &rules, reactor, 1);
-    let passenger = entity(&sim, reactor)
-        .passenger_role()
+    let passenger = sim
+        .substrate
+        .entities
+        .passenger_role(reactor)
         .cargo()
         .unwrap()
         .passengers()[0];
@@ -996,7 +1002,7 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
     let expected_state = expected_rng.logical_state();
 
     let cargo_before =
-        serde_json::to_value(entity(&sim, reactor).passenger_role().cargo()).unwrap();
+        serde_json::to_value(sim.substrate.entities.passenger_role(reactor).cargo()).unwrap();
     let health_before = sim.substrate.entities.health(passenger).unwrap().current();
     sim.substrate
         .entities
@@ -1016,13 +1022,15 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
         &mut crate::sim::world::FrameEffects::default(),
     );
 
-    let released = entity(&sim, passenger);
     assert_eq!(
-        serde_json::to_value(entity(&sim, reactor).passenger_role().cargo()).unwrap(),
+        serde_json::to_value(sim.substrate.entities.passenger_role(reactor).cargo()).unwrap(),
         cargo_before
     );
     assert_eq!(
-        released.passenger_role().inside_transport_id(),
+        sim.substrate
+            .entities
+            .passenger_role(passenger)
+            .inside_transport_id(),
         Some(reactor)
     );
     assert!(sim.substrate.entities.in_limbo(passenger));
@@ -1055,16 +1063,14 @@ fn a_unit_absorber_unloads_a_vehicle_into_a_nearby_passable_cell() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("absorbed unit");
+    sim.substrate.entities.set_passenger_role_for_test(
+        passenger,
+        PassengerRole::inside_for_test(building, false),
+    );
     sim.substrate
         .entities
-        .get_mut(passenger)
+        .passenger_role_mut_for_test(building)
         .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(building, false));
-    sim.substrate
-        .entities
-        .get_mut(building)
-        .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap()
         .board_forced_chain(&[(passenger, 1.0)]);
@@ -1083,8 +1089,9 @@ fn a_unit_absorber_unloads_a_vehicle_into_a_nearby_passable_cell() {
     );
     assert!((14..=16).contains(&delay));
     assert!(
-        entity(&sim, building)
-            .passenger_role()
+        sim.substrate
+            .entities
+            .passenger_role(building)
             .cargo()
             .unwrap()
             .is_empty()
@@ -1098,8 +1105,9 @@ fn a_unit_absorber_unloads_a_vehicle_into_a_nearby_passable_cell() {
             .cell_marked()
     );
     assert_eq!(
-        entity(&sim, passenger)
-            .passenger_role()
+        sim.substrate
+            .entities
+            .passenger_role(passenger)
             .inside_transport_id(),
         None
     );
@@ -1171,8 +1179,9 @@ fn absorbed_infantry_tracking_is_restored_after_building_death_and_sale() {
         let passenger = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
         assert!(seek(&mut sim, &rules, passenger));
         assert!(run_until(&mut sim, &rules, &grid, 300, |sim| {
-            entity(sim, passenger)
-                .passenger_role()
+            sim.substrate
+                .entities
+                .passenger_role(passenger)
                 .inside_transport_id()
                 == Some(reactor)
         }));
@@ -1297,9 +1306,8 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     for id in 1000..1005 {
         sim.substrate
             .entities
-            .get_mut(near)
+            .passenger_role_mut_for_test(near)
             .unwrap()
-            .passenger_role_mut_for_test()
             .occupants_mut()
             .add_for_test(id);
     }

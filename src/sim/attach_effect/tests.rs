@@ -566,13 +566,10 @@ fn duration_firepower_folds_open_topped_type_multipliers() {
     let passenger = sim
         .spawn_object("E1", "Americans", 21, 20, 0, &rules)
         .expect("passenger");
-    sim.substrate
-        .entities
-        .get_mut(passenger)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
-            transport, true,
-        ));
+    sim.substrate.entities.set_passenger_role_for_test(
+        passenger,
+        crate::sim::passenger::PassengerRole::boarded_for_test(transport, true),
+    );
     let factors = attach_effect_duration_factors(
         &sim.substrate.entities,
         &sim.interner,
@@ -1228,11 +1225,7 @@ fn only_a_boarded_rider_inherits_open_topped_range_modifiers() {
         (unloaded, carrier),
         (PassengerRole::default(), rider),
     ] {
-        sim.substrate
-            .entities
-            .get_mut(rider)
-            .unwrap()
-            .set_passenger_role_for_test(role);
+        sim.substrate.entities.set_passenger_role_for_test(rider, role);
         assert_eq!(
             range_modifier_source(
                 sim.substrate.entities.get(rider).unwrap(),
@@ -1269,13 +1262,10 @@ fn an_open_topped_transport_weapons_disable_returns_out_of_range() {
     let rider = spawn(&mut sim, &rules, "RIDER", "Russians", 20, 20);
     let transport = spawn(&mut sim, &rules, "TRANSPORT", "Russians", 21, 20);
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 24, 20);
-    sim.substrate
-        .entities
-        .get_mut(rider)
-        .expect("rider")
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
-            transport, true,
-        ));
+    sim.substrate.entities.set_passenger_role_for_test(
+        rider,
+        crate::sim::passenger::PassengerRole::boarded_for_test(transport, true),
+    );
     assert_eq!(
         fire_error_for(&sim, &rules, rider, "RIDER", target),
         FireError::Ok
@@ -1308,13 +1298,10 @@ fn an_open_topped_general_check_rejects_passenger_fire() {
     let rider = spawn(&mut sim, &rules, "RIDER", "Russians", 20, 20);
     let transport = spawn(&mut sim, &rules, "TRANSPORT", "Russians", 21, 20);
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 24, 20);
-    sim.substrate
-        .entities
-        .get_mut(rider)
-        .expect("rider")
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
-            transport, true,
-        ));
+    sim.substrate.entities.set_passenger_role_for_test(
+        rider,
+        crate::sim::passenger::PassengerRole::boarded_for_test(transport, true),
+    );
     assert_eq!(
         fire_error_for(&sim, &rules, rider, "RIDER", target),
         FireError::Ok
@@ -1801,13 +1788,10 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
     let other = spawn(&mut sim, &rules, "OTHER", "Russians", 24, 20);
     // A non-transport cargo admission keeps the carrier relation alone.
     // It must not suppress the ordinary owner-change discard.
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-            other, false,
-        ));
+    sim.substrate.entities.set_passenger_role_for_test(
+        target,
+        crate::sim::passenger::PassengerRole::inside_for_test(other, false),
+    );
     let warhead = sim.interner.intern("HIT");
     attach_by_warhead(&mut sim, &rules, target, warhead);
     let old_owner = sim.substrate.entities.get(target).unwrap().owner();
@@ -1844,11 +1828,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
     );
 
     let set_role = |sim: &mut Simulation, role| {
-        sim.substrate
-            .entities
-            .get_mut(target)
-            .unwrap()
-            .set_passenger_role_for_test(role);
+        sim.substrate.entities.set_passenger_role_for_test(target, role);
     };
     use crate::sim::passenger::PassengerRole;
     set_role(&mut sim, PassengerRole::boarded_for_test(other, false));

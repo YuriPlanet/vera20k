@@ -452,6 +452,7 @@ fn selected_weapon_range(
         attacker,
         obj,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            &sim.substrate.entities,
             attacker,
             sim.substrate
                 .entities

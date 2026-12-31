@@ -537,16 +537,14 @@ fn manned_reactor(sim: &mut Simulation, rules: &RuleSet, count: usize) -> u64 {
                 &mut FrameEffects::default(),
             )
             .expect("absorbed infantry");
+        sim.substrate.entities.set_passenger_role_for_test(
+            id,
+            PassengerRole::inside_for_test(reactor, false),
+        );
         sim.substrate
             .entities
-            .get_mut(id)
+            .passenger_role_mut_for_test(reactor)
             .unwrap()
-            .set_passenger_role_for_test(PassengerRole::inside_for_test(reactor, false));
-        sim.substrate
-            .entities
-            .get_mut(reactor)
-            .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .expect("reactor cargo")
             .board_forced_chain(&[(id, 1.0)]);
@@ -703,11 +701,10 @@ fn a_dying_gunner_rider_resets_its_transports_weapon_mode() {
         .get_mut(transport)
         .unwrap()
         .set_gunner_selection_for_test(3, -1);
-    sim.substrate
-        .entities
-        .get_mut(rider)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::boarded_for_test(transport, false));
+    sim.substrate.entities.set_passenger_role_for_test(
+        rider,
+        PassengerRole::boarded_for_test(transport, false),
+    );
     assert_eq!(
         sim.substrate
             .entities
@@ -981,9 +978,9 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
     assert_eq!(pilot_core.health().current(), 50);
     assert_eq!(pilot.veterancy.raw().bits(), 2_f32.to_bits());
     for id in escaped.into_iter().chain([passenger]) {
-        let (entity, status) = sim.entities().get_with_status(id).unwrap();
+        let (_, status) = sim.entities().get_with_status(id).unwrap();
         assert!(status.is_object_alive() && !status.in_limbo());
-        assert!(entity.passenger_role().inside_transport().is_none());
+        assert!(sim.entities().passenger_role(id).inside_transport().is_none());
         assert!(
             !entity
                 .seldom
@@ -1337,16 +1334,14 @@ fn foreign_open_topped_escapee_clears_fire_latch_and_doing() {
             &mut FrameEffects::default(),
         )
         .expect("passenger");
+    sim.substrate.entities.set_passenger_role_for_test(
+        passenger,
+        PassengerRole::inside_for_test(transport, true),
+    );
     sim.substrate
         .entities
-        .get_mut(passenger)
+        .passenger_role_mut_for_test(transport)
         .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(transport, true));
-    sim.substrate
-        .entities
-        .get_mut(transport)
-        .unwrap()
-        .passenger_role_mut()
         .cargo_mut()
         .expect("BFRT cargo")
         .board_forced_chain(&[(passenger, rules.object("E1").unwrap().size)]);

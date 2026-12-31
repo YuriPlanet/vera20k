@@ -189,12 +189,14 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
     // Negative native vector counts have no equivalent valid Rust vector;
     // this control supplies its empty predicate, without certifying malformed state.
     if case["garrison_count"].as_i64().unwrap_or(0) > 0 {
-        entity
-            .passenger_role_mut_for_test()
-            .occupants_mut()
-            .add_for_test(contact);
+        let mut role = crate::sim::passenger_state::PassengerRole::default();
+        role.occupants_mut().add_for_test(contact);
+        sim.substrate
+            .entities
+            .insert_with_passenger_role_for_test(entity, role);
+    } else {
+        sim.substrate.entities.insert(entity);
     }
-    sim.substrate.entities.insert(entity);
     {
         let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
         hot.health_mut()

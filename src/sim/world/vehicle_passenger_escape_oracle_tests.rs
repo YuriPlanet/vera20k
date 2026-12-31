@@ -149,7 +149,12 @@ fn state(sim: &Simulation, id: u64) -> Value {
         "mission": hot.mission().current().raw(),
         "queued": hot.mission().queued().raw(),
         "mega_mission": if entity.seldom.mega_mission.is_attack_move() { 29 } else { -1 },
-        "transporter": entity.passenger_role().transporter().is_some(),
+        "transporter": sim
+            .substrate
+            .entities
+            .passenger_role(entity.stable_id())
+            .transporter()
+            .is_some(),
         "nav_cell": nav,
         "drive_destination": destination,
     })
@@ -239,6 +244,10 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 &mut FrameEffects::default(),
             )
             .unwrap();
+            sim.substrate.entities.set_passenger_role_for_test(
+                id,
+                PassengerRole::boarded_for_test(transport, false),
+            );
             let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
             assert_eq!(
                 *entity.seldom.mega_mission,
@@ -250,7 +259,6 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 MissionId::from_raw(spec["mission"].as_i64().unwrap() as i32),
                 0,
             );
-            entity.set_passenger_role_for_test(PassengerRole::boarded_for_test(transport, false));
             if !spec["nav_cell"].is_null() {
                 let (nx, ny) = cell(&spec["nav_cell"]);
                 // Explicit retained raw NavCom input; no destination setter
@@ -264,9 +272,8 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
         for &id in passengers.iter().rev() {
             sim.substrate
                 .entities
-                .get_mut(transport)
+                .passenger_role_mut_for_test(transport)
                 .unwrap()
-                .passenger_role_mut_for_test()
                 .cargo_mut()
                 .unwrap()
                 .board_forced_chain(&[(id, 1.0)]);
@@ -306,9 +313,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
         assert!(
             sim.substrate
                 .entities
-                .get(transport)
-                .unwrap()
-                .passenger_role()
+                .passenger_role(transport)
                 .cargo()
                 .unwrap()
                 .is_empty(),

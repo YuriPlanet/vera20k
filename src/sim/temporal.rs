@@ -1120,7 +1120,7 @@ fn temporal_owner_weapon<'r>(
     let (entity, hot) = entities.get_with_hot(attacker)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
-        entity, hot.mission(), object,
+        entities, entity, hot.mission(), object,
         entities.gattling(attacker).stage(),
     );
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
@@ -1153,9 +1153,7 @@ fn temporal_owner_damage(
 
 /// `TechnoClass+0x82` InOpenTransport: inside an `OpenTopped=` transport.
 fn in_open_transport(entities: &EntityStore, attacker: u64) -> bool {
-    entities
-        .get(attacker)
-        .is_some_and(|entity| entity.passenger_role().in_open_transport())
+    entities.passenger_role(attacker).in_open_transport()
 }
 
 impl Simulation {
@@ -1300,8 +1298,10 @@ impl Simulation {
             if self
                 .substrate
                 .entities
-                .get(target)
-                .is_some_and(|entity| entity.passenger_role().occupants().count() > 0)
+                .passenger_role(target)
+                .occupants()
+                .count()
+                > 0
             {
                 crate::sim::passenger::garrison_eject::kill_building_occupants(
                     self,
@@ -2339,7 +2339,7 @@ fn temporal_building_sparkle(
     let occupant_count = if display_on_slots {
         object.max_number_occupants.min(max_ports)
     } else {
-        (entity.passenger_role().occupants().count() as u32).min(max_ports)
+        (substrate.entities.passenger_role(id).occupants().count() as u32).min(max_ports)
     };
     let show_occupy = occupant_count > 0 && (display_on_occupants || display_on_slots);
     // Phobos draws the building's sparkle at `GetCenterCoords`, the

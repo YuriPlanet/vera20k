@@ -529,11 +529,11 @@ pub(super) fn advance_occupant_recoil_and_particles(
     // Inviso bullet detonates later in its own AI (possibly this frame's
     // Logic tail, once its impact/fuse admits it).
     if is_garrison
-        && let Some(building) = substrate.entities.get_mut_if_object_alive(snap.stable_id)
+        && let Some((_, role)) = substrate
+            .entities
+            .get_mut_if_object_alive_with_passenger_role(snap.stable_id)
     {
-        building
-            .passenger_role_mut()
-            .occupants_mut()
+        role.occupants_mut()
             .advance_fire_index(selected.air_garrison().map(|crew| crew.fire_index));
     }
     // Techno6FF0B7..6FF15B: only a successfully launched shot arms recoil.

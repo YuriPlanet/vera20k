@@ -170,7 +170,10 @@ impl HudFacts {
                 .is_some_and(|viewer| entity.shows_production_to(viewer)),
         });
         let pips = scale_pip_rows(sim, entity, object, rules);
-        let cargo = entity.passenger_role().cargo();
+        let cargo = sim
+            .entities()
+            .passenger_role(entity.stable_id())
+            .cargo();
         let more = HudMore {
             structure,
             passenger_count: cargo.map_or(0, |cargo| cargo.count() as i32),
@@ -3226,8 +3229,9 @@ fn ares_passenger_pip_frames(
     }
     let mut frames = vec![0; max];
     let mut next = 0;
-    let passengers = entity
-        .passenger_role()
+    let passengers = sim
+        .entities()
+        .passenger_role(entity.stable_id())
         .cargo()
         .map_or(&[][..], |cargo| cargo.passengers());
     for &id in passengers.iter().rev() {
@@ -3387,7 +3391,11 @@ fn scale_pip_rows(
     // garrisons invisible to both sides, which hurts playability more than
     // any native fidelity gain. Revisit only if balance actually demands it.
     if building && object.show_occupant_pips && object.max_number_occupants > 0 {
-        let occupants = entity.passenger_role().occupants().ids();
+        let occupants = sim
+            .entities()
+            .passenger_role(entity.stable_id())
+            .occupants()
+            .ids();
         let slots = (object.max_number_occupants as usize).min(PIP_ROW_LIMIT);
         pips.extend((0..slots).map(|slot| {
             let frame = occupants
@@ -3427,7 +3435,10 @@ fn scale_pip_rows(
             //709F50..A06F: later Gunner slots advance two extra steps.
             gap_after_first: if object.gunner { 2 } else { 0 },
         };
-        let cargo = entity.passenger_role().cargo();
+        let cargo = sim
+            .entities()
+            .passenger_role(entity.stable_id())
+            .cargo();
         let absorber = building && object.absorbs_passengers();
         if !absorber && cargo.is_some_and(|cargo| cargo.total_size() > slots as i32) {
             // RESIDUAL (dormant, no retail type): an overfull row returns from
@@ -3516,7 +3527,13 @@ fn scale_pip_rows(
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);
         let filled = entity
-            .techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, None)
+            .techno_pip_fill_level(
+                sim.miner(entity.stable_id()),
+                object,
+                rules,
+                None,
+                sim.entities().passenger_role(entity.stable_id()).passenger_count(),
+            )
             .clamp(0, object.pip_max(rules).max(0))
             .min(PIP_ROW_LIMIT as i32);
         let ammo_frame = if phobos {
@@ -3559,8 +3576,13 @@ fn scale_pip_rows(
         // Phobos `GetControlledCount` may sum `MindControlSize=` instead of
         // the node count; the fill and overload read that effective count.
         let effective = sim.capture_effective_count(entity.stable_id(), rules);
-        let count =
-            entity.techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, effective);
+        let count = entity.techno_pip_fill_level(
+            sim.miner(entity.stable_id()),
+            object,
+            rules,
+            effective,
+            sim.entities().passenger_role(entity.stable_id()).passenger_count(),
+        );
         //Canonical708C30 owns count/max rounding, including signed numeric
         //boundaries. Draw70A0B5 uses frame1 below fill, frame0 afterward.
         pips.extend(

@@ -15,8 +15,8 @@ fn frames(sim: &Simulation, rules: &RuleSet, reactor: u64, hover: Option<u64>) -
         sim.main_rng().native_state_hex(),
         sim.scenario_rng().native_state_hex(),
         sim.mapgen_rng().native_state_hex(),
-        entity
-            .passenger_role()
+        sim.entities()
+            .passenger_role(entity.stable_id())
             .cargo()
             .map(|cargo| (cargo.passengers().to_vec(), cargo.total_size())),
     );
@@ -38,8 +38,8 @@ fn frames(sim: &Simulation, rules: &RuleSet, reactor: u64, hover: Option<u64>) -
             sim.main_rng().native_state_hex(),
             sim.scenario_rng().native_state_hex(),
             sim.mapgen_rng().native_state_hex(),
-            entity
-                .passenger_role()
+            sim.entities()
+                .passenger_role(entity.stable_id())
                 .cargo()
                 .map(|cargo| (cargo.passengers().to_vec(), cargo.total_size())),
         ),
@@ -174,26 +174,22 @@ fn stock_bio_reactor_pips_follow_boarding_cargo_head_departure_and_selection() {
                 advance(&mut sim, rules);
                 if sim
                     .entities()
-                    .get(passenger)
-                    .unwrap()
-                    .passenger_role()
+                    .passenger_role(passenger)
                     .is_inside_transport()
                 {
                     break;
                 }
             }
-            let (rider, rider_status) = sim.entities().get_with_status(passenger).unwrap();
-            assert_eq!(rider.passenger_role().inside_transport_id(), Some(reactor));
+            let (_, rider_status) = sim.entities().get_with_status(passenger).unwrap();
+            assert_eq!(
+                sim.entities().passenger_role(passenger).inside_transport_id(),
+                Some(reactor)
+            );
             assert!(rider_status.in_limbo());
             assert_eq!(&frames(&sim, rules, reactor, None), &expected[&types]);
         }
         assert_eq!(
-            sim.entities()
-                .get(reactor)
-                .unwrap()
-                .passenger_role()
-                .cargo()
-                .unwrap()
+            sim.entities().passenger_role(reactor).cargo().unwrap()
                 .passengers(),
             [engineer, initiate],
             "the shared CargoClass owner prepends each admitted passenger"
@@ -211,13 +207,7 @@ fn stock_bio_reactor_pips_follow_boarding_cargo_head_departure_and_selection() {
         ));
         for _ in 0..480 {
             advance(&mut sim, rules);
-            let cargo = sim
-                .entities()
-                .get(reactor)
-                .unwrap()
-                .passenger_role()
-                .cargo()
-                .unwrap();
+            let cargo = sim.entities().passenger_role(reactor).cargo().unwrap();
             let types: Vec<_> = cargo
                 .passengers()
                 .iter()
@@ -232,17 +222,12 @@ fn stock_bio_reactor_pips_follow_boarding_cargo_head_departure_and_selection() {
             }
         }
         assert!(
-            sim.entities()
-                .get(reactor)
-                .unwrap()
-                .passenger_role()
-                .cargo()
-                .unwrap()
+            sim.entities().passenger_role(reactor).cargo().unwrap()
                 .is_empty()
         );
         for passenger in [engineer, initiate] {
-            let (rider, rider_status) = sim.entities().get_with_status(passenger).unwrap();
-            assert!(!rider.passenger_role().is_inside_transport());
+            let (_, rider_status) = sim.entities().get_with_status(passenger).unwrap();
+            assert!(!sim.entities().passenger_role(passenger).is_inside_transport());
             assert!(!rider_status.in_limbo());
         }
         assert_eq!(&frames(&sim, rules, reactor, None), empty);

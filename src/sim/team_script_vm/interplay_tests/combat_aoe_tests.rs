@@ -109,6 +109,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         entities.insert(attacker);
 
         let mut victim = GameEntity::test_default(2, "E1", "VictimHouse", 5, 5);
+        let mut staged_role: Option<crate::sim::passenger::PassengerRole> = None;
         victim.set_owner_for_test(victim_house);
         victim.set_type_ref_for_test(victim_type);
         victim.set_category_for_test(EntityCategory::Infantry);
@@ -219,13 +220,15 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 )));
             }
             if case["open_transport"] == true {
-                victim.set_passenger_role_for_test(
-                    crate::sim::passenger::PassengerRole::inside_for_test(1, true),
-                );
+                staged_role = Some(crate::sim::passenger::PassengerRole::inside_for_test(1, true));
             }
         }
         let victim_id = victim.stable_id();
-        entities.insert(victim);
+        if let Some(role) = staged_role {
+            entities.insert_with_passenger_role_for_test(victim, role);
+        } else {
+            entities.insert(victim);
+        }
         entities.set_animation_for_test(
             victim_id,
             fixture.animation.map(crate::sim::animation::Animation::new),

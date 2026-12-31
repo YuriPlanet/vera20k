@@ -117,11 +117,9 @@ fn landing_dropship_team(sim: &Simulation, team_id: u64, rules: &RuleSet) -> Opt
     let [entry] = task_force.entries.as_slice() else {
         return None;
     };
-    let loaded = team.members().any(|member| {
-        sim.entities()
-            .get(member)
-            .is_some_and(|entity| entity.passenger_role().passenger_count() > 0)
-    });
+    let loaded = team
+        .members()
+        .any(|member| sim.entities().passenger_role(member).passenger_count() > 0);
     (loaded && is_loadout_dropship(*entry, sim.interner(), rules))
         .then(|| default_dropship::is_team_type(sim.interner().resolve(team_type)))
 }

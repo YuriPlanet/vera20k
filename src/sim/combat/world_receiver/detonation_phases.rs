@@ -209,7 +209,7 @@ pub(super) fn occupant_hit(
     let ext = interner
         .object_type(building.type_ref(), rules)?
         .building_type_ext();
-    let occupants = building.passenger_role().occupants().ids();
+    let occupants = entities.passenger_role(building_id).occupants().ids();
     let pass_through = f64::from_bits(ext.uc_pass_through.bits());
     if occupants.is_empty() || pass_through <= 0.0 {
         return None;
@@ -229,11 +229,10 @@ pub(super) fn occupant_hit(
     }
     let fatal_rate = f64::from_bits(ext.uc_fatal_rate.bits());
     let damage = if fatal_rate > 0.0 && rng.random_double() < fatal_rate {
-        if let Some(building) = entities.get_mut_if_object_alive(building_id) {
-            building
-                .passenger_role_mut()
-                .occupants_mut()
-                .remove_expired(victim);
+        if let Some((_, role)) =
+            entities.get_mut_if_object_alive_with_passenger_role(building_id)
+        {
+            role.occupants_mut().remove_expired(victim);
         }
         None
     } else {
@@ -253,9 +252,11 @@ pub(super) fn occupant_hit(
             },
         ))
     };
-    let inside = entities.get(building_id).map_or(0, |building| {
-        building.passenger_role().occupants().ids().len() as i32
-    });
+    let inside = entities
+        .passenger_role(building_id)
+        .occupants()
+        .ids()
+        .len() as i32;
     Some(OccupantHit {
         building_id,
         victim,
@@ -298,11 +299,10 @@ pub(super) fn settle_hit_garrison(
     houses: &Houses,
     building_id: u64,
 ) {
-    if let Some(building) = entities.get_mut_if_object_alive(building_id) {
-        building
-            .passenger_role_mut()
-            .occupants_mut()
-            .repair_fire_index();
+    if let Some((_, role)) =
+        entities.get_mut_if_object_alive_with_passenger_role(building_id)
+    {
+        role.occupants_mut().repair_fire_index();
     }
     ares_eval_raid_status(entities, call_follow_ups, houses, building_id);
 }

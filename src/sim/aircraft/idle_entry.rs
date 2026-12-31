@@ -473,8 +473,10 @@ pub(crate) fn enter_idle_mode_with(
             .is_some_and(|m| m.suspended() != MissionId::NONE),
         airstrike: entity.airstrike_link().is_some(),
         mission_only: entity.is_mission_only(),
-        passengers: entity
-            .passenger_role()
+        passengers: sim
+            .substrate
+            .entities
+            .passenger_role(id)
             .cargo()
             .is_some_and(|cargo| cargo.count() != 0),
         human: owner_is_human(&sim.session, &sim.houses, entity.owner()),

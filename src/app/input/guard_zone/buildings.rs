@@ -268,7 +268,11 @@ pub(super) fn find_support_strike_cell(
         if !core.is_alive()
             || status.is_dying()
             || status.in_limbo()
-            || entity.passenger_role().is_inside_transport()
+            || ctx
+                .sim
+                .entities()
+                .passenger_role(entity.stable_id())
+                .is_inside_transport()
             || status.is_warped_out()
         {
             continue;

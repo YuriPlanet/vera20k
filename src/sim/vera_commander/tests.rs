@@ -1498,18 +1498,14 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
         );
         assert!(
             sim.entities()
-                .get(passive_bunker)
-                .unwrap()
-                .passenger_role()
+                .passenger_role(passive_bunker)
                 .occupants()
                 .is_empty(),
             "the commander cannot claim an authored army bunker from the civilian house"
         );
         if sim
             .entities()
-            .get(nearby)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(nearby)
             .occupants()
             .ids()
             .iter()
@@ -1528,7 +1524,11 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
     );
     let (untouched, untouched_core) = sim.entities().get_with_core(remote).unwrap();
     assert_eq!(untouched_core.health().current(), initial_health);
-    assert!(untouched.passenger_role().occupants().is_empty());
+    assert!(sim
+        .entities()
+        .passenger_role(untouched.stable_id())
+        .occupants()
+        .is_empty());
 }
 
 /// Red Alert 2's civilian buildings: no `CanOccupyFire=`, the garrison gun on
@@ -1793,9 +1793,7 @@ fn ra2_farmhouse_claimed(ra2: bool) -> bool {
         .unwrap();
         if sim
             .entities()
-            .get(farm)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(farm)
             .occupants()
             .ids()
             .iter()
@@ -1982,9 +1980,7 @@ fn garrisons_manned(profile: crate::rules::vera_ai::AiProfile) -> (Vec<usize>, u
     }
     let inside = |id: u64| {
         sim.entities()
-            .get(id)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(id)
             .occupants()
             .ids()
             .iter()

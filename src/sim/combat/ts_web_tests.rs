@@ -271,6 +271,7 @@ fn a_web_gun_is_chosen_only_against_a_man_it_can_web() {
             firer,
             object,
             &attacker_facts_with_gattling_stage(
+                &sim.substrate.entities,
                 firer,
                 firer_hot.mission(),
                 object,

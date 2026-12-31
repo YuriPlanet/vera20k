@@ -141,7 +141,7 @@ fn paratroopers_land_beside_a_crowd_that_fills_the_drop_zone() {
                     let mission = sim.entities().mission(e.stable_id()).unwrap();
                     mission.current() == MissionId::from_known(MissionType::Retreat)
                 })
-                .and_then(|e| e.passenger_role().cargo())
+                .and_then(|e| sim.entities().passenger_role(e.stable_id()).cargo())
                 .map(|cargo| cargo.count());
             if aboard.is_some() {
                 break;

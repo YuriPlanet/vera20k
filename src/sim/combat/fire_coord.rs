@@ -1356,10 +1356,10 @@ fn open_topped_port_coordinate(
 ) -> Option<FireCoordinate> {
     let entities = entity_store;
     let rider = entities.get(snap.stable_id)?;
-    let mut transport_id = rider.passenger_role().open_transport_id()?;
+    let mut transport_id = entities.passenger_role(snap.stable_id()).open_transport_id()?;
     let mut transport = entities.get(transport_id)?;
-    let mut port = transport
-        .passenger_role()
+    let mut port = entities
+        .passenger_role(transport_id)
         .cargo()?
         .passengers()
         .iter()
@@ -1388,7 +1388,7 @@ fn open_topped_port_coordinate(
             if !transport.category().is_unit() {
                 break;
             }
-            let Some(outer_id) = transport.passenger_role().open_transport_id() else {
+            let Some(outer_id) = entities.passenger_role(transport_id).open_transport_id() else {
                 break;
             };
             // A save or network peer can carry a broken carrier chain; do not
@@ -1408,8 +1408,8 @@ fn open_topped_port_coordinate(
             {
                 break;
             }
-            let Some(outer_port) = outer
-                .passenger_role()
+            let Some(outer_port) = entities
+                .passenger_role(outer_id)
                 .cargo()
                 .and_then(|cargo| cargo.passengers().iter().position(|&id| id == transport_id))
             else {
@@ -2277,20 +2277,25 @@ mod tests {
             outer_cargo.set_passengers_for_test(vec![INNER_ID]);
             let mut inner_cargo = PassengerCargo::new(1, 0.0);
             inner_cargo.set_passengers_for_test(vec![RIDER_ID]);
-            let outer = world.substrate.entities.get_mut(OUTER_ID).unwrap();
-            outer.set_passenger_role_for_test(PassengerRole::transport(outer_cargo));
-            let inner = world.substrate.entities.get_mut(INNER_ID).unwrap();
-            inner.set_passenger_role_for_test(PassengerRole::transport(inner_cargo));
-            inner
-                .passenger_role_mut_for_test()
+            world.substrate.entities.set_passenger_role_for_test(
+                OUTER_ID,
+                PassengerRole::transport(outer_cargo),
+            );
+            world.substrate.entities.set_passenger_role_for_test(
+                INNER_ID,
+                PassengerRole::transport(inner_cargo),
+            );
+            world
+                .substrate
+                .entities
+                .passenger_role_mut_for_test(INNER_ID)
+                .unwrap()
                 .set_inside_transport(OUTER_ID, true);
         }
-        world
-            .substrate
-            .entities
-            .get_mut(RIDER_ID)
-            .unwrap()
-            .set_passenger_role_for_test(PassengerRole::boarded_for_test(INNER_ID, true));
+        world.substrate.entities.set_passenger_role_for_test(
+            RIDER_ID,
+            PassengerRole::boarded_for_test(INNER_ID, true),
+        );
         world.interner = crate::sim::intern::test_interner();
         let rider = world.substrate.entities.get(RIDER_ID).unwrap();
         let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
@@ -2364,23 +2369,24 @@ mod tests {
         }
         let mut cargo = PassengerCargo::new(rider_count as u32, 0.0);
         cargo.set_passengers_for_test(rider_ids.clone());
+        world.substrate.entities.set_passenger_role_for_test(
+            CARRIER_ID,
+            PassengerRole::transport(cargo),
+        );
         {
             let (carrier, carrier_facing) = world
                 .substrate
                 .entities
                 .get_mut_with_body_facing(CARRIER_ID)
                 .unwrap();
-            carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
             *carrier_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
             carrier.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
         }
         for &rider_id in &rider_ids {
-            world
-                .substrate
-                .entities
-                .get_mut(rider_id)
-                .unwrap()
-                .set_passenger_role_for_test(PassengerRole::boarded_for_test(CARRIER_ID, true));
+            world.substrate.entities.set_passenger_role_for_test(
+                rider_id,
+                PassengerRole::boarded_for_test(CARRIER_ID, true),
+            );
         }
         world.interner = crate::sim::intern::test_interner();
         (world, rider_ids[rider_slot])

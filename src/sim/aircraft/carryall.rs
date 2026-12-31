@@ -384,7 +384,7 @@ pub(crate) fn carryall_tote_ready(
         return false;
     };
     is_carryall(entities, interner, aircraft, rules)
-        && carrier.passenger_role().passenger_count() == 0
+        && entities.passenger_role(aircraft).passenger_count() == 0
         && unit.category().is_unit()
         && mutually_allied(interner, alliances, carrier.owner(), unit.owner())
 }
@@ -410,7 +410,7 @@ pub fn carryall_drawn_cargo(
     if !is_carryall(entities, interner, aircraft, rules) {
         return None;
     }
-    let hold = entities.get(aircraft)?.passenger_role().cargo()?;
+    let hold = entities.passenger_role(aircraft).cargo()?;
     hold.passengers().first().copied()
 }
 
@@ -428,7 +428,7 @@ pub(crate) fn carryall_tote_target(
     };
     let target = crate::sim::radio::as_techno(entities, id)?;
     let unit = entities.get(target)?;
-    if carrier.passenger_role().passenger_count() != 0
+    if entities.passenger_role(aircraft).passenger_count() != 0
         || !mutually_allied(interner, alliances, carrier.owner(), unit.owner())
         || !unit.category().is_unit()
     {
@@ -510,8 +510,9 @@ pub(crate) fn carryall_carry_cargo(
     if !status.is_object_alive() {
         return;
     }
-    let Some(&cargo) = carrier
-        .passenger_role()
+    let Some(&cargo) = substrate
+        .entities
+        .passenger_role(aircraft)
         .cargo()
         .and_then(|hold| hold.passengers().first())
     else {
@@ -813,8 +814,10 @@ impl Simulation {
         // 0x416CF4): the cargo's Transporter (`+0x11C`) cleared, Guard queued
         // to start (vt+0x1E8(5, 1)) and its team takes it again.
         if ares {
-            if let Some(entity) = self.substrate.entities.get_mut(cargo) {
-                entity.passenger_role_mut().clear_transporter();
+            if let Some((_, role)) =
+                self.substrate.entities.get_mut_with_passenger_role(cargo)
+            {
+                role.clear_transporter();
             }
             let _ = self.mission_queue_exact(
                 cargo,

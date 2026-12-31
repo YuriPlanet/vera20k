@@ -186,6 +186,7 @@ pub(super) fn object_attack_is_admitted(
         actor,
         kind,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            sim.entities(),
             actor,
             sim.entities().mission(actor.stable_id()).unwrap_or_default(),
             kind,
@@ -1069,7 +1070,7 @@ pub fn resolved_unit_in_range(
         actor,
         object,
         &crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
-            actor, actor_hot.mission(), object,
+            sim.entities(), actor, actor_hot.mission(), object,
             sim.entities().gattling(actor_id).stage(),
         ),
         selection_target,

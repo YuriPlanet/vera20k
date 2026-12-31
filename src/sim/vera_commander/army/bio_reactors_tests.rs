@@ -159,8 +159,8 @@ fn idle_infantry_powers_its_bio_reactor_under_vera_ai() {
         let inside: Vec<u64> = arena
             .sim
             .entities()
-            .get(arena.reactor)
-            .and_then(|reactor| reactor.passenger_role().cargo())
+            .passenger_role(arena.reactor)
+            .cargo()
             .map_or_else(Vec::new, |cargo| cargo.passengers().to_vec());
         let [rifle, rifle2, ..] = arena.infantry;
         let mut inside_sorted = inside.clone();

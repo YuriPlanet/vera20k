@@ -87,7 +87,7 @@ fn multi_weapon_selects_across_three_slots_respecting_aa_verses_select_count_and
         let entity = sim.entities().get(mw).unwrap();
         let mission = sim.entities().mission(mw).unwrap();
         let obj = rules.object("MW").unwrap();
-        let facts = attacker_facts(entity, mission, obj);
+        let facts = attacker_facts(sim.entities(), entity, mission, obj);
         let (slot, _) = select_weapon_against(
             rules,
             entity,
@@ -133,7 +133,7 @@ fn multi_weapon_selects_across_three_slots_respecting_aa_verses_select_count_and
         &rules_land,
         entity_land,
         obj_land,
-        &attacker_facts(entity_land, mission_land, obj_land),
+        &attacker_facts(sim_land.entities(), entity_land, mission_land, obj_land),
         Some(&TargetKind::Cell(22, 20)),
         sim_land.entities(),
         &sim_land.terrain_objects,
@@ -168,7 +168,7 @@ fn multi_weapon_selects_across_three_slots_respecting_aa_verses_select_count_and
         &rules2,
         entity2,
         obj2,
-        &attacker_facts(entity2, mission2, obj2),
+        &attacker_facts(sim2.entities(), entity2, mission2, obj2),
         Some(&TargetKind::Entity(jet2)),
         sim2.entities(),
         &sim2.terrain_objects,
@@ -193,7 +193,7 @@ fn guard_admits_aircraft_only_when_the_aa_slot_is_selectable() {
         let (sim, mw) = spawn_arena(&rules);
         let entity = sim.entities().get(mw).unwrap();
         let obj = rules.object("MW").unwrap();
-        let facts = attacker_facts(entity, sim.entities().mission(mw).unwrap(), obj);
+        let facts = attacker_facts(sim.entities(), entity, sim.entities().mission(mw).unwrap(), obj);
         let mask = passive_scan_class_bits(&rules, obj, facts, |slot| {
             get_weapon(entity, obj, slot, sim.entities(), &rules, &sim.interner)
         });

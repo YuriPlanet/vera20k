@@ -116,10 +116,10 @@ fn a_loaded_transport_on_a_beach_offers_no_deploy() {
         .expect("gi");
     let mut cargo = crate::sim::passenger::PassengerCargo::new(12, 0.0);
     cargo.board_forced_chain(&[(gi, 1.0)]);
-    sim.entities_mut_for_test()
-        .get_mut(transport)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    sim.entities_mut_for_test().set_passenger_role_for_test(
+        transport,
+        crate::sim::passenger::PassengerRole::transport(cargo),
+    );
     let land = |sim: &mut Simulation, land: LandType| {
         sim.resolved_terrain_mut_for_test()
             .as_mut()

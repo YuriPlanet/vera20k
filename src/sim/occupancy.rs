@@ -1316,7 +1316,10 @@ impl OccupancyGrid {
                 continue;
             }
             // Entities inside transports don't occupy cells.
-            if entity.passenger_role().is_inside_transport() {
+            if entities
+                .passenger_role(entity.stable_id())
+                .is_inside_transport()
+            {
                 continue;
             }
             let Some(layer) = layer_of(entity, status) else {

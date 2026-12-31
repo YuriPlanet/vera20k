@@ -459,13 +459,10 @@ fn native_update_corpus() {
                 set_elite(&mut sim, id);
             }
             if attacker.open_topped == 1 {
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .set_passenger_role_for_test(
-                        crate::sim::passenger::PassengerRole::inside_for_test(transport, true),
-                    );
+                sim.substrate.entities.set_passenger_role_for_test(
+                    id,
+                    crate::sim::passenger::PassengerRole::inside_for_test(transport, true),
+                );
             }
             if let Some(coords) = attacker.coords {
                 place(&mut sim, id, coords);
@@ -2236,10 +2233,10 @@ fn rider_warping(
     let target = spawn(sim, rules, kind, "Americans", at[0].0, at[0].1);
     let transport = spawn(sim, rules, "BFRT", "Russians", at[1].0, at[1].1);
     let rider = spawn(sim, rules, "CLEG", "Russians", at[1].0, at[1].1 + 1);
-    let entity = sim.substrate.entities.get_mut(rider).unwrap();
-    entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-        transport, true,
-    ));
+    sim.substrate.entities.set_passenger_role_for_test(
+        rider,
+        crate::sim::passenger::PassengerRole::inside_for_test(transport, true),
+    );
     [target, transport, rider]
 }
 

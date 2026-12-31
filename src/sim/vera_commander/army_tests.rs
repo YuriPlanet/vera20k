@@ -3640,11 +3640,13 @@ fn spawn_test_passenger(
         5,
         false,
     );
-    crate::sim::commander_bridge::fixtures::set_inside_transport(&mut entity, lift_id, false);
+    let mut role = crate::sim::passenger_state::PassengerRole::default();
+    role.set_inside_transport(lift_id, false);
     hot.status_mut_for_test()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
-    sim.entities_mut_for_test().insert_pair((entity, hot));
+    sim.entities_mut_for_test()
+        .insert_with_hot_and_passenger_role_for_test(entity, hot, role);
 }
 
 #[test]

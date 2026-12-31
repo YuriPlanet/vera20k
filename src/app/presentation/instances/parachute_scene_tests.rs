@@ -293,8 +293,9 @@ impl RetailParachuteScene {
             .collect();
         assert_eq!(planes.len(), 1);
         let plane = planes[0];
-        let passengers = plane
-            .passenger_role()
+        let passengers = sim
+            .entities()
+            .passenger_role(plane.stable_id())
             .cargo()
             .unwrap()
             .passengers()

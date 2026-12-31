@@ -592,8 +592,8 @@ pub(super) fn manage_tech_ride(
     }
     let loaded = sim
         .entities()
-        .get(car.id)
-        .and_then(|e| e.passenger_role().cargo())
+        .passenger_role(car.id)
+        .cargo()
         .is_some_and(|cargo| cargo.passengers().contains(&ride.engineer));
     // Begin the sailing budget at pickup even when boarding took several turns.
     if loaded && !ride.loaded {
@@ -886,9 +886,8 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
         assert!(state.tech_ride.is_some_and(|r| !r.loaded));
         view.tech = planned;
         sim.entities_mut_for_test()
-            .get_mut(car)
+            .passenger_role_mut_for_test(car)
             .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .set_passengers_for_test(vec![eng]);
@@ -967,9 +966,8 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
             Command::UnloadPassengers { .. }
         ));
         sim.entities_mut_for_test()
-            .get_mut(car)
+            .passenger_role_mut_for_test(car)
             .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .set_passengers_for_test(vec![]);

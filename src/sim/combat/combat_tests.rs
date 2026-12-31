@@ -238,8 +238,37 @@ fn insert_live(store: &mut EntityStore, entity: impl Into<TestEntity>) -> u64 {
     id
 }
 
+fn insert_live_with_passenger_role(
+    store: &mut EntityStore,
+    entity: impl Into<TestEntity>,
+    role: crate::sim::passenger_state::PassengerRole,
+) -> u64 {
+    let pair = entity.into();
+    let id = store.insert_with_hot_and_passenger_role_for_test(pair.entity, pair.hot, role);
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    id
+}
+
 fn insert_marked(store: &mut EntityStore, entity: impl Into<TestEntity>) -> u64 {
     let id = insert_live(store, entity);
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+    id
+}
+
+fn insert_marked_with_passenger_role(
+    store: &mut EntityStore,
+    entity: impl Into<TestEntity>,
+    role: crate::sim::passenger_state::PassengerRole,
+) -> u64 {
+    let id = insert_live_with_passenger_role(store, entity, role);
     store
         .status_mut_for_test(id)
         .unwrap()

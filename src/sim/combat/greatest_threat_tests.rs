@@ -259,13 +259,16 @@ fn scan_bound_matches_original_weapon_selection_slice() {
                 category,
             );
             configure(&mut passenger, rider);
-            passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(1, open_topped));
-            entities.insert(passenger);
+            entities.insert_with_passenger_role_for_test(
+                passenger,
+                PassengerRole::inside_for_test(1, open_topped),
+            );
             cargo.board_forced_chain(&[(id, 1.0)]);
         }
         let mut scanner = GameEntity::test_default(1, "TRN", "Test", 0, 0);
         configure(&mut scanner, input);
-        scanner.set_passenger_role_for_test(PassengerRole::transport(cargo));
+        entities.insert_with_passenger_role_for_test(scanner, PassengerRole::transport(cargo));
+        let scanner = entities.get(1).unwrap().clone();
         let interner = test_interner();
         // The oracle row's walk bound must come from the owner that answers
         // GetGuardRange's weapon fallback, not a copy of its wider-of-two.
@@ -404,7 +407,7 @@ fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
             passive_scan_class_bits(
                 &rules,
                 obj,
-                attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj),
+                attacker_facts(&entities, &entity, crate::sim::mission::MissionCom::default(), obj),
                 |index| {
                     get_weapon(&entity, obj, index, &entities, &rules, &interner)
                 }

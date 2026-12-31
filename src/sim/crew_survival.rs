@@ -644,8 +644,8 @@ impl Simulation {
         while let Some((passenger, _)) = self
             .substrate
             .entities
-            .get_mut(building_id)
-            .and_then(|building| building.passenger_role_mut().cargo_mut())
+            .get_mut_with_passenger_role(building_id)
+            .and_then(|(_, role)| role.cargo_mut())
             .and_then(|cargo| cargo.unload_first())
         {
             let cell = survivor_cell(origin, foundation, cursor);
@@ -736,8 +736,12 @@ impl Simulation {
             });
             // The dying building's expiry broadcast already cleared the
             // passenger's carrier relation; the cargo list still held it.
-            if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(passenger) {
-                entity.passenger_role_mut().clear_carrier_relation();
+            if let Some((entity, status, role)) = self
+                .substrate
+                .entities
+                .get_mut_with_passenger_role_and_status(passenger)
+            {
+                role.clear_carrier_relation();
                 status.on_bridge_mut().store(on_bridge);
                 match spot_offset {
                     Some((sub_x, sub_y)) => entity.seldom.sub_cell.hold_offset(sub_x, sub_y),
@@ -1056,11 +1060,13 @@ impl Simulation {
         // VERA's carrier relation keeps the passenger off its cell's
         // occupancy, so it goes before the Unlimbo; Transporter (`+0x11C`)
         // is cleared after a successful one (`0x007380FA`).
-        let Some(entity) = self.substrate.entities.get_mut(passenger) else {
+        let Some((entity, role)) =
+            self.substrate.entities.get_mut_with_passenger_role(passenger)
+        else {
             return;
         };
-        if entity.passenger_role().inside_transport_id() == Some(unit_id) {
-            entity.passenger_role_mut().clear_carrier_relation();
+        if role.inside_transport_id() == Some(unit_id) {
+            role.clear_carrier_relation();
         }
         let infantry = entity.category().is_infantry();
         let passenger_owner = entity.owner();
@@ -1201,8 +1207,10 @@ impl Simulation {
                 break 'placement;
             }
             // `0x007380FA`: Transporter (`+0x11C`) = NULL.
-            if let Some(entity) = self.substrate.entities.get_mut(passenger) {
-                entity.passenger_role_mut().clear_transporter();
+            if let Some((_, role)) =
+                self.substrate.entities.get_mut_with_passenger_role(passenger)
+            {
+                role.clear_transporter();
             }
 
             // `0x00738104..0x0073812A`: Assign_Target(NULL). On a changed

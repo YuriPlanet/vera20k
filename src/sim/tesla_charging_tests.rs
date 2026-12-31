@@ -200,7 +200,7 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         coil,
         object,
         &combat_weapon::attacker_facts_with_gattling_stage(
-            coil, coil_hot.mission(), object,
+            &f.sim.substrate.entities, coil, coil_hot.mission(), object,
             f.sim.substrate.entities.gattling(f.coil).stage(),
         ),
         Some(&TargetKind::Entity(target)),

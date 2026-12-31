@@ -753,7 +753,7 @@ pub(crate) fn keeps_manned_bunker(
     let Some(building) = entities.get(id) else {
         return false;
     };
-    if building.passenger_role().occupants().is_empty() {
+    if entities.passenger_role(id).occupants().is_empty() {
         return false;
     }
     let Some(house) = houses.get(&building.owner()) else {

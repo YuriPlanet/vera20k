@@ -1957,13 +1957,14 @@ fn object_pairs<'a>(
     let deploy_targets = extra_building_types
         .iter()
         .flat_map(move |&type_id| house_colors.values().map(move |&color| (type_id, color)));
-    entity_pairs(entities.values(), house_colors, interner).chain(deploy_targets)
+    entity_pairs(Some(entities), entities.values(), house_colors, interner).chain(deploy_targets)
 }
 
 /// The (type, house colour) pairs `objects` draw: each non-voxel object in
 /// its owner's colour, plus the alternate appearance of an infantry
 /// disguise or a garrisoned map building. Keep the first of each pair.
 fn entity_pairs<'a>(
+    entities: Option<&'a crate::sim::entity_store::EntityStore>,
     objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     house_colors: &'a HouseColorMap,
     interner: Option<&'a crate::sim::intern::StringInterner>,
@@ -1985,7 +1986,12 @@ fn entity_pairs<'a>(
                 })
             } else if entity.category().is_structure()
                 && entity.initial_owner() != entity.owner()
-                && !entity.passenger_role().occupants().is_empty()
+                && entities.is_some_and(|store| {
+                    !store
+                        .passenger_role(entity.stable_id())
+                        .occupants()
+                        .is_empty()
+                })
             {
                 // A loaded match may start with the house already occupied.
                 // Its civilian exterior must be available when sight recedes.
@@ -2286,6 +2292,7 @@ fn fogged_shadow_key(body: &ShpSpriteKey, count: u16) -> Option<ShpSpriteKey> {
 /// [`atlas_covers_sprite_keys`] ask the same of the whole world.
 pub fn atlas_covers_changes<'a, A: AnimLook>(
     atlas: Option<&SpriteAtlas>,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
     objects: &[&crate::sim::game_entity_state::GameEntity],
     has_miners: bool,
     anims: &[&A],
@@ -2295,7 +2302,7 @@ pub fn atlas_covers_changes<'a, A: AnimLook>(
     rules: Option<&RuleSet>,
     house_colors: &HouseColorMap,
 ) -> bool {
-    let mut pairs = entity_pairs(objects.iter().copied(), house_colors, Some(interner));
+    let mut pairs = entity_pairs(entities, objects.iter().copied(), house_colors, Some(interner));
     let mut remaps = anim_remap_keys(
         anims.iter().copied(),
         interner,

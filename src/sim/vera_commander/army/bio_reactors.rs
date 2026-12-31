@@ -90,8 +90,9 @@ pub(crate) fn reactors(sim: &Simulation, rules: &RuleSet, view: &View) -> Vec<Re
             {
                 return None;
             }
-            let inside = building
-                .passenger_role()
+            let inside = sim
+                .entities()
+                .passenger_role(building.stable_id())
                 .cargo()
                 .map_or(0, |cargo| cargo.count());
             let free = kind.passengers.saturating_sub(inside as i32).max(0);

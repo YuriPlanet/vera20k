@@ -2504,9 +2504,17 @@ impl Simulation {
                     .substrate
                     .entities
                     .get_if_object_alive(*transport_id)
-                    .is_some_and(|t| {
-                        !t.passenger_role().occupants().is_empty()
-                            || t.passenger_role()
+                    .is_some_and(|_| {
+                        !self
+                            .substrate
+                            .entities
+                            .passenger_role(*transport_id)
+                            .occupants()
+                            .is_empty()
+                            || self
+                                .substrate
+                                .entities
+                                .passenger_role(*transport_id)
                                 .cargo()
                                 .is_some_and(|cargo| !cargo.is_empty())
                     });

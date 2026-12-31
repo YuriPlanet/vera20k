@@ -52,6 +52,7 @@ mod kratos_aircraft_attitude;
 mod layout;
 mod low_bridge_tube;
 mod mut_views;
+mod passenger_role;
 mod records;
 mod rest;
 mod rocking;
@@ -80,6 +81,7 @@ use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::passenger_state::PassengerRole;
 use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
@@ -196,6 +198,11 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// Passenger relation and cargo hold, slot-aligned with `slots.ids()`.
+    /// An absent row reads as the default; `insert` stores `Sparse::EMPTY`
+    /// and a load transfers the wire's value by move. Construction stages
+    /// a hold through `install_techno_components` into `put`.
+    passenger_role: Vec<Sparse<PassengerRole>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

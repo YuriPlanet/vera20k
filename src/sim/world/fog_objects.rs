@@ -161,6 +161,10 @@ pub(super) fn freeze_building_in_fog(
             object,
             rules,
             type_tech_levels.get(object),
+            entities
+                .passenger_role(entity.stable_id())
+                .occupants()
+                .count(),
         ),
         no_zshape: object.firestorm_wall
             || (object.laser_fence && matches!(entity.building_body_state(), Some(8 | 12))),
@@ -803,6 +807,12 @@ mod tests {
         assert_eq!(record.occupied_cells.len(), 4);
         assert!(!sim.substrate.entities.hot_of(id).unwrap().is_selected());
         assert!(sim.fog.is_object_fogged(viewer, id));
+        let occupant_count = sim
+            .substrate
+            .entities
+            .passenger_role(id)
+            .occupants()
+            .count();
         let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
         hot.health_mut().set(1);
         assert_ne!(
@@ -815,6 +825,7 @@ mod tests {
                 rules.object("DEPOT").unwrap(),
                 &rules,
                 0,
+                occupant_count,
             ),
         );
         sim.uninit_with_context(id, context.reborrow());

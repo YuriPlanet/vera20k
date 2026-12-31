@@ -97,8 +97,8 @@ fn largest_turns_in_a_frame(patch: &str) -> Option<[i32; 4]> {
         },
         &|sim| {
             sim.entities()
-                .get(gi)
-                .is_some_and(|gi| gi.passenger_role().is_inside_transport())
+                .passenger_role(gi)
+                .is_inside_transport()
         },
     );
     run(&mut sim, move_to(8, 18), &landed);
@@ -106,8 +106,8 @@ fn largest_turns_in_a_frame(patch: &str) -> Option<[i32; 4]> {
         &mut sim,
         Command::UnloadPassengers { transport_id: hawk },
         &|sim| {
-            let (entity, hot) = sim.entities().get_with_hot(hawk).unwrap();
-            entity.passenger_role().passenger_count() == 0
+            let (_, hot) = sim.entities().get_with_hot(hawk).unwrap();
+            sim.entities().passenger_role(hawk).passenger_count() == 0
                 && hot.mission().current().known() == Some(MissionType::Guard)
         },
     );

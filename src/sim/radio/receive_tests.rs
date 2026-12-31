@@ -578,16 +578,18 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
         for (index, entry) in input["cargo_sizes"].as_array().unwrap().iter().enumerate() {
             cargo.board_forced_chain(&[(10 + index as u64, entry.as_f64().unwrap())]);
         }
-        carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
+        let carrier_role = PassengerRole::transport(cargo);
         if input["warped"].as_bool().unwrap_or(false) {
             carrier.set_temporal_for_test(
                 carrier_hot.status_mut_for_test(),
                 crate::sim::temporal::TemporalState::warped_by_for_test(99),
             );
         }
-        sim.substrate
-            .entities
-            .insert_with_hot_for_test(carrier, carrier_hot);
+        sim.substrate.entities.insert_with_hot_and_passenger_role_for_test(
+            carrier,
+            carrier_hot,
+            carrier_role,
+        );
         let passenger_type = sim.intern("E1");
         let (mut passenger, passenger_hot) = GameEntity::new_at_frame_for_test(
             2,
@@ -716,10 +718,11 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
         false,
         0,
     );
-    plane.set_passenger_role_for_test(PassengerRole::transport(PassengerCargo::new(2, 0.0)));
-    sim.substrate
-        .entities
-        .insert_with_hot_for_test(plane, plane_hot);
+    sim.substrate.entities.insert_with_hot_and_passenger_role_for_test(
+        plane,
+        plane_hot,
+        PassengerRole::transport(PassengerCargo::new(2, 0.0)),
+    );
     for (id, name) in [(2, "E1"), (3, "E2")] {
         let gi_type = sim.intern(name);
         let (gi, gi_hot) = GameEntity::new_at_frame_for_test(

@@ -197,16 +197,17 @@ fn ordinary_fatal_transport_finishes_cargo_lifecycle_before_consequence_admissio
     let rules = consequence_rules();
     let (mut sim, attacker, carrier) = consequence_world();
     let passenger = sim.substrate.allocate_stable_id();
-    let mut entity = GameEntity::test_default(passenger, "TARGET", "Soviet", 8, 5);
-    entity.set_passenger_role_for_test(PassengerRole::inside_for_test(carrier, false));
-    sim.substrate.entities.insert(entity);
+    let entity = GameEntity::test_default(passenger, "TARGET", "Soviet", 8, 5);
+    sim.substrate.entities.insert_with_passenger_role_for_test(
+        entity,
+        PassengerRole::inside_for_test(carrier, false),
+    );
     let mut cargo = PassengerCargo::new(1, 1.0);
     cargo.board_forced_chain(&[(passenger, 1.0)]);
-    sim.substrate
-        .entities
-        .get_mut(carrier)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+    sim.substrate.entities.set_passenger_role_for_test(
+        carrier,
+        PassengerRole::transport(cargo),
+    );
     sim.lifecycle_test_events.clear();
     advance_lethal_shot(&mut sim, &rules, attacker, carrier);
     assert!(sim.substrate.entities.get(passenger).is_none());

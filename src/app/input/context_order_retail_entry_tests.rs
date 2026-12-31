@@ -849,9 +849,10 @@ fn a_loaded_carryall_offers_unload() {
     assert_eq!(unload(&sim), None, "empty");
     let mut cargo = crate::sim::passenger::PassengerCargo::new(0, 0.0);
     cargo.board_forced_chain(&[(999, 2.0)]);
-    sim.entity_mut_for_test(carryall)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    sim.substrate.entities.set_passenger_role_for_test(
+        carryall,
+        crate::sim::passenger::PassengerRole::transport(cargo),
+    );
     assert_eq!(
         unload(&sim),
         Some(Command::UnloadPassengers {

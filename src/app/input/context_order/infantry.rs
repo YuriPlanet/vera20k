@@ -83,6 +83,7 @@ pub(super) fn infantry_attack_action_with(
         actor,
         object,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            sim.entities(),
             actor,
             sim.entities().mission(actor_id).unwrap_or_default(),
             object,

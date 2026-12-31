@@ -291,9 +291,7 @@ fn battle_bunker_uses_the_air_capable_occupants_in_firing_order() {
     // The remaining elite Flak Trooper must still supply his ranked AA gun.
     let crew = sim
         .entities()
-        .get(bunker)
-        .unwrap()
-        .passenger_role()
+        .passenger_role(bunker)
         .occupants()
         .ids()
         .to_vec();
@@ -302,9 +300,10 @@ fn battle_bunker_uses_the_air_capable_occupants_in_firing_order() {
         .veterancy
         .set_elite();
     let stale_port = crew.len() as i32;
-    sim.entity_mut_for_test(bunker)
+    sim.substrate
+        .entities
+        .passenger_role_mut_for_test(bunker)
         .unwrap()
-        .passenger_role_mut_for_test()
         .set_occupants_for_test(crew, stale_port);
     let shot = first_shot(&mut sim, rules, bunker).expect("recover the firing port");
     assert_eq!(shot.target, TargetKind::Entity(kirov));

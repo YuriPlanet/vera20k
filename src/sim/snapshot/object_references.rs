@@ -190,8 +190,8 @@ fn require_object_reference(
 pub(super) fn validate_passenger_size_tables(
     entities: &EntityStore,
 ) -> Result<(), SnapshotRestoreError> {
-    for (carrier_id, entity) in entities.iter_sorted() {
-        let Some(cargo) = entity.passenger_role().cargo() else {
+    for (carrier_id, _entity) in entities.iter_sorted() {
+        let Some(cargo) = entities.passenger_role(carrier_id).cargo() else {
             continue;
         };
         if cargo.passengers().len() != cargo.passenger_sizes().len() {
@@ -477,10 +477,10 @@ fn validate_radio_contacts(
 fn validate_passenger_roles(
     sim: &Simulation,
     entity_id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let entities = &sim.substrate.entities;
-    if let Some(cargo) = entity.passenger_role().cargo() {
+    if let Some(cargo) = entities.passenger_role(entity_id).cargo() {
         for &passenger_id in cargo.passengers() {
             require_resolved_reference(
                 entities.contains(passenger_id),
@@ -495,7 +495,7 @@ fn validate_passenger_roles(
 
     // BuildingClass's saved vector+684 contains independent Infantry
     // references; Cargo+114 is validated above, never reclassified by flags.
-    for &occupant_id in entity.passenger_role().occupants().ids() {
+    for &occupant_id in entities.passenger_role(entity_id).occupants().ids() {
         require_resolved_reference(
             entities.contains(occupant_id),
             "EntityStore",
@@ -841,10 +841,10 @@ fn validate_slave_links(
 fn validate_inside_transport(
     sim: &Simulation,
     entity_id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let entities = &sim.substrate.entities;
-    if let Some(target_id) = entity.passenger_role().inside_transport_id() {
+    if let Some(target_id) = entities.passenger_role(entity_id).inside_transport_id() {
         require_resolved_reference(
             entities.contains(target_id),
             "EntityStore",

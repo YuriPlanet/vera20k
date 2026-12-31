@@ -242,9 +242,10 @@ fn loaded_absorber_offers_unload(absorb_key: &str) {
         .expect("the absorber builds");
     let mut cargo = crate::sim::passenger::PassengerCargo::new(5, 0.0);
     cargo.board_forced_chain(&[(99, 1.0)]);
-    sim.entity_mut_for_test(reactor)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    sim.substrate.entities.set_passenger_role_for_test(
+        reactor,
+        crate::sim::passenger::PassengerRole::transport(cargo),
+    );
     let hover = HoverTargetKindWithId {
         kind: HoverTargetKind::FriendlyStructure,
         stable_id: reactor,

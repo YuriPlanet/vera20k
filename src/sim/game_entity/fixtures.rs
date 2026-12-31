@@ -190,17 +190,6 @@ impl GameEntity {
         self.seldom.wh_anim_remaining_creation_interval.remaining()
     }
 
-    /// Install a complete constructor or saved role supplied by a fixture.
-    pub fn set_passenger_role_for_test(&mut self, role: PassengerRole) {
-        let _ = self.note_names();
-        *self.attachments_mut().passenger_role = role;
-    }
-
-    pub fn passenger_role_mut_for_test(&mut self) -> &mut PassengerRole {
-        let _ = self.note_names();
-        &mut self.attachments_mut().passenger_role
-    }
-
     /// Fixtures install an old-layout bomb into the compatibility map the
     /// historical writer emits; the live world never calls this.
     pub fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb_state::Bomb) {

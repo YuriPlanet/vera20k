@@ -16,21 +16,15 @@ fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrie
     let mut cargo = PassengerCargo::new(5, 1.0);
     cargo.board_forced_chain(&[(2, 1.0)]);
     cargo.board_forced_chain(&[(3, 1.0)]);
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
-    sim.substrate
-        .entities
-        .get_mut(2)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
-    sim.substrate
-        .entities
-        .get_mut(3)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
+    sim.substrate.entities.set_passenger_role_for_test(1, PassengerRole::transport(cargo));
+    sim.substrate.entities.set_passenger_role_for_test(
+        2,
+        PassengerRole::inside_for_test(1, false),
+    );
+    sim.substrate.entities.set_passenger_role_for_test(
+        3,
+        PassengerRole::inside_for_test(1, false),
+    );
     sim.lifecycle_test_events.clear();
 
     sim.uninit(1);
@@ -46,30 +40,9 @@ fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrie
         })
         .collect::<Vec<_>>();
     assert_eq!(notify_order, vec![3, 2, 1]);
-    assert!(
-        sim.substrate
-            .entities
-            .get(2)
-            .unwrap()
-            .passenger_role()
-            .is_none()
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(3)
-            .unwrap()
-            .passenger_role()
-            .is_none()
-    );
-    let cargo = sim
-        .substrate
-        .entities
-        .get(1)
-        .unwrap()
-        .passenger_role()
-        .cargo()
-        .unwrap();
+    assert!(sim.substrate.entities.passenger_role(2).is_none());
+    assert!(sim.substrate.entities.passenger_role(3).is_none());
+    let cargo = sim.substrate.entities.passenger_role(1).cargo().unwrap();
     assert!(cargo.passengers().is_empty());
     assert!(cargo.passenger_sizes().is_empty());
     assert_eq!(cargo.total_size(), 0);
@@ -77,9 +50,7 @@ fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrie
     assert_eq!(
         sim.substrate
             .entities
-            .get(1)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(1)
             .occupants()
             .fire_index(),
         0
@@ -513,32 +484,19 @@ fn expiring_mixed_size_passenger_updates_transport_total_exactly() {
     let mut cargo = PassengerCargo::new(5, 0.0);
     cargo.board_forced_chain(&[(2, 3.0)]);
     cargo.board_forced_chain(&[(3, 1.0)]);
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
-    sim.substrate
-        .entities
-        .get_mut(2)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
-    sim.substrate
-        .entities
-        .get_mut(3)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
+    sim.substrate.entities.set_passenger_role_for_test(1, PassengerRole::transport(cargo));
+    sim.substrate.entities.set_passenger_role_for_test(
+        2,
+        PassengerRole::inside_for_test(1, false),
+    );
+    sim.substrate.entities.set_passenger_role_for_test(
+        3,
+        PassengerRole::inside_for_test(1, false),
+    );
 
     sim.uninit(2);
 
-    let cargo = sim
-        .substrate
-        .entities
-        .get(1)
-        .unwrap()
-        .passenger_role()
-        .cargo()
-        .unwrap();
+    let cargo = sim.substrate.entities.passenger_role(1).cargo().unwrap();
     assert_eq!(cargo.passengers(), vec![3]);
     assert_eq!(cargo.passenger_sizes(), vec![1.0]);
     assert_eq!(cargo.total_size(), 1);

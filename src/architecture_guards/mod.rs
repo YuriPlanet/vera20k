@@ -1433,6 +1433,51 @@ fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// The passenger role lives only in the `Columns` column
+/// (`sim/entity_store/passenger_role.rs`). `Attachments` no longer
+/// carries it, and no other production file defines a passenger-role
+/// accessor: readers and writers go through the store. `walks.rs`
+/// `LiveSlot::passenger_role` is a delegate to the column.
+#[test]
+fn passenger_role_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    passenger_role:"),
+                "{} still references Attachments.passenger_role",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::passenger_role` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/passenger_role.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn passenger_role(",
+                "fn passenger_role_mut",
+                "fn set_passenger_role",
+                "fn get_mut_with_passenger_role",
+                "fn insert_with_passenger_role",
+                "fn insert_with_hot_and_passenger_role",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

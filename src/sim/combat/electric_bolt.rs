@@ -185,6 +185,7 @@ pub(crate) fn fired(
         source,
         object,
         &super::combat_weapon::attacker_facts_with_gattling_stage(
+            &substrate.entities,
             source,
             substrate.entities.mission_at(slot),
             object,

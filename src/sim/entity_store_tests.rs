@@ -404,6 +404,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
+                    // This store never installed a passenger role.
+                    &crate::util::sparse::Sparse::EMPTY,
                 ),
             )
         })
@@ -1699,7 +1701,12 @@ fn insert_with_recoil(
     id: u64,
     recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
 ) {
-    store.insert_with_hot_and_voxel_recoil(make_entity(id), HotRow::constructed(0, 100), recoil);
+    store.insert_with_hot_and_voxel_recoil(
+        make_entity(id),
+        HotRow::constructed(0, 100),
+        recoil,
+        crate::util::sparse::Sparse::EMPTY,
+    );
 }
 
 #[test]
@@ -3039,6 +3046,191 @@ fn kratos_aircraft_attitude_writes_wake_ungated_and_reads_do_not() {
     store.clear_kratos_aircraft_attitude(42);
     assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
     assert!(!store.contains(42));
+}
+
+use crate::sim::passenger::{PassengerCargo, PassengerRole};
+
+fn passenger_transport(capacity: u32) -> PassengerRole {
+    PassengerRole::transport(PassengerCargo::new(capacity, 1.0))
+}
+
+#[test]
+fn passenger_role_staged_insert_and_middle_insert_keep_rows_aligned() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert_with_passenger_role_for_test(make_entity(5), passenger_transport(4));
+    assert!(store.passenger_role(1).is_none());
+    assert!(!store.passenger_role_is_stored(1));
+    assert_eq!(store.passenger_role(5).passenger_count(), 0);
+    assert!(store.passenger_role_is_stored(5));
+    assert!(store.passenger_role(42).is_none());
+    assert!(!store.passenger_role_is_stored(42));
+
+    // A staged fixture with a carrier relation, inserted between live rows.
+    store.insert_with_passenger_role_for_test(
+        make_entity(3),
+        PassengerRole::inside_for_test(5, false),
+    );
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(
+        store.passenger_role_at(slot).inside_transport_id(),
+        Some(5),
+        "the column follows the slot, not the id order"
+    );
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(slot.index()).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.passenger_role().inside_transport_id(), Some(5));
+    assert!(store.passenger_role_is_stored(3));
+
+    // A fixture write through the store hand-out replaces the row.
+    assert!(store.set_passenger_role_for_test(3, PassengerRole::default()));
+    assert!(store.passenger_role(3).is_none());
+    assert!(store.passenger_role(5).cargo().is_some());
+}
+
+#[test]
+fn passenger_role_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.insert_with_passenger_role_for_test(make_entity(2), passenger_transport(2));
+    store.insert_with_passenger_role_for_test(
+        make_entity(4),
+        PassengerRole::inside_for_test(2, true),
+    );
+    assert!(store.passenger_role_is_stored(2));
+    assert!(store.passenger_role_is_stored(4));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(store.passenger_role(2).is_none());
+    assert!(!store.passenger_role_is_stored(2), "replace resets the row");
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.passenger_role(4).is_none());
+    assert!(
+        store.slot_ids().contains(&4),
+        "deferred hole stays in slot_ids"
+    );
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+
+    // Re-inserting a removed id starts from the default, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.passenger_role(4).is_none());
+    assert!(!store.passenger_role_is_stored(4));
+}
+
+#[test]
+fn passenger_role_follows_live_rows_through_holes_and_compaction() {
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    store.insert_with_passenger_role_for_test(make_entity(3), passenger_transport(3));
+    store.insert_with_passenger_role_for_test(
+        make_entity(5),
+        PassengerRole::inside_for_test(3, false),
+    );
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert!(store.passenger_role(3).cargo().is_some(), "holes keep live rows aligned");
+    assert_eq!(store.passenger_role(5).inside_transport_id(), Some(3));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.passenger_role(1).is_none());
+    assert!(store.passenger_role(3).cargo().is_some(), "compaction moves the column with its row");
+    assert_eq!(store.passenger_role(5).inside_transport_id(), Some(3));
+}
+
+#[test]
+fn passenger_role_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert_with_passenger_role_for_test(make_entity(1), passenger_transport(2));
+    let mut clone = store.clone();
+    assert!(clone.set_passenger_role_for_test(2, PassengerRole::inside_for_test(1, false)));
+    assert!(clone.passenger_role(2).inside_transport_id().is_some());
+    assert!(store.passenger_role(2).is_none());
+    assert!(store.passenger_role(1).cargo().is_some());
+    assert!(clone.passenger_role(1).cargo().is_some());
+}
+
+#[test]
+fn passenger_role_round_trips_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert_with_passenger_role_for_test(make_entity(2), passenger_transport(3));
+    store.insert_with_passenger_role_for_test(
+        make_entity(3),
+        PassengerRole::inside_for_test(2, true),
+    );
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(restored.passenger_role(id), store.passenger_role(id), "id {id}");
+        assert_eq!(
+            restored.passenger_role_is_stored(id),
+            store.passenger_role_is_stored(id),
+            "storedness, id {id}"
+        );
+        // A passenger-role-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn passenger_role_reads_do_not_wake_and_handouts_wake_once() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.passenger_role(1).is_none());
+    assert!(store.passenger_role_at(slot).is_none());
+    assert!(!store.passenger_role_is_stored(1));
+    assert_eq!(
+        store.live_slot(slot.index()).unwrap().passenger_role().inside_transport_id(),
+        None
+    );
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // A fixture write through the paired hand-out wakes exactly once.
+    assert!(store.set_passenger_role_for_test(1, PassengerRole::inside_for_test(2, false)));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "fixture write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // A guard read through the shared `Deref` of the hand-out stores
+    // nothing; a `DerefMut` write materialises the row.
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    {
+        let role = store.passenger_role_mut_for_test(2).unwrap();
+        assert!(role.is_none(), "guard read sees the default");
+    }
+    assert!(!store.passenger_role_is_stored(2), "guard read stores nothing");
+    assert_eq!(store.hand_outs(), hand_outs + 1, "the hand-out wakes once");
+    assert!(store.sleeps_until(2).is_none());
+    let role = store.passenger_role_mut_for_test(2).unwrap();
+    *role = PassengerRole::inside_for_test(1, false);
+    assert!(store.passenger_role_is_stored(2), "DerefMut write stores the row");
+    assert_eq!(store.passenger_role(2).inside_transport_id(), Some(1));
+
+    // Absent ids are no-ops.
+    assert!(!store.set_passenger_role_for_test(42, PassengerRole::default()));
+    assert!(store.passenger_role_mut_for_test(42).is_none());
 }
 
 #[test]

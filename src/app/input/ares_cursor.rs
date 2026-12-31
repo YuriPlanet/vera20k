@@ -580,7 +580,7 @@ fn attack_cursor(
             actor,
             object,
             &attacker_facts_with_gattling_stage(
-                actor, actor_hot.mission(), object,
+                sim.entities(), actor, actor_hot.mission(), object,
                 sim.entities().gattling(actor_id).stage(),
             ),
             Some(&target),

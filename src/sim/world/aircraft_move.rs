@@ -756,8 +756,9 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
         self.sim
             .substrate
             .entities
-            .get(self.id)
-            .is_some_and(|entity| entity.passenger_role().passenger_count() != 0)
+            .passenger_role(self.id)
+            .passenger_count()
+            != 0
     }
 
     fn pending_entry(&mut self) -> bool {

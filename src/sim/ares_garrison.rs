@@ -124,7 +124,7 @@ pub(crate) fn ares_eval_raid_status(
     let Some(owner) = building.seldom.ares.ares_raid.owner_before_raid() else {
         return;
     };
-    if !building.passenger_role().occupants().is_empty() {
+    if !entities.passenger_role(building_id).occupants().is_empty() {
         return;
     }
     if houses.get(&owner).is_some_and(|house| !house.is_defeated()) {
@@ -206,9 +206,9 @@ fn ares_traversing_occupants<'w>(
     }
     let source_type = interner.object_type(source.type_ref(), rules)?;
     let target_type = interner.object_type(target.type_ref(), rules)?;
-    let occupants = source.passenger_role().occupants().ids();
+    let occupants = entities.passenger_role(source_id).occupants().ids();
     let free = i64::from(target_type.max_number_occupants)
-        - i64::from(target.passenger_role().occupants().count());
+        - i64::from(entities.passenger_role(target_id).occupants().count());
     if free <= 0
         || occupants.is_empty()
         || !target_type.can_be_occupied
@@ -265,11 +265,8 @@ fn ares_do_traverse_to(
             break;
         }
     }
-    if let Some(source) = substrate.entities.get_mut(source_id) {
-        source
-            .passenger_role_mut()
-            .occupants_mut()
-            .repair_fire_index();
+    if let Some((_, role)) = substrate.entities.get_mut_with_passenger_role(source_id) {
+        role.occupants_mut().repair_fire_index();
     }
     ares_eval_raid_status(
         &substrate.entities,

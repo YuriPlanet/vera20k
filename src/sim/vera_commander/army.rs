@@ -921,7 +921,9 @@ fn unclaimed_order<'a>(
             let free = if building.owner() == view.owner {
                 profile
                     .occupants_most
-                    .saturating_sub(building.passenger_role().occupants().count())
+                    .saturating_sub(
+                        sim.entities().passenger_role(building.stable_id()).occupants().count(),
+                    )
             } else {
                 1
             };

@@ -178,10 +178,18 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
         let actor = sim.substrate.entities.get(man).unwrap();
         assert_eq!((actor.position.rx(), actor.position.ry()), (15, 15));
         assert!(!sim.substrate.entities.in_limbo(man));
-        assert!(actor.passenger_role().inside_transport().is_none());
+        assert!(sim.substrate.entities.passenger_role(man).inside_transport().is_none());
         let aircraft = sim.substrate.entities.get(plane).unwrap();
         let aircraft_mission = sim.substrate.entities.mission(plane).unwrap();
-        assert_eq!(aircraft.passenger_role().cargo().unwrap().count(), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .passenger_role(plane)
+                .cargo()
+                .unwrap()
+                .count(),
+            0
+        );
         if survivor {
             assert_ne!(
                 aircraft_mission.queued(),

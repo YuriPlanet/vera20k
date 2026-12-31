@@ -3,9 +3,7 @@ use crate::sim::vera_commander::production::buildable;
 
 /// Whether unit `id` rides in `transport`.
 fn aboard(sim: &Simulation, id: u64, transport: u64) -> bool {
-    sim.entities()
-        .get(id)
-        .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(transport))
+    sim.entities().passenger_role(id).inside_transport_id() == Some(transport)
 }
 
 fn departure(

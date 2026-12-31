@@ -14,7 +14,6 @@ use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
 use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::object_fall::ObjectFallState;
-use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::sim::temporal_state::TemporalState;
@@ -442,10 +441,6 @@ pub struct Attachments {
     /// Rare Ares attached superweapon / target and Behind indicator Anim links.
     #[serde(default)]
     rare_links: Sparse<RareEntityLinks>,
-    /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
-    /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
-    /// [`PassengerRole`] that `sim::passenger` owns.
-    passenger_role: Sparse<PassengerRole>,
     /// The pending entry (`Unit+0x500`), a [`PendingEntry`] that
     /// `docking::building_dock` owns.
     ///
@@ -2076,20 +2071,6 @@ impl GameEntity {
                 crate::rules::object_type::ObjectCategory::Vehicle
                     | crate::rules::object_type::ObjectCategory::Aircraft
             ))
-    }
-
-    /// This object's carrier, cargo hold and the building's separate garrison.
-    pub fn passenger_role(&self) -> &PassengerRole {
-        &self.attachments().passenger_role
-    }
-
-    /// The role's own operations (`sim::passenger`) keep its invariants; the
-    /// paired garrison and cargo admissions live on that owner. The role
-    /// names its carrier, riders and occupants, so the entity is noted for
-    /// the pointer-expiry index ([`Self::note_names`]).
-    pub fn passenger_role_mut(&mut self) -> &mut PassengerRole {
-        let _ = self.note_names();
-        &mut self.attachments_mut().passenger_role
     }
 
     /// The reversible mind-control manager owned by this controller, if any.

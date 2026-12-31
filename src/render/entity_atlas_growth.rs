@@ -159,6 +159,7 @@ impl EntityAtlasCheck {
             .map(|(_, record)| record);
         !(sprite_atlas::atlas_covers_changes(
             sprite_atlas,
+            Some(sim.entities()),
             &objects,
             sim.has_any_miner(),
             &anims,

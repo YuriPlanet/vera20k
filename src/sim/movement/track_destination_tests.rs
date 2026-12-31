@@ -77,12 +77,18 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
                 crate::sim::docking::bunker_link::BunkerLink::Installed(2),
             );
         }
-        if input["open_transport"] == true {
-            e.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-                2, true,
-            ));
+        let staged_role = if input["open_transport"] == true {
+            Some(crate::sim::passenger::PassengerRole::inside_for_test(2, true))
+        } else {
+            None
+        };
+        if let Some(role) = staged_role {
+            sim.substrate
+                .entities
+                .insert_with_hot_and_passenger_role_for_test(e, hot, role);
+        } else {
+            sim.substrate.entities.insert_with_hot_for_test(e, hot);
         }
-        sim.substrate.entities.insert_with_hot_for_test(e, hot);
         sim.substrate
             .entities
             .attack_target_mut_for_test(1)

@@ -694,8 +694,10 @@ fn eject_head_passenger(
             // `0x0073DBD1`: Transporter (`+0x11C`) = NULL. Unit73DBDB then
             // queues the passenger's Move directly, before class
             // destination73DC06; it does not execute a player event.
-            if let Some(passenger) = sim.substrate.entities.get_mut(pax_id) {
-                passenger.passenger_role_mut().clear_transporter();
+            if let Some((_, role)) =
+                sim.substrate.entities.get_mut_with_passenger_role(pax_id)
+            {
+                role.clear_transporter();
             }
             queue_order_mission(
                 &sim.substrate.occupancy,
@@ -1518,7 +1520,7 @@ pub(crate) fn unit_mission_unload(
                 }
                 return WAIT_MOVING_FRAMES;
             }
-            let cargo = entity.passenger_role().passenger_count();
+            let cargo = sim.substrate.entities.passenger_role(id).passenger_count();
             let pick = pick_exit_octant(
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
@@ -1619,7 +1621,11 @@ pub(crate) fn unit_mission_unload(
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
         STATE_EJECT => {
-            if entity.passenger_role().passenger_count()
+            if sim
+                .substrate
+                .entities
+                .passenger_role(id)
+                .passenger_count()
                 > entity.seldom.transport_unload_keep_count.count()
             {
                 let _ = eject_head_passenger(sim, rules, id, effects);
@@ -1785,7 +1791,7 @@ pub(crate) fn mission_unload(
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
         AIR_STATE_EJECT => {
-            if entity.passenger_role().passenger_count() == 0 {
+            if sim.substrate.entities.passenger_role(id).passenger_count() == 0 {
                 crate::sim::aircraft::enter_idle_mode_for(sim, id, rules, effects);
             } else if is_carryall(&sim.substrate.entities, &sim.interner, id, rules) {
                 // `0x004154E7..0x00415500`: a Carryall sets its cargo down
@@ -1797,14 +1803,16 @@ pub(crate) fn mission_unload(
                 let ejected = eject_from_aircraft(sim, rules, overlay_registry, id, effects);
                 // `0x00415544..0x00415548`: one that left is no Carryall's
                 // cargo (IsOnCarryall `+0x424`).
-                if let Some(pax) = ejected.and_then(|pax| sim.substrate.entities.get_mut(pax)) {
+                if let Some((pax, role)) = ejected
+                    .and_then(|pax| sim.substrate.entities.get_mut_with_passenger_role(pax))
+                {
                     pax.seldom.on_carryall.set(false);
                     // Ares 3.0 AircraftClass_Mi_Unload_Blocked (10048B30,
                     // hook 0x415544) clears Transporter (`+0x11C`) too. Its
                     // refusal arm re-adds the passenger and enters idle mode,
                     // as VERA's escape below does in every game.
                     if rules.ares_form() {
-                        pax.passenger_role_mut().clear_transporter();
+                        role.clear_transporter();
                     }
                 }
                 // `0x0041556A..0x00415587`: a passenger that kept a team joins
@@ -1848,11 +1856,8 @@ pub(crate) fn mission_unload(
                     );
                     sim.apply_call_follow_ups(rules, effects);
                 }
-                let hold_empty = sim
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.passenger_role().passenger_count() == 0);
+                let hold_empty =
+                    sim.substrate.entities.passenger_role(id).passenger_count() == 0;
                 // `ejected` empty: VERA's bounded escape from a refused
                 // ejection (native loses the passenger and keeps ejecting the
                 // rest; see [`eject_from_aircraft`]). The hold keeps the

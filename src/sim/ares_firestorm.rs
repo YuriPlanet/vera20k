@@ -778,7 +778,7 @@ fn ares_firestorm_burns(
         matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-        ) && !entity.passenger_role().in_open_transport()
+        ) && !entities.passenger_role(id).in_open_transport()
             && !interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.ignores_firestorm)

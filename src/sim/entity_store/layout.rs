@@ -29,6 +29,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
+        self.passenger_role.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -46,6 +47,7 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        passenger_role: Sparse<crate::sim::passenger_state::PassengerRole>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -68,6 +70,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
+        edit.write(&mut self.passenger_role, passenger_role);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -77,18 +80,19 @@ impl EntityStore {
     /// Insert or replace a constructed actor. The pointer-expiry index reads
     /// all its names, including any written before it entered this store.
     pub fn insert_with_hot(&mut self, entity: GameEntity, hot: HotRow) -> u64 {
-        self.insert_with_hot_and_voxel_recoil(entity, hot, None)
+        self.insert_with_hot_and_voxel_recoil(entity, hot, None, Sparse::EMPTY)
     }
 
     /// Insert or replace a constructed actor together with its staged
-    /// voxel recoil, installed with the same row placement as every other
-    /// column. Used only by `store_spawned_limbo`; presence is
-    /// construction-only, so no other caller may set it.
+    /// voxel recoil and passenger role, installed with the same row
+    /// placement as every other column. Used only by `store_spawned_limbo`;
+    /// presence is construction-only, so no other caller may set them.
     pub fn insert_with_hot_and_voxel_recoil(
         &mut self,
         mut entity: GameEntity,
         hot: HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        passenger_role: Sparse<crate::sim::passenger_state::PassengerRole>,
     ) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
@@ -108,6 +112,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            passenger_role,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -150,6 +155,9 @@ impl EntityStore {
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
+        // Reset passenger role before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.passenger_role[slot], Sparse::EMPTY);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -182,6 +190,7 @@ impl EntityStore {
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
+            cols.passenger_role[dest] = std::mem::take(&mut cols.passenger_role[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -197,6 +206,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
+        cols.passenger_role.truncate(kept);
     }
 }
 
@@ -223,6 +233,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+                    self.passenger_role_sparse_at(slot),
                 ),
             )?;
         }
@@ -246,6 +257,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                passenger_role,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -258,6 +270,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                passenger_role,
             );
         }
         Ok(store)

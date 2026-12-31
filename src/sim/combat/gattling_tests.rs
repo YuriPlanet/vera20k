@@ -611,8 +611,13 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let (tank, tank_hot) = spin.sim.substrate.entities.get_with_hot(spin.tank).unwrap();
-    assert!(tank.passenger_role().is_inside_transport());
+    let (_, tank_hot) = spin.sim.substrate.entities.get_with_hot(spin.tank).unwrap();
+    assert!(spin
+        .sim
+        .substrate
+        .entities
+        .passenger_role(spin.tank)
+        .is_inside_transport());
     let state = *spin.sim.substrate.entities.gattling(spin.tank);
     assert_eq!((state.stage(), state.value()), (0, 0));
     assert_eq!(tank_hot.mission().ai_counter(), 0);

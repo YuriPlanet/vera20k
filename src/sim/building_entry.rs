@@ -709,8 +709,8 @@ impl Simulation {
         while self
             .substrate
             .entities
-            .get(transport)
-            .and_then(|e| e.passenger_role().cargo())
+            .passenger_role(transport)
+            .cargo()
             .is_some_and(|cargo| !cargo.is_empty())
         {
             let removed = depart_cargo_head(

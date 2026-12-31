@@ -91,12 +91,20 @@ impl Simulation {
         let threat_published =
             building && self.substrate.entities.cached_spatial_threat(id).is_some();
         let mut free_slots = if occupiable {
-            (object.max_number_occupants as i32)
-                .wrapping_sub(entity.passenger_role().occupants().count())
+            (object.max_number_occupants as i32).wrapping_sub(
+                self.substrate
+                    .entities
+                    .passenger_role(id)
+                    .occupants()
+                    .count(),
+            )
         } else {
-            object
-                .passengers
-                .wrapping_sub(entity.passenger_role().passenger_count() as i32)
+            object.passengers.wrapping_sub(
+                self.substrate
+                    .entities
+                    .passenger_role(id)
+                    .passenger_count() as i32,
+            )
         };
         let infantry_absorb = object.infantry_absorb;
         let extra_power = object.extra_power.output() > 0;
@@ -221,11 +229,12 @@ impl Simulation {
                 }
             }
             if threat_published
-                && self
+                && !self
                     .substrate
                     .entities
-                    .get(id)
-                    .is_some_and(|holder| !holder.passenger_role().occupants().is_empty())
+                    .passenger_role(id)
+                    .occupants()
+                    .is_empty()
             {
                 refresh_spatial_threat(
                     &mut self.substrate,

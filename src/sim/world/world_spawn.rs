@@ -539,7 +539,7 @@ impl Simulation {
                     follows.push(index);
                 }
 
-                let voxel_recoil = Self::install_techno_components(
+                let (voxel_recoil, passenger_role) = Self::install_techno_components(
                     &mut self.interner,
                     &self.session,
                     &self.houses,
@@ -604,6 +604,7 @@ impl Simulation {
                     ge,
                     hot,
                     voxel_recoil,
+                    passenger_role,
                     map_ent.health,
                     init.is_none() && map_ent.category.is_infantry(),
                     resolved_terrain,
@@ -1320,7 +1321,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> Option<u64> {
-        let (ge, hot, voxel_recoil) = construct_resolved_runtime_techno(
+        let (ge, hot, voxel_recoil, passenger_role) = construct_resolved_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -1344,6 +1345,7 @@ impl Simulation {
                 ge,
                 hot,
                 voxel_recoil,
+                passenger_role,
                 rules,
                 overlay_registry,
                 &mut FrameEffects::default(),
@@ -1526,7 +1528,7 @@ fn hold_resolved_object(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> u64 {
-    let (ge, hot, voxel_recoil) = construct_resolved_runtime_techno(
+    let (ge, hot, voxel_recoil, passenger_role) = construct_resolved_runtime_techno(
         substrate,
         interner,
         session,
@@ -1544,8 +1546,15 @@ fn hold_resolved_object(
         rules,
     );
 
-    let stable_id =
-        Simulation::create_limbo(substrate, houses, ge, hot, voxel_recoil, Some(obj));
+    let stable_id = Simulation::create_limbo(
+        substrate,
+        houses,
+        ge,
+        hot,
+        voxel_recoil,
+        passenger_role,
+        Some(obj),
+    );
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -2244,6 +2253,7 @@ impl Simulation {
         mut ge: GameEntity,
         mut hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        passenger_role: crate::util::sparse::Sparse<crate::sim::passenger_state::PassengerRole>,
         obj: Option<&ObjectType>,
     ) -> u64 {
         let stable_id = ge.stable_id();
@@ -2267,7 +2277,7 @@ impl Simulation {
         }
         substrate
             .entities
-            .insert_with_hot_and_voxel_recoil(ge, hot, voxel_recoil);
+            .insert_with_hot_and_voxel_recoil(ge, hot, voxel_recoil, passenger_role);
         // Constructor completion and tracking keep looking up this actor.
         substrate.entities.focus(stable_id);
         if let Some(object) = obj
@@ -2352,9 +2362,18 @@ impl Simulation {
         ge: GameEntity,
         hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        passenger_role: crate::util::sparse::Sparse<crate::sim::passenger_state::PassengerRole>,
         obj: Option<&ObjectType>,
     ) -> u64 {
-        Self::store_spawned_limbo(substrate, houses, ge, hot, voxel_recoil, obj)
+        Self::store_spawned_limbo(
+            substrate,
+            houses,
+            ge,
+            hot,
+            voxel_recoil,
+            passenger_role,
+            obj,
+        )
     }
 
     /// Store a new object, then place it through active
@@ -2375,6 +2394,7 @@ impl Simulation {
             ge,
             hot,
             None,
+            crate::util::sparse::Sparse::EMPTY,
             None,
         );
         let outcome = self.try_reveal_entity(
@@ -2397,6 +2417,7 @@ impl Simulation {
         ge: GameEntity,
         hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        passenger_role: crate::util::sparse::Sparse<crate::sim::passenger_state::PassengerRole>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -2413,6 +2434,7 @@ impl Simulation {
             ge,
             hot,
             voxel_recoil,
+            passenger_role,
             rules,
             frame_effects,
         );
@@ -2439,13 +2461,21 @@ fn store_with_constructor_managers(
     ge: GameEntity,
     hot: crate::sim::entity_store::HotRow,
     voxel_recoil: Option<Box<VoxelRecoil>>,
+    passenger_role: crate::util::sparse::Sparse<crate::sim::passenger_state::PassengerRole>,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> (u64, RevealPosition) {
     let position = ge.position;
     let obj = entity_object_type(interner, &ge, rules);
-    let stable_id =
-        Simulation::store_spawned_limbo(substrate, houses, ge, hot, voxel_recoil, obj);
+    let stable_id = Simulation::store_spawned_limbo(
+        substrate,
+        houses,
+        ge,
+        hot,
+        voxel_recoil,
+        passenger_role,
+        obj,
+    );
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -3600,8 +3630,12 @@ impl Simulation {
             false,
             rules.ares_form(),
         );
-        let Some((mut destination, mut destination_hot, destination_voxel_recoil)) =
-            construct_runtime_techno(
+        let Some((
+            mut destination,
+            mut destination_hot,
+            destination_voxel_recoil,
+            _passenger_role,
+        )) = construct_runtime_techno(
                 &mut self.substrate,
                 &mut self.interner,
                 &self.session,
@@ -3667,6 +3701,7 @@ impl Simulation {
             destination,
             destination_hot,
             destination_voxel_recoil,
+            crate::util::sparse::Sparse::EMPTY,
             rules,
             registry,
             frame_effects,
@@ -4062,7 +4097,7 @@ impl Simulation {
         else {
             return;
         };
-        let Some((unit, unit_hot, unit_voxel_recoil)) = construct_runtime_techno(
+        let Some((unit, unit_hot, unit_voxel_recoil, _passenger_role)) = construct_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,

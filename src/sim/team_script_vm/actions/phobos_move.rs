@@ -262,7 +262,9 @@ impl SimTeamPhobosMove for Simulation {
         let leader_available = leader.is_some_and(|id| {
             self.entities()
                 .get_with_core(id)
-                .is_some_and(|(entity, core)| unit_available(entity, core.status(), core.health()))
+                .is_some_and(|(entity, core)| {
+                    unit_available(self.entities(), entity, core.status(), core.health())
+                })
         });
         if !leader_available || aircraft_without_ammo {
             // `Mission_Move` 63–95: clear the saved pick, a positive close
@@ -392,7 +394,7 @@ impl SimTeamPhobosMove for Simulation {
                     let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                         continue;
                     };
-                    if !unit_available(entity, status, core.health()) {
+                    if !unit_available(self.entities(), entity, status, core.health()) {
                         continue;
                     }
                     let underwater_land_target = object.underwater && object.land_targeting == 1;
@@ -560,7 +562,7 @@ impl SimTeamPhobosMove for Simulation {
         }
         let mut valid = Vec::new();
         for (_, entity, core) in self.entities().iter_with_core() {
-            if !unit_available(entity, core.status(), core.health()) {
+            if !unit_available(self.entities(), entity, core.status(), core.health()) {
                 continue;
             }
             let allied =
@@ -751,7 +753,7 @@ impl SimTeamPhobosMove for Simulation {
                 continue;
             };
             let status = core.status();
-            if !unit_available(entity, status, core.health())
+            if !unit_available(self.entities(), entity, status, core.health())
                 || entity.temporal().chain_head().is_some()
                 || status.is_warped_out()
             {
@@ -838,6 +840,7 @@ impl SimTeamPhobosMove for Simulation {
 }
 
 fn unit_available(
+    entities: &crate::sim::entity_store::EntityStore,
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     health: crate::sim::combat::Health,
@@ -845,7 +848,10 @@ fn unit_available(
     status.is_live_on_map(health.is_alive())
         && !status.in_limbo()
         && health.current() > 0
-        && entity.passenger_role().transporter().is_none()
+        && entities
+            .passenger_role(entity.stable_id())
+            .transporter()
+            .is_none()
 }
 
 fn in_air(

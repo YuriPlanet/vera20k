@@ -102,9 +102,8 @@ fn a_ferry_takes_the_engineer_to_the_bank_with_the_derrick() {
     );
     assert_eq!(state.orders[&engineer].kind, ENTER);
     sim.entities_mut_for_test()
-        .get_mut(ferry)
+        .passenger_role_mut_for_test(ferry)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap()
         .set_passengers_for_test(vec![engineer]);
@@ -141,9 +140,8 @@ fn a_ferry_takes_the_engineer_to_the_bank_with_the_derrick() {
         }]
     );
     sim.entities_mut_for_test()
-        .get_mut(ferry)
+        .passenger_role_mut_for_test(ferry)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap()
         .set_passengers_for_test(vec![]);
@@ -206,9 +204,8 @@ fn returning(name: &str) -> (Simulation, RuleSet, Profiles, View, ArmyState, u64
         .unwrap();
     let profiles = Profiles::new(sim.interner(), &rules);
     sim.entities_mut_for_test()
-        .get_mut(ferry)
+        .passenger_role_mut_for_test(ferry)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap()
         .set_passengers_for_test(vec![engineer]);
@@ -302,9 +299,8 @@ fn a_ground_carrier_cut_off_from_home_releases_its_passenger_on_safe_land() {
     assert_eq!(ride(&sim, &rules, &profiles, &view, &mut state), [unload]);
     assert!(state.tech_ride.is_some());
     sim.entities_mut_for_test()
-        .get_mut(van)
+        .passenger_role_mut_for_test(van)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap()
         .set_passengers_for_test(vec![]);

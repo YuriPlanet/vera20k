@@ -350,8 +350,9 @@ pub(crate) fn update_building_absorb_anim(
     }
     // UpdateAnimation450B72..450B7F selects the slot from true Cargo
     // total Size, independently of the garrison vector.
-    let occupied = entity
-        .passenger_role()
+    let occupied = substrate
+        .entities
+        .passenger_role(id)
         .cargo()
         .is_some_and(|cargo| cargo.total_size() > 0);
     let (remove, keep) = if occupied { (3, 4) } else { (4, 3) };
@@ -383,7 +384,7 @@ pub(crate) fn update_building_absorb_anim(
             object.strength,
             rules.general.condition_yellow,
         );
-        let garrisoned = entity.passenger_role().occupants().count() > 0;
+        let garrisoned = substrate.entities.passenger_role(id).occupants().count() > 0;
         set_building_anim_slot(
             object_placement_scope_depth,
             substrate,
@@ -690,18 +691,14 @@ mod tests {
         );
         let passenger = sim.spawn_object("E1", "Neutral", 6, 6, 0, &rules).unwrap();
         sim.conceal(passenger);
+        sim.substrate.entities.set_passenger_role_for_test(
+            passenger,
+            crate::sim::passenger::PassengerRole::inside_for_test(id, false),
+        );
         sim.substrate
             .entities
-            .get_mut(passenger)
+            .passenger_role_mut_for_test(id)
             .unwrap()
-            .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-                id, false,
-            ));
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .board_forced_chain(&[(passenger, 1.0)]);
@@ -751,9 +748,8 @@ mod tests {
         let cargo = restored
             .substrate
             .entities
-            .get_mut(id)
+            .passenger_role_mut_for_test(id)
             .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap();
         cargo.clear_contents();

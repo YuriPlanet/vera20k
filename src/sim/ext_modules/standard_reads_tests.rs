@@ -1898,7 +1898,10 @@ fn standard_enter_order_rechecks_at_dispatch_and_boards_only_when_valid() {
         });
         // The command has not run yet: change target owner between acceptance
         // and command-step dispatch, rather than at submit.
-        assert_eq!(scene.sim.entities().get(actor).unwrap().passenger_role().inside_transport_id(), None);
+        assert_eq!(
+            scene.sim.entities().passenger_role(actor).inside_transport_id(),
+            None
+        );
         if transfer {
             let other = scene.sim.houses().order()[1];
             scene.sim.change_owner(carrier, other);
@@ -1919,8 +1922,8 @@ fn standard_enter_order_rechecks_at_dispatch_and_boards_only_when_valid() {
                     refused += 1;
                 }
             }
-            boarded = scene.sim.entities().get(actor)
-                .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(carrier));
+            boarded =
+                scene.sim.entities().passenger_role(actor).inside_transport_id() == Some(carrier);
             if boarded || (transfer && refused > 0) {
                 break;
             }

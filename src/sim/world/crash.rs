@@ -1036,8 +1036,8 @@ impl Simulation {
             let Some(passenger) = self
                 .substrate
                 .entities
-                .get_mut(transport)
-                .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+                .get_mut_with_passenger_role(transport)
+                .and_then(|(_, role)| role.cargo_mut())
                 .and_then(|cargo| cargo.unload_first())
                 .map(|(passenger, _size)| passenger)
             else {
@@ -1058,10 +1058,11 @@ impl Simulation {
                 false,
             );
             self.apply_call_follow_ups(context.rules(), context.effects());
-            if let Some(entity) = self.substrate.entities.get_mut(passenger)
-                && entity.passenger_role().inside_transport_id() == Some(transport)
+            if let Some((_, role)) =
+                self.substrate.entities.get_mut_with_passenger_role(passenger)
+                && role.inside_transport_id() == Some(transport)
             {
-                entity.passenger_role_mut().clear_carrier_relation();
+                role.clear_carrier_relation();
             }
             let nested = if nested_by_self {
                 Some(passenger)

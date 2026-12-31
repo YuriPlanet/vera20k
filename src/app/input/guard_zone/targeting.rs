@@ -111,7 +111,7 @@ pub(super) fn guard_unit_alive<'a>(
         || status.is_dying()
         || status.in_limbo()
         || !control.can_order_from(entity.owner(), owner)
-        || entity.passenger_role().is_inside_transport()
+        || sim.entities().passenger_role(id).is_inside_transport()
         || !matches!(
             entity.category(),
             EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
@@ -240,6 +240,7 @@ fn actor_weapon_against<'r>(
     target_id: u64,
 ) -> Option<&'r WeaponType> {
     let facts = combat_weapon::attacker_facts_with_gattling_stage(
+        sim.entities(),
         actor.entity,
         sim.entities().mission(actor.id).unwrap_or_default(),
         actor.object,
@@ -344,7 +345,11 @@ pub(super) fn visible_hostile_in_radius<'a>(
     if !core.is_alive()
         || status.is_dying()
         || status.in_limbo()
-        || candidate.passenger_role().is_inside_transport()
+        || ctx
+            .sim
+            .entities()
+            .passenger_role(candidate.stable_id())
+            .is_inside_transport()
         || status.is_warped_out()
     {
         return None;

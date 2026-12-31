@@ -518,8 +518,13 @@ fn heal_upgraded_riders(
     let Some(entity) = substrate.entities.get(host) else {
         return;
     };
-    let mut riders: Vec<u64> = entity.passenger_role().occupants().ids().to_vec();
-    if let Some(cargo) = entity.passenger_role().cargo() {
+    let mut riders: Vec<u64> = substrate
+        .entities
+        .passenger_role(host)
+        .occupants()
+        .ids()
+        .to_vec();
+    if let Some(cargo) = substrate.entities.passenger_role(host).cargo() {
         riders.extend_from_slice(cargo.passengers());
     }
     for rider in riders {
@@ -871,11 +876,12 @@ pub(super) fn techno_common_steps(
         {
             sim.convert_techno_type(id, &target, rules, effects);
         }
+        let passenger_count = sim.substrate.entities.passenger_role(id).passenger_count();
         if let Some(object) =
             hook_type.and_then(|type_ref| sim.interner.object_type(type_ref, rules))
             && let Some(entity) = sim.substrate.entities.get_mut(id)
         {
-            entity.update_passenger_turret(object);
+            entity.update_passenger_turret(object, passenger_count);
         }
         // Ares1004B320 updates a PoweredBy object's power source next. Its
         // TechnoExt::Destroy kills the object; native continues the hook's
@@ -1742,7 +1748,7 @@ pub(in crate::sim::world) fn target_reach_acts(
     {
         return false;
     }
-    if entity.passenger_role().in_open_transport() {
+    if entities.passenger_role(id).in_open_transport() {
         return true;
     }
     !foot_is_in_same_zone_as(
@@ -1903,7 +1909,11 @@ pub(in crate::sim::world) fn retained_target(
     use crate::sim::combat::{TargetKind, combat_weapon};
     // The target is read before the house only to spare an object without
     // one the house lookups; neither test writes (VERA-only order).
-    let house = if entity.passenger_role().transporter().is_some() {
+    let house = if entities
+        .passenger_role(entity.stable_id())
+        .transporter()
+        .is_some()
+    {
         combat_weapon::controlled_transport_house(entities, rules, interner, entity)
             .unwrap_or(entity.owner())
     } else {
@@ -1924,7 +1934,10 @@ pub(in crate::sim::world) fn retained_target(
         owner_only: target_slot.is_some()
             && !allied
             && !rules.ares()
-            && entity.passenger_role().transporter().is_none(),
+            && entities
+                .passenger_role(entity.stable_id())
+                .transporter()
+                .is_none(),
     };
     // Kratos can let a computer keep an allied target. Retain the
     // target slot as well so later checks still see changes to it.
@@ -1984,7 +1997,7 @@ pub(in crate::sim::world) fn retained_target(
                 entities.mission_at(slot),
                 obj,
                 target_obj,
-                target.passenger_role().occupants(),
+                entities.passenger_role_at(slot).occupants(),
                 rules,
                 playfield_bounds,
                 interner,

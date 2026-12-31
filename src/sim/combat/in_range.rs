@@ -129,7 +129,7 @@ fn reach_leptons(
             ),
         );
     }
-    range_lep + open_topped_range_bonus_leptons(attacker, rules)
+    range_lep + open_topped_range_bonus_leptons(attacker, rules, entities)
 }
 
 /// The weapon's range with the AttachEffect and module modifiers of the
@@ -519,7 +519,9 @@ fn occupied_range_leptons(
         return None;
     }
     let obj = interner.object_type(attacker.type_ref(), rules)?;
-    combat_weapon::is_occupied(attacker, obj).then(|| {
+    entities
+        .is_some_and(|store| combat_weapon::is_occupied(store, attacker, obj))
+        .then(|| {
         i64::from(combat_weapon::occupied_reach_leptons_upgraded(
             attacker, obj, rules, entities,
         ))
@@ -531,8 +533,16 @@ fn occupied_range_leptons(
 /// (`Rules+0xF5C`, shifted to leptons). The stage runs before the
 /// MinimumRange test and the arcing split, so both arms and a cell target
 /// read it.
-fn open_topped_range_bonus_leptons(attacker: &GameEntity, rules: &RuleSet) -> i64 {
-    if attacker.passenger_role().in_open_transport() {
+fn open_topped_range_bonus_leptons(
+    attacker: &GameEntity,
+    rules: &RuleSet,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
+) -> i64 {
+    if entities.is_some_and(|entities| {
+        entities
+            .passenger_role(attacker.stable_id())
+            .in_open_transport()
+    }) {
         i64::from(rules.garrison_rules.open_topped_range_bonus) << 8
     } else {
         0
@@ -1699,6 +1709,7 @@ fn can_fire_at_target_in_query_kept(
         attacker,
         attacker_obj,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             attacker,
             entities.mission_at(attacker_slot),
             attacker_obj,
@@ -2069,18 +2080,16 @@ mod tests {
             );
             let mut actor =
                 GameEntity::test_default(1, "ATKR", "Test", (x / 256) as u16, (y / 256) as u16);
+            let mut staged_role = crate::sim::passenger_state::PassengerRole::default();
             let category = if let Some(building) = input.get("building") {
                 actor.seldom.type_facts.set_foundation_for_test(
                     rules.object("ATKR").unwrap().foundation.clone().into(),
                 );
-                actor
-                    .passenger_role_mut_for_test()
-                    .occupants_mut()
-                    .set_ids_for_test(
-                        (2..2 + building["occupants"].as_u64().unwrap_or(1))
-                            .rev()
-                            .collect(),
-                    );
+                staged_role.occupants_mut().set_ids_for_test(
+                    (2..2 + building["occupants"].as_u64().unwrap_or(1))
+                        .rev()
+                        .collect(),
+                );
                 EntityCategory::Structure
             } else if input["unit"] == true {
                 EntityCategory::Unit
@@ -2103,14 +2112,18 @@ mod tests {
             let actor_marked = input["marked"].as_bool().unwrap_or(false);
             let actor_on_bridge = input["on_bridge"].as_bool().unwrap_or(false);
             let mut actor_store = Simulation::new();
-            actor_store.substrate.entities.insert(actor.clone());
+            actor_store
+                .substrate
+                .entities
+                .insert_with_passenger_role_for_test(actor.clone(), staged_role);
             if let Some(status) = actor_store.substrate.entities.status_mut_for_test(1) {
                 status.lifecycle_mut_for_test().set_cell_marked_for_test(actor_marked);
                 status.set_on_bridge_for_test(actor_on_bridge);
             }
             let actor_status = actor_store.substrate.entities.status(1).unwrap();
             if !row["source_geometry"].is_null() {
-                let geometry = object_get_coords(&actor, actor_on_bridge, Some(&terrain));
+                let geometry =
+                    object_get_coords(actor_store.substrate.entities.get(1).unwrap(), actor_on_bridge, Some(&terrain));
                 assert_eq!(
                     serde_json::json!([geometry.x, geometry.y, geometry.z]),
                     row["source_geometry"],
@@ -2118,7 +2131,8 @@ mod tests {
                 );
             }
             if input["open_topped"] == true {
-                actor.set_passenger_role_for_test(
+                actor_store.substrate.entities.set_passenger_role_for_test(
+                    1,
                     crate::sim::passenger::PassengerRole::inside_for_test(2, true),
                 );
             }
@@ -2178,7 +2192,16 @@ mod tests {
                 target.position.set_exact_z_leptons_for_test(Some(at(2)));
                 let target_marked = object["marked"].as_bool().unwrap_or(true);
                 let mut objects = Simulation::new();
-                objects.substrate.entities.insert(actor.clone());
+                objects
+                    .substrate
+                    .entities
+                    .insert_with_passenger_role_for_test(actor.clone(), staged_role.clone());
+                if input["open_topped"] == true {
+                    objects.substrate.entities.set_passenger_role_for_test(
+                        1,
+                        crate::sim::passenger::PassengerRole::inside_for_test(2, true),
+                    );
+                }
                 if let Some(status) = objects.substrate.entities.status_mut_for_test(1) {
                     status
                         .lifecycle_mut_for_test()

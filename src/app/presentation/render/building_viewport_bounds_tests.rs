@@ -37,7 +37,11 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
         building_core.health().current(),
         rules.object("CANEWY06").unwrap().strength
     );
-    assert!(building.passenger_role().occupants().is_empty());
+    assert!(sim
+        .entities()
+        .passenger_role(building.stable_id())
+        .occupants()
+        .is_empty());
     let pose = crate::app::presentation::render_pose::RenderPose::read(
         building,
         sim.entities()

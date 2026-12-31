@@ -90,9 +90,7 @@ fn refinery_waypoint_cannot_unload_a_transport_when_fixed() {
         let passengers = |sim: &Simulation| {
             sim.substrate
                 .entities
-                .get(hover)
-                .unwrap()
-                .passenger_role()
+                .passenger_role(hover)
                 .passenger_count()
         };
         assert_eq!(passengers(&sim), 1);

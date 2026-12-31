@@ -330,6 +330,7 @@ impl ExpiryListeners {
             for &id in &found {
                 if entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
                     Simulation::entity_expiry_listener_acts(
+                        entities,
                         entity,
                         entities.attack_target_at(slot),
                         id,
@@ -342,6 +343,7 @@ impl ExpiryListeners {
                     self.entities.reread_one(id, |id, names| {
                         entities.get_in_hot_slot(id).map(|(slot, entity)| {
                             Simulation::entity_expiry_holds(
+                                entities,
                                 entity,
                                 entities.attack_target_at(slot),
                                 id,
@@ -462,6 +464,7 @@ impl ExpiryListeners {
         self.entities.reread_pooled(&ids, |id, names| {
             entities.get_in_hot_slot(id).map(|(slot, entity)| {
                 Simulation::entity_expiry_holds(
+                    entities,
                     entity,
                     entities.attack_target_at(slot),
                     id,

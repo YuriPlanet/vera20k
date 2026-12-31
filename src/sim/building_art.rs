@@ -266,7 +266,12 @@ impl Simulation {
             object.strength,
             rules.general.condition_yellow,
         );
-        let garrisoned = !entity.passenger_role().occupants().is_empty();
+        let garrisoned = !self
+            .substrate
+            .entities
+            .passenger_role(id)
+            .occupants()
+            .is_empty();
         let opening_slots_empty = [18, 3, 4, 5, 6]
             .iter()
             .all(|&slot| entity.building_art.anim_slots()[slot].is_none());
@@ -1080,7 +1085,11 @@ pub(crate) fn refresh_garrison_anims(
             object.strength,
             rules.general.condition_yellow,
         );
-        let garrisoned = !entity.passenger_role().occupants().is_empty();
+        let garrisoned = !substrate
+            .entities
+            .passenger_role(id)
+            .occupants()
+            .is_empty();
         set_building_anim_slot(
             object_placement_scope_depth,
             substrate,
@@ -2218,7 +2227,11 @@ fn building_anim_slot_expired(
     let servicing = entity.seldom.radio_contacts.iter_live().next().is_some()
         && hot.mission().effective()
             == crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Repair);
-    let garrisoned = !entity.passenger_role().occupants().is_empty();
+    let garrisoned = !substrate
+        .entities
+        .passenger_role(owner)
+        .occupants()
+        .is_empty();
     let delayed_fire = building_anim_delayed_fire(&substrate.entities, &*interner, owner, rules);
     substrate.clear_building_anim_reference(expired);
     let next = match slot {
@@ -2505,6 +2518,7 @@ pub fn current_body_frame(
     object: &ObjectType,
     rules: &RuleSet,
     tech_level: i32,
+    occupant_count: i32,
 ) -> i32 {
     let art = rules
         .art()
@@ -2519,9 +2533,7 @@ pub fn current_body_frame(
             gate_stages: object
                 .gate
                 .then_some(art.map_or(9, |entry| entry.building_gate_stages)),
-            occupants: object
-                .can_be_occupied
-                .then_some(entity.passenger_role().occupants().count()),
+            occupants: object.can_be_occupied.then_some(occupant_count),
             tech_level,
             selling: entity.building_down(mission),
             buildup: [control[0], control[1]],
@@ -2549,6 +2561,7 @@ pub(crate) fn receiver_body_frame(
     object: &ObjectType,
     rules: &RuleSet,
     tech_level: i32,
+    occupant_count: i32,
 ) -> i32 {
     let art = rules
         .art()
@@ -2566,9 +2579,7 @@ pub(crate) fn receiver_body_frame(
             gate_stages: object
                 .gate
                 .then_some(art.map_or(9, |art| art.building_gate_stages)),
-            occupants: object
-                .can_be_occupied
-                .then_some(entity.passenger_role().occupants().count()),
+            occupants: object.can_be_occupied.then_some(occupant_count),
             tech_level,
             selling: false,
             buildup: [0, 1],

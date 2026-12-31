@@ -68,12 +68,13 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
             &victims,
         )));
     }
+    let mut passenger_count = 0;
     if let Some(count) = input["cargo_count"].as_u64() {
         let mut cargo = PassengerCargo::new(object.passengers as u32, object.size_limit);
         for id in 10..10 + count {
             cargo.board_forced_chain(&[(id, 1.0)]);
         }
-        entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
+        passenger_count = PassengerRole::transport(cargo).passenger_count();
     }
     let mut miner_for_fill = None;
     if let Some(slots) = input["storage"].as_array() {
@@ -107,7 +108,7 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
         let mut slave_storage = entity.clone();
         slave_storage.set_slave_for_test(SlaveLink::for_test(None, bales));
         assert_eq!(
-            slave_storage.techno_pip_fill_level(None, object, rules, None),
+            slave_storage.techno_pip_fill_level(None, object, rules, None, passenger_count),
             int(&row["result"]),
             "slave storage: {row}"
         );
@@ -121,7 +122,13 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
     );
     assert_eq!(object.pip_max(rules), int(&row["pip_max"]), "{row}");
     assert_eq!(
-        entity.techno_pip_fill_level(miner_for_fill.as_ref(), object, rules, None),
+        entity.techno_pip_fill_level(
+            miner_for_fill.as_ref(),
+            object,
+            rules,
+            None,
+            passenger_count
+        ),
         int(&row["result"]),
         "{row}"
     );

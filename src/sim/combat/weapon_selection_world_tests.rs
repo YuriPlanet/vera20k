@@ -72,6 +72,7 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
         host,
         obj,
         &attacker_facts_with_gattling_stage(
+            &world.substrate.entities,
             host,
             world.substrate.entities.mission(1).unwrap_or_default(),
             obj,
@@ -146,10 +147,11 @@ fn occupied_record_keeps_dedicated_and_primary_fallback_offsets_distinct() {
         5,
         EntityCategory::Structure,
     );
-    host.passenger_role_mut_for_test()
-        .occupants_mut()
-        .add_for_test(2);
-    world.substrate.entities.insert(host);
+    let mut host_role = crate::sim::passenger_state::PassengerRole::default();
+    host_role.occupants_mut().add_for_test(2);
+    world.substrate
+        .entities
+        .insert_with_passenger_role_for_test(host, host_role);
     world
         .substrate
         .entities
@@ -203,9 +205,9 @@ fn turreted_selection_does_not_resolve_the_target() {
     let obj = rules.object("TURRET").unwrap();
     let mut entity = GameEntity::test_default(1, "TURRET", "Americans", 0, 0);
     entity.set_category_for_test(EntityCategory::Unit);
-    let mut attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
-    attacker.current_weapon_number = 1;
     let sim = Simulation::new();
+    let mut attacker = attacker_facts(sim.entities(), &entity, crate::sim::mission::MissionCom::default(), obj);
+    attacker.current_weapon_number = 1;
     let interner = crate::sim::intern::test_interner();
 
     assert_eq!(
@@ -277,22 +279,20 @@ fn a_cargo_rider_has_no_controlled_transport_house() {
         .unwrap()
         .seldom
         .mind_control = MindControlLink::controlled_by_for_test(3);
-    sim.substrate
-        .entities
-        .get_mut(2)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
+    sim.substrate.entities.set_passenger_role_for_test(
+        2,
+        PassengerRole::inside_for_test(1, false),
+    );
     let rider = sim.substrate.entities.get(2).unwrap();
     assert_eq!(
         controlled_transport_house(&sim.substrate.entities, &rules, &sim.interner, rider),
         None,
         "a garrison occupant or cargo rider stores no Transporter"
     );
-    sim.substrate
-        .entities
-        .get_mut(2)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::boarded_for_test(1, true));
+    sim.substrate.entities.set_passenger_role_for_test(
+        2,
+        PassengerRole::boarded_for_test(1, true),
+    );
     let expected = sim.substrate.entities.get(3).unwrap().owner();
     let rider = sim.substrate.entities.get(2).unwrap();
     assert_eq!(

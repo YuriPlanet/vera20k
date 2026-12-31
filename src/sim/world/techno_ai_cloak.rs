@@ -256,7 +256,7 @@ fn stock_cloak_tick_facts(
                 rules,
                 entity,
                 object,
-                &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
+                &combat_weapon::attacker_facts(entities, entity, entities.mission_at(slot), object),
                 entities.attack_target_of(id).as_ref(),
                 entities,
                 terrain_objects,

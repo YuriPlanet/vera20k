@@ -606,7 +606,7 @@ pub fn ares_is_operated(
     let Some(ty) = entity_object_type(interner, actor, rules) else {
         return false;
     };
-    let cargo = actor.passenger_role().cargo();
+    let cargo = entities.passenger_role(id).cargo();
     match ty.driver_rules().operator() {
         OperatorRequirement::None => true,
         OperatorRequirement::Any => cargo.is_some_and(|cargo| !cargo.passengers().is_empty()),
@@ -798,17 +798,28 @@ mod tests {
         assert!(sim.ares_is_operated(host, &rules));
         let vehicle = sim.substrate.entities.get(host).unwrap();
         assert_eq!(
-            vehicle.passenger_role().cargo().unwrap().passengers(),
+            sim.substrate
+                .entities
+                .passenger_role(host)
+                .cargo()
+                .unwrap()
+                .passengers(),
             &[driver]
         );
         let operator = sim.substrate.entities.get(driver).unwrap();
         assert_eq!(operator.owner(), vehicle.owner());
         assert!(sim.substrate.entities.in_limbo(driver));
         assert_eq!(
-            operator.passenger_role().inside_transport(),
+            sim.substrate
+                .entities
+                .passenger_role(driver)
+                .inside_transport(),
             Some((host, false))
         );
-        assert_eq!(operator.passenger_role().transporter(), None);
+        assert_eq!(
+            sim.substrate.entities.passenger_role(driver).transporter(),
+            None
+        );
     }
 
     /// A computer house whose `Forces` a Wasm module claims (RFC 0001 6i), as

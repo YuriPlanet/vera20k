@@ -200,7 +200,7 @@ fn phobos_discard_facts(
                 entity,
                 object,
                 &crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
-                    entity, hot.mission(), object,
+                    entities, entity, hot.mission(), object,
                     entities.gattling(id).stage(),
                 ),
                 Some(&target),
@@ -412,7 +412,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
         .get(&new_owner)
         .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
     let human_and_computer = old_human != new_human;
-    let has_transporter = entity.passenger_role().transporter().is_some();
+    let has_transporter = entities.passenger_role(id).transporter().is_some();
     let ignore_revert = entity.seldom.phobos_revert_on_exit_latch.is_held();
     let effects = rules.attach_effect_types().types();
     let object = interner.object_type(type_ref, rules);
@@ -900,7 +900,12 @@ impl Simulation {
         // the native immobilised states VERA models.
         if status.in_limbo()
             || entity.chrono_warp_latch()
-            || entity.passenger_role().inside_transport_id().is_some()
+            || self
+                .substrate
+                .entities
+                .passenger_role(id)
+                .inside_transport_id()
+                .is_some()
             || entity.phobos_attach_effects().is_empty()
         {
             return;

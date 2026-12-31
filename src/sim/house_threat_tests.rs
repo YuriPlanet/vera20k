@@ -301,9 +301,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         if sim
             .substrate
             .entities
-            .get(passenger)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(passenger)
             .is_inside_transport()
         {
             break;
@@ -312,9 +310,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
     assert_eq!(
         sim.substrate
             .entities
-            .get(building)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(building)
             .occupants()
             .count(),
         1
@@ -361,9 +357,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
     assert_eq!(
         sim.substrate
             .entities
-            .get(building)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(building)
             .occupants()
             .count(),
         0

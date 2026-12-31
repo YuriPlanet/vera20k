@@ -292,13 +292,16 @@ fn history(
         target_status.is_object_alive() && target_status.cell_marked() && !target_status.in_limbo()
     );
     assert!(sim.logic_order().contains(&victim) && sim.logic_order().contains(&attacker));
-    assert!(target.passenger_role().occupants().is_empty());
-    assert!(
-        target
-            .passenger_role()
-            .cargo()
-            .is_none_or(|cargo| cargo.is_empty())
-    );
+    assert!(sim
+        .entities()
+        .passenger_role(target.stable_id())
+        .occupants()
+        .is_empty());
+    assert!(sim
+        .entities()
+        .passenger_role(target.stable_id())
+        .cargo()
+        .is_none_or(|cargo| cargo.is_empty()));
     assert!(!object.can_be_occupied && !object.explodes);
     assert!(!crate::map::houses::is_allied_with(
         sim.house_alliances().as_map(),

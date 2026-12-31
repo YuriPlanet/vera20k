@@ -204,7 +204,10 @@ pub(super) fn rests(
         )
         // VERA's Extra Upgrade Crates: the self-heal step heals passengers
         // that took a Healing crate.
-        && entity.passenger_role().cargo().is_none_or(|cargo| {
+        && entities
+            .passenger_role(entity.stable_id())
+            .cargo()
+            .is_none_or(|cargo| {
             cargo.passengers().iter().all(|id| {
                 entities.get(*id).is_none_or(|rider| {
                     rider

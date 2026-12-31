@@ -326,8 +326,8 @@ fn ares_abduction_admits(
     if victim_type.size > carrier_type.size_limit {
         return false;
     }
-    let (count, total) = carrier
-        .passenger_role()
+    let (count, total) = entities
+        .passenger_role(owner)
         .cargo()
         .map_or((0, 0), |cargo| (cargo.count(), cargo.total_size()));
     if carrier_type.ares_passengers_by_size {

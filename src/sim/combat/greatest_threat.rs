@@ -453,6 +453,7 @@ pub(crate) fn calculate_threat_score_prepared(
         scorer.scorer,
         pair.scorer_type,
         &attacker_facts_with_gattling_stage(
+            entities,
             scorer.scorer,
             scorer.scorer_mission,
             pair.scorer_type,
@@ -554,6 +555,7 @@ fn threat_score(
             candidate,
             candidate_type,
             &attacker_facts_with_gattling_stage(
+                entities,
                 candidate,
                 candidate_mission,
                 candidate_type,
@@ -660,7 +662,7 @@ fn threat_score(
         // ADD EAX,EDX ; SAR EAX,8` (`0x0070CF90..0x0070CF99`) divides by 256
         // toward zero.
         |selected| {
-            if rules.phobos() && !rules.ra2() && is_occupied(scorer, scorer_type) {
+            if rules.phobos() && !rules.ra2() && is_occupied(entities, scorer, scorer_type) {
                 // Phobos (hook at `0x0070CF6F`) asks
                 // `WeaponTypeExt::GetRangeWithModifiers`, which answers an
                 // occupied building's range with this for any weapon. The
@@ -859,7 +861,7 @@ fn scan_radius_cells(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> i32 {
-    if is_occupied(scanner, obj) {
+    if is_occupied(entities, scanner, obj) {
         return occupied_reach_cells_upgraded(scanner, obj, rules, Some(entities)).wrapping_add(1);
     }
     match range {
@@ -1585,7 +1587,9 @@ impl ScanContext<'_> {
                         candidate_hot.mission(),
                         self.attacker_obj,
                         candidate_obj,
-                        candidate.passenger_role().occupants(),
+                        self.entities
+                            .passenger_role(candidate.stable_id())
+                            .occupants(),
                         self.rules,
                     )
                 }))
@@ -1837,6 +1841,7 @@ pub(crate) fn greatest_threat(
     let scanner_coords = object_get_coords(scanner, scanner_status.on_bridge(), terrain);
     let scan_coord = scan_coord.unwrap_or([scanner_coords.x, scanner_coords.y, scanner_coords.z]);
     let facts = attacker_facts_with_gattling_stage(
+        entities,
         scanner,
         scanner_mission,
         attacker_obj,
@@ -2542,7 +2547,11 @@ fn phobos_greatest_threat(
         if !candidate_status.is_live_on_map(candidate_health.is_alive())
             || candidate_status.in_limbo()
             || candidate_health.current() <= 0
-            || candidate.passenger_role().transporter().is_some()
+            || ctx
+                .entities
+                .passenger_role(candidate.stable_id())
+                .transporter()
+                .is_some()
         {
             continue;
         }
@@ -2808,7 +2817,11 @@ fn phobos_move_greatest_threat(ctx: &ScanContext<'_>, state: &mut ScanState) -> 
         if !candidate_status.is_live_on_map(candidate_core.is_alive())
             || candidate_status.in_limbo()
             || candidate_core.health().current() <= 0
-            || candidate.passenger_role().transporter().is_some()
+            || ctx
+                .entities
+                .passenger_role(candidate.stable_id())
+                .transporter()
+                .is_some()
         {
             continue;
         }
@@ -3015,7 +3028,7 @@ fn phobos_target_matches(
             guard > 0 && distance <= guard.saturating_mul(2)
         }
         PhobosTargetType::PowerPlants => non_neutral && building && object.power > 0,
-        PhobosTargetType::Occupied => building && is_occupied(candidate, object),
+        PhobosTargetType::Occupied => building && is_occupied(ctx.entities, candidate, object),
         PhobosTargetType::TechBuildings => building && object.capturable && object.needs_engineer,
         PhobosTargetType::Refineries => {
             non_neutral
@@ -4546,7 +4559,11 @@ fn admit_weapon_and_state_gates(
         return None;
     }
 
-    if candidate.has_attachments() && candidate.passenger_role().is_inside_transport() {
+    if candidate.has_attachments()
+        && ctx.entities
+            .passenger_role(candidate.stable_id())
+            .is_inside_transport()
+    {
         return None;
     }
 
@@ -5243,7 +5260,10 @@ fn score_admitted_candidate<'a>(
                 factory: candidate_obj.has_factory(),
                 can_be_occupied: candidate_obj.can_be_occupied,
                 occupants: if candidate.has_attachments() {
-                    candidate.passenger_role().occupants().count()
+                    ctx.entities
+                        .passenger_role(candidate.stable_id())
+                        .occupants()
+                        .count()
                 } else {
                     0
                 },

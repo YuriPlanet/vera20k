@@ -199,13 +199,20 @@ impl ModuleMotions {
 
 /// Whether `entity` is one of the movers module movement covers (module
 /// docs).
-fn module_mover(entity: &GameEntity, status: crate::sim::entity_store::HotStatus) -> bool {
+fn module_mover(
+    entities: &EntityStore,
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
     matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry
     ) && status.is_object_alive()
         && !status.in_limbo()
-        && entity.passenger_role().transporter().is_none()
+        && entities
+            .passenger_role(entity.stable_id())
+            .transporter()
+            .is_none()
         && entity.unit_follower().is_none()
         && !entity.is_unit_follower()
         && entity.locomotor.as_ref().is_some_and(|locomotor| {
@@ -278,7 +285,10 @@ impl Simulation {
         };
         // Scatter runs a falling soldier's locomotor too. A module moves him
         // only once he has landed, and a push waits for that.
-        if !module_mover(entity, status) || entity.is_falling_down() || step_in_flight(entity) {
+        if !module_mover(&self.substrate.entities, entity, status)
+            || entity.is_falling_down()
+            || step_in_flight(entity)
+        {
             return Ok(None);
         }
         let moving = crate::sim::movement::motion_query::is_moving(entity) == Some(true);
@@ -593,7 +603,7 @@ fn start_module_push(
     let Some((entity, status)) = entities.get_with_status(id) else {
         return Status::Gone;
     };
-    if !module_mover(entity, status) || entity.active_chrono_warp().is_some() {
+    if !module_mover(entities, entity, status) || entity.active_chrono_warp().is_some() {
         return Status::Refused;
     }
     if force == 0 {

@@ -129,6 +129,7 @@ fn a_damaged_trench_draws_its_first_frame() {
             object,
             &rules,
             tech_level,
+            sim.substrate.entities.passenger_role(trench).occupants().count(),
         ),
         0
     );

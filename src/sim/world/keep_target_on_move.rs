@@ -133,6 +133,7 @@ pub(crate) fn update_keep_target_on_move(
         combat_weapon::get_weapon(entity, object, weapon_index, entities, rules, interner).cloned()
     } else {
         let facts = combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             entity,
             *orders,
             object,

@@ -38,10 +38,9 @@ impl GameEntity {
     /// Ares TechnoClass_Update (Ares.dll 1004B320, hook 0x6F9E50, `#1208`):
     /// a `PassengerTurret=` type's current turret (`+0x124`) is its passenger
     /// count, at most 17 and `TurretCount - 1`.
-    pub fn update_passenger_turret(&mut self, object: &ObjectType) {
+    pub fn update_passenger_turret(&mut self, object: &ObjectType, passenger_count: u32) {
         if object.techno_combat().movement().passenger_turret() {
-            let passengers =
-                i32::try_from(self.passenger_role().passenger_count()).unwrap_or(i32::MAX);
+            let passengers = i32::try_from(passenger_count).unwrap_or(i32::MAX);
             self.seldom
                 .turret_selection
                 .select_turret(passengers.min(17).min(object.turret_count.wrapping_sub(1)));

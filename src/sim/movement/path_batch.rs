@@ -2028,7 +2028,7 @@ fn foot_search_key(
                 rules,
                 entry,
                 &combat_weapon::attacker_facts_with_gattling_stage(
-                    actor, hot.mission(), entry,
+                    entities, actor, hot.mission(), entry,
                     entities.gattling(actor.stable_id()).stage(),
                 ),
                 Some(&combat_weapon::TargetFacts::Terrain),

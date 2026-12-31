@@ -700,9 +700,7 @@ fn garrison_arrival_raises_entered_by_only_for_an_admitted_infantryman() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(infantry)
-                .unwrap()
-                .passenger_role()
+                .passenger_role(infantry)
                 .inside_transport_id(),
             (health == 500 || red_entered).then_some(building),
         );

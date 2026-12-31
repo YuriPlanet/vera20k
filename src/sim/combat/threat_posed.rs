@@ -23,7 +23,7 @@ pub fn live_threat_posed(
         return 0;
     };
     if candidate.category().is_structure() {
-        let occupants = candidate.passenger_role().occupants().count();
+        let occupants = entities.passenger_role(candidate.stable_id()).occupants().count();
         if occupants > 0 {
             return occupants.wrapping_mul(rules.general.threat_per_occupant);
         }

@@ -1992,7 +1992,7 @@ impl SimTeamActions for Simulation {
                             .interner()
                             .object_type(entity.type_ref(), rules)
                             .is_some_and(|object| {
-                                i64::from(entity.passenger_role().passenger_count())
+                                i64::from(self.entities().passenger_role(member).passenger_count())
                                     < i64::from(object.passengers)
                             })
                 })

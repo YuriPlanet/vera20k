@@ -1327,8 +1327,8 @@ pub(super) fn capability_cursor_for_hover(
         // Aircraft417DCD..417DF4: the Self (4) of an Aircraft carrying no
         // passengers (+0x114) is 0, the arrow.
         let empty_aircraft = entity.category().is_aircraft()
-            && entity
-                .passenger_role()
+            && sim.entities()
+                .passenger_role(entity.stable_id())
                 .cargo()
                 .is_none_or(|cargo| cargo.count() == 0);
         return if entity.category().is_structure() || empty_aircraft {

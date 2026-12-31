@@ -401,7 +401,7 @@ impl StatusFacts {
             .filter(|ammo| ammo.max() > 0)
             .map(|ammo| (ammo.current(), ammo.max()));
         let room = at.object_type(entity).map_or(0, |object| object.passengers);
-        let role = entity.passenger_role();
+        let role = at.sim.substrate.entities.passenger_role(entity.stable_id());
         let riders = i32::try_from(role.passenger_count())
             .unwrap_or(i32::MAX)
             .saturating_add(role.occupants().count().max(0));
@@ -659,6 +659,12 @@ impl StructureArt {
                 object,
                 rules,
                 at.sim.object_tech_level(object),
+                at.sim
+                    .substrate
+                    .entities
+                    .passenger_role(entity.stable_id())
+                    .occupants()
+                    .count(),
             ),
             gate_open_body_frame: gate_stages.and_then(|gate_stages| {
                 match at.sim.ext_module_door(entity.stable_id()) {
@@ -1026,7 +1032,12 @@ impl ObjectRecord {
             berserk: at.sim.entities().berserk_is_active(entity.stable_id()),
             crashing: entity.crash.is_crashing(),
             sinking: entity.sinking().is_active(),
-            inside_transport: entity.passenger_role().is_inside_transport(),
+            inside_transport: at
+                .sim
+                .substrate
+                .entities
+                .passenger_role(entity.stable_id())
+                .is_inside_transport(),
             rocking: at.sim.entities().rocking(entity.stable_id()).map(|_| ()),
             mission: Mission::of(&hot.mission()),
             tethered: entity.is_tethered(),

@@ -1306,16 +1306,18 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
                     .as_u64()
                     .unwrap();
                 passenger.set_gunner_selection_for_test(current as i32, -1);
-                passenger
-                    .set_passenger_role_for_test(PassengerRole::inside_for_test(1, open_topped));
-                entities.insert(passenger);
+                entities.insert_with_passenger_role_for_test(
+                    passenger,
+                    PassengerRole::inside_for_test(1, open_topped),
+                );
                 cargo.board_forced_chain(&[(id, 1.0)]);
             }
             let mut transport = GameEntity::test_default(1, "TRN", "Test", 0, 0);
             transport
                 .veterancy
                 .set_rank_for_test(veterancy(lookup(input, defaults, "veterancy")));
-            transport.set_passenger_role_for_test(PassengerRole::transport(cargo));
+            let transport_role = PassengerRole::transport(cargo);
+            entities.insert_with_passenger_role_for_test(transport.clone(), transport_role);
             let interner = crate::sim::intern::test_interner();
             let obj = rules.object("TRN").unwrap();
 

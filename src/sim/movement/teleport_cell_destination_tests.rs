@@ -641,9 +641,8 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(transport)
+            .passenger_role_mut_for_test(transport)
             .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .board_forced_chain(&[(occupant, rules.object("E1").unwrap().size)]);
@@ -692,12 +691,7 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
             "{name}: warp-in retained"
         );
         assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .passenger_role()
-                .is_none(),
+            sim.substrate.entities.passenger_role(id).is_none(),
             "{name}: rejected passenger stays outside"
         );
         assert_rng(&sim, &row["rng_after"], name);

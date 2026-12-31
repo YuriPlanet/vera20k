@@ -494,8 +494,8 @@ fn retail_transport_teams_load_and_unload() {
             let sim = scenario.sim();
             let team = sim.team_script_vm().vm_for_test().team(team_id);
             let aboard = infantry.iter().all(|&id| {
-                sim.entities().get(id).is_some_and(|entity| {
-                    entity.passenger_role().inside_transport_id() == Some(transport)
+                sim.entities().get(id).is_some_and(|_| {
+                    sim.entities().passenger_role(id).inside_transport_id() == Some(transport)
                 })
             });
             if loaded.is_none() && aboard {
@@ -544,7 +544,7 @@ fn retail_transport_teams_load_and_unload() {
                                 None => "out",
                             },
                             entity.navigation.nav_com(),
-                            if entity.passenger_role().is_inside_transport() {
+                            if sim.entities().passenger_role(id).is_inside_transport() {
                                 " aboard"
                             } else {
                                 ""

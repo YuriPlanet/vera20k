@@ -156,15 +156,19 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
         );
         occupant.set_type_ref_for_test(sim.interner.intern("E1"));
         occupant.set_owner_for_test(sim.interner.intern("A"));
-        occupant.set_passenger_role_for_test(PassengerRole::inside_for_test(id, false));
-        sim.substrate.entities.insert(occupant);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            occupant,
+            PassengerRole::inside_for_test(id, false),
+        );
         occupants.push(occupant_id);
     }
-    let (building, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
-    building
-        .passenger_role_mut_for_test()
+    sim.substrate
+        .entities
+        .passenger_role_mut_for_test(id)
+        .unwrap()
         .occupants_mut()
         .set_ids_for_test(occupants);
+    let (building, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
     hot.health_mut().set_for_test(integer(&input["current_hp"]));
     building
         .building_art

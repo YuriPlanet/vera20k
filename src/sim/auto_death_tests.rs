@@ -284,13 +284,10 @@ fn owner_change_flag_transported(kind: &str) -> bool {
         .spawn_object(kind, "Americans", 10, 10, 0, &rules)
         .expect("the auto-death type spawns");
     sim.house_added_to_game(tank, &rules);
-    sim.substrate
-        .entities
-        .get_mut(tank)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
-            99, false,
-        ));
+    sim.substrate.entities.set_passenger_role_for_test(
+        tank,
+        crate::sim::passenger::PassengerRole::boarded_for_test(99, false),
+    );
     sim.change_owner_with_rules(
         tank,
         russians,

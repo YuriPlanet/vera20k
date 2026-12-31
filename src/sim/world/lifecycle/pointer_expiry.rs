@@ -64,21 +64,30 @@ impl Simulation {
     /// VERA-only: feeds the expiry-listener index (`ExpiryListeners`) so the
     /// `0x007258D0` broadcast skips entities; the listener's fields are the truth.
     pub(in crate::sim::world) fn entity_expiry_holds(
+        entities: &EntityStore,
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            entities,
+            listener,
+            attack_target,
+            listener_id,
+            spawn_managers,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            },
+        );
         Self::entity_expiry_reaches_all(listener)
     }
 
     /// The ids [`Self::entity_expiry_holds`] names, to `name` until it breaks.
     fn entity_expiry_names(
+        entities: &EntityStore,
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
@@ -107,11 +116,11 @@ impl Simulation {
             .iter()
             .copied()
             .try_for_each(&mut name)?;
-        if let Some(cargo) = listener.passenger_role().cargo() {
+        if let Some(cargo) = entities.passenger_role(listener_id).cargo() {
             cargo.passengers().iter().copied().try_for_each(&mut name)?;
         }
-        listener
-            .passenger_role()
+        entities
+            .passenger_role(listener_id)
             .occupants()
             .ids()
             .iter()
@@ -128,8 +137,8 @@ impl Simulation {
             .try_for_each(&mut name)?;
         [
             listener.unit_follower(),
-            listener.passenger_role().inside_transport_id(),
-            listener.passenger_role().transporter(),
+            entities.passenger_role(listener_id).inside_transport_id(),
+            entities.passenger_role(listener_id).transporter(),
             listener.pending_entry(),
             listener.seldom.spawn_owner_id.owner(),
             listener.seldom.fire_particle_system.system(),
@@ -188,6 +197,7 @@ impl Simulation {
     /// or [`Self::entity_expiry_holds`] names `expired_id` or says it acts on
     /// every expiry. The walk stops at the first match.
     pub(in crate::sim::world) fn entity_expiry_listener_acts(
+        entities: &EntityStore,
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
@@ -196,7 +206,13 @@ impl Simulation {
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
+            || Self::entity_expiry_names(
+                entities,
+                listener,
+                attack_target,
+                listener_id,
+                spawn_managers,
+                |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
                 } else {
@@ -620,8 +636,10 @@ impl Simulation {
         // `0x007077D8..0x007077E9`: CargoClass::Remove runs only when the
         // `removed` argument is set, so a cloaking rider stays aboard.
         let drops_passenger = control == PointerExpiryControl::Uninit
-            && listener
-                .passenger_role()
+            && self
+                .substrate
+                .entities
+                .passenger_role(listener_id)
                 .cargo()
                 .is_some_and(|cargo| cargo.passengers().contains(&expired_id));
         // `0x007077EE..0x007077FD`, after the radio and cargo, whatever the
@@ -671,7 +689,8 @@ impl Simulation {
             );
         }
         if (drops_contact || drops_passenger || drops_spawn_owner)
-            && let Some(listener) = self.substrate.entities.get_mut(listener_id)
+            && let Some((listener, role)) =
+                self.substrate.entities.get_mut_with_passenger_role(listener_id)
         {
             // `RadioClass::PointerExpired @ 0x0065AAC0` nulls matching sparse
             // slots in place, but ONLY on a nonzero control:
@@ -695,7 +714,7 @@ impl Simulation {
 
             // TechnoClass removes an expiring passenger from its CargoClass before
             // clearing its target/archive/manager reference family.
-            if drops_passenger && let Some(cargo) = listener.passenger_role_mut().cargo_mut() {
+            if drops_passenger && let Some(cargo) = role.cargo_mut() {
                 let _ = cargo.disembark(expired_id);
             }
             if drops_spawn_owner {
@@ -827,10 +846,20 @@ impl Simulation {
         let hull_gone = !expired_object_alive
             || expired_health == 0
             || object_placement_scope_active(self.object_placement_scope.depth());
-        let clear_transporter =
-            hull_gone && listener.passenger_role().transporter() == Some(expired_id);
-        let clear_passenger_role =
-            hull_gone && listener.passenger_role().inside_transport_id() == Some(expired_id);
+        let clear_transporter = hull_gone
+            && self
+                .substrate
+                .entities
+                .passenger_role(listener_id)
+                .transporter()
+                == Some(expired_id);
+        let clear_passenger_role = hull_gone
+            && self
+                .substrate
+                .entities
+                .passenger_role(listener_id)
+                .inside_transport_id()
+                == Some(expired_id);
         let clear_c4_source = listener
             .building
             .pending_c4_detonation
@@ -853,8 +882,10 @@ impl Simulation {
         // It neither depends on removed/control nor rewrites the fire cursor.
         let clear_occupant = listener.category().is_structure()
             && object_placement_scope_active(self.object_placement_scope.depth())
-            && listener
-                .passenger_role()
+            && self
+                .substrate
+                .entities
+                .passenger_role(listener_id)
                 .occupants()
                 .ids()
                 .contains(&expired_id);
@@ -887,10 +918,10 @@ impl Simulation {
             return;
         }
 
-        let listener = self
+        let (listener, role) = self
             .substrate
             .entities
-            .get_mut(listener_id)
+            .get_mut_with_passenger_role(listener_id)
             .expect("expiry listener read above");
         if clear_suspended_target {
             listener.seldom.suspended_attack_target.clear();
@@ -943,10 +974,10 @@ impl Simulation {
             }
         }
         if clear_transporter {
-            listener.passenger_role_mut().clear_transporter();
+            role.clear_transporter();
         }
         if clear_passenger_role {
-            listener.passenger_role_mut().clear_carrier_relation();
+            role.clear_carrier_relation();
         }
         if clear_c4_source {
             listener.building.pending_c4_detonation.forget_source();
@@ -964,10 +995,7 @@ impl Simulation {
             listener.building.building_light.take();
         }
         if clear_occupant {
-            listener
-                .passenger_role_mut()
-                .occupants_mut()
-                .remove_expired(expired_id);
+            role.occupants_mut().remove_expired(expired_id);
         }
     }
 

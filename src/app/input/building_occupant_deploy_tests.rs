@@ -183,7 +183,11 @@ fn a_second_player_controlled_campaign_house_can_empty_its_garrison() {
         }
         let (infantry, status) = runtime.simulation.entities().get_with_status(gi).unwrap();
         assert!(!status.in_limbo());
-        assert!(!infantry.passenger_role().is_inside_transport());
+        assert!(!runtime
+            .simulation
+            .entities()
+            .passenger_role(gi)
+            .is_inside_transport());
         assert_eq!(infantry.owner(), second);
     };
     issue(&mut runtime, Command::SynchronizedRecord { record });
@@ -404,9 +408,9 @@ fn a_second_player_controlled_campaign_house_distinguishes_self_click_from_the_d
     cargo.board_forced_chain(&[(init, 1.0)]);
     runtime
         .simulation
-        .entity_mut_for_test(reactor)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+        .substrate
+        .entities
+        .set_passenger_role_for_test(reactor, PassengerRole::transport(cargo));
 
     // Empty transport answers NoDeploy in Campaign, not in Skirmish.
     let fv_hover = hover_object_by_id(
@@ -667,7 +671,11 @@ fn a_second_player_controlled_campaign_house_can_empty_its_loaded_transport() {
     }
     let (infantry, status) = runtime.simulation.entities().get_with_status(passenger).unwrap();
     assert!(!status.in_limbo());
-    assert!(!infantry.passenger_role().is_inside_transport());
+    assert!(!runtime
+        .simulation
+        .entities()
+        .passenger_role(passenger)
+        .is_inside_transport());
     assert_eq!(infantry.owner(), second);
 }
 
@@ -700,9 +708,9 @@ fn a_second_player_controlled_campaign_house_can_empty_its_loaded_aircraft() {
     );
     let mut cargo = PassengerCargo::new(1, 0.0);
     cargo.board_forced_chain(&[(999, 1.0)]);
-    sim.entity_mut_for_test(aircraft)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+    sim.substrate
+        .entities
+        .set_passenger_role_for_test(aircraft, PassengerRole::transport(cargo));
     let check = |sim: &crate::sim::world::Simulation, allowed: bool| {
         let hover = hover_object_by_id(sim, aircraft, sim.interner().resolve(player))
             .and_then(|object| object.techno())
@@ -939,9 +947,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         if runtime
             .simulation
             .entities()
-            .get(initiate)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(initiate)
             .inside_transport_id()
             == Some(reactor)
         {
@@ -952,9 +958,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(initiate)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(initiate)
             .inside_transport_id(),
         Some(reactor)
     );
@@ -1003,9 +1007,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(reactor)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(reactor)
             .cargo()
             .unwrap()
             .passengers(),
@@ -1015,9 +1017,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(initiate)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(initiate)
             .inside_transport_id(),
         Some(reactor)
     );
@@ -1061,9 +1061,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         if runtime
             .simulation
             .entities()
-            .get(reactor)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(reactor)
             .cargo()
             .unwrap()
             .is_empty()
@@ -1075,9 +1073,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(reactor)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(reactor)
             .cargo()
             .unwrap()
             .is_empty()
@@ -1086,9 +1082,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(initiate)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(initiate)
             .inside_transport_id(),
         None
     );
@@ -1194,17 +1188,24 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
         );
         for _ in 0..600 {
             step(&mut runtime);
-            let actor = runtime.simulation.entities().get(gi).unwrap();
-            if actor.passenger_role().inside_transport_id() == Some(house)
+            if runtime
+                .simulation
+                .entities()
+                .passenger_role(gi)
+                .inside_transport_id()
+                == Some(house)
                 && runtime.simulation.entities().get(house).unwrap().owner() == owner
             {
                 break;
             }
         }
-        let actor = runtime.simulation.entities().get(gi).unwrap();
         let building = runtime.simulation.entities().get(house).unwrap();
         assert_eq!(
-            actor.passenger_role().inside_transport_id(),
+            runtime
+                .simulation
+                .entities()
+                .passenger_role(gi)
+                .inside_transport_id(),
             Some(house),
             "production garrison Capture reaches the actual passenger owner, fired={fired_before_d}"
         );
@@ -1213,7 +1214,15 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             owner,
             "real entry captures the civilian house"
         );
-        assert_eq!(building.passenger_role().occupants().ids(), [gi]);
+        assert_eq!(
+            runtime
+                .simulation
+                .entities()
+                .passenger_role(house)
+                .occupants()
+                .ids(),
+            [gi]
+        );
         assert!(
             runtime
                 .simulation
@@ -1275,9 +1284,7 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                 runtime
                     .simulation
                     .entities()
-                    .get(house)
-                    .unwrap()
-                    .passenger_role()
+                    .passenger_role(house)
                     .occupants()
                     .ids(),
                 [gi]
@@ -1330,7 +1337,7 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             let tick = step(&mut runtime);
             if tick.executed_commands != 0 {
                 received = true;
-                let (building, building_hot) =
+                let (_, building_hot) =
                     runtime.simulation.entities().get_with_hot(house).unwrap();
                 assert_eq!(
                     runtime.simulation.entities().attack_target_of(house).is_some(),
@@ -1346,7 +1353,12 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                     Some(expected["queued_mission"].as_i64().unwrap() as i32)
                 );
                 assert_eq!(
-                    building.passenger_role().occupants().count(),
+                    runtime
+                        .simulation
+                        .entities()
+                        .passenger_role(house)
+                        .occupants()
+                        .count(),
                     expected["occupants"].as_i64().unwrap() as i32
                 );
                 assert_eq!(
@@ -1370,18 +1382,20 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             if !runtime
                 .simulation
                 .entities()
-                .get(gi)
-                .unwrap()
-                .passenger_role()
+                .passenger_role(gi)
                 .is_inside_transport()
             {
                 break;
             }
             step(&mut runtime);
         }
-        let (actor, actor_status) = runtime.simulation.entities().get_with_status(gi).unwrap();
+        let (_, actor_status) = runtime.simulation.entities().get_with_status(gi).unwrap();
         assert!(
-            !actor.passenger_role().is_inside_transport(),
+            !runtime
+                .simulation
+                .entities()
+                .passenger_role(gi)
+                .is_inside_transport(),
             "actual Unload releases GI, fired={fired_before_d}"
         );
         assert!(!actor_status.in_limbo());
@@ -1390,9 +1404,7 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             runtime
                 .simulation
                 .entities()
-                .get(house)
-                .unwrap()
-                .passenger_role()
+                .passenger_role(house)
                 .occupants()
                 .is_empty()
         );
@@ -1553,9 +1565,9 @@ Foundation=2x2
         .unwrap();
     let mut cargo = PassengerCargo::new(5, 0.0);
     cargo.board_forced_chain(&[(init, 1.0)]);
-    sim.entity_mut_for_test(reactor)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+    sim.substrate
+        .entities
+        .set_passenger_role_for_test(reactor, PassengerRole::transport(cargo));
     sim.advance_tick(&[], Some(&rules), None, None, 33);
 
     let hover_for = |sim: &crate::sim::world::Simulation, id: u64| {

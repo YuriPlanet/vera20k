@@ -106,27 +106,19 @@ fn stock_passenger_pips_follow_real_boarding_departure_and_selection() {
             sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
             if sim
                 .entities()
-                .get(passenger)
-                .unwrap()
-                .passenger_role()
+                .passenger_role(passenger)
                 .is_inside_transport()
             {
                 break;
             }
         }
-        let (rider, rider_status) = sim.entities().get_with_status(passenger).unwrap();
+        let (_, rider_status) = sim.entities().get_with_status(passenger).unwrap();
         assert_eq!(
-            rider.passenger_role().inside_transport(),
+            sim.entities().passenger_role(passenger).inside_transport(),
             Some((transport, false))
         );
         assert!(rider_status.in_limbo());
-        let hold = sim
-            .entities()
-            .get(transport)
-            .unwrap()
-            .passenger_role()
-            .cargo()
-            .unwrap();
+        let hold = sim.entities().passenger_role(transport).cargo().unwrap();
         assert_eq!(hold.passengers(), [passenger]);
         assert_eq!(hold.total_size(), total_size);
         assert_eq!(frames(&sim, rules, transport, None), loaded, "{control}");
@@ -140,25 +132,15 @@ fn stock_passenger_pips_follow_real_boarding_departure_and_selection() {
         ));
         for _ in 0..240 {
             sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
-            if !sim
-                .entities()
-                .get(passenger)
-                .unwrap()
-                .passenger_role()
-                .is_inside_transport()
-            {
+            if !sim.entities().passenger_role(passenger).is_inside_transport() {
                 break;
             }
         }
-        let (rider, rider_status) = sim.entities().get_with_status(passenger).unwrap();
-        assert!(!rider.passenger_role().is_inside_transport());
+        let (_, rider_status) = sim.entities().get_with_status(passenger).unwrap();
+        assert!(!sim.entities().passenger_role(passenger).is_inside_transport());
         assert!(!rider_status.in_limbo());
         assert_eq!(
-            sim.entities()
-                .get(transport)
-                .unwrap()
-                .passenger_role()
-                .passenger_count(),
+            sim.entities().passenger_role(transport).passenger_count(),
             0
         );
         assert_eq!(frames(&sim, rules, transport, None), empty);
@@ -231,9 +213,9 @@ fn fractional_passenger_pips_match_original_cargo_and_draw_controls() {
             "{}",
             control
         );
-        sim.entity_mut_for_test(carrier)
-            .unwrap()
-            .set_passenger_role_for_test(PassengerRole::transport(cargo));
+        sim.substrate
+            .entities
+            .set_passenger_role_for_test(carrier, PassengerRole::transport(cargo));
         assert!(sim.apply_command(
             OWNER,
             &Command::Select {
@@ -395,9 +377,9 @@ fn ares_passenger_pips_clip_an_overfull_hold_and_step_once_after_the_gunner() {
         let tank = sim.spawn_object("TANK", OWNER, 16, 15, 64, &rules).unwrap();
         let mut cargo = PassengerCargo::new(3, 4.0);
         cargo.board_forced_chain(&[(tank, 4.0)]);
-        sim.entity_mut_for_test(carrier)
-            .unwrap()
-            .set_passenger_role_for_test(PassengerRole::transport(cargo));
+        sim.substrate
+            .entities
+            .set_passenger_role_for_test(carrier, PassengerRole::transport(cargo));
         assert!(sim.apply_command(
             OWNER,
             &Command::Select {

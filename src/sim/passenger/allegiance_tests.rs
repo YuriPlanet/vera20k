@@ -122,8 +122,8 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64, Vec<InternedId>) {
     building.building_art.set_actually_placed_for_test(true);
     building.mission_leaf =
         crate::sim::mission::leaf::MissionLeafState::for_entity_category(EntityCategory::Structure);
-    building
-        .passenger_role_mut_for_test()
+    let mut building_role = PassengerRole::default();
+    building_role
         .occupants_mut()
         .set_fire_index_for_test(integer(&input["fire_index"]));
     for owner in input["occupant_owners"].as_array().unwrap() {
@@ -138,17 +138,16 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64, Vec<InternedId>) {
         );
         passenger.set_type_ref_for_test(sim.interner.intern("E1"));
         passenger.set_owner_for_test(houses[owner.as_u64().unwrap() as usize]);
-        passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(id, false));
         passenger.locomotor = Some(
             crate::sim::movement::locomotor::LocomotorState::for_test_kind(
                 crate::rules::locomotor_type::LocomotorKind::Walk,
             ),
         );
-        building
-            .passenger_role_mut_for_test()
-            .occupants_mut()
-            .add_for_test(passenger_id);
-        sim.substrate.entities.insert(passenger);
+        building_role.occupants_mut().add_for_test(passenger_id);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            passenger,
+            PassengerRole::inside_for_test(id, false),
+        );
         sim.substrate
             .entities
             .status_mut_for_test(passenger_id)
@@ -156,7 +155,9 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64, Vec<InternedId>) {
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
     }
-    sim.substrate.entities.insert(building);
+    sim.substrate
+        .entities
+        .insert_with_passenger_role_for_test(building, building_role);
     assert!(matches!(
         sim.reveal_entity_with_rules(id, &rules),
         crate::sim::world::RevealOutcome::Revealed { .. }
@@ -242,7 +243,7 @@ fn allegiance_matches_native_decisions_for_valid_rosters() {
         let expected_owner = houses[expected["owner_after_callback"].as_u64().unwrap() as usize];
         assert_eq!(building.owner(), expected_owner, "{name}");
         assert_eq!(changed, old_owner != expected_owner, "{name}");
-        let occupants = building.passenger_role().occupants();
+        let occupants = sim.substrate.entities.passenger_role(id).occupants();
         assert_eq!(
             occupants.fire_index(),
             integer(&expected["fire_index_after_callback"]),
@@ -429,9 +430,7 @@ fn zero_capacity_map_garrison_abandons_without_allocated_cargo() {
     assert!(
         sim.substrate
             .entities
-            .get(id)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(id)
             .cargo()
             .is_none()
     );

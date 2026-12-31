@@ -327,6 +327,10 @@ pub(crate) fn foot_set_location(
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
 ) {
+    let has_passengers = entities
+        .passenger_role(id)
+        .cargo()
+        .is_some_and(|cargo| !cargo.passengers().is_empty());
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
@@ -337,10 +341,6 @@ pub(crate) fn foot_set_location(
             .parasite_follows_set_location()
             .then(|| entity.parasite().eater())
             .flatten();
-        let has_passengers = entity
-            .passenger_role()
-            .cargo()
-            .is_some_and(|cargo| !cargo.passengers().is_empty());
         // A parasite eating this unit follows its updated position before riders.
         if let Some(eater) = eater {
             foot_set_location(entities, eater, coord, rules, interner);

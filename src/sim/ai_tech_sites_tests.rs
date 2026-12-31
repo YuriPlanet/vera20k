@@ -2136,7 +2136,7 @@ fn an_outpost_gun_must_clear_the_minimum_range_of_a_usable_weapon() {
             &rules,
             gun,
             ty,
-            &combat_weapon::attacker_facts(gun, entities.mission_at(slot), ty),
+            &combat_weapon::attacker_facts(entities, gun, entities.mission_at(slot), ty),
             Some(&target),
             entities,
             &sim.terrain_objects,

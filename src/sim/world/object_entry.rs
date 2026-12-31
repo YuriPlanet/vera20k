@@ -1993,6 +1993,7 @@ fn full_foot_entry_inner<'a>(
                     live.rules,
                     obj,
                     &combat_weapon::attacker_facts_with_gattling_stage(
+                        live.entities,
                         e,
                         *mover.mission_com,
                         obj,

@@ -789,7 +789,10 @@ pub(super) fn passive_scanner_type<'a>(
     }
     if entity.category().is_structure()
         && obj.can_be_occupied
-        && entity.passenger_role().occupants().is_empty()
+        && entities
+            .passenger_role(entity.stable_id())
+            .occupants()
+            .is_empty()
     {
         return None;
     }
@@ -895,6 +898,7 @@ pub(super) fn select_weapon(
         firer,
         obj,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             firer,
             entities.mission_at(slot),
             obj,

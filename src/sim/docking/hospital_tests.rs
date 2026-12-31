@@ -34,9 +34,12 @@ impl SoundBoundary for Heard {
             } = event
                 && sound_id.name_in(rules).eq_ignore_ascii_case("HealCrate")
             {
-                let hospital = sim.entities().get(self.hospital).unwrap();
                 assert_eq!(
-                    hospital.passenger_role().cargo().unwrap().passengers(),
+                    sim.entities()
+                        .passenger_role(self.hospital)
+                        .cargo()
+                        .unwrap()
+                        .passengers(),
                     [self.patient],
                     "native7509E0 precedes hospital Cargo.RemoveFirst473430"
                 );
@@ -177,10 +180,12 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
     for (health, cues, cargo) in [(strength - 1, 0, 1), (strength, 1, 0)] {
         repair(&mut sim, &mut heard);
         FrameEffects::for_sound(&mut heard).flush_sound(|| sim.client_world(), &rules);
-        let building = sim.entities().get(hospital).unwrap();
         assert_eq!(sim.entities().health(patient).unwrap().current(), health);
         assert_eq!(heard.heals.get(), cues);
-        assert_eq!(building.passenger_role().passenger_count(), cargo);
+        assert_eq!(
+            sim.entities().passenger_role(hospital).passenger_count(),
+            cargo
+        );
     }
 }
 
@@ -256,9 +261,7 @@ fn hospital_units_repair_rate_controls_the_release_threshold() {
         if sim
             .substrate
             .entities
-            .get(hospital)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(hospital)
             .passenger_count()
             == 0
         {

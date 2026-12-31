@@ -199,9 +199,7 @@ fn a_lent_world_keeps_the_committed_course_contacts_and_passenger_orders() {
     ] {
         game.sim
             .entities_mut_for_test()
-            .get_mut_for_test(truck)
-            .unwrap()
-            .set_passenger_role_for_test(role);
+            .set_passenger_role_for_test(truck, role);
         draw(&mut game, tick);
         let tracker = &game.coverage.arrays[&truck];
         assert_eq!(tracker.linked(), linked);
@@ -792,9 +790,7 @@ fn a_relay_in_a_road_tunnel_or_transport_stops_reporting() {
     assert!(game.covers([50.5, 32.5]));
     game.sim
         .entities_mut_for_test()
-        .get_mut_for_test(truck)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(carrier, false));
+        .set_passenger_role_for_test(truck, PassengerRole::inside_for_test(carrier, false));
     game.run(0.4);
     assert!(!game.covers([50.5, 32.5]));
 }
@@ -1613,9 +1609,7 @@ fn temporary_unavailability_preserves_operators_settings_but_removal_clears_them
         let enabled = role.is_none();
         game.sim
             .entities_mut_for_test()
-            .get_mut_for_test(id)
-            .unwrap()
-            .set_passenger_role_for_test(role);
+            .set_passenger_role_for_test(id, role);
         game.run(0.04);
         check(&game, enabled);
     }

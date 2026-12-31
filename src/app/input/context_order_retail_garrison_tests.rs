@@ -181,10 +181,12 @@ fn retail_gi_group_boards_a_4x4_garrison_from_its_far_side() {
                 "frame {frame}: GI {gi} must not target the castle while entering"
             );
         }
-        let occupants = sim
-            .entities()
-            .get(castle)
-            .map(|b| b.passenger_role().occupants().count());
+        let occupants = Some(
+            sim.entities()
+                .passenger_role(castle)
+                .occupants()
+                .count(),
+        );
         if occupants == Some(gis.len() as i32) {
             boarded_frame = Some(frame);
             break;
@@ -208,7 +210,7 @@ fn retail_gi_group_boards_a_4x4_garrison_from_its_far_side() {
     for &gi in &gis {
         let (occupant, occupant_status) = sim.entities().get_with_status(gi).unwrap();
         assert_eq!(
-            occupant.passenger_role().inside_transport_id(),
+            sim.entities().passenger_role(gi).inside_transport_id(),
             Some(castle)
         );
         assert!(occupant_status.in_limbo());
@@ -256,7 +258,7 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
             actor_hot.mission().effective().known(),
             Some(crate::sim::mission::MissionType::Capture)
         );
-        assert!(actor.passenger_role().is_none());
+        assert!(sim.entities().passenger_role(actor.stable_id()).is_none());
         assert_eq!(
             actor.navigation.nav_com(),
             Some(crate::sim::components::NavTargetRef::Object { id: castle })
@@ -321,7 +323,10 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
                 !actor_hot.status().in_limbo(),
                 "{control}: refused GI stays visible"
             );
-            assert!(actor.passenger_role().is_none(), "{control}");
+            assert!(
+                sim.entities().passenger_role(actor.stable_id()).is_none(),
+                "{control}"
+            );
             let outside = !(82..86).contains(&actor.position.rx())
                 || !(112..116).contains(&actor.position.ry());
             if actor_hot.mission().effective().known()
@@ -350,9 +355,13 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
                 .contains(&gi),
             "{control}"
         );
-        let building = runtime.simulation.entities().get(castle).unwrap();
         assert_eq!(
-            building.passenger_role().occupants().count(),
+            runtime
+                .simulation
+                .entities()
+                .passenger_role(castle)
+                .occupants()
+                .count(),
             expected_occupants as i32,
             "{control}"
         );

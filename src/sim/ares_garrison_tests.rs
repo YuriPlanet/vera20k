@@ -140,9 +140,7 @@ fn delegated_trench_redirect_only_checks_occupants_that_would_move() {
     let occupants = |sim: &Simulation, id| {
         sim.substrate
             .entities
-            .get(id)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(id)
             .occupants()
             .ids()
             .to_vec()

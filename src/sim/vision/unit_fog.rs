@@ -299,7 +299,7 @@ impl FogState {
                 || status.in_limbo()
                 || status.is_dying()
                 || !status.is_object_alive()
-                || entity.passenger_role().is_inside_transport()
+                || entities.passenger_role(id).is_inside_transport()
             {
                 continue;
             }

@@ -31,8 +31,8 @@ pub(crate) fn landing_base(
     {
         return 0;
     }
-    let loaded = entity
-        .passenger_role()
+    let loaded = entities
+        .passenger_role(entity.stable_id())
         .cargo()
         .is_some_and(|cargo| cargo.count() != 0);
     if !loaded
@@ -170,8 +170,8 @@ pub(crate) fn landing_direction(
         if let Some(contact) = contact {
             return dir8(entities.body_facing_current(contact.stable_id(), frame).expect("live contact")).wrapping_shl(13);
         }
-        if entity
-            .passenger_role()
+        if entities
+            .passenger_role(entity.stable_id())
             .cargo()
             .is_some_and(|cargo| cargo.count() != 0)
         {

@@ -42,7 +42,7 @@ impl SimTeamTransport for Simulation {
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| {
                         i64::from(object.passengers)
-                            > i64::from(entity.passenger_role().passenger_count())
+                            > i64::from(self.entities().passenger_role(member).passenger_count())
                     })
             })
         });
@@ -99,7 +99,7 @@ impl SimTeamTransport for Simulation {
                     hot.health(),
                     team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                     self.object_placement_scope_active(),
-                ) || entity.passenger_role().passenger_count() == 0
+                ) || self.entities().passenger_role(member).passenger_count() == 0
                 {
                     continue;
                 }

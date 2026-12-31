@@ -33,16 +33,12 @@ impl GameEntity {
         object: &ObjectType,
         rules: &RuleSet,
         controlled_count: Option<i32>,
+        passenger_count: u32,
     ) -> i32 {
         let maximum = object.pip_max(rules);
         let (amount, denominator) = match object.pip_scale {
             PipScale::Ammo => (self.ammo().map_or(0, |ammo| ammo.current()), maximum),
-            PipScale::Passengers => (
-                self.passenger_role()
-                    .cargo()
-                    .map_or(0, |cargo| cargo.count() as i32),
-                maximum,
-            ),
+            PipScale::Passengers => (i32::try_from(passenger_count).unwrap_or(i32::MAX), maximum),
             PipScale::MindControl => {
                 let Some(manager) = self.capture_manager() else {
                     return 0;

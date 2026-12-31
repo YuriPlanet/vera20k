@@ -272,6 +272,7 @@ pub(crate) fn update_fly_height(
         &crate::sim::intern::StringInterner,
     )>,
     climb: Option<i32>,
+    has_passenger: bool,
 ) -> super::fly_height::HeightOutput {
     let xy = super::ground_pose::position_world_xy(&entity.position);
     let ground_z = super::ground_pose::ground_surface_z_at(xy, false, terrain, None).unwrap_or(0);
@@ -284,11 +285,7 @@ pub(crate) fn update_fly_height(
     let object =
         rules_context.and_then(|(rules, interner)| interner.object_type(entity.type_ref(), rules));
     let flight_level = type_flight_level(entity, rules_context);
-    let has_passenger = entity.category().is_aircraft()
-        && entity
-            .passenger_role()
-            .cargo()
-            .is_some_and(|cargo| cargo.count() != 0);
+    let has_passenger = entity.category().is_aircraft() && has_passenger;
     let on_bridge = status.on_bridge();
     let world_z = super::ground_pose::object_world_z_leptons(entity, on_bridge, terrain);
     let loco = entity

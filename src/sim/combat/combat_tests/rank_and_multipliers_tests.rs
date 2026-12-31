@@ -131,18 +131,19 @@ fn gsi_08_12_a_garrison_kill_pays_the_occupant_next_in_line() {
     let mut building = make_entity_owned(10, "CAGAS", 5, 5, 800, "Soviet");
     building.set_category_for_test(EntityCategory::Structure);
     // Preserve the former supplied Cargo prepend order as occupant input.
-    building
-        .passenger_role_mut_for_test()
+    let mut building_role = crate::sim::passenger_state::PassengerRole::default();
+    building_role
         .occupants_mut()
         .set_ids_for_test(vec![3, 1]);
-    insert_live(&mut store, building);
+    insert_live_with_passenger_role(&mut store, building, building_role);
     for id in [1, 3] {
         let mut occupant = make_infantry_entity(id, "E1", 5, 5, 125);
         occupant.set_owner_for_test(test_intern("Soviet"));
-        occupant.set_passenger_role_for_test(
+        insert_live_with_passenger_role(
+            &mut store,
+            occupant,
             crate::sim::passenger::PassengerRole::inside_for_test(10, false),
         );
-        insert_live(&mut store, occupant);
     }
     let mut victim = make_infantry_entity(2, "E2", 8, 5, 1);
     victim.set_owner_for_test(test_intern("Americans"));
@@ -151,7 +152,7 @@ fn gsi_08_12_a_garrison_kill_pays_the_occupant_next_in_line() {
     install_entity_attack_target_for_test(&mut store, 10, 2);
     // The occupant at fire index 0 shoots; the one after it is next in line.
     let (shooter, next) = {
-        let occupants = store.get(10).unwrap().passenger_role().occupants();
+        let occupants = store.passenger_role(10).occupants();
         assert_eq!(occupants.fire_index(), 0);
         (occupants.ids()[0], occupants.ids()[1])
     };
@@ -189,24 +190,25 @@ fn gsi_08_05_a_mixed_garrison_rearms_with_the_next_occupants_weapon() {
     let mut store = EntityStore::new();
     let mut building = make_entity_owned(10, "CAGAS", 5, 5, 800, "Soviet");
     building.set_category_for_test(EntityCategory::Structure);
-    building
-        .passenger_role_mut_for_test()
+    let mut building_role = crate::sim::passenger_state::PassengerRole::default();
+    building_role
         .occupants_mut()
         .set_ids_for_test(vec![3, 1]);
-    insert_live(&mut store, building);
+    insert_live_with_passenger_role(&mut store, building, building_role);
     // Whichever occupant sits at index 0 shoots with the quick gun; the one
     // after it carries the slow gun.
     let (shooter, next) = {
-        let occupants = store.get(10).unwrap().passenger_role().occupants();
+        let occupants = store.passenger_role(10).occupants();
         (occupants.ids()[0], occupants.ids()[1])
     };
     for (id, kind) in [(shooter, "E1"), (next, "E2")] {
         let mut occupant = make_infantry_entity(id, kind, 5, 5, 125);
         occupant.set_owner_for_test(test_intern("Soviet"));
-        occupant.set_passenger_role_for_test(
+        insert_live_with_passenger_role(
+            &mut store,
+            occupant,
             crate::sim::passenger::PassengerRole::inside_for_test(10, false),
         );
-        insert_live(&mut store, occupant);
     }
     let mut victim = make_infantry_entity(2, "E3", 8, 5, 400);
     victim.set_owner_for_test(test_intern("Americans"));
@@ -219,9 +221,8 @@ fn gsi_08_05_a_mixed_garrison_rearms_with_the_next_occupants_weapon() {
         store.health(2).unwrap().current() < 400,
         "the quick gun fired"
     );
-    let building = store.get(10).unwrap();
     assert_eq!(
-        building.passenger_role().occupants().fire_index(),
+        store.passenger_role(10).occupants().fire_index(),
         1,
         "the turn passed to the next occupant"
     );
@@ -339,18 +340,19 @@ fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line_with(npatch: boo
     let mut store = EntityStore::new();
     let mut building = make_entity_owned(10, "CAGAS", 5, 5, 800, "Soviet");
     building.set_category_for_test(EntityCategory::Structure);
-    building
-        .passenger_role_mut_for_test()
+    let mut building_role = crate::sim::passenger_state::PassengerRole::default();
+    building_role
         .occupants_mut()
         .set_ids_for_test(vec![3, 1]);
-    insert_live(&mut store, building);
+    insert_live_with_passenger_role(&mut store, building, building_role);
     for id in [1, 3] {
         let mut occupant = make_infantry_entity(id, "E1", 5, 5, 125);
         occupant.set_owner_for_test(test_intern("Soviet"));
-        occupant.set_passenger_role_for_test(
+        insert_live_with_passenger_role(
+            &mut store,
+            occupant,
             crate::sim::passenger::PassengerRole::inside_for_test(10, false),
         );
-        insert_live(&mut store, occupant);
     }
     let mut victim = make_infantry_entity(2, "E2", 8, 5, 1);
     victim.set_owner_for_test(test_intern("Americans"));
@@ -358,7 +360,7 @@ fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line_with(npatch: boo
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 10, 2);
     let (shooter, next) = {
-        let occupants = store.get(10).unwrap().passenger_role().occupants();
+        let occupants = store.passenger_role(10).occupants();
         assert_eq!(occupants.fire_index(), 0);
         (occupants.ids()[0], occupants.ids()[1])
     };

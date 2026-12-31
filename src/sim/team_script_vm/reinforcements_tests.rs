@@ -893,8 +893,8 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             "{input}"
         );
         assert_eq!(
-            plane
-                .passenger_role()
+            sim.entities()
+                .passenger_role(plane.stable_id())
                 .cargo()
                 .unwrap()
                 .passengers()
@@ -1115,13 +1115,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
         );
         let head = placement_members[0];
         assert_eq!(native_ids(&[head]), vec![int(&row["head_id"])]);
-        let cargo = sim
-            .entities()
-            .get(head)
-            .unwrap()
-            .passenger_role()
-            .cargo()
-            .unwrap();
+        let cargo = sim.entities().passenger_role(head).cargo().unwrap();
         assert_eq!(
             native_ids(cargo.passengers()),
             values(&row["cargo_before"]),
@@ -1825,7 +1819,10 @@ fn a_lone_dropship_team_carries_its_house_loadout_once() {
         .values()
         .find(|entity| sim.interner().resolve(entity.type_ref()) == "TDROP")
         .expect("the dropship");
-    assert_eq!(dropship.passenger_role().passenger_count(), 2);
+    assert_eq!(
+        sim.entities().passenger_role(dropship.stable_id()).passenger_count(),
+        2
+    );
     let teams = sim.team_script_vm().vm().teams.len();
     assert!(!spawn(&mut sim), "the second dropship is empty");
     assert_eq!(sim.team_script_vm().vm().teams.len(), teams);
@@ -1983,7 +1980,9 @@ fn a_dropship_team_or_action_901_brings_the_loadout_as_the_delivery_key_says() {
             sim.entities()
                 .values()
                 .filter(|entity| sim.interner().resolve(entity.type_ref()) == "TDROP")
-                .map(|entity| entity.passenger_role().passenger_count())
+                .map(|entity| {
+                    sim.entities().passenger_role(entity.stable_id()).passenger_count()
+                })
                 .collect()
         };
         let mut effects = FrameEffects::default();
@@ -2064,7 +2063,7 @@ fn the_engines_dropships_land_a_loadout_one_after_the_other() {
         sim.entities()
             .values()
             .filter(|entity| sim.interner().resolve(entity.type_ref()) == "VERADROP")
-            .map(|entity| entity.passenger_role().passenger_count())
+            .map(|entity| sim.entities().passenger_role(entity.stable_id()).passenger_count())
             .collect()
     };
     let landed = |sim: &Simulation| {
@@ -2231,7 +2230,9 @@ fn fly_loadout(
         if frame == 0 && ship == "CARRY" {
             assert!(sim.team_script_vm().team_of(aircraft.stable_id()).is_some());
         }
-        if unloaded.is_none() && aircraft.passenger_role().passenger_count() == 0 {
+        if unloaded.is_none()
+            && sim.entities().passenger_role(aircraft.stable_id()).passenger_count() == 0
+        {
             let out = sim
                 .entities()
                 .values_with_status()

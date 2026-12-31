@@ -651,18 +651,15 @@ fn passenger_survives_transport_death(kill_passengers: Option<bool>) -> bool {
         sim.techno_limbo_with_rules(passenger, &rules),
         crate::sim::world::ConcealOutcome::Concealed
     );
-    sim.substrate
-        .entities
-        .get_mut(passenger)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::boarded_for_test(transport, false));
+    sim.substrate.entities.set_passenger_role_for_test(
+        passenger,
+        PassengerRole::boarded_for_test(transport, false),
+    );
     let mut cargo = PassengerCargo::new(1, 1.0);
     cargo.board_forced_chain(&[(passenger, 1.0)]);
     sim.substrate
         .entities
-        .get_mut(transport)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+        .set_passenger_role_for_test(transport, PassengerRole::transport(cargo));
 
     let warhead = sim.interner.intern("WH");
     sim.commit_noncombat_aoe_hits(

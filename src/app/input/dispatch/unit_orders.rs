@@ -494,7 +494,11 @@ pub(super) fn deploy_key_commands(
         .and_then(|id| sim.entities().get(id));
     if let Some(building) = first.filter(|entity| {
         entity.category().is_structure()
-            && entity.passenger_role().occupants().count() > 0
+            && sim.entities()
+                .passenger_role(entity.stable_id())
+                .occupants()
+                .count()
+                > 0
     }) {
         return deploy_key_command_with(sim, &control, rules, building.stable_id(), local_owner)
             .into_iter()
@@ -597,7 +601,7 @@ pub fn panel_deployment(
         return deploy_key_command_with(sim, control, Some(rules), id, Some(owner))
             .map(|_| Deployment::Unload);
     }
-    let passengers = entity.passenger_role().passenger_count();
+    let passengers = sim.entities().passenger_role(id).passenger_count();
     let bunker = entity.bunker.link().installed_in().is_some();
     if !(object.deployer
         || object.is_simple_deployer
@@ -648,7 +652,11 @@ fn deploy_key_command_with(
         // Selection730B28..730B5E sends Event9 for an occupied Building.
         // Its native receiver owns NULL setters and Unload; self-click keeps
         // the separate MEGAMISSION/absorber admission in transport_orders.
-        EntityCategory::Structure => (!entity.passenger_role().occupants().is_empty()
+        EntityCategory::Structure => (!sim
+            .entities()
+            .passenger_role(entity_id)
+            .occupants()
+            .is_empty()
             && local_owner.is_none_or(|owner| {
                 super::transport_orders::can_order_self(control, entity, owner)
             }))

@@ -309,6 +309,7 @@ fn a_damaged_factory_draws_its_damaged_bib_and_its_shadow() {
             object,
             rules,
             sim.object_tech_level(object),
+            sim.entities().passenger_role(factory).occupants().count(),
         );
         let mut pieces = Vec::new();
         emit_building_bib(

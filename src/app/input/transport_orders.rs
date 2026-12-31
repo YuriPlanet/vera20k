@@ -53,14 +53,19 @@ pub(super) fn unload_command_with(
         return None;
     }
     let obj = obj?;
-    let has_passengers = entity
-        .passenger_role()
+    let has_passengers = sim
+        .entities()
+        .passenger_role(entity.stable_id())
         .cargo()
         .is_some_and(|cargo| !cargo.is_empty());
     let can_unload = match entity.category() {
         // Building44731C..447358 reads independent Cargo+114 and Occupants+694.
         EntityCategory::Structure => {
-            !entity.passenger_role().occupants().is_empty()
+            !sim
+                .entities()
+                .passenger_role(entity.stable_id())
+                .occupants()
+                .is_empty()
                 || (obj.absorbs_passengers() && has_passengers)
         }
         EntityCategory::Unit => obj.passengers > 0 && has_passengers,

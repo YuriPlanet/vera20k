@@ -96,9 +96,7 @@ fn an_open_topped_transport_payload_rides_on_guard() {
     let rider = sim
         .substrate
         .entities
-        .get(transport)
-        .unwrap()
-        .passenger_role()
+        .passenger_role(transport)
         .cargo()
         .unwrap()
         .passengers()[0];
@@ -129,12 +127,7 @@ fn initial_bunker_garrison_contributes_once_for_early_and_late_openings() {
         let bunker = spawn(&mut sim, &rules, "NABNKR", "Americans", 10, 10);
         let entities = &sim.substrate.entities;
         assert_eq!(
-            entities
-                .get(bunker)
-                .unwrap()
-                .passenger_role()
-                .occupants()
-                .count(),
+            entities.passenger_role(bunker).occupants().count(),
             4
         );
         assert_eq!(entities.cached_spatial_threat(bunker), Some(40));

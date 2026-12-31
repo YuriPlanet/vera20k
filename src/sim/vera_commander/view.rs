@@ -239,7 +239,11 @@ impl FrameWorldIndex {
             let cell = (entity.position.rx(), entity.position.ry());
             let neutral = profile.occupy_fire
                 && Some(ent_owner) == civilian_owner
-                && entity.passenger_role().occupants().is_empty()
+                && sim
+                    .entities()
+                    .passenger_role(entity.stable_id())
+                    .occupants()
+                    .is_empty()
                 && interner
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|ty| {
@@ -544,8 +548,8 @@ impl View {
                 multi_tactics && crate::sim::commander_bridge::deploys_in_place(sim, entity, rules);
             let cargo: Vec<_> = if profile.open_topped || profile.gunner {
                 // The hold lists the last aboard first.
-                entity
-                    .passenger_role()
+                sim.entities()
+                    .passenger_role(entity.stable_id())
                     .cargo()
                     .map(|cargo| {
                         cargo
@@ -587,7 +591,10 @@ impl View {
                         )
                     }),
                 on_bridge: status.on_bridge(),
-                passengers: entity.passenger_role().passenger_count(),
+                passengers: sim
+                    .entities()
+                    .passenger_role(entity.stable_id())
+                    .passenger_count(),
                 cargo,
                 // A flying vehicle can still be attached to the war
                 // factory. Keep ordinary aircraft at their pads eligible.
@@ -833,8 +840,8 @@ fn occupants<'a>(
     entities: &'a crate::sim::entity_store::EntityStore,
     entity: &'a crate::sim::game_entity::GameEntity,
 ) -> impl Iterator<Item = InternedId> + 'a {
-    entity
-        .passenger_role()
+    entities
+        .passenger_role(entity.stable_id())
         .occupants()
         .ids()
         .iter()

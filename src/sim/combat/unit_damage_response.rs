@@ -339,6 +339,7 @@ pub(crate) fn unit_damage_response(
             object,
             rules,
             capture_effective_count(&substrate.entities, interner, id, rules),
+            substrate.entities.passenger_role(id).passenger_count(),
         ) <= 0
         || unit_core
             .health()

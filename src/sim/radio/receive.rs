@@ -712,8 +712,8 @@ pub(crate) fn can_load(
         {
             return CanLoad::Answer(RadioResponse::Negatory);
         }
-        let passengers = building
-            .passenger_role()
+        let passengers = entities
+            .passenger_role(building_id)
             .cargo()
             .map_or(0, |cargo| cargo.count());
         if i64::from(passengers) < i64::from(building_type.passengers)
@@ -1753,7 +1753,8 @@ fn unit_docking(
     let movement_zone = sender_type.movement_zone;
     let ares = rules.ares_form();
     if transport.seldom.radio_contacts.slot(0) != Some(from) {
-        if !transport_has_room(transport, transport_type, sender_type, ares) {
+        if !transport_has_room(&sim.substrate.entities, transport, transport_type, sender_type, ares)
+        {
             return RadioResponse::Negatory;
         }
         if transport.seldom.radio_contacts.is_empty() {
@@ -1817,10 +1818,9 @@ fn unit_docking(
             return RadioResponse::Docking;
         }
     }
-    let room =
-        sim.substrate.entities.get(unit).is_some_and(|transport| {
-            transport_has_room(transport, transport_type, sender_type, ares)
-        });
+    let room = sim.substrate.entities.get(unit).is_some_and(|transport| {
+        transport_has_room(&sim.substrate.entities, transport, transport_type, sender_type, ares)
+    });
     if transport_type.passengers <= 0 || !room {
         return foot_receive(
             sim,
@@ -1953,7 +1953,7 @@ pub(crate) fn unit_can_enter_radio(
     {
         return RadioResponse::None;
     }
-    if !transport_has_room(transport, transport_type, passenger_type, ares) {
+    if !transport_has_room(entities, transport, transport_type, passenger_type, ares) {
         return RadioResponse::Negatory;
     }
     // Ares 3.0 1004C270 (hook 0x73769E), at the ROGER: a passenger of a type
@@ -1978,6 +1978,7 @@ pub(crate) fn unit_can_enter_radio(
 /// in the x87 owner exposed by PassengerCargo. `ares` is the game's
 /// `RuleSet::ares_form`.
 fn transport_has_room(
+    entities: &EntityStore,
     transport: &crate::sim::game_entity::GameEntity,
     transport_type: &crate::rules::object_type::ObjectType,
     sender_type: &crate::rules::object_type::ObjectType,
@@ -1988,8 +1989,8 @@ fn transport_has_room(
     // `Passengers.BySize=no` transport counts heads below `Passengers=` in
     // place of the Size total; the SizeLimit test after it stays.
     if ares && !transport_type.ares_passengers_by_size {
-        let heads = transport
-            .passenger_role()
+        let heads = entities
+            .passenger_role(transport.stable_id())
             .cargo()
             .map_or(0, |cargo| cargo.count() as i32);
         return heads < transport_type.passengers
@@ -1998,8 +1999,8 @@ fn transport_has_room(
                 transport_type.size_limit,
             );
     }
-    let occupied = transport
-        .passenger_role()
+    let occupied = entities
+        .passenger_role(transport.stable_id())
         .cargo()
         .map_or(0, |cargo| cargo.total_size());
     crate::sim::passenger::PassengerCargo::size_fits_transport(
@@ -2189,14 +2190,15 @@ struct AircraftHold {
 
 impl AircraftHold {
     fn of(
+        entities: &EntityStore,
         entity: &crate::sim::game_entity::GameEntity,
         object: Option<&crate::rules::object_type::ObjectType>,
     ) -> Self {
         Self {
             carryall: object.is_some_and(|object| object.carryall),
             passengers: object.map_or(0, |object| object.passengers),
-            cargo: entity
-                .passenger_role()
+            cargo: entities
+                .passenger_role(entity.stable_id())
                 .cargo()
                 .map_or(0, |cargo| cargo.count() as i32),
         }
@@ -2233,7 +2235,11 @@ fn aircraft_receive(
     ) {
         return RadioResponse::None;
     }
-    let transport = AircraftHold::of(entity, entity_object_type(&sim.interner, entity, rules));
+    let transport = AircraftHold::of(
+        &sim.substrate.entities,
+        entity,
+        entity_object_type(&sim.interner, entity, rules),
+    );
     match msg {
         RadioMessage::MoveToCell => {
             aircraft_move_here(sim, aircraft, sender, payload, rules, effects)
@@ -2298,12 +2304,13 @@ fn aircraft_object_arms(
     let ammo = entity.ammo().map_or(-1, |ammo| ammo.current());
     let object = entity_object_type(interner, entity, rules);
     let type_ammo = object.map_or(-1, |object| object.ammo);
-    let holds_release = AircraftHold::of(entity, object).carryall
+    let holds_release = AircraftHold::of(&substrate.entities, entity, object).carryall
         && aircraft_mission.effective() == MissionId::from_known(MissionType::Move)
         && entity.seldom.tether.partner().is_some()
         && sender.is_some_and(|sender| {
-            entity
-                .passenger_role()
+            substrate
+                .entities
+                .passenger_role(aircraft)
                 .cargo()
                 .and_then(|cargo| cargo.passengers().first())
                 == Some(&sender)
@@ -2428,8 +2435,8 @@ fn aircraft_can_enter_radio(
     {
         return RadioResponse::None;
     }
-    let count = transport
-        .passenger_role()
+    let count = entities
+        .passenger_role(aircraft)
         .cargo()
         .map_or(0, |cargo| cargo.count() as i32);
     if count >= object.passengers {
@@ -2459,8 +2466,9 @@ fn aircraft_dock_now(
 ) -> RadioResponse {
     if let Some(entity) = sim.substrate.entities.get(aircraft)
         && let Some(object) = entity_object_type(&sim.interner, entity, rules)
-        && entity
-            .passenger_role()
+        && sim.substrate
+            .entities
+            .passenger_role(aircraft)
             .cargo()
             .map_or(0, |cargo| cargo.count() as i32)
             == object.passengers

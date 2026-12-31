@@ -321,15 +321,14 @@ fn native_base_response_live_threat_matches_representable_original_rows() {
         if input["linked_threat"].is_number() {
             owner.bunker.set_bunker_occupant_for_test(Some(2));
         }
+        let mut building_role = crate::sim::passenger_state::PassengerRole::default();
         if count > 0 {
             for id in (0..count as u64).rev() {
-                owner
-                    .passenger_role_mut_for_test()
-                    .occupants_mut()
-                    .add_for_test(id + 10);
+                building_role.occupants_mut().add_for_test(id + 10);
             }
         }
         let mut entities = EntityStore::new();
+        entities.insert_with_passenger_role_for_test(owner.clone(), building_role);
         entities.insert(GameEntity::test_default(2, "LINK", "House", 5, 5));
         let object = if input["null_type"].as_bool().unwrap_or(false) {
             None

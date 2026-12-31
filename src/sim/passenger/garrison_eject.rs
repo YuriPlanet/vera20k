@@ -176,8 +176,8 @@ pub(crate) fn uninit_garrison_passenger_without_exit(
     call_follow_ups: &mut CallFollowUps,
     passenger_id: u64,
 ) {
-    if let Some(pax) = entities.get_mut(passenger_id) {
-        pax.passenger_role_mut().clear_carrier_relation();
+    if let Some((_, role)) = entities.get_mut_with_passenger_role(passenger_id) {
+        role.clear_carrier_relation();
     }
     call_follow_ups.push(CallFollowUp::Teardown(Teardown::UnInit {
         id: passenger_id,
@@ -203,7 +203,11 @@ fn sellbuilding_direct_scatter_handoff(
     if !pax.category().is_infantry()
         || !core.is_alive()
         || core.status().is_dying()
-        || pax.passenger_role().is_inside_transport()
+        || sim
+            .substrate
+            .entities
+            .passenger_role(passenger_id)
+            .is_inside_transport()
         || pax.locomotor.is_none()
     {
         return;
@@ -245,8 +249,12 @@ fn place_garrison_passenger_at_cell(
     else {
         return false;
     };
-    if let Some(pax) = sim.substrate.entities.get_mut(passenger_id) {
-        pax.passenger_role_mut().clear_carrier_relation();
+    if let Some((_, role)) = sim
+        .substrate
+        .entities
+        .get_mut_with_passenger_role(passenger_id)
+    {
+        role.clear_carrier_relation();
     }
     // SellBuilding4580xx's virtual FootUnlimbo reaches the full Techno6F6CA0
     // publication and Foot4D72F4 coefficient copy. Keep the enclosing borrowed
@@ -353,8 +361,7 @@ fn place_garrison_passenger_at_cell(
 /// native out-of-count stale reads are outside represented safe references.
 fn live_occupant_at(entities: &EntityStore, building_id: u64, index: usize) -> Option<u64> {
     entities
-        .get(building_id)?
-        .passenger_role()
+        .passenger_role(building_id)
         .occupants()
         .ids()
         .get(index)
@@ -380,7 +387,7 @@ fn eject_garrison_passengers_at_edges(
     let Some(building) = sim.substrate.entities.get(building_id) else {
         return Some(0);
     };
-    let occupants = building.passenger_role().occupants();
+    let occupants = sim.substrate.entities.passenger_role(building_id).occupants();
     let Some(&first_occupant_id) = occupants.ids().first() else {
         return Some(0);
     };
@@ -512,10 +519,14 @@ pub(crate) fn kill_building_occupants(
 ) {
     let ares = context.rules().ares_form();
     let books_assaulter = context.rules().books_assault_kills_to_assaulter();
-    let Some(building) = sim.substrate.entities.get_mut(building_id) else {
+    let Some((_, role)) = sim
+        .substrate
+        .entities
+        .get_mut_with_passenger_role(building_id)
+    else {
         return;
     };
-    let occupants = building.passenger_role_mut().occupants_mut();
+    let occupants = role.occupants_mut();
     occupants.reset_fire_index();
     let initial_count = occupants.ids().len();
     for index in (0..initial_count).rev() {
@@ -591,8 +602,12 @@ pub(crate) fn kill_building_occupants(
         );
         sim.apply_call_follow_ups(context.rules(), context.effects());
     }
-    if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants_mut().clear();
+    if let Some((_, role)) = sim
+        .substrate
+        .entities
+        .get_mut_with_passenger_role(building_id)
+    {
+        role.occupants_mut().clear();
     }
     // Ares 3.0 100136C0 (hook 0x458729): an emptied raided building goes back.
     if ares {
@@ -641,12 +656,13 @@ pub(crate) fn sell_building_occupants(
 
     // SellBuilding457DEB clears CurrentFireIdx before testing Occupants.Count,
     // including CheckAutoSellOrCivilian's red-health call on an empty building.
-    if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building
-            .passenger_role_mut()
-            .occupants_mut()
-            .reset_fire_index();
-        if building.passenger_role().occupants().is_empty() {
+    if let Some((_, role)) = sim
+        .substrate
+        .entities
+        .get_mut_with_passenger_role(building_id)
+    {
+        role.occupants_mut().reset_fire_index();
+        if role.occupants().is_empty() {
             return 0;
         }
     }
@@ -671,8 +687,12 @@ pub(crate) fn sell_building_occupants(
     {
         return 0;
     }
-    if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants_mut().clear();
+    if let Some((_, role)) = sim
+        .substrate
+        .entities
+        .get_mut_with_passenger_role(building_id)
+    {
+        role.occupants_mut().clear();
     }
     // Ares 3.0 100136C0 (hook 0x4581CD): an emptied raided building goes back.
     if rules.ares_form() {
@@ -805,18 +825,18 @@ pub(crate) mod tests {
         pax.set_sub_cell_for_test(sub_cell);
         pax.set_owner_for_test(interner.intern(owner));
         pax.set_type_ref_for_test(interner.intern("E1"));
-        pax.passenger_role_mut_for_test()
-            .set_inside_transport(transport_id, false);
-        entities.insert(pax);
-        if let Some(building) = entities.get_mut(transport_id)
-            && !building
-                .passenger_role()
-                .occupants()
-                .ids()
-                .contains(&stable_id)
+        let mut pax_role = crate::sim::passenger_state::PassengerRole::default();
+        pax_role.set_inside_transport(transport_id, false);
+        entities.insert_with_passenger_role_for_test(pax, pax_role);
+        if !entities
+            .passenger_role(transport_id)
+            .occupants()
+            .ids()
+            .contains(&stable_id)
         {
-            building
-                .passenger_role_mut_for_test()
+            entities
+                .passenger_role_mut_for_test(transport_id)
+                .unwrap()
                 .occupants_mut()
                 .add_for_test(stable_id);
         }
@@ -910,11 +930,12 @@ pub(crate) mod tests {
             .set_foundation_for_test("2x2".to_string().into());
         building.set_owner_for_test(americans);
         building.set_type_ref_for_test(sim.interner.intern(type_id));
-        building
-            .passenger_role_mut_for_test()
-            .occupants_mut()
-            .add_for_test(passenger_id);
-        sim.substrate.entities.insert(building);
+        let mut building_role = crate::sim::passenger_state::PassengerRole::default();
+        building_role.occupants_mut().add_for_test(passenger_id);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            building,
+            building_role,
+        );
         assert!(matches!(
             sim.reveal_entity_with_rules(building_id, rules),
             RevealOutcome::Revealed { .. }
@@ -1155,15 +1176,11 @@ pub(crate) mod tests {
                 }
                 sim.flush_pending_delete();
                 let entities = &sim.substrate.entities;
-                let occupants = entities.get(20).unwrap().passenger_role().occupants();
+                let occupants = entities.passenger_role(20).occupants();
                 if fix || npatch {
                     assert_eq!(occupants.ids(), [21]);
                     assert_eq!(
-                        entities
-                            .get(21)
-                            .unwrap()
-                            .passenger_role()
-                            .inside_transport_id(),
+                        entities.passenger_role(21).inside_transport_id(),
                         Some(20)
                     );
                     assert!(entities.is_object_alive(21));
@@ -1184,9 +1201,13 @@ pub(crate) mod tests {
                 ),
                 1
             );
-            let (gi, status) = sim.substrate.entities.get_with_status(21).unwrap();
+            let (_, status) = sim.substrate.entities.get_with_status(21).unwrap();
             assert!(status.is_object_alive() && !status.in_limbo());
-            assert!(!gi.passenger_role().is_inside_transport());
+            assert!(!sim
+                .substrate
+                .entities
+                .passenger_role(21)
+                .is_inside_transport());
             assert_eq!((gi.position.rx(), gi.position.ry()), (11, 11));
         }
     }
@@ -1209,8 +1230,12 @@ pub(crate) mod tests {
                 EntityCategory::Structure,
                 UninitContext::new(&rules).with_effects(&mut FrameEffects::default()),
             );
-            let host = sim.substrate.entities.get(20).unwrap();
-            assert!(host.passenger_role().occupants().is_empty());
+            assert!(sim
+                .substrate
+                .entities
+                .passenger_role(20)
+                .occupants()
+                .is_empty());
             assert!(sim.substrate.pending_delete.contains_object(&21));
             sim.flush_pending_delete();
             assert!(!sim.substrate.entities.contains(21));
@@ -1308,9 +1333,13 @@ pub(crate) mod tests {
                     if blocked {
                         assert!(sim.substrate.entities.get(id).is_none());
                     } else {
-                        let (gi, status) = sim.substrate.entities.get_with_status(id).unwrap();
+                        let (_, status) = sim.substrate.entities.get_with_status(id).unwrap();
                         assert!(status.is_object_alive() && !status.in_limbo());
-                        assert!(!gi.passenger_role().is_inside_transport());
+                        assert!(!sim
+                            .substrate
+                            .entities
+                            .passenger_role(id)
+                            .is_inside_transport());
                     }
                 }
                 let tracking = sim.houses[&owner].tracking();
@@ -1350,19 +1379,16 @@ pub(crate) mod tests {
             None,
             &mut FrameEffects::default(),
         );
-        let (pax, pax_status) = sim.substrate.entities.get_with_status(21).unwrap();
+        let (_, pax_status) = sim.substrate.entities.get_with_status(21).unwrap();
         assert!(!pax_status.is_object_alive());
-        assert!(pax.passenger_role().is_none());
+        assert!(sim.substrate.entities.passenger_role(21).is_none());
         assert!(sim.substrate.pending_delete.contains_object(&21));
-        assert!(
-            sim.substrate
-                .entities
-                .get(20)
-                .unwrap()
-                .passenger_role()
-                .occupants()
-                .is_empty()
-        );
+        assert!(sim
+            .substrate
+            .entities
+            .passenger_role(20)
+            .occupants()
+            .is_empty());
         sim.flush_pending_delete();
         assert!(sim.substrate.entities.get(21).is_none());
     }

@@ -631,14 +631,14 @@ fn paradrop(
     // falling Z keeps the plane's. OnBridge, from this cell or an earlier
     // refused one, makes GetHeight measure the fall to the deck's height.
     let on_bridge = entities
-        .get_mut_with_status(passenger)
-        .is_some_and(|(rider, status)| {
+        .get_mut_with_passenger_role_and_status(passenger)
+        .is_some_and(|(rider, status, role)| {
             if rider.category().is_infantry() {
                 rider.seldom.sub_cell.hold(spot);
             } else {
                 rider.seldom.sub_cell.release();
             }
-            rider.passenger_role_mut().clear_carrier_relation();
+            role.clear_carrier_relation();
             status.on_bridge()
         });
     if !begin_parachute_descent(entities, passenger, landing.z) {
@@ -698,7 +698,7 @@ pub(super) fn open_ground_near(
     plane: u64,
     target: (i32, i32),
 ) -> Option<(u16, u16)> {
-    let cargo = entities.get(plane)?.passenger_role().cargo()?;
+    let cargo = entities.passenger_role(plane).cargo()?;
     let passenger = *cargo.passengers().first()?;
     let (speed_type, movement_zone) = passenger_movement(entities, interner, rules, passenger)?;
     let terrain = map.resolved_terrain.as_ref()?;
@@ -773,9 +773,10 @@ fn land_tail(
     // the paradropped passenger's Transporter (`+0x11C`) and IsOnCarryall
     // (`+0x424`) are cleared.
     if rules.ares_form()
-        && let Some(entity) = substrate.entities.get_mut(passenger)
+        && let Some((entity, role)) =
+            substrate.entities.get_mut_with_passenger_role(passenger)
     {
-        entity.passenger_role_mut().clear_transporter();
+        role.clear_transporter();
         entity.seldom.on_carryall.set(false);
     }
     let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
@@ -903,8 +904,10 @@ mod tests {
         aircraft.install_ammo_for_test(Some(TechnoAmmo::new(4)));
         let mut cargo = PassengerCargo::new(8, 0.0);
         cargo.board_forced_chain(&[(passenger_id, 1.0)]);
-        aircraft.set_passenger_role_for_test(PassengerRole::transport(cargo));
-        sim.substrate.entities.insert(aircraft);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            aircraft,
+            PassengerRole::transport(cargo),
+        );
         sim.substrate
             .entities
             .body_facing_mut(aircraft_id)
@@ -927,10 +930,11 @@ mod tests {
         );
         passenger.set_is_voxel_for_test(false);
         passenger.set_sub_cell_for_test(Some(2));
-        passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(aircraft_id, false));
-        sim.substrate
-            .entities
-            .insert_with_hot_for_test(passenger, passenger_hot);
+        sim.substrate.entities.insert_with_hot_and_passenger_role_for_test(
+            passenger,
+            passenger_hot,
+            PassengerRole::inside_for_test(aircraft_id, false),
+        );
     }
 
     fn set_ammo(entities: &mut EntityStore, id: u64, ammo: i32) {
@@ -948,9 +952,7 @@ mod tests {
 
     fn cargo(entities: &crate::sim::entity_store::EntityStore, id: u64) -> Vec<u64> {
         entities
-            .get(id)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(id)
             .cargo()
             .unwrap()
             .passengers()
@@ -1228,9 +1230,9 @@ mod tests {
                 &rules,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let (passenger, passenger_status) = sim.substrate.entities.get_with_status(2).unwrap();
+            let (_, passenger_status) = sim.substrate.entities.get_with_status(2).unwrap();
             (
-                passenger.passenger_role().is_inside_transport(),
+                sim.substrate.entities.passenger_role(2).is_inside_transport(),
                 passenger_status.on_bridge(),
             )
         };
@@ -1311,7 +1313,10 @@ mod tests {
                 .get_with_status(passenger_id)
                 .unwrap();
             assert_eq!(
-                passenger.passenger_role().inside_transport_id(),
+                sim.substrate
+                    .entities
+                    .passenger_role(passenger_id)
+                    .inside_transport_id(),
                 Some(aircraft_id)
             );
             assert!(!passenger.is_falling_down());
@@ -1365,10 +1370,11 @@ mod tests {
             0,
             true,
         );
-        tank.set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
-        sim.substrate
-            .entities
-            .insert_with_hot_for_test(tank, tank_hot);
+        sim.substrate.entities.insert_with_hot_and_passenger_role_for_test(
+            tank,
+            tank_hot,
+            PassengerRole::inside_for_test(1, false),
+        );
         let plane_z = 1500;
         let plane = sim.substrate.entities.get_mut(1).unwrap();
         plane.position.put_world_xy([50 * 256 + 30, 20 * 256 + 200]);

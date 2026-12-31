@@ -129,17 +129,17 @@ impl Fixture {
                     self.sim.techno_limbo_with_rules(passenger, &self.rules),
                     ConcealOutcome::Concealed
                 );
-                let entity = self.sim.entities_mut_for_test().get_mut(transport).unwrap();
-                entity
-                    .passenger_role_mut_for_test()
+                self.sim
+                    .entities_mut_for_test()
+                    .passenger_role_mut_for_test(transport)
+                    .unwrap()
                     .cargo_mut()
                     .expect("transport cargo")
                     .board_forced_chain(&[(passenger, 1.0)]);
-                self.sim
-                    .entities_mut_for_test()
-                    .get_mut(passenger)
-                    .unwrap()
-                    .set_passenger_role_for_test(PassengerRole::inside_for_test(transport, false));
+                self.sim.entities_mut_for_test().set_passenger_role_for_test(
+                    passenger,
+                    PassengerRole::inside_for_test(transport, false),
+                );
                 passenger
             })
             .collect()
@@ -187,8 +187,8 @@ impl Fixture {
     fn cargo(&self, transport: u64) -> Vec<u64> {
         self.sim
             .entities()
-            .get(transport)
-            .and_then(|entity| entity.passenger_role().cargo())
+            .passenger_role(transport)
+            .cargo()
             .map(|cargo| cargo.passengers().to_vec())
             .unwrap_or_default()
     }
@@ -662,6 +662,19 @@ impl OracleTeam {
                     crate::sim::occupancy::CellListInsertion::AppendBuilding,
                 );
             }
+            let count = usize::try_from(int(&member["count"])).unwrap();
+            if count > 0 {
+                let mut cargo = crate::sim::passenger::PassengerCargo::new(
+                    u32::try_from(passengers.max(0)).unwrap(),
+                    0.0,
+                );
+                cargo.set_passengers_for_test(vec![u64::MAX; count]);
+                cargo.set_passenger_sizes_for_test(vec![1.0; count]);
+                sim.entities_mut_for_test().set_passenger_role_for_test(
+                    id,
+                    PassengerRole::transport(cargo),
+                );
+            }
             let (entity, status) = sim
                 .entities_mut_for_test()
                 .get_mut_with_status_for_test(id)
@@ -672,16 +685,6 @@ impl OracleTeam {
             status
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(flag(&member["limbo"]));
-            let count = usize::try_from(int(&member["count"])).unwrap();
-            if count > 0 {
-                let mut cargo = crate::sim::passenger::PassengerCargo::new(
-                    u32::try_from(passengers.max(0)).unwrap(),
-                    0.0,
-                );
-                cargo.set_passengers_for_test(vec![u64::MAX; count]);
-                cargo.set_passenger_sizes_for_test(vec![1.0; count]);
-                entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
-            }
             entity
                 .navigation
                 .set_nav_com_for_test(flag(&member["nav"]).then(|| NavTargetRef::cell(1, 1)));

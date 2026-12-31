@@ -92,12 +92,18 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         rules.object("ORCA").unwrap(),
         0,
     ));
-    if passenger {
+    let staged_role = if passenger {
         let mut cargo = crate::sim::passenger::PassengerCargo::new(8, 0.0);
         cargo.board_forced_chain(&[(2, 1.0)]);
-        entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+        Some(crate::sim::passenger::PassengerRole::transport(cargo))
+    } else {
+        None
+    };
+    if let Some(role) = staged_role {
+        sim.substrate.entities.insert_with_passenger_role_for_test(entity, role);
+    } else {
+        sim.substrate.entities.insert(entity);
     }
-    sim.substrate.entities.insert(entity);
     sim.substrate
         .entities
         .mission_mut_for_test(1)
@@ -139,10 +145,10 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         infantry.set_category_for_test(EntityCategory::Infantry);
         infantry.set_is_voxel_for_test(false);
         infantry.set_sub_cell_for_test(Some(2));
-        infantry.set_passenger_role_for_test(
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            infantry,
             crate::sim::passenger::PassengerRole::inside_for_test(1, false),
         );
-        sim.substrate.entities.insert(infantry);
         set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
     }
     sim.set_logic_order_for_test(vec![1]);
@@ -428,14 +434,22 @@ fn an_aircraft_carrying_a_passenger_drops_it_instead_of_firing() {
     let result = dispatch(&mut sim, &rules);
     assert!(result.is_empty(), "no shot");
     assert!(sim.projectiles.is_empty(), "no bullet");
-    let (aircraft, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
-    assert!(aircraft.passenger_role().cargo().unwrap().is_empty());
+    let (_, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+    assert!(sim
+        .substrate
+        .entities
+        .passenger_role(1)
+        .cargo()
+        .unwrap()
+        .is_empty());
     assert_eq!(
         crate::sim::aircraft::attack_state(aircraft, aircraft_hot.mission()),
         Some(5)
     );
-    let dropped = sim.substrate.entities.get(2).unwrap();
-    assert!(!dropped.passenger_role().is_inside_transport(), "dropped");
+    assert!(
+        !sim.substrate.entities.passenger_role(2).is_inside_transport(),
+        "dropped"
+    );
 }
 
 /// Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`: a weapon or
@@ -471,8 +485,13 @@ fn kick_out_passengers_key_controls_the_passenger_branch() {
             "phobos={phobos} global={global} weapon={weapon:?}"
         );
         let result = dispatch(&mut sim, &rules);
-        let (aircraft, _) = sim.substrate.entities.get_with_hot(1).unwrap();
-        let empty = aircraft.passenger_role().cargo().unwrap().is_empty();
+        let empty = sim
+            .substrate
+            .entities
+            .passenger_role(1)
+            .cargo()
+            .unwrap()
+            .is_empty();
         assert_eq!(
             empty, expect_kick,
             "phobos={phobos} global={global} weapon={weapon:?}"
@@ -482,9 +501,8 @@ fn kick_out_passengers_key_controls_the_passenger_branch() {
             expect_kick,
             "fires iff the passenger stays: phobos={phobos} global={global} weapon={weapon:?}"
         );
-        let dropped = sim.substrate.entities.get(2).unwrap();
         assert_eq!(
-            dropped.passenger_role().is_inside_transport(),
+            sim.substrate.entities.passenger_role(2).is_inside_transport(),
             !expect_kick,
             "the infantry leaves only with Drop_Payload"
         );
@@ -515,8 +533,13 @@ fn kick_out_passengers_reads_the_weapon_the_shot_selected() {
             .unwrap()
             .set_projectile_water_set_base(1000);
         let result = dispatch(&mut sim, &rules);
-        let (aircraft, _) = sim.substrate.entities.get_with_hot(1).unwrap();
-        let kept = !aircraft.passenger_role().cargo().unwrap().is_empty();
+        let kept = !sim
+            .substrate
+            .entities
+            .passenger_role(1)
+            .cargo()
+            .unwrap()
+            .is_empty();
         let (index, weapon) = result.first().map_or((-1, String::new()), |event| {
             (
                 event.weapon_index,
@@ -549,9 +572,14 @@ fn a_fighter_that_drops_its_last_ammo_with_a_passenger_leaves() {
         "ammo": 1,
     }));
     dispatch(&mut sim, &rules);
-    let (aircraft, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+    let (_, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(
-        aircraft.passenger_role().cargo().unwrap().is_empty(),
+        sim.substrate
+            .entities
+            .passenger_role(1)
+            .cargo()
+            .unwrap()
+            .is_empty(),
         "dropped"
     );
     assert_eq!(aircraft.ammo().unwrap().current(), 0);

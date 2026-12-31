@@ -71,6 +71,7 @@ impl<'a> Field<'a> {
         }
         let kind = sim.interner().object_type(unit.type_ref(), self.rules)?;
         let facts = attacker_facts_with_gattling_stage(
+            actors,
             unit,
             hot.mission(),
             kind,

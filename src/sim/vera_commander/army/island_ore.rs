@@ -4,8 +4,8 @@ use super::*;
 
 pub(crate) fn aboard(sim: &Simulation, profiles: &Profiles, ship: &Own) -> bool {
     sim.entities()
-        .get(ship.id)
-        .and_then(|unit| unit.passenger_role().cargo())
+        .passenger_role(ship.id)
+        .cargo()
         .is_some_and(|cargo| {
             cargo.passengers().iter().any(|&id| {
                 sim.entities()

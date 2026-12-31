@@ -130,17 +130,12 @@ impl ObjectSubstrate {
     }
 
     fn append_garrison_member(&mut self, building: u64, rider: u64) -> Option<i32> {
-        let occupants = self
-            .entities
-            .get_mut(building)?
-            .passenger_role_mut()
-            .occupants_mut();
+        let (_, role) = self.entities.get_mut_with_passenger_role(building)?;
+        let occupants = role.occupants_mut();
         occupants.add(rider);
         let count = occupants.count();
-        if let Some(rider) = self.entities.get_mut(rider) {
-            rider
-                .passenger_role_mut()
-                .set_inside_transport(building, false);
+        if let Some((_, role)) = self.entities.get_mut_with_passenger_role(rider) {
+            role.set_inside_transport(building, false);
         }
         Some(count)
     }
@@ -152,11 +147,10 @@ impl ObjectSubstrate {
         if !self.entities.contains(target) {
             return false;
         }
-        let Some(rider) = self
-            .entities
-            .get_mut(source)
-            .and_then(|building| building.passenger_role_mut().occupants_mut().remove_head())
-        else {
+        let Some((_, role)) = self.entities.get_mut_with_passenger_role(source) else {
+            return false;
+        };
+        let Some(rider) = role.occupants_mut().remove_head() else {
             return false;
         };
         self.append_garrison_member(target, rider);
@@ -174,18 +168,16 @@ pub(crate) fn clear_all_in_open_transport(
     // cargo, so the walk reads the list in place.
     for index in 0.. {
         let Some(id) = entities
-            .get(transport_id)
-            .and_then(|transport| transport.passenger_role().cargo())
+            .passenger_role(transport_id)
+            .cargo()
             .and_then(|cargo| cargo.passengers().get(index).copied())
         else {
             break;
         };
-        if let Some(passenger) = entities.get_mut(id)
-            && let Some(link) = passenger.passenger_role().carrier_link()
+        if let Some((_, role)) = entities.get_mut_with_passenger_role(id)
+            && let Some(link) = role.carrier_link()
         {
-            passenger
-                .passenger_role_mut()
-                .set_carrier_link(CarrierLink::new(link.transport_id(), false));
+            role.set_carrier_link(CarrierLink::new(link.transport_id(), false));
         }
     }
 }
@@ -243,7 +235,12 @@ impl Simulation {
             .get(carrier)
             .is_some_and(|transport| {
                 transport.category().is_foot()
-                    && transport.passenger_role().passenger_count() == 1
+                    && self
+                        .substrate
+                        .entities
+                        .passenger_role(carrier)
+                        .passenger_count()
+                        == 1
                     && entity_object_type(&self.interner, transport, rules)
                         .is_some_and(|object| object.gunner)
             })
@@ -289,10 +286,12 @@ impl Simulation {
         voices: bool,
         mut context: UninitContext<'_>,
     ) -> bool {
-        if let Some(entity) = self.substrate.entities.get_mut(passenger) {
-            entity
-                .passenger_role_mut()
-                .board_carrier(CarrierLink::new(carrier, rider));
+        if let Some((_, role)) = self
+            .substrate
+            .entities
+            .get_mut_with_passenger_role(passenger)
+        {
+            role.board_carrier(CarrierLink::new(carrier, rider));
         }
         if rider {
             enter_open_topped(&mut self.substrate.call_follow_ups, passenger);
@@ -312,10 +311,8 @@ fn mark_boarded_transport_passenger(
     carrier: u64,
     open_topped: bool,
 ) {
-    if let Some(entity) = substrate.entities.get_mut(passenger) {
-        entity
-            .passenger_role_mut()
-            .board_carrier(CarrierLink::new(carrier, open_topped));
+    if let Some((_, role)) = substrate.entities.get_mut_with_passenger_role(passenger) {
+        role.board_carrier(CarrierLink::new(carrier, open_topped));
     }
     if open_topped {
         enter_open_topped(&mut substrate.call_follow_ups, passenger);
@@ -362,13 +359,13 @@ pub(crate) fn add_cargo_passenger_chain(
     if head_first.is_empty() {
         return true;
     }
-    let Some(transport) = entities.get_mut(transport_id) else {
+    let Some((_, role)) = entities.get_mut_with_passenger_role(transport_id) else {
         return false;
     };
     // Every native Techno has CargoClass even when Type.Passengers is0.
     // Make its empty hold at the first raw Cargo attach; ordinary
     // capacity admission remains a caller policy.
-    let cargo = transport.passenger_role_mut().ensure_hold();
+    let cargo = role.ensure_hold();
     // The existing size cache belongs to Cargo as well: ordinary callers
     // supply their admitted type size; retries retain the popped size.
     // Native quantity is the chain length, not its configured capacity.
@@ -391,12 +388,10 @@ pub(crate) fn add_cargo_members(
         return false;
     }
     for &(member, _) in head_first {
-        if let Some(entity) = entities.get_mut(member)
-            && entity.passenger_role().inside_transport_id() != Some(transport_id)
+        if let Some((_, role)) = entities.get_mut_with_passenger_role(member)
+            && role.inside_transport_id() != Some(transport_id)
         {
-            entity
-                .passenger_role_mut()
-                .set_inside_transport(transport_id, false);
+            role.set_inside_transport(transport_id, false);
         }
     }
     true
@@ -509,7 +504,7 @@ fn can_enter_transport_in_query(
     // These are order/UI lifecycle admission, not extra receiver0F gates.
     if !passenger_core.is_alive()
         || passenger_status.is_dying()
-        || passenger.passenger_role().is_inside_transport()
+        || entities.passenger_role(passenger_id).is_inside_transport()
         || !transport_core.is_alive()
         || transport_status.is_dying()
     {
@@ -875,7 +870,7 @@ fn garrison_parts<'a>(
         building,
         interner.object_type(passenger.type_ref(), rules)?,
         interner.object_type(building.type_ref(), rules)?,
-        building.passenger_role().occupants(),
+        entities.passenger_role(building_id).occupants(),
     ))
 }
 
@@ -1069,8 +1064,8 @@ pub fn board_passenger(
     let prior_transporter = sim
         .substrate
         .entities
-        .get(pax_id)
-        .and_then(|pax| pax.passenger_role().transporter());
+        .passenger_role(pax_id)
+        .transporter();
     if arm == BoardingArm::InfantryTransport {
         mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
         sim.apply_call_follow_ups(rules, context.effects());
@@ -1103,9 +1098,11 @@ pub fn board_passenger(
             );
         }
         if arm == BoardingArm::InfantryTransport
-            && let Some(passenger) = sim.substrate.entities.get_mut(pax_id)
+            && let Some((_, role)) = sim
+                .substrate
+                .entities
+                .get_mut_with_passenger_role(pax_id)
         {
-            let role = passenger.passenger_role_mut();
             role.clear_carrier_relation();
             role.restore_transporter(prior_transporter);
         }
@@ -1345,8 +1342,8 @@ pub(crate) fn pop_cargo_head(
     transport_id: u64,
 ) -> Option<u64> {
     entities
-        .get_mut(transport_id)
-        .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+        .get_mut_with_passenger_role(transport_id)
+        .and_then(|(_, role)| role.cargo_mut())
         .and_then(|cargo| cargo.unload_first())
         .map(|(id, _)| id)
 }
@@ -1377,8 +1374,8 @@ pub(crate) fn remove_cargo_passenger(
     if let Some(id) = passenger
         && let Some(cargo) = substrate
             .entities
-            .get_mut(transport_id)
-            .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+            .get_mut_with_passenger_role(transport_id)
+            .and_then(|(_, role)| role.cargo_mut())
     {
         cargo.disembark(id);
     }
@@ -1412,8 +1409,9 @@ pub(crate) fn remove_cargo_passenger(
         );
     }
     if substrate.entities.get(transport_id).is_some_and(|entity| {
-        entity
-            .passenger_role()
+        substrate
+            .entities
+            .passenger_role(transport_id)
             .cargo()
             .is_some_and(|cargo| cargo.is_empty())
             && entity_object_type(interner, entity, rules).is_some_and(|kind| kind.gunner)
@@ -1549,8 +1547,8 @@ pub(crate) fn hand_gunner_to_cargo_tail(
     );
     let last = substrate
         .entities
-        .get(transport_id)
-        .and_then(|entity| entity.passenger_role().cargo())
+        .passenger_role(transport_id)
+        .cargo()
         .and_then(|cargo| cargo.passengers().last().copied());
     if let Some(last) = last {
         receive_gunner(
@@ -1653,8 +1651,8 @@ pub(crate) fn open_topped_riders_follow(
     };
     // Cargo first: every changed SetLocation asks, and the type lookup costs
     // an allocation.
-    let Some(cargo) = transport
-        .passenger_role()
+    let Some(cargo) = entities
+        .passenger_role(transport_id)
         .cargo()
         .filter(|cargo| !cargo.passengers().is_empty())
     else {
@@ -1705,8 +1703,8 @@ pub(crate) fn open_topped_passengers_take_target(
     {
         return;
     }
-    let passengers: Vec<u64> = transport
-        .passenger_role()
+    let passengers: Vec<u64> = entities
+        .passenger_role(transport_id)
         .cargo()
         .map(|cargo| cargo.passengers().to_vec())
         .unwrap_or_default();
@@ -1792,7 +1790,7 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
         return false;
     };
     // Native458272 tests the vector independently of Cargo/type allocation.
-    let occupants = building.passenger_role().occupants();
+    let occupants = sim.substrate.entities.passenger_role(building_id).occupants();
     let current_owner = building.owner();
     let cargo_empty = occupants.is_empty();
     //458313 reads Occupants[0], the earliest admission.
@@ -2059,11 +2057,13 @@ ConditionYellow=50%
         entity.set_owner_for_test(owner_id);
         entity.set_type_ref_for_test(type_id);
         entity.set_category_for_test(EntityCategory::Unit);
-        entity.set_passenger_role_for_test(PassengerRole::transport(PassengerCargo::new(
-            obj.passengers.max(0) as u32,
-            obj.size_limit,
-        )));
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            entity,
+            PassengerRole::transport(PassengerCargo::new(
+                obj.passengers.max(0) as u32,
+                obj.size_limit,
+            )),
+        );
         assert!(matches!(
             sim.reveal_entity_with_rules(stable_id, rules),
             RevealOutcome::Revealed { .. }
@@ -2176,9 +2176,8 @@ ConditionYellow=50%
 
         tick_entry_arrival(&mut sim, &rules);
 
-        let actor = sim.substrate.entities.get(passenger).unwrap();
         assert_eq!(
-            actor.passenger_role().inside_transport(),
+            sim.substrate.entities.passenger_role(passenger).inside_transport(),
             Some((transport, true))
         );
         assert!(sim.substrate.entities.attack_target_of(passenger).is_none());
@@ -2264,7 +2263,7 @@ ConditionYellow=50%
             building,
             p_obj,
             b_obj,
-            building.passenger_role().occupants(),
+            sim.entities().passenger_role(bld).occupants(),
             &rules,
         ));
 

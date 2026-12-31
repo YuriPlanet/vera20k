@@ -13,10 +13,9 @@ fn occupied_house_keeps_its_civilian_colours_on_a_fresh_atlas() {
     let mut house = GameEntity::test_default(1, "HOUSE", "Neutral", 5, 5);
     house.set_category_for_test(EntityCategory::Structure);
     house.set_is_voxel_for_test(false);
-    house
-        .passenger_role_mut()
-        .set_occupants_for_test(vec![2], 0);
-    world.insert(house);
+    let mut role = crate::sim::passenger_state::PassengerRole::default();
+    role.set_occupants_for_test(vec![2], 0);
+    world.insert_with_passenger_role_for_test(house, role);
     world.change_owner(1, test_intern("Russians"));
     let colors = HouseColorMap::from([
         ("Neutral".into(), HouseColorIndex(1)),
@@ -68,6 +67,7 @@ fn atlas_covers_anim_remaps(
     let anims: Vec<_> = sim.anims().map(|(_, anim)| anim).collect();
     atlas_covers_changes(
         atlas,
+        None,
         &[],
         sim.has_any_miner(),
         &anims,
@@ -1264,6 +1264,7 @@ fn free_anim_is_veins_coverage_follows_house_class_player() {
     let covers = |sim: &crate::sim_runtime::world::Simulation, player| {
         atlas_covers_changes(
             Some(&atlas),
+            None,
             &[],
             false,
             &anims,

@@ -297,7 +297,7 @@ impl TacticalCaptureSession {
                     );
                 }
                 if profile.observe_temporal == Some(true) {
-                    observation["temporal"] = temporal_observation(entity);
+                    observation["temporal"] = temporal_observation(sim.entities(), entity);
                 }
                 if profile.observe_spawns == Some(true) {
                     observation["spawns"] =

@@ -619,17 +619,18 @@ fn unit_self_deploy_site_refused_leaves_shared_cell_dummy_untouched() {
         .unwrap();
     let mut hover_cargo = crate::sim::passenger::PassengerCargo::new(5, 0.0);
     hover_cargo.board_forced_chain(&[(gi, 1.0)]);
-    sim.entities_mut_for_test()
-        .get_mut(hover_transport)
-        .unwrap()
-        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(hover_cargo));
+    sim.entities_mut_for_test().set_passenger_role_for_test(
+        hover_transport,
+        crate::sim::passenger::PassengerRole::transport(hover_cargo),
+    );
     let mut tracked_cargo = crate::sim::passenger::PassengerCargo::new(5, 0.0);
     tracked_cargo.board_forced_chain(&[(gi2, 1.0)]);
-    let tracked_entity = sim.entities_mut_for_test().get_mut(tracked_transport).unwrap();
-    tracked_entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(
-        tracked_cargo,
-    ));
+    sim.entities_mut_for_test().set_passenger_role_for_test(
+        tracked_transport,
+        crate::sim::passenger::PassengerRole::transport(tracked_cargo),
+    );
     // Ensure the non-Hover transport exercises the flight-height query path.
+    let tracked_entity = sim.entities_mut_for_test().get_mut(tracked_transport).unwrap();
     tracked_entity.position.set_exact_z_leptons_for_test(Some(0));
     let side = 32u16;
     let allocated: Vec<_> = (0..side)

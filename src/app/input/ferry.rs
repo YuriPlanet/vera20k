@@ -493,7 +493,7 @@ impl FerryState {
             else {
                 return false;
             };
-            let cargo = entity.passenger_role().cargo();
+            let cargo = sim.entities().passenger_role(route.transport).cargo();
             // A unit the player clicked aboard shows as the transport's
             // boarding contact.
             for id in entity.seldom.radio_contacts.iter_live() {
@@ -655,9 +655,9 @@ fn at_rest(entity: &GameEntity, mission: crate::sim::mission::MissionCom) -> boo
 
 /// A living unit outside any transport whose mission is Enter.
 fn on_the_way_aboard(sim: &Simulation, id: u64) -> bool {
-    sim.entities().get_with_hot(id).is_some_and(|(entity, hot)| {
+    sim.entities().get_with_hot(id).is_some_and(|(_, hot)| {
         hot.is_alive()
-            && !entity.passenger_role().is_inside_transport()
+            && !sim.entities().passenger_role(id).is_inside_transport()
             && hot.mission().current().known() == Some(MissionType::Enter)
     })
 }
@@ -679,7 +679,7 @@ pub fn ferry_transport<'a>(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Aircraft
         )
-        || entity.passenger_role().is_inside_transport()
+        || sim.entities().passenger_role(id).is_inside_transport()
     {
         return None;
     }
@@ -787,8 +787,9 @@ fn board_orders(
             .map(|object| object.size)
     };
     // The hold as it will be once everyone already on the way is aboard.
-    let mut planned = transport
-        .passenger_role()
+    let mut planned = sim
+        .entities()
+        .passenger_role(transport.stable_id())
         .cargo()
         .cloned()
         .unwrap_or_else(|| {
@@ -801,7 +802,10 @@ fn board_orders(
         if boarder.transport == route.transport
             && boarder.holds(sim, now)
             && let Some(entity) = sim.entities().get(boarder.unit)
-            && !entity.passenger_role().is_inside_transport()
+            && !sim
+                .entities()
+                .passenger_role(boarder.unit)
+                .is_inside_transport()
             && let Some(size) = size_of(entity)
         {
             planned.board_forced_chain(&[(boarder.unit, size)]);
@@ -833,14 +837,15 @@ fn board_orders(
                     || !hot.is_alive()
                     || hot.status().is_dying()
                     || !matches!(category, EntityCategory::Infantry | EntityCategory::Unit)
-                    || entity.passenger_role().is_inside_transport()
+                    || sim.entities().passenger_role(id).is_inside_transport()
                     || !at_rest(entity, hot.mission())
                     || ferrying.contains(&id)
                     || boarders.iter().any(|boarder| boarder.unit == id)
                     || waiting.iter().any(|&(_, seen, _)| seen == id)
                     // A loaded carrier does not board, as in AutoLoad.
-                    || !entity
-                        .passenger_role()
+                    || !sim
+                        .entities()
+                        .passenger_role(id)
                         .cargo()
                         .is_none_or(PassengerCargo::is_empty)
                     || !sim.local_techno_controllable_with(control, id, rules)
@@ -974,7 +979,7 @@ fn route_for(
         transport,
         pickup,
         drop,
-        entity.passenger_role().passenger_count(),
+        sim.entities().passenger_role(transport).passenger_count(),
         now,
     ))
 }

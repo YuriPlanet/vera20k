@@ -1419,7 +1419,7 @@ fn admit_sight_on_sized_fog(
     for id in entities.keys_sorted() {
         if entities
             .get_with_status(id)
-            .is_some_and(|(entity, status)| vision::holds_sight(entity, status, config))
+            .is_some_and(|(entity, status)| vision::holds_sight(entities, entity, status, config))
         {
             let heights = sight_height_grid(&*fog, path_grid_slot, terrain, config);
             update_object_sight_in_view(
@@ -1595,7 +1595,7 @@ pub(crate) fn refresh_object_sight(
     let Some((entity, status)) = entities.get_with_status(stable_id) else {
         return;
     };
-    if !vision::holds_sight(entity, status, config) {
+    if !vision::holds_sight(entities, entity, status, config) {
         return;
     }
     // Fast path for a moving source admitted by no active client map (for

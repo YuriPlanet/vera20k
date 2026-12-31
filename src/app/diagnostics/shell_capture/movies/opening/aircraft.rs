@@ -48,7 +48,7 @@ pub(super) fn observe(
                     .map(|(layer,turret,count)| json!({"layer": format!("{layer:?}"), "turret": turret, "frames": count}))
                     .collect::<Vec<_>>()).unwrap_or_default();
             json!({"id": entity.stable_id(), "type": name, "voxel": entity.is_voxel(),
-                "limbo": status.in_limbo(), "passenger": entity.passenger_role().is_inside_transport(),
+                "limbo": status.in_limbo(), "passenger": sim.entities().passenger_role(entity.stable_id()).is_inside_transport(),
                 "atlas_frames": frames})
         }).collect::<Vec<_>>();
     for object in objects.iter() {

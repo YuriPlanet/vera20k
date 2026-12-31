@@ -1279,7 +1279,12 @@ pub(in crate::sim::world) fn cruise_process(
         && unit.lift().swap_active()
         && hot.status().is_live_on_map(hot.is_alive())
         && hot.status().cell_marked()
-        && !unit.passenger_role().is_inside_transport()
+        && !host
+            .sim
+            .substrate
+            .entities
+            .passenger_role(stable_id)
+            .is_inside_transport()
         && let Some(((x, y), _)) = crate::sim::movement::foot_mark::foot_mark_cell(
             &host.sim.substrate.entities,
             host.sim.map.resolved_terrain.as_ref(),

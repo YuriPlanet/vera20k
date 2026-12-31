@@ -125,14 +125,16 @@ pub(super) fn overfly(
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let target = sim.substrate.entities.attack_target_of(id);
+    let carrying = sim
+        .substrate
+        .entities
+        .passenger_role(id)
+        .cargo()
+        .is_some_and(|cargo| cargo.count() > 0);
     let Some(entity) = sim.substrate.entities.get_mut(id) else {
         return OVERFLY_FRAMES;
     };
     entity.mission_leaf.set_aircraft_action_latch(true);
-    let carrying = entity
-        .passenger_role()
-        .cargo()
-        .is_some_and(|cargo| cargo.count() > 0);
     let Some(target) = target.filter(|_| carrying) else {
         give_up(sim, id, rules, frame_effects);
         return OVERFLY_FRAMES;
@@ -265,8 +267,8 @@ fn drop_delay_frames(
         return OVERFLY_FRAMES;
     };
     let object = interner.object_type(entity.type_ref(), rules);
-    let carrying = entity
-        .passenger_role()
+    let carrying = entities
+        .passenger_role(id)
         .cargo()
         .is_some_and(|cargo| cargo.count() > 0);
     if carrying {

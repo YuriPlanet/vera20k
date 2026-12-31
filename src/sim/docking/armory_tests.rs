@@ -71,9 +71,7 @@ fn run_trainee(sim: &mut Simulation, rules: &RuleSet, armory: u64) {
         if sim
             .substrate
             .entities
-            .get(armory)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(armory)
             .passenger_count()
             == 0
         {
@@ -227,9 +225,7 @@ fn armory_units_repair_rate_controls_the_release_threshold() {
         if sim
             .substrate
             .entities
-            .get(armory)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(armory)
             .passenger_count()
             == 0
         {

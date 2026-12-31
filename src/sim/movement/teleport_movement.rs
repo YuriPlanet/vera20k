@@ -1861,11 +1861,11 @@ mod tests {
             let mut sim = crate::sim::world::Simulation::new();
             let mut actor = teleport_owner(1, "CLEG", 5, 5);
             actor.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
-            if input["in_open_transport"].as_bool().unwrap() {
-                actor.set_passenger_role_for_test(
-                    crate::sim::passenger::PassengerRole::inside_for_test(3, true),
-                );
-            }
+            let staged_role = if input["in_open_transport"].as_bool().unwrap() {
+                Some(crate::sim::passenger::PassengerRole::inside_for_test(3, true))
+            } else {
+                None
+            };
             actor.install_teleport_state_for_test(Some(TeleportState::new(
                 TeleportPhase::ChronoDelay,
                 Some(DriveCoord::cell(5, 5, 0)),
@@ -1876,7 +1876,11 @@ mod tests {
             )));
             sim.session
                 .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-            sim.substrate.entities.insert(actor);
+            if let Some(role) = staged_role {
+                sim.substrate.entities.insert_with_passenger_role_for_test(actor, role);
+            } else {
+                sim.substrate.entities.insert(actor);
+            }
             sim.substrate
                 .entities
                 .status_mut_for_test(1)

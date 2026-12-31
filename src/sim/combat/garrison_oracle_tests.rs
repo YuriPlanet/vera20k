@@ -55,6 +55,7 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
             EntityCategory::Structure,
         );
         // Occupants in admission order: armed, then unarmed.
+        let mut building_role = PassengerRole::default();
         for (id, kind) in [(2, "ARMED"), (3, "UNARMED")] {
             let mut occupant = GameEntity::test_default_of_category(
                 id,
@@ -65,15 +66,17 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
                 EntityCategory::Infantry,
             );
             occupant.veterancy.set_rank_for_test(rank);
-            occupant.set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
-            building
-                .passenger_role_mut_for_test()
-                .occupants_mut()
-                .add_for_test(id);
-            world.substrate.entities.insert(occupant);
+            building_role.occupants_mut().add_for_test(id);
+            world.substrate.entities.insert_with_passenger_role_for_test(
+                occupant,
+                PassengerRole::inside_for_test(1, false),
+            );
         }
-        assert_eq!(building.passenger_role().occupants().ids(), [2, 3]);
-        world.substrate.entities.insert(building);
+        assert_eq!(building_role.occupants().ids(), [2, 3]);
+        world.substrate.entities.insert_with_passenger_role_for_test(
+            building,
+            building_role,
+        );
         world.interner = test_interner();
         crate::sim::arena_fixture::flat_arena(&mut world, &rules);
         world.scenario_rng = crate::sim::rng::SimRng::new(31);
@@ -129,8 +132,15 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
             .is_some()
         );
         assert_eq!(emitted.fire_events.len(), 1);
-        let building = world.substrate.entities.get(1).unwrap();
-        assert_eq!(building.passenger_role().occupants().fire_index(), 1);
+        assert_eq!(
+            world
+                .substrate
+                .entities
+                .passenger_role(1)
+                .occupants()
+                .fire_index(),
+            1
+        );
         assert!(
             get_weapon(
                 building,
@@ -238,6 +248,7 @@ pub(super) fn for_each_native_case(
             0,
         );
         let mut entities = EntityStore::new();
+        let mut building_role = PassengerRole::default();
         for (index, occupant) in occupants.iter().enumerate() {
             let id = index as u64 + 2;
             let mut entity = GameEntity::test_default_of_category(
@@ -251,17 +262,15 @@ pub(super) fn for_each_native_case(
             entity
                 .veterancy
                 .set_rank_for_test((occupant["veterancy"].as_f64().unwrap() * 100.0) as u16);
-            building
-                .passenger_role_mut_for_test()
-                .occupants_mut()
-                .add_for_test(id);
+            building_role.occupants_mut().add_for_test(id);
             entities.insert(entity);
         }
-        building
-            .passenger_role_mut_for_test()
+        building_role
             .occupants_mut()
             .set_fire_index_for_test(input["fire_index"].as_i64().unwrap() as i32);
-        check(case, &building, object, &entities, &rules, &test_interner());
+        entities.insert_with_passenger_role_for_test(building, building_role);
+        let building = entities.get(1).unwrap();
+        check(case, building, object, &entities, &rules, &test_interner());
     }
 }
 
@@ -282,7 +291,7 @@ fn occupied_weapon_and_foundation_queries_match_original_instructions() {
     for_each_native_case(|case, building, object, entities, rules, interner| {
         let name = case["input"]["name"].as_str().unwrap();
         assert_eq!(
-            is_occupied(building, object),
+            is_occupied(entities, building, object),
             case["occupied"].as_bool().unwrap(),
             "{name}"
         );
@@ -357,12 +366,10 @@ fn ra2_garrison_fires_building_gun_without_yr_fields() {
         object.occupants_fire(),
         "GetFireError's B1 reads the same answer"
     );
-    let mut building =
+    let building =
         GameEntity::test_default_of_category(1, "HOUSE", "Test", 10, 10, EntityCategory::Structure);
-    building
-        .passenger_role_mut_for_test()
-        .occupants_mut()
-        .add_for_test(2);
+    let mut building_role = PassengerRole::default();
+    building_role.occupants_mut().add_for_test(2);
     let mut entities = EntityStore::new();
     entities.insert(GameEntity::test_default_of_category(
         2,
@@ -372,10 +379,15 @@ fn ra2_garrison_fires_building_gun_without_yr_fields() {
         10,
         EntityCategory::Infantry,
     ));
+    entities.insert_with_passenger_role_for_test(building, building_role);
+    let building = entities.get(1).unwrap();
     let interner = test_interner();
 
-    assert!(is_occupied(&building, object), "RA2 garrison must be armed");
-    let selected = get_weapon(&building, object, 0, &entities, &rules, &interner).unwrap();
+    assert!(
+        is_occupied(&entities, building, object),
+        "RA2 garrison must be armed"
+    );
+    let selected = get_weapon(building, object, 0, &entities, &rules, &interner).unwrap();
     assert_eq!(selected.id, "AlliedOccupyW", "RA2 fires the building gun");
     let reach = super::combat_weapon::occupied_reach_cells(object, &rules);
     assert_eq!(reach, 7, "RA2 uses the gun Range (Range=7) cells");

@@ -1248,11 +1248,9 @@ fn specialists_require_real_targets_and_a_usable_primary() {
     let transport = loaded
         .spawn_object("CARRIER", "Russians", 13, 10, 0, &rules)
         .unwrap();
-    crate::sim::commander_bridge::fixtures::set_inside_transport(
-        loaded.entity_mut_for_test(rider).unwrap(),
-        transport,
-        false,
-    );
+    loaded
+        .entities_mut_for_test()
+        .set_inside_transport_for_test(rider, transport, false);
     loaded
         .entities_mut_for_test()
         .status_mut(rider)

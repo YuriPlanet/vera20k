@@ -1368,7 +1368,7 @@ fn fused_team_plan(
                                                     ) > close_enough
                                             });
                                             if !still_moving && !fighting {
-                                                if stands_alone_for_order(actor, view.spawn_managers) {
+                                                if stands_alone_for_order(view.entities, actor, view.spawn_managers) {
                                                     page_ops.push(MemberOp::MoveIdle {
                                                         member: member.id,
                                                     });
@@ -1391,7 +1391,7 @@ fn fused_team_plan(
                                     let need_move_mission = !is_move;
                                     let need_set_dest = nav.is_none();
                                     if need_move_mission || need_set_dest {
-                                        if stands_alone_for_order(actor, view.spawn_managers) {
+                                        if stands_alone_for_order(view.entities, actor, view.spawn_managers) {
                                             page_ops.push(MemberOp::MoveSend {
                                                 member: member.id,
                                                 need_move_mission,
@@ -1434,7 +1434,7 @@ fn fused_team_plan(
                             } else {
                                 attack_busy = true;
                                 if !kept {
-                                    if stands_alone_for_order(actor, view.spawn_managers) {
+                                    if stands_alone_for_order(view.entities, actor, view.spawn_managers) {
                                         page_ops.push(MemberOp::AttackBreakAndAssign {
                                             member: member.id,
                                         });
@@ -1442,7 +1442,7 @@ fn fused_team_plan(
                                         attack_plan_ok = false;
                                     }
                                 } else if !aimed {
-                                    if stands_alone_for_order(actor, view.spawn_managers) {
+                                    if stands_alone_for_order(view.entities, actor, view.spawn_managers) {
                                         page_ops.push(MemberOp::AttackAssignTarget {
                                             member: member.id,
                                         });
@@ -1661,10 +1661,11 @@ fn fused_team_plan(
 /// mutating another entity.
 #[inline]
 fn stands_alone_for_order(
+    entities: &EntityStore,
     entity: &GameEntity,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
 ) -> bool {
-    stands_alone(entity, spawn_managers) && entity.seldom.radio_contacts.is_empty()
+    stands_alone(entities, entity, spawn_managers) && entity.seldom.radio_contacts.is_empty()
 }
 
 /// The leader's answer to its legality check of `target`, found ahead when
@@ -1698,7 +1699,10 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
             EntityCategory::Unit | EntityCategory::Infantry
         ) && stands_on_map(terrain, entity)
     };
-    if !grounded(shooter) || !grounded(pick) || !stands_alone(shooter, view.spawn_managers) {
+    if !grounded(shooter)
+        || !grounded(pick)
+        || !stands_alone(view.entities, shooter, view.spawn_managers)
+    {
         return None;
     }
     let kind = TargetKind::Entity(target);
@@ -1711,7 +1715,7 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
             shooter,
             object,
             &combat_weapon::attacker_facts_with_gattling_stage(
-                shooter, *shooter_mission, object,
+                view.entities, shooter, *shooter_mission, object,
                 view.entities.gattling(shooter.stable_id()).stage(),
             ),
             Some(&kind),
@@ -1764,10 +1768,11 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
 /// neither carries nor rides in a transport and has no occupants, spawns
 /// or tether partner, as the batched target scans' worker check requires.
 fn stands_alone(
+    entities: &EntityStore,
     entity: &GameEntity,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
 ) -> bool {
-    let role = entity.passenger_role();
+    let role = entities.passenger_role(entity.stable_id());
     role.transporter().is_none()
         && role.inside_transport().is_none()
         && role.passenger_count() == 0

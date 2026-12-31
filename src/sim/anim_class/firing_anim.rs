@@ -129,10 +129,15 @@ pub(super) fn update_as_firing_anim(
         interner.object_type(owner.type_ref(), rules).map(|obj| {
             let mut source =
                 FireSource::of_entity(owner, row.body_facing(), row.attack_target().target());
-            if owner.category().is_structure() && is_occupied(owner, obj) {
+            if owner.category().is_structure() && is_occupied(entities, owner, obj) {
                 // `BuildingClass::GetFLH` (`0x00453840`) reads the live
                 // firing port (`+0x69C`) on the occupied arm.
-                source.garrison_fire_index = Some(owner.passenger_role().occupants().fire_index());
+                source.garrison_fire_index = Some(
+                    entities
+                        .passenger_role(owner.stable_id())
+                        .occupants()
+                        .fire_index(),
+                );
             }
             let flh = fire_coordinate(
                 entities,

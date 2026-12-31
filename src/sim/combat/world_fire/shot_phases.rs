@@ -729,7 +729,7 @@ pub(super) fn shot_cues(
             .map(|report| interner.intern(report));
         let in_open_transport = entities
             .get_if_object_alive(snap.stable_id)
-            .is_some_and(|firer| firer.passenger_role().in_open_transport());
+            .is_some_and(|_| entities.passenger_role(snap.stable_id).in_open_transport());
         let muzzle_anim = super::super::fire_coord::muzzle_anim_name(
             weapon,
             aim_facing16,
@@ -1101,10 +1101,10 @@ pub(super) fn visit_snapshot(
     };
     let garrison = building_shot
         .and_then(|_| interner.object_type(actor.type_ref(), rules))
-        .filter(|obj| combat_weapon::is_occupied(actor, obj))
+        .filter(|obj| combat_weapon::is_occupied(entities, actor, obj))
         .map(|_| GarrisonSnapshot {
-            fire_index: actor.passenger_role().occupants().fire_index(),
-            occupant_count: actor.passenger_role().occupants().count(),
+            fire_index: entities.passenger_role(actor.stable_id()).occupants().fire_index(),
+            occupant_count: entities.passenger_role(actor.stable_id()).occupants().count(),
         });
     Some(AttackerSnapshot {
         building_shot,

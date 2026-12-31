@@ -36,13 +36,15 @@ pub(super) struct TargetGate<'a> {
 
 impl TargetGate<'_> {
     pub(super) fn independent(
+        entities: &EntityStore,
         spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
         entity: &GameEntity,
     ) -> bool {
-        entity.passenger_role().transporter().is_none()
-            && entity.passenger_role().inside_transport().is_none()
-            && entity.passenger_role().passenger_count() == 0
-            && entity.passenger_role().occupants().count() == 0
+        let role = entities.passenger_role(entity.stable_id());
+        role.transporter().is_none()
+            && role.inside_transport().is_none()
+            && role.passenger_count() == 0
+            && role.occupants().count() == 0
             && spawn_managers.get(entity.stable_id()).is_none()
             && entity.seldom.tether.partner().is_none()
     }

@@ -118,6 +118,13 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's passenger role. Never wakes, allocates or touches
+    /// the logs.
+    #[inline]
+    pub fn passenger_role(&self) -> &crate::sim::passenger_state::PassengerRole {
+        self.store.passenger_role_at(self.slot)
+    }
 }
 
 impl EntityStore {

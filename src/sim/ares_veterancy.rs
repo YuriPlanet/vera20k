@@ -66,8 +66,10 @@ impl Simulation {
                 // A copy: each passenger's own rank update below runs through
                 // `&mut self` (its promotion and its own passengers), so the
                 // walk keeps the cargo this change saw.
-                let passengers = entity
-                    .passenger_role()
+                let passengers = self
+                    .substrate
+                    .entities
+                    .passenger_role(id)
                     .cargo()
                     .map(|cargo| cargo.passengers().to_vec())
                     .unwrap_or_default();
@@ -170,8 +172,8 @@ fn emit_ares_promotion(
     };
     let owner = entity.owner();
     let type_id = entity.type_ref();
-    let (source, source_status) = entity
-        .passenger_role()
+    let (source, source_status) = entities
+        .passenger_role(id)
         .transporter()
         .and_then(|transporter| entities.get_with_status(transporter))
         .unwrap_or((entity, status));

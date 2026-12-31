@@ -338,8 +338,8 @@ impl EnterHost for WorldEnter<'_> {
             .sim
             .substrate
             .entities
-            .get_mut(self.id)
-            .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+            .get_mut_with_passenger_role(self.id)
+            .and_then(|(_, role)| role.cargo_mut())
             .and_then(|hold| hold.unload_first())
         else {
             return false;

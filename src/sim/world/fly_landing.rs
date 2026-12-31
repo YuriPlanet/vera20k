@@ -1549,6 +1549,12 @@ mod tests {
         let cell = terrain.native_cell_identity((64, 64));
         terrain.set_authored_high_bridge_deck(cell, 8);
 
+        let has_passenger = sim
+            .substrate
+            .entities
+            .passenger_role(1)
+            .cargo()
+            .is_some_and(|cargo| cargo.count() != 0);
         let (aircraft, mut hot) = sim
             .substrate
             .entities
@@ -1562,6 +1568,7 @@ mod tests {
             Some(terrain),
             Some((&rules, &sim.interner)),
             None,
+            has_passenger,
         );
         assert_eq!(aircraft.position.exact_z_leptons(), Some(deck_z));
         assert!(hot.status().on_bridge());

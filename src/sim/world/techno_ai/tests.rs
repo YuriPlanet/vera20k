@@ -483,8 +483,10 @@ fn run_captured_garrison(
     assert!(
         sim.substrate
             .entities
-            .get(1)
-            .is_some_and(|house| house.passenger_role().occupants().ids() == [2]),
+            .passenger_role(1)
+            .occupants()
+            .ids()
+            == [2],
         "precondition: Capture admitted the occupant"
     );
     (

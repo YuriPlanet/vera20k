@@ -1186,6 +1186,7 @@ pub fn fires_at_terrain(
         entity,
         object,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             entity,
             entities.mission_at(slot),
             object,

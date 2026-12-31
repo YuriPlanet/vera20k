@@ -251,16 +251,14 @@ fn uninit_teardown_removes_cargo_and_controller_while_releasing_captive() {
 
     let mut cargo = PassengerCargo::new(5, 1.0);
     cargo.board_forced_chain(&[(2, 1.0)]);
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
-    sim.substrate
-        .entities
-        .get_mut(2)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
+    sim.substrate.entities.set_passenger_role_for_test(
+        1,
+        PassengerRole::transport(cargo),
+    );
+    sim.substrate.entities.set_passenger_role_for_test(
+        2,
+        PassengerRole::inside_for_test(1, false),
+    );
 
     sim.substrate
         .entities

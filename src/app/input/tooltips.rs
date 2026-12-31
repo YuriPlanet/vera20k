@@ -465,8 +465,9 @@ fn unit_turret_tip_text(
         return crate::assets::csf_file::type_ui_name(Some(label), csf);
     }
     let tip = |key: &str| csf.map_or_else(|| key.to_owned(), |csf| csf.text(key).into_owned());
-    let passenger = entity
-        .passenger_role()
+    let passenger = view
+        .entities()
+        .passenger_role(entity.stable_id())
         .cargo()
         .and_then(|cargo| cargo.passengers().first())
         .and_then(|&id| view.entities().get(id))
@@ -1630,18 +1631,12 @@ mod tests {
                 let grid = sim.path_grid_snapshot();
                 for _ in 0..240 {
                     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 33);
-                    if sim
-                        .entities()
-                        .get(id)
-                        .is_some_and(|entity| entity.passenger_role().is_inside_transport())
-                    {
+                    if sim.entities().passenger_role(id).is_inside_transport() {
                         break;
                     }
                 }
                 assert!(
-                    sim.entities()
-                        .get(id)
-                        .is_some_and(|entity| entity.passenger_role().is_inside_transport()),
+                    sim.entities().passenger_role(id).is_inside_transport(),
                     "{passenger} boards the IFV"
                 );
             }

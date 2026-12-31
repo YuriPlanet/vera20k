@@ -999,9 +999,12 @@ fn keeps(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
 }
 
 fn crew(sim: &Simulation, id: u64) -> usize {
-    sim.substrate.entities.get(id).map_or(0, |building| {
-        building.passenger_role().occupants().ids().len()
-    })
+    sim.substrate
+        .entities
+        .passenger_role(id)
+        .occupants()
+        .ids()
+        .len()
 }
 
 /// `KeepMannedBunkers=`: only the selectable VERA AI's Battle Bunker with

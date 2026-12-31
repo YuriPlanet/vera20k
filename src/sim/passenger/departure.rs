@@ -67,13 +67,12 @@ pub fn depart_cargo_head(
     attempt: impl FnOnce(&mut Simulation, u64, &mut FrameEffects<'_>) -> Result<(), DepartureFailure>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
-    let transport = sim
+    let (_, role) = sim
         .substrate
         .entities
-        .get_mut(transport_id)
+        .get_mut_with_passenger_role(transport_id)
         .ok_or(DepartureFailure::NoCargo)?;
-    let cargo = transport
-        .passenger_role_mut()
+    let cargo = role
         .cargo_mut()
         .ok_or(DepartureFailure::NoCargo)?;
     let removed = cargo.unload_first();
@@ -100,9 +99,12 @@ pub fn depart_cargo_head(
     }
     let (passenger_id, passenger_size) = removed.ok_or(DepartureFailure::NoCargo)?;
     if route == DepartureRoute::Hospital
-        && let Some(passenger) = sim.substrate.entities.get_mut(passenger_id)
+        && let Some((_, role)) = sim
+            .substrate
+            .entities
+            .get_mut_with_passenger_role(passenger_id)
     {
-        passenger.passenger_role_mut().clear_carrier_relation();
+        role.clear_carrier_relation();
     }
     // A failed Unlimbo re-attaches the passenger with `+0x82` untouched
     // (CargoClass::AddPassenger 0x004733A0 does not write it); only a
@@ -111,8 +113,8 @@ pub fn depart_cargo_head(
     let prior = sim
         .substrate
         .entities
-        .get(passenger_id)
-        .and_then(|passenger| passenger.passenger_role().carrier_link());
+        .passenger_role(passenger_id)
+        .carrier_link();
     let link = CarrierLink::new(transport_id, prior.is_some_and(|link| link.open_topped()));
     let result = attempt(sim, passenger_id, effects);
     // Wasm module `TransportExited` and `PassengerRemoved` (RFC 0001
@@ -196,11 +198,13 @@ fn restore_departure_link(
             DepartureFailure::NotReady | DepartureFailure::Placement => {}
             DepartureFailure::ParachuteAttach | DepartureFailure::ParachuteReveal(_) => {
                 substrate.clear_radio_contacts_for(passenger_id);
-                if let Some(passenger) = substrate.entities.get_mut(passenger_id) {
+                if let Some((passenger, role)) =
+                    substrate.entities.get_mut_with_passenger_role(passenger_id)
+                {
                     if matches!(failure, DepartureFailure::ParachuteReveal(_)) {
                         passenger.finish_fall();
                     }
-                    passenger.passenger_role_mut().set_carrier_link(link);
+                    role.set_carrier_link(link);
                 }
             }
             DepartureFailure::NoCargo | DepartureFailure::GroundReveal(_) => {
@@ -223,8 +227,10 @@ fn restore_departure_link(
                 ),
                 "invalid ground departure phase"
             );
-            if let Some(passenger) = substrate.entities.get_mut(passenger_id) {
-                passenger.passenger_role_mut().set_carrier_link(link);
+            if let Some((_, role)) =
+                substrate.entities.get_mut_with_passenger_role(passenger_id)
+            {
+                role.set_carrier_link(link);
             }
         }
     }
@@ -353,12 +359,9 @@ pub(crate) fn release_unloading_passenger(
     position: RevealPosition,
     placement: PlacementEvidence,
 ) -> RevealRequest {
-    if let Some(passenger) = entities.get_mut(passenger_id) {
-        debug_assert_eq!(
-            passenger.passenger_role().inside_transport_id(),
-            Some(transport_id)
-        );
-        passenger.passenger_role_mut().clear_carrier_relation();
+    if let Some((_, role)) = entities.get_mut_with_passenger_role(passenger_id) {
+        debug_assert_eq!(role.inside_transport_id(), Some(transport_id));
+        role.clear_carrier_relation();
     }
     RevealRequest {
         position,

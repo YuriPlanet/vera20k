@@ -1051,18 +1051,16 @@ fn drone_scenario(unit: &str) {
                 break;
             }
         }
-        let car = sim.entities().get(spare).unwrap();
         assert!(
-            car.passenger_role()
+            sim.entities()
+                .passenger_role(spare)
                 .cargo()
                 .unwrap()
                 .passengers()
                 .contains(&crew),
             "host alive={} aboard={:?} crew={:?} spare={:?}",
             sim.entities().is_alive(host),
-            sim.entities()
-                .get(host)
-                .map(|h| h.passenger_role().passenger_count()),
+            sim.entities().passenger_role(host).passenger_count(),
             mission(&sim, crew),
             mission(&sim, spare)
         );
@@ -1156,9 +1154,8 @@ fn unload_before_firing_on_an_infested_transport() {
     for loaded in [true, true, false] {
         a.sim
             .entities_mut_for_test()
-            .get_mut(host)
+            .passenger_role_mut_for_test(host)
             .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .set_passengers_for_test(if loaded { vec![a.infantry] } else { vec![] });
@@ -1201,8 +1198,11 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
         ));
         victims.push(id);
     }
-    a.sim.entities_mut_for_test().get_mut(victims[0]).unwrap()
-        .passenger_role_mut_for_test().cargo_mut().unwrap()
+    a.sim.entities_mut_for_test()
+        .passenger_role_mut_for_test(victims[0])
+        .unwrap()
+        .cargo_mut()
+        .unwrap()
         .set_passengers_for_test(vec![a.infantry]);
     if infested {
     let drone = a.sim.spawn_object("Biter", "Americans", 32, 32, 0, &rules).unwrap();

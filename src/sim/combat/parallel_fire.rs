@@ -785,7 +785,11 @@ impl PairReads<'_> {
         // A transport is a third actor. Its effects can change range
         // after planning, even when aircraft unload left only the link.
         if self.spawn_managers.get(shooter.stable_id()).is_some()
-            || shooter.passenger_role().transporter().is_some()
+            || self
+                .entities
+                .passenger_role(shooter.stable_id())
+                .transporter()
+                .is_some()
         {
             return false;
         }
@@ -795,7 +799,11 @@ impl PairReads<'_> {
             return false;
         }
         if self.rules.ares()
-            && (shooter.passenger_role().inside_transport_id().is_some()
+            && (self
+                .entities
+                .passenger_role(shooter.stable_id())
+                .inside_transport_id()
+                .is_some()
                 || shooter.seldom.ares.ares_prism.support_target().is_some())
         {
             return false;
@@ -1063,7 +1071,7 @@ fn compute_pure_unit(
     }
 
     let clear_ion_lift = world.entities.ion_blast_lift_pixels_at(slot) != 0;
-    if quiet || !unit_fire_visit_admitted_entity(entity, status, health) {
+    if quiet || !unit_fire_visit_admitted_entity(&world.entities, entity, status, health) {
         return PostTurnPlan::PureUnit {
             slot,
             clear_ion_lift,
@@ -1712,6 +1720,7 @@ impl<'a> Shot<'a> {
             entity,
             obj,
             &combat_weapon::attacker_facts_with_gattling_stage(
+                &world.entities,
                 entity,
                 mission,
                 obj,
@@ -2399,11 +2408,7 @@ mod tests {
             rules.set_phobos_for_test(phobos);
             rules.set_ares_for_test(!phobos);
             for (role, reusable) in [(PassengerRole::default(), true), (unloaded.clone(), false)] {
-                sim.substrate
-                    .entities
-                    .get_mut(shooter)
-                    .unwrap()
-                    .set_passenger_role_for_test(role);
+                sim.substrate.entities.set_passenger_role_for_test(shooter, role);
                 let reads = PairReads {
                     entities: &sim.substrate.entities,
                     spawn_managers: &sim.substrate.spawn_managers,

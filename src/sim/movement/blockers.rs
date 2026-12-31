@@ -145,6 +145,7 @@ impl MovementPassCache {
                     }
                     let now = entities.get_with_status(id).and_then(|(entity, status)| {
                         blocker_plane_source(
+                            entities,
                             entity,
                             status,
                             resolved_terrain,
@@ -167,6 +168,7 @@ impl MovementPassCache {
                 let mut sources = BTreeMap::new();
                 for (entity, status) in entities.values_with_status() {
                     if let Some(source) = blocker_plane_source(
+                        entities,
                         entity,
                         status,
                         resolved_terrain,
@@ -240,6 +242,7 @@ pub(in crate::sim) fn rebuild_counts(
     let retained_foot = overlay_grid.is_some();
     for (entity, status) in entities.values_with_status() {
         if let Some(source) = blocker_plane_source(
+            entities,
             entity,
             status,
             resolved_terrain,
@@ -311,6 +314,7 @@ fn blocker_plane_base(
 /// Buildings contribute their foundation and its surrounding ring.
 /// Mobile units contribute neighbors only where no overlay tracks them.
 fn blocker_plane_source(
+    entities: &EntityStore,
     entity: &GameEntity,
     status: HotStatus,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -327,7 +331,9 @@ fn blocker_plane_source(
     if status.is_dying() || !status.cell_marked() {
         return None;
     }
-    if entity.passenger_role().is_inside_transport()
+    if entities
+        .passenger_role(entity.stable_id())
+        .is_inside_transport()
         || crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain).is_none()
     {
         return None;

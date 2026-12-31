@@ -197,11 +197,12 @@ fn garrison_scores(phobos: bool, occupied: bool) -> [i32; 2] {
     house.set_type_ref_for_test(interner.intern("HOUSE"));
     house.set_category_for_test(crate::map::entities::EntityCategory::Structure);
     if occupied {
-        house
-            .passenger_role_mut()
-            .set_occupants_for_test(vec![4], 0);
+        let mut role = crate::sim::passenger_state::PassengerRole::default();
+        role.set_occupants_for_test(vec![4], 0);
+        entities.insert_with_passenger_role_for_test(house, role);
+    } else {
+        entities.insert(house);
     }
-    entities.insert(house);
     let mut man = GameEntity::test_default(4, "MAN", "Americans", 10, 10);
     man.set_type_ref_for_test(interner.intern("MAN"));
     entities.insert(man);
@@ -268,9 +269,10 @@ fn with_phobos_a_manned_building_shoots_at_the_nearer_tank() {
         let entities = &mut sim.substrate.entities;
         entities.health_mut_for_test(far).unwrap().set_for_test(295);
         let _ = sim.techno_limbo_with_rules(man, rules);
-        let building = sim.substrate.entities.get_mut(house).unwrap();
-        building
-            .passenger_role_mut()
+        sim.substrate
+            .entities
+            .passenger_role_mut_for_test(house)
+            .unwrap()
             .set_occupants_for_test(vec![man], 0);
         let mission = crate::sim::combat::threat_range::ScanMission::Guard;
         let pick = sim

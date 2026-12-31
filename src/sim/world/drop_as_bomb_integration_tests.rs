@@ -107,9 +107,7 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
         if sim
             .substrate
             .entities
-            .get(passenger)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(passenger)
             .is_inside_transport()
         {
             break;
@@ -118,18 +116,14 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
     assert_eq!(
         sim.substrate
             .entities
-            .get(passenger)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(passenger)
             .inside_transport_id(),
         Some(carrier)
     );
     assert_eq!(
         sim.substrate
             .entities
-            .get(carrier)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(carrier)
             .cargo()
             .unwrap()
             .passengers(),
@@ -637,9 +631,7 @@ fn a_transport_shot_mid_fall_kills_its_passenger_without_the_landing_force_flags
     assert!(
         sim.substrate
             .entities
-            .get(carrier)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(carrier)
             .cargo()
             .unwrap()
             .passengers()

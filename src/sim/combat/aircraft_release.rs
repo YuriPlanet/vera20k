@@ -61,6 +61,7 @@ fn select_shot_against<'r>(
         entity,
         obj,
         &combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             entity,
             entities.mission_at(slot),
             obj,
@@ -253,6 +254,7 @@ fn strike_answers(
             subject.firer,
             subject.obj,
             &combat_weapon::attacker_facts_with_gattling_stage(
+                subject.entities,
                 subject.firer,
                 subject.entities.mission_at(slot),
                 subject.obj,
@@ -477,9 +479,10 @@ pub(super) fn visit(
 
 /// The first passenger (`+0x118`) `AircraftClass::Fire_At` (`0x00415EE0`)
 /// reads at `0x00415EEE`.
-fn carries_passenger(aircraft: Option<&GameEntity>) -> bool {
-    aircraft
-        .and_then(|entity| entity.passenger_role().cargo())
+fn carries_passenger(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .passenger_role(id)
+        .cargo()
         .is_some_and(|cargo| !cargo.is_empty())
 }
 
@@ -666,10 +669,9 @@ fn shoot(
     );
     // Fire_At's target, Mission_Attack's Target as the shot read it.
     let target = world.substrate.entities.attack_target_of(id);
-    let aircraft = world.substrate.entities.get(id);
     if drops_payload(
         live.as_ref().map(|live| live.weapon_index),
-        carries_passenger(aircraft),
+        carries_passenger(&world.substrate.entities, id),
         |weapon_index| kicks_out_passengers(rules, obj, aircraft, weapon_index),
     ) {
         crate::sim::aircraft::drop_payload::drop_payload(world, id, rules, run.effects());

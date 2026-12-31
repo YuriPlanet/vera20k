@@ -923,8 +923,12 @@ pub(crate) fn current_firepower_multiplier(
                     .unwrap_or(rules.garrison_rules.bunker_damage_multiplier),
             );
         }
-    } else if entity.passenger_role().in_open_transport()
-        && let Some(transport_id) = entity.passenger_role().inside_transport_id()
+    } else if entities
+        .passenger_role(entity.stable_id())
+        .in_open_transport()
+        && let Some(transport_id) = entities
+            .passenger_role(entity.stable_id())
+            .inside_transport_id()
         && let Some(transport) = entities.get(transport_id)
         && let Some(transport_object) = interner.object_type(transport.type_ref(), rules)
     {

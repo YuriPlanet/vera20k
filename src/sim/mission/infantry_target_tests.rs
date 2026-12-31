@@ -365,10 +365,11 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                         0,
                         true,
                     );
-                    transport.set_passenger_role_for_test(PassengerRole::transport(cargo));
-                    sim.substrate
-                        .entities
-                        .insert_with_hot_for_test(transport, transport_hot);
+                    sim.substrate.entities.insert_with_hot_and_passenger_role_for_test(
+                        transport,
+                        transport_hot,
+                        PassengerRole::transport(cargo),
+                    );
                     open_topped_passengers_take_target(
                         &sim.substrate.entities,
                         &mut sim.substrate.call_follow_ups,

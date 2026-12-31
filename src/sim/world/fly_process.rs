@@ -722,6 +722,11 @@ fn fly_flight_step(
         ground_pose::foot_set_location(&mut substrate.entities, id, coord, rules, interner);
     }
     let terrain = map.resolved_terrain.as_ref();
+    let has_passenger = substrate
+        .entities
+        .passenger_role(id)
+        .cargo()
+        .is_some_and(|cargo| cargo.count() != 0);
     let (entity, mut hot) = substrate.entities.hot_slot_mut(id).unwrap();
     let placed = ground_pose::object_location(entity, hot.status().on_bridge(), terrain);
     let destination = entity
@@ -741,6 +746,7 @@ fn fly_flight_step(
         terrain,
         Some((rules, interner)),
         flight.climb,
+        has_passenger,
     );
     if height.descended() {
         crate::sim::world::Simulation::fly_landing_drift(
@@ -1562,8 +1568,8 @@ impl Simulation {
         while let Some((passenger, _)) = self
             .substrate
             .entities
-            .get_mut(id)
-            .and_then(|owner| owner.passenger_role_mut().cargo_mut())
+            .get_mut_with_passenger_role(id)
+            .and_then(|(_, role)| role.cargo_mut())
             .and_then(|cargo| cargo.unload_first())
         {
             if is_evacuation_civilian(&self.substrate.entities, &self.interner, passenger, rules) {
@@ -1575,8 +1581,10 @@ impl Simulation {
             self.team_script_vm.mark_member_team_leaving_map(passenger);
             // RemoveFirstPassenger leaves the passenger's own hold for its
             // teardown.
-            if let Some(passenger) = self.substrate.entities.get_mut(passenger) {
-                passenger.passenger_role_mut().clear_carrier_relation();
+            if let Some((_, role)) =
+                self.substrate.entities.get_mut_with_passenger_role(passenger)
+            {
+                role.clear_carrier_relation();
             }
             self.uninit_with_context(passenger, context.reborrow());
         }

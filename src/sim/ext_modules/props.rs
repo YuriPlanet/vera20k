@@ -248,16 +248,17 @@ impl Reader<'_> {
             "Storage" => entity
                 .storage_bales(self.miners.get(entity.stable_id()))
                 .len() as i64,
-            "Transport" => entity
-                .passenger_role()
+            "Transport" => self
+                .entities
+                .passenger_role(id)
                 .inside_transport_id()
                 .map_or(0, |transport| transport as i64),
             "PassengerCount" => {
-                let role = entity.passenger_role();
+                let role = self.entities.passenger_role(id);
                 i64::from(role.passenger_count()) + i64::from(role.occupants().count().max(0))
             }
             "TransportSpaceLeft" => {
-                let role = entity.passenger_role();
+                let role = self.entities.passenger_role(id);
                 let cargo = role
                     .cargo()
                     .filter(|cargo| cargo.capacity() > 0)

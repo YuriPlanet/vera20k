@@ -761,8 +761,12 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
                 &mut state.army, &mut pickup, &[view.unit(ship).unwrap()]), Some(ship));
             assert!(matches!(pickup.groups()[0][0].payload, Command::Move { entity_id, .. } if entity_id == ship));
         }
-        sim.entities_mut_for_test().get_mut(ship).unwrap().passenger_role_mut_for_test()
-            .cargo_mut().unwrap().set_passengers_for_test(vec![mcv]);
+        sim.entities_mut_for_test()
+            .passenger_role_mut_for_test(ship)
+            .unwrap()
+            .cargo_mut()
+            .unwrap()
+            .set_passengers_for_test(vec![mcv]);
         // Now test the crossing and landing with the MCV aboard.
         let shore = (32, 28);
         let craft = view.own.iter_mut().find(|o| o.id == ship).unwrap();

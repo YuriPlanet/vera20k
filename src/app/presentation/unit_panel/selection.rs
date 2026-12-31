@@ -195,7 +195,8 @@ impl Source<'_> {
             return;
         };
         let mobile = !entity.category().is_structure();
-        let transport = object.passengers > 0 || entity.passenger_role().passenger_count() > 0;
+        let transport =
+            object.passengers > 0 || sim.entities().passenger_role(id).passenger_count() > 0;
         // A defusing tool or a disguise scanner isn't a ground weapon.
         let specialist = object.engineer || object.infiltrate || object.vehicle_thief;
         let deployment =
@@ -448,8 +449,7 @@ impl Selection {
             }
             let kind = record.type_ref();
             let object = sim.interner().object_type(kind, rules)?;
-            let role = entity.passenger_role();
-            let occupants = role.occupants().count();
+            let occupants = sim.entities().passenger_role(id).occupants().count();
             let gauge = fuel.as_ref().and_then(|readings| readings.read(id, object));
             // Leave the building UI, including the Treasury, to its owner.
             if record.category().is_structure()

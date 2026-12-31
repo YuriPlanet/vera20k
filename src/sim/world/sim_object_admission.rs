@@ -488,7 +488,9 @@ pub(crate) fn debug_assert_lifecycle_consistent(
             );
         }
         if !status.cell_marked()
-            || entity.passenger_role().is_inside_transport()
+            || entities
+                .passenger_role(entity.stable_id())
+                .is_inside_transport()
             // A death can take an object that is still marked off its list
             // (`OccupancyGrid::bypass_expired`).
             || entities

@@ -171,9 +171,7 @@ fn expected_reinforcement_edge_cell(
 fn cargo(sim: &Simulation, plane: u64) -> Vec<u64> {
     sim.substrate
         .entities
-        .get(plane)
-        .unwrap()
-        .passenger_role()
+        .passenger_role(plane)
         .cargo()
         .map_or_else(Vec::new, |cargo| cargo.passengers().to_vec())
 }
@@ -737,10 +735,13 @@ fn send_paradrop_planes_matches_native() {
         assert_eq!(cargo(&sim, plane), infantry, "{row}");
         assert_eq!(infantry.len(), int(&row["cargo"][0]) as usize, "{row}");
         for &passenger in &infantry {
-            let (passenger, status) = sim.substrate.entities.get_with_status(passenger).unwrap();
+            let (_, status) = sim.substrate.entities.get_with_status(passenger).unwrap();
             assert!(status.in_limbo());
             assert_eq!(
-                passenger.passenger_role().inside_transport_id(),
+                sim.substrate
+                    .entities
+                    .passenger_role(passenger)
+                    .inside_transport_id(),
                 Some(plane)
             );
         }

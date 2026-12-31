@@ -214,8 +214,9 @@ fn nearby_reactors(sim: &Simulation, rules: &RuleSet, actors: &[Actor]) -> Vec<R
             continue;
         }
         let capacity = object.passengers.max(0) as u32;
-        let aboard = entity
-            .passenger_role()
+        let aboard = sim
+            .entities()
+            .passenger_role(entity.stable_id())
             .cargo()
             .map_or(0, |cargo| cargo.count());
         let free = capacity.saturating_sub(aboard);
@@ -566,7 +567,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                         b,
                         po,
                         bo,
-                        b.passenger_role().occupants(),
+                        sim.entities().passenger_role(target).occupants(),
                         rules,
                     )
                 })

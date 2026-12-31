@@ -830,7 +830,13 @@ fn full_infantry_harvesters_have_one_load_from_reinforcement_through_deposit() {
         let rules = &s.scene.rules;
         let unit = sim.substrate.entities.get(id).unwrap();
         let kind = sim.object_type(unit.type_ref(), rules).unwrap();
-        unit.techno_pip_fill_level(sim.substrate.miners.get(id), kind, rules, None)
+        unit.techno_pip_fill_level(
+            sim.substrate.miners.get(id),
+            kind,
+            rules,
+            None,
+            sim.substrate.entities.passenger_role(id).passenger_count(),
+        )
     };
     assert_eq!(pips(&s), 3);
     assert!(full(&s));

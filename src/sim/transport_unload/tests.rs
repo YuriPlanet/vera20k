@@ -207,20 +207,15 @@ impl Fixture {
                 .sim
                 .substrate
                 .entities
-                .get_mut(transport)
-                .and_then(|t| t.passenger_role_mut_for_test().cargo_mut())
+                .passenger_role_mut_for_test(transport)
+                .and_then(|t| t.cargo_mut())
                 .expect("transport cargo");
             assert!(cargo.can_accept(1.0), "cargo accepts passenger {i}");
             cargo.board_forced_chain(&[(pax, 1.0)]);
-            self.sim
-                .substrate
-                .entities
-                .get_mut(pax)
-                .expect("passenger")
-                .set_passenger_role_for_test(PassengerRole::boarded_for_test(
-                    transport,
-                    open_topped,
-                ));
+            self.sim.substrate.entities.set_passenger_role_for_test(
+                pax,
+                PassengerRole::boarded_for_test(transport, open_topped),
+            );
             ids.push(pax);
         }
         ids
@@ -252,8 +247,8 @@ impl Fixture {
         self.sim
             .substrate
             .entities
-            .get(transport)
-            .and_then(|t| t.passenger_role().cargo())
+            .passenger_role(transport)
+            .cargo()
             .map(|c| c.passengers().to_vec())
             .unwrap_or_default()
     }
@@ -861,10 +856,7 @@ fn aircraft_unload_keeps_the_transporter_until_the_aircraft_goes() {
         None,
         &mut FrameEffects::default(),
     ));
-    let transporter = |fx: &Fixture| {
-        let soldier = fx.sim.substrate.entities.get(soldier).unwrap();
-        soldier.passenger_role().transporter()
-    };
+    let transporter = |fx: &Fixture| fx.sim.substrate.entities.passenger_role(soldier).transporter();
     assert_eq!(transporter(&fx), Some(shad), "boarding sets it");
     Simulation::set_object_height_unmarked(
         &mut fx.sim.substrate,
@@ -927,17 +919,15 @@ fn vehicle_passenger_off_the_playfield_exit_lands_on_raised_in_playfield_ground(
         .sim
         .substrate
         .entities
-        .get_mut(bfrt)
-        .and_then(|t| t.passenger_role_mut_for_test().cargo_mut())
+        .passenger_role_mut_for_test(bfrt)
+        .and_then(|t| t.cargo_mut())
         .expect("transport cargo");
     assert!(cargo.can_accept(1.0), "cargo accepts the vehicle");
     cargo.board_forced_chain(&[(bggy, 1.0)]);
-    fx.sim
-        .substrate
-        .entities
-        .get_mut(bggy)
-        .expect("passenger")
-        .set_passenger_role_for_test(PassengerRole::inside_for_test(bfrt, true));
+    fx.sim.substrate.entities.set_passenger_role_for_test(
+        bggy,
+        PassengerRole::inside_for_test(bfrt, true),
+    );
     fx.sim
         .substrate
         .entities
@@ -1197,9 +1187,7 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
                         fx.sim
                             .substrate
                             .entities
-                            .get(passenger)
-                            .unwrap()
-                            .passenger_role()
+                            .passenger_role(passenger)
                             .transporter()
                             .is_none(),
                         ejection["transporter_cleared"].as_bool().unwrap(),

@@ -119,7 +119,7 @@ fn stop_during_boarding_does_not_strand_a_passenger_under_the_transport() {
             );
             assert_eq!(entities.in_limbo(rider), boards);
             assert_eq!(
-                entities.get(rider).unwrap().passenger_role().transporter(),
+                entities.passenger_role(rider).transporter(),
                 boards.then_some(transport)
             );
         }

@@ -583,8 +583,8 @@ pub(super) fn manage_raids(
         }
         let aboard = sim
             .entities()
-            .get(u.id)
-            .and_then(|e| e.passenger_role().cargo())
+            .passenger_role(u.id)
+            .cargo()
             .is_some_and(|c| c.passengers().contains(&r.passenger));
         if r.boarded && !aboard {
             if rider.is_some() {
@@ -1118,9 +1118,8 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         .spawn_object("FV", "Americans", 12, 10, 0, &rules)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(car)
+        .passenger_role_mut_for_test(car)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap()
         .set_passengers_for_test(vec![eng]);
@@ -1224,9 +1223,8 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     for world in [&mut sim, &mut handed_off] {
         world
             .entities_mut_for_test()
-            .get_mut(car)
+            .passenger_role_mut_for_test(car)
             .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .set_passengers_for_test(vec![]);
@@ -1412,8 +1410,8 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
         boarded |= sim.entities().in_limbo(eng)
             && sim
                 .entities()
-                .get(car)
-                .and_then(|e| e.passenger_role().cargo())
+                .passenger_role(car)
+                .cargo()
                 .is_some_and(|cargo| cargo.passengers().contains(&eng));
     };
     assert!(boarded && unload && !sim.entities().in_limbo(eng));

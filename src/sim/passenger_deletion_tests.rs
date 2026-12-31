@@ -38,8 +38,10 @@ fn scene(rules: &RuleSet, passengers: &[(u64, &str)]) -> Simulation {
     let mut truck = GameEntity::test_default(1, "TRUCK", "Americans", 5, 5);
     truck.set_type_ref_for_test(truck_type);
     truck.set_owner_for_test(sim.intern("Americans"));
-    truck.set_passenger_role_for_test(PassengerRole::transport(PassengerCargo::new(4, 0.0)));
-    sim.substrate.entities.insert(truck);
+    sim.substrate.entities.insert_with_passenger_role_for_test(
+        truck,
+        PassengerRole::transport(PassengerCargo::new(4, 0.0)),
+    );
     sim.substrate
         .entities
         .status_mut_for_test(1)
@@ -63,9 +65,8 @@ fn scene(rules: &RuleSet, passengers: &[(u64, &str)]) -> Simulation {
     }
     sim.substrate
         .entities
-        .get_mut(1)
+        .passenger_role_mut_for_test(1)
         .unwrap()
-        .passenger_role_mut()
         .cargo_mut()
         .unwrap()
         .board_forced_chain(&ids.iter().map(|&id| (id, 1.0)).collect::<Vec<_>>());
@@ -106,13 +107,7 @@ fn the_rate_timer_deletes_the_last_eligible_passenger() {
         "the passenger survives until the clock runs out"
     );
     eat(&mut sim, &rules, 3);
-    let cargo = sim
-        .entities()
-        .get(1)
-        .unwrap()
-        .passenger_role()
-        .cargo()
-        .unwrap();
+    let cargo = sim.entities().passenger_role(1).cargo().unwrap();
     assert_eq!(cargo.passengers(), &[2, 3], "only the last eligible leaves");
     assert!(
         !sim.entities().is_object_alive(4),
@@ -139,13 +134,7 @@ fn a_gunner_transport_hands_the_seat_to_the_last_remaining_passenger() {
     assert_eq!(weapon(&sim), 0, "the forced boarding armed no gunner");
     eat(&mut sim, &rules, 0);
     eat(&mut sim, &rules, 1);
-    let cargo = sim
-        .entities()
-        .get(1)
-        .unwrap()
-        .passenger_role()
-        .cargo()
-        .unwrap();
+    let cargo = sim.entities().passenger_role(1).cargo().unwrap();
     assert_eq!(cargo.passengers(), &[2], "the last passenger leaves");
     assert!(
         !sim.entities().is_object_alive(3),

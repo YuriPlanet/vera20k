@@ -242,7 +242,7 @@ fn collect_facts(
         if !core.is_alive() || core.status().is_dying() {
             continue;
         }
-        if entity.passenger_role().is_inside_transport() {
+        if sim.entities().passenger_role(id).is_inside_transport() {
             continue;
         }
         let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
@@ -260,8 +260,9 @@ fn collect_facts(
         // ClickedAction's Enter arm (0x004D76C6) requires vt+A0. A loaded
         // carrier also keeps its transport role for this AutoLoad plan.
         if sim.local_techno_controllable_with(&control, id, rules)
-            && entity
-                .passenger_role()
+            && sim
+                .entities()
+                .passenger_role(id)
                 .cargo()
                 .is_none_or(PassengerCargo::is_empty)
         {
@@ -274,7 +275,7 @@ fn collect_facts(
             });
         }
         if category.is_unit() {
-            if let Some(transport) = transport_fact(entity, object, pos) {
+            if let Some(transport) = transport_fact(sim.entities(), entity, object, pos) {
                 transports.push(transport);
             }
         }
@@ -283,6 +284,7 @@ fn collect_facts(
 }
 
 fn transport_fact(
+    entities: &crate::sim::entity_store::EntityStore,
     entity: &GameEntity,
     object: &ObjectType,
     pos: [i32; 2],
@@ -290,8 +292,8 @@ fn transport_fact(
     if object.passengers <= 0 {
         return None;
     }
-    let cargo = entity
-        .passenger_role()
+    let cargo = entities
+        .passenger_role(entity.stable_id())
         .cargo()
         .cloned()
         .unwrap_or_else(|| PassengerCargo::new(object.passengers as u32, object.size_limit));

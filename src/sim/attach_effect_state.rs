@@ -1310,7 +1310,7 @@ pub fn range_modifier_source<'a>(
     let Some(entities) = entities else {
         return entity;
     };
-    let Some(transport_id) = entity.passenger_role().transporter() else {
+    let Some(transport_id) = entities.passenger_role(entity.stable_id()).transporter() else {
         return entity;
     };
     let Some(transport) = entities.get(transport_id) else {

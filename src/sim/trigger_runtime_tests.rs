@@ -409,9 +409,8 @@ fn action128_skips_only_passengers_with_a_transporter() {
     ));
     sim.substrate
         .entities
-        .get_mut(reinforcement)
+        .passenger_role_mut_for_test(reinforcement)
         .unwrap()
-        .passenger_role_mut_for_test()
         .set_inside_transport(transport, false);
     let map = install_event_ingress_map(
         &mut sim,

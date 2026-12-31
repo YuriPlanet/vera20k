@@ -433,6 +433,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             power_states: &world.power_states,
         }),
         scanner_facts: attacker_facts_with_gattling_stage(
+            &world.substrate.entities,
             firer,
             world.substrate.entities.mission(1).unwrap(),
             obj,

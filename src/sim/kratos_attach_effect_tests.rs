@@ -4174,14 +4174,10 @@ fn board_transport_for_extra_fire(
     cargo.set_passengers_for_test(head_first);
     let role = crate::sim::passenger::PassengerRole::transport(cargo);
     sim.entities_mut_for_test()
-        .get_mut(transport)
-        .unwrap()
-        .set_passenger_role_for_test(role);
+        .set_passenger_role_for_test(transport, role);
     let role = crate::sim::passenger::PassengerRole::boarded_for_test(transport, false);
     sim.entities_mut_for_test()
-        .get_mut(passenger)
-        .unwrap()
-        .set_passenger_role_for_test(role);
+        .set_passenger_role_for_test(passenger, role);
 }
 
 #[test]

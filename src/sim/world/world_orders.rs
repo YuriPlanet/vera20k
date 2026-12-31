@@ -962,6 +962,7 @@ fn heal_warhead_against<'a>(
         actor,
         actor_type,
         &combat::combat_weapon::attacker_facts_with_gattling_stage(
+            entities,
             actor,
             entities.mission_at(actor_slot),
             actor_type,
@@ -1909,7 +1910,7 @@ pub fn entry_click_action_with_modifiers(
             let can_dock_now = || {
                 if docks
                     && target.seldom.radio_contacts.has_free_or(actor_id)
-                    && target.passenger_role().passenger_count() == 0
+                    && entities.passenger_role(target_id).passenger_count() == 0
                     && crate::sim::radio::receive::can_load_query(
                         occupancy,
                         entities,
@@ -2295,8 +2296,9 @@ pub fn unit_self_deploy_site_refused(
     {
         return false;
     }
-    let Some(first) = entity
-        .passenger_role()
+    let Some(first) = substrate
+        .entities
+        .passenger_role(id)
         .cargo()
         .and_then(|cargo| cargo.passengers().first())
         .and_then(|&first| substrate.entities.get_if_object_alive(first))

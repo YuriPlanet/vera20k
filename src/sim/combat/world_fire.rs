@@ -551,13 +551,18 @@ pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool 
 
 #[inline]
 pub(crate) fn unit_fire_visit_admitted_entity(
+    entities: &EntityStore,
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     health: super::Health,
 ) -> bool {
     unit_reaches_fire_update_entity(entity, status, health)
-        && !(entity.passenger_role().is_inside_transport()
-            && !entity.passenger_role().in_open_transport())
+        && !(entities
+            .passenger_role(entity.stable_id())
+            .is_inside_transport()
+            && !entities
+                .passenger_role(entity.stable_id())
+                .in_open_transport())
 }
 
 /// Whether a Unit's fire visit runs at all: it reaches the firing update
@@ -565,7 +570,7 @@ pub(crate) fn unit_fire_visit_admitted_entity(
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
     entities.get_with_core(id).is_some_and(|(entity, core)| {
-        unit_fire_visit_admitted_entity(entity, core.status(), core.health())
+        unit_fire_visit_admitted_entity(entities, entity, core.status(), core.health())
     })
 }
 
@@ -1291,7 +1296,9 @@ pub(super) fn try_prepare_shot(
 
     let target_on_bridge =
         super::projectile_delivery::target_on_bridge(entities, projectile_target);
-    let in_open_transport = firer.passenger_role().in_open_transport();
+    let in_open_transport = entities
+        .passenger_role(firer.stable_id())
+        .in_open_transport();
     let report_name = per_shot_report(weapon, obj.is_gattling, firer.techno_ctor_random_word());
     let muzzle_name = super::fire_coord::muzzle_anim_name(
         weapon,
@@ -1459,6 +1466,7 @@ fn fire_damage_stages(
 ) -> damage::attacker::FireDamageStages {
     let firer = entities.get_if_object_alive(snap.stable_id);
     let mut stages = firepower_stages(
+        entities,
         firer,
         houses,
         rules,
@@ -1472,6 +1480,7 @@ fn fire_damage_stages(
         && let Some(occupant) = firer
             .and_then(|building| {
                 super::combat_weapon::occupant_id_at(
+                    entities,
                     building,
                     obj,
                     snap.garrison.map(|crew| crew.fire_index),
@@ -1492,6 +1501,7 @@ fn fire_damage_stages(
 /// Bullet-init capture. `obj` is absent only when the bullet-init caller
 /// cannot resolve the owner's type, which skips the rank stage.
 fn firepower_stages(
+    entities: &EntityStore,
     firer: Option<&crate::sim::game_entity::GameEntity>,
     houses: &crate::sim::houses::Houses,
     rules: &RuleSet,
@@ -1545,8 +1555,11 @@ fn firepower_stages(
                 };
                 f32_bits(multiplier)
             }),
-        open_topped: firer
-            .filter(|firer| firer.passenger_role().in_open_transport())
+        open_topped: firer.filter(|firer| {
+            entities
+                .passenger_role(firer.stable_id())
+                .in_open_transport()
+        })
             .map(|_| f32_bits(multipliers.open_topped_damage_multiplier)),
         // Phobos' AttachEffect product with the Wasm module modifiers.
         ae_firepower: firer.map_or(1.0, |firer| firer.effect_firepower_multiplier()),
@@ -1647,6 +1660,7 @@ pub(crate) fn bullet_init_firepower_multiplier(
         })
         .flatten();
     let stages = firepower_stages(
+        &substrate.entities,
         Some(firer),
         houses,
         rules,
@@ -1958,7 +1972,8 @@ fn snapshot_get_rof_for_occupant(
             // factor, exactly 1.0 without one; an occupied building fires
             // through its occupant, whose crates count.
             ae_rof: firer.map_or(1.0, |entity| {
-                let upgraded = super::combat_weapon::occupant_id_at(entity, obj, rof_occupant)
+                let upgraded =
+                    super::combat_weapon::occupant_id_at(&substrate.entities, entity, obj, rof_occupant)
                     .and_then(|id| substrate.entities.get_if_object_alive(id))
                     .unwrap_or(entity);
                 entity.effect_rof_multiplier() * upgraded.seldom.crate_multipliers.rof_factor()

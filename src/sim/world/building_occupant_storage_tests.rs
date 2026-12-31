@@ -138,8 +138,10 @@ impl Scene {
     }
 
     fn cargo(&self, id: u64) -> &[u64] {
-        self.actor(id)
-            .passenger_role()
+        self.0
+            .simulation
+            .entities()
+            .passenger_role(id)
             .cargo()
             .unwrap()
             .passengers()
@@ -159,7 +161,7 @@ impl Scene {
             },
         );
         self.until(|scene| {
-            scene.actor(id).passenger_role().inside_transport_id() == Some(building)
+            scene.0.simulation.entities().passenger_role(id).inside_transport_id() == Some(building)
         });
         assert!(self.0.simulation.entities().in_limbo(id));
         id
@@ -365,9 +367,9 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     let gi = scene.enter("E1", "Americans", reactor, true);
     let conscript = scene.enter("E2", "Americans", reactor, true);
     let object = scene.0.resources.rules.object("YAPOWR").unwrap();
-    assert!(is_occupied(scene.actor(reactor), object));
+    assert!(is_occupied(&scene.0.simulation.entities(), scene.actor(reactor), object));
     assert_eq!(
-        firing_occupant_id(scene.actor(reactor), object),
+        firing_occupant_id(&scene.0.simulation.entities(), scene.actor(reactor), object),
         Some(gi),
         "Cargo prepend order must not replace occupant admission order"
     );
@@ -387,6 +389,7 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
             object,
             &scene.0.resources.rules,
             scene.0.simulation.object_tech_level(object),
+            scene.0.simulation.entities().passenger_role(reactor).occupants().count(),
         ),
         2,
         "GetCurrentFrame uses occupied body art with both stores populated"
@@ -422,6 +425,7 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     scene.shot(reactor, target, &gi_weapon);
     assert_eq!(
         firing_occupant_id(
+            &scene.0.simulation.entities(),
             scene.actor(reactor),
             scene.0.resources.rules.object("YAPOWR").unwrap()
         ),
@@ -433,6 +437,7 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert_eq!(scene.threat(reactor), 20);
     assert_eq!(
         firing_occupant_id(
+            &scene.0.simulation.entities(),
             scene.actor(reactor),
             scene.0.resources.rules.object("YAPOWR").unwrap()
         ),
@@ -464,20 +469,25 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
             object,
             &scene.0.resources.rules,
             scene.0.simulation.object_tech_level(object),
+            scene.0.simulation.entities().passenger_role(reactor).occupants().count(),
         ),
         0,
         "GetCurrentFrame must not draw a Cargo-only reactor as garrisoned"
     );
     assert!(!is_occupied(
+        &scene.0.simulation.entities(),
         scene.actor(reactor),
         scene.0.resources.rules.object("YAPOWR").unwrap()
     ));
     for id in [gi, conscript, second] {
         assert!(!scene.0.simulation.entities().in_limbo(id));
-        assert_eq!(scene.actor(id).passenger_role().inside_transport_id(), None);
+        assert_eq!(
+            scene.0.simulation.entities().passenger_role(id).inside_transport_id(),
+            None
+        );
     }
     assert_eq!(
-        scene.actor(first).passenger_role().inside_transport_id(),
+        scene.0.simulation.entities().passenger_role(first).inside_transport_id(),
         Some(reactor)
     );
     assert_eq!(scene.threat(reactor), 0);

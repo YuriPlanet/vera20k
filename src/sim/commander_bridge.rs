@@ -1573,12 +1573,6 @@ pub mod fixtures {
         entity.mission_leaf.set_unit_deployed(raw);
     }
 
-    /// Puts `entity` inside transport `transport_id`.
-    pub fn set_inside_transport(entity: &mut GameEntity, transport_id: u64, open_topped: bool) {
-        entity
-            .passenger_role_mut()
-            .set_inside_transport(transport_id, open_topped);
-    }
 }
 
 #[cfg(all(test, tests_sim_c_g))]
@@ -1886,6 +1880,7 @@ pub fn friendly_shot<'a>(
         0
     };
     let facts = combat_weapon::attacker_facts_with_gattling_stage(
+        entities,
         actor,
         entities.mission(id).unwrap_or_default(),
         ty,

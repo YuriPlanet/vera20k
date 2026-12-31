@@ -139,8 +139,13 @@ fn board_infantry(fortress: &mut Fortress, kind: &str) -> u64 {
             .test_parts().substrate
             .entities
             .get(rider)
-            .is_some_and(|entity| {
-                entity.passenger_role().open_transport_id() == Some(fortress.bfrt)
+            .is_some_and(|_| {
+                sim.test_parts()
+                    .substrate
+                    .entities
+                    .passenger_role(rider)
+                    .open_transport_id()
+                    == Some(fortress.bfrt)
             })
         {
             return rider;
@@ -430,9 +435,10 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
             .sim()
             .test_parts().substrate
             .entities
-            .get(gi)
-            .unwrap()
-            .passenger_role()
+            .test_parts()
+            .substrate
+            .entities
+            .passenger_role(gi)
             .inside_transport()
             .is_some_and(|(_, open)| open == true)
     };
@@ -469,7 +475,11 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
             "frame {frame}: a stationary carrier retains the arrival subcell"
         );
         assert_eq!(
-            rider.passenger_role().open_transport_id(),
+            sim.test_parts()
+                .substrate
+                .entities
+                .passenger_role(rider.stable_id())
+                .open_transport_id(),
             Some(transport.stable_id())
         );
         for (cx, cy) in near() {

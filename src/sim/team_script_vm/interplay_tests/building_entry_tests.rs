@@ -151,13 +151,13 @@ fn absorb(sim: &mut Simulation, rules: &RuleSet, building: u64, count: usize) {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("absorbed infantry");
+        sim.entities_mut_for_test().set_passenger_role_for_test(
+            id,
+            PassengerRole::inside_for_test(building, false),
+        );
         sim.entities_mut_for_test()
-            .get_mut(id)
+            .passenger_role_mut_for_test(building)
             .unwrap()
-            .set_passenger_role_for_test(PassengerRole::inside_for_test(building, false));
-        let building = sim.entities_mut_for_test().get_mut(building).unwrap();
-        building
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .board_forced_chain(&[(id, 1.0)]);
@@ -295,8 +295,9 @@ fn phobos_ammo_wait_checks_the_entire_team_before_the_next_line() {
 }
 
 fn occupants(sim: &Simulation, building: u64) -> Vec<u64> {
-    entity(sim, building)
-        .passenger_role()
+    sim.substrate
+        .entities
+        .passenger_role(building)
         .occupants()
         .ids()
         .to_vec()
@@ -430,8 +431,7 @@ fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
     assert!(run_until(&mut sim, &rules, &grid, 300, |sim| {
         !entity(sim, infantry).seeking_building_entry()
     }));
-    let foot = entity(&sim, infantry);
-    assert!(foot.passenger_role().is_none());
+    assert!(sim.substrate.entities.passenger_role(infantry).is_none());
     assert_ne!(
         sim.entities().mission(infantry).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
@@ -475,19 +475,23 @@ fn a_seeker_beaten_to_the_last_slot_gives_up() {
     }));
 
     assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
-        entity(sim, near).passenger_role().inside_transport_id() == Some(reactor)
+        sim.substrate
+            .entities
+            .passenger_role(near)
+            .inside_transport_id()
+            == Some(reactor)
             && !entity(sim, far).seeking_building_entry()
     }));
     assert_eq!(
-        entity(&sim, reactor)
-            .passenger_role()
+        sim.substrate
+            .entities
+            .passenger_role(reactor)
             .cargo()
             .unwrap()
             .count(),
         5
     );
-    let foot = entity(&sim, far);
-    assert!(foot.passenger_role().is_none());
+    assert!(sim.substrate.entities.passenger_role(far).is_none());
     assert_ne!(
         sim.entities().mission(far).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
@@ -537,9 +541,9 @@ fn two_occupiers_garrison_in_arrival_order_and_fire_in_that_order() {
     assert_eq!(occupants(&sim, bunker), [near, far]);
     let object = rules.object("NABNKR").unwrap();
     for (index, expected) in [(0, near), (1, far)] {
-        let building = sim.entities_mut_for_test().get_mut(bunker).unwrap();
-        building
-            .passenger_role_mut_for_test()
+        sim.entities_mut_for_test()
+            .passenger_role_mut_for_test(bunker)
+            .unwrap()
             .occupants_mut_for_test()
             .set_fire_index_for_test(index);
         assert_eq!(
@@ -566,9 +570,8 @@ fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
     }));
     for id in 1000..1005 {
         sim.entities_mut_for_test()
-            .get_mut(bunker)
+            .passenger_role_mut_for_test(bunker)
             .unwrap()
-            .passenger_role_mut_for_test()
             .occupants_mut_for_test()
             .add_for_test(id);
     }
@@ -576,9 +579,8 @@ fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
     assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
         !entity(sim, infantry).seeking_building_entry()
     }));
-    let foot = entity(&sim, infantry);
     assert!(!sim.entities().in_limbo(infantry));
-    assert!(foot.passenger_role().is_none());
+    assert!(sim.substrate.entities.passenger_role(infantry).is_none());
     assert_ne!(
         sim.entities().mission(infantry).unwrap().current(),
         MissionId::from_known(MissionType::Capture)

@@ -39,8 +39,10 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         let mut carrier = GameEntity::test_default(10, "BOOMER", "Soviet", 8, 5);
         carrier.set_owner_for_test(enemy);
         carrier.set_type_ref_for_test(sim.interner.intern("BOOMER"));
-        carrier.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
-        sim.substrate.entities.insert(carrier);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            carrier,
+            crate::sim::passenger::PassengerRole::transport(cargo),
+        );
         sim.substrate
             .entities
             .health_mut_for_test(10)
@@ -56,10 +58,10 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
             EntityCategory::Infantry,
         );
         passenger.set_is_voxel_for_test(false);
-        passenger.set_passenger_role_for_test(
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            passenger,
             crate::sim::passenger::PassengerRole::inside_for_test(10, false),
         );
-        sim.substrate.entities.insert(passenger);
 
         let mut listener = GameEntity::test_default_of_category(
             30,
@@ -274,9 +276,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         boundary
             .substrate
             .entities
-            .get(10)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(10)
             .cargo()
             .unwrap()
             .passengers(),
@@ -1331,17 +1331,17 @@ fn foot_reveal_restores_locomotor_power_clears_path_and_syncs_open_topped_riders
     );
     rider.set_owner_for_test(owner);
     rider.set_type_ref_for_test(sim.interner.intern("GI"));
-    rider.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-        10, false,
-    ));
-    sim.substrate.entities.insert(rider);
+    sim.substrate.entities.insert_with_passenger_role_for_test(
+        rider,
+        crate::sim::passenger::PassengerRole::inside_for_test(10, false),
+    );
 
     let mut cargo = crate::sim::passenger::PassengerCargo::new(5, 1.0);
     cargo.board_forced_chain(&[(20, 1.0)]);
     let mut bfrt = GameEntity::test_default(10, "BFRT", "Americans", 15, 18);
     bfrt.set_owner_for_test(owner);
     bfrt.set_type_ref_for_test(sim.interner.intern("BFRT"));
-    bfrt.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    let bfrt_role = crate::sim::passenger::PassengerRole::transport(cargo);
     let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
     loco.power_off();
     bfrt.locomotor = Some(loco);
@@ -1351,7 +1351,9 @@ fn foot_reveal_restores_locomotor_power_clears_path_and_syncs_open_topped_riders
             0,
             Some((15, 18)),
         ));
-    sim.substrate.entities.insert(bfrt);
+    sim.substrate
+        .entities
+        .insert_with_passenger_role_for_test(bfrt, bfrt_role);
 
     let outcome = sim.reveal_entity_with_rules(10, &rules);
     assert!(matches!(

@@ -1175,6 +1175,8 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                     sim.install_spawn_manager_for_test(entity.stable_id(), manager);
                 }
+                let mut staged_passenger_role: Option<crate::sim::passenger::PassengerRole> =
+                    None;
                 if object.passengers > 0 || object.max_number_occupants > 0 {
                     use crate::sim::passenger::{PassengerCargo, PassengerRole};
                     let is_garrison = actor_category.is_structure()
@@ -1263,11 +1265,11 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     if is_garrison {
                         // Retain the same supplied drawing order in its
                         // canonical store; transport rows still own Cargo.
-                        entity
-                            .passenger_role_mut_for_test()
-                            .set_occupants_for_test(cargo.passengers().to_vec(), 0);
+                        let mut role = PassengerRole::default();
+                        role.set_occupants_for_test(cargo.passengers().to_vec(), 0);
+                        staged_passenger_role = Some(role);
                     } else {
-                        entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
+                        staged_passenger_role = Some(PassengerRole::transport(cargo));
                     }
                 }
                 if let Some(count) = actor["capture_count"].as_u64() {
@@ -1307,7 +1309,10 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             status_miner.as_ref(),
                             object,
                             rules,
-                            None
+                            None,
+                            staged_passenger_role
+                                .as_ref()
+                                .map_or(0, |role| role.passenger_count()),
                         )),
                         result["fill_count"].as_i64().unwrap(),
                     );
@@ -1339,7 +1344,12 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 hot.status_mut_for_test()
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(false);
-                sim.entities_mut_for_test().insert_pair((entity, hot));
+                if let Some(role) = staged_passenger_role {
+                    sim.entities_mut_for_test()
+                        .insert_with_hot_and_passenger_role_for_test(entity, hot, role);
+                } else {
+                    sim.entities_mut_for_test().insert_pair((entity, hot));
+                }
                 if let Some(miner) = status_miner {
                     sim.install_miner_record_for_test(id, miner);
                 }

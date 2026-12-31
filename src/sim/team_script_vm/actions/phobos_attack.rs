@@ -449,7 +449,7 @@ impl SimTeamPhobosAttack for Simulation {
                 status.is_live_on_map(core.is_alive())
                     && !status.in_limbo()
                     && core.health().current() > 0
-                    && entity.passenger_role().transporter().is_none()
+                    && self.entities().passenger_role(id).transporter().is_none()
             })
     }
 
@@ -480,7 +480,7 @@ impl SimTeamPhobosAttack for Simulation {
         if !status.is_live_on_map(core.is_alive())
             || status.in_limbo()
             || core.health().current() <= 0
-            || entity.passenger_role().transporter().is_some()
+            || self.entities().passenger_role(id).transporter().is_some()
             || object.immune
         {
             return false;
@@ -806,7 +806,11 @@ impl SimTeamPhobosAttack for Simulation {
             if !status.is_live_on_map(core.is_alive())
                 || core.health().current() <= 0
                 || status.in_limbo()
-                || candidate.passenger_role().transporter().is_some()
+                || self
+                    .entities()
+                    .passenger_role(candidate.stable_id())
+                    .transporter()
+                    .is_some()
                 || candidate.owner() == owner
             {
                 continue;

@@ -90,6 +90,7 @@ pub(super) fn construct_runtime_techno<'k>(
     GameEntity,
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
+    crate::util::sparse::Sparse<crate::sim::passenger_state::PassengerRole>,
 )> {
     let type_id = type_id.into();
     let obj = interner.key_object_type(type_id, rules)?;
@@ -190,6 +191,7 @@ pub(super) fn construct_resolved_runtime_techno(
     GameEntity,
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
+    crate::util::sparse::Sparse<crate::sim::passenger_state::PassengerRole>,
 ) {
     // Native class constructors copy signed type Strength unchanged.
     // Original copy slices: object_health corpus / constructors.
@@ -216,7 +218,7 @@ pub(super) fn construct_resolved_runtime_techno(
         frame: session.binary_frame(),
     });
 
-    let voxel_recoil = Simulation::install_techno_components(
+    let (voxel_recoil, passenger_role) = Simulation::install_techno_components(
         &mut *interner,
         session,
         houses,
@@ -252,7 +254,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    (ge, hot, voxel_recoil)
+    (ge, hot, voxel_recoil, passenger_role)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first
@@ -376,7 +378,10 @@ impl Simulation {
         obj: &ObjectType,
         rules: &RuleSet,
         origin: ComponentOrigin,
-    ) -> Option<Box<VoxelRecoil>> {
+    ) -> (
+        Option<Box<VoxelRecoil>>,
+        crate::util::sparse::Sparse<crate::sim::passenger_state::PassengerRole>,
+    ) {
         let category = ge.category();
         let initial = hot.body_facing().destination();
         let uses_voxel = ge.is_voxel();
@@ -564,10 +569,20 @@ impl Simulation {
         install_authored_bridge(ge, hot, origin);
 
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
-        if obj.passengers > 0 {
-            ge.passenger_role_mut()
-                .install_hold(obj.passengers as u32, obj.size_limit);
-        }
+        // Staged for the store column, as voxel recoil: the caller installs
+        // it with the row, and nothing adds or removes it later.
+        let passenger_role = if obj.passengers > 0 {
+            crate::util::sparse::Sparse::from_value(
+                crate::sim::passenger_state::PassengerRole::transport(
+                    crate::sim::passenger_state::PassengerCargo::new(
+                        obj.passengers as u32,
+                        obj.size_limit,
+                    ),
+                ),
+            )
+        } else {
+            crate::util::sparse::Sparse::EMPTY
+        };
 
         // TechnoClass::Init_Managers — manager-owned children are committed
         // after this parent enters the limbo store and before its Unlimbo.
@@ -624,7 +639,7 @@ impl Simulation {
                 crate::sim::world::techno_ai::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES + extra,
             );
         }
-        voxel_recoil
+        (voxel_recoil, passenger_role)
     }
 }
 

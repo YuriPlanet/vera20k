@@ -411,14 +411,7 @@ mod pickup_tests {
         run(&mut sim, &rules, 1200);
         tanks
             .iter()
-            .map(|&id| {
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .passenger_role()
-                    .is_inside_transport()
-            })
+            .map(|&id| sim.substrate.entities.passenger_role(id).is_inside_transport())
             .collect()
     }
 

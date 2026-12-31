@@ -31,6 +31,7 @@ pub(in crate::app::input) fn is_simple_deploy_unit(
 /// (`+0x2E4`, `0x00740023`). Both answer NoDeploy30 rather than a self
 /// action. The D-key's receiver is separate.
 fn self_deploy_is_blocked(
+    entities: &crate::sim::entity_store::EntityStore,
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
 ) -> bool {
@@ -45,8 +46,8 @@ fn self_deploy_is_blocked(
             && !object.is_simple_deployer
             && entity.bunker.link().installed_in().is_none()
             && !object.no_manual_unload()
-            && entity
-                .passenger_role()
+            && entities
+                .passenger_role(entity.stable_id())
                 .cargo()
                 .is_none_or(|cargo| cargo.is_empty()))
 }
@@ -298,7 +299,7 @@ pub(in crate::app::input) fn self_answers_no_deploy(
                         .interner()
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| {
-                            self_deploy_is_blocked(entity, object)
+                            self_deploy_is_blocked(sim.entities(), entity, object)
                                 || is_simple_deploy_unit(entity, object)
                         })
             })))
@@ -455,7 +456,7 @@ fn self_action(
         return None;
     }
     let obj = sim.interner().object_type(entity.type_ref(), rules);
-    if obj.is_some_and(|object| self_deploy_is_blocked(entity, object)) {
+    if obj.is_some_and(|object| self_deploy_is_blocked(sim.entities(), entity, object)) {
         return None;
     }
     // Unit740023/740107: a unit in a tank bunker skips the transport arm

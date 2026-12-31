@@ -1524,9 +1524,8 @@ fn board_passenger(sim: &mut Simulation, rules: &RuleSet, building: u64, kind: &
     sim.test_parts_mut()
         .substrate
         .entities
-        .get_mut(building)
+        .passenger_role_mut_for_test(building)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap()
         .board_forced_chain(&[(passenger, 1.0)]);
@@ -1565,9 +1564,7 @@ fn building_deploy_fire_runs_with_loaded_non_absorber_passengers() {
         sim.test_parts()
             .substrate
             .entities
-            .get(passenger)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(passenger)
             .inside_transport_id(),
         Some(building),
         "DeployFire leaves the cargo untouched"
@@ -1598,9 +1595,7 @@ fn building_deploy_fire_defers_to_loaded_infantry_absorber() {
         sim.test_parts()
             .substrate
             .entities
-            .get(building)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(building)
             .cargo()
             .unwrap()
             .is_empty(),
@@ -1641,9 +1636,7 @@ fn building_deploy_fire_defers_to_loaded_unit_absorber() {
         sim.test_parts()
             .substrate
             .entities
-            .get(building)
-            .unwrap()
-            .passenger_role()
+            .passenger_role(building)
             .cargo()
             .unwrap()
             .is_empty(),

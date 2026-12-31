@@ -158,7 +158,10 @@ pub(super) fn sites(
                 cell,
                 own,
                 bunker: own && !civilian,
-                inside: usize::try_from(building.passenger_role().occupants().count()).unwrap_or(0),
+                inside: usize::try_from(
+                    sim.entities().passenger_role(id).occupants().count(),
+                )
+                .unwrap_or(0),
                 most: usize::try_from(profile.occupants_most).unwrap_or(0),
                 hot: own && civilian && enemy_near(view, cell, in_reach),
                 threatened: !own && enemy_near(view, cell, CLAIM_SAFE),

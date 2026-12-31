@@ -41,6 +41,17 @@ fn supplied_fixture(rules: &RuleSet, fixture: &Value, row: &Value) -> (Simulatio
     assert!(rules.object("HTK").unwrap().passengers > 0);
     sim.session
         .set_binary_frame_for_test(fixture["frame"].as_u64().unwrap() as u32);
+    if row["input"]["cargo"] == 1 {
+        // The native loaded-admission control also supplies a head sentinel;
+        // neither comparison dispatches its passenger handler or placement.
+        sim.substrate
+            .entities
+            .passenger_role_mut_for_test(id)
+            .unwrap()
+            .cargo_mut()
+            .unwrap()
+            .board_forced_chain(&[(999, 1.0)]);
+    }
     let (entity, mut hot) = sim
         .substrate
         .entities
@@ -69,15 +80,6 @@ fn supplied_fixture(rules: &RuleSet, fixture: &Value, row: &Value) -> (Simulatio
         .suspended_attack_target
         .set_for_test(target(&before["suspended_target"]));
     entity.set_archive_target(target(&before["archive"]));
-    if row["input"]["cargo"] == 1 {
-        // The native loaded-admission control also supplies a head sentinel;
-        // neither comparison dispatches its passenger handler or placement.
-        entity
-            .passenger_role_mut_for_test()
-            .cargo_mut()
-            .unwrap()
-            .board_forced_chain(&[(999, 1.0)]);
-    }
     let locomotor = entity.locomotor.as_mut().unwrap();
     assert!(locomotor.ensure_installed_track_state());
     if before["drive_is_moving"] == true {
@@ -130,7 +132,7 @@ fn assert_mission_state(sim: &Simulation, id: u64, expected: &Value) {
     );
     assert_eq!(entity.archive_target(), target(&expected["archive"]));
     assert_eq!(
-        u64::from(entity.passenger_role().passenger_count()),
+        u64::from(sim.substrate.entities.passenger_role(id).passenger_count()),
         expected["cargo"].as_u64().unwrap()
     );
     assert_eq!(

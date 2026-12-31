@@ -658,7 +658,7 @@ impl Resting<'_> {
                 .invulnerability()
                 .is_some_and(|curtain| curtain.updates(frame))
             || !entity.door_rests()
-            || entity.passenger_role().cargo().is_some_and(|cargo| {
+            || entities.passenger_role(id).cargo().is_some_and(|cargo| {
                 cargo.passengers().iter().any(|rider| {
                     entities.get(*rider).is_some_and(|e| {
                         e.seldom

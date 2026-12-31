@@ -216,11 +216,10 @@ fn ares_passenger_turret_follows_the_passenger_count() {
     let object = rules.object("IFV").unwrap();
     let turret = |passengers: usize| {
         let mut entity = GameEntity::test_default(1, "IFV", "A", 1, 1);
-        entity
-            .passenger_role_mut_for_test()
-            .ensure_hold()
+        let mut role = crate::sim::passenger_state::PassengerRole::default();
+        role.ensure_hold()
             .set_passengers_for_test((10..10 + passengers as u64).collect());
-        entity.update_passenger_turret(object);
+        entity.update_passenger_turret(object, role.passenger_count());
         entity.current_turret_index()
     };
     assert_eq!((turret(0), turret(1), turret(4)), (0, 1, 2));

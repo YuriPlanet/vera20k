@@ -508,8 +508,8 @@ impl Simulation {
         let passengers = || {
             self.substrate
                 .entities
-                .get(target)
-                .and_then(|actor| actor.passenger_role().cargo())
+                .passenger_role(target)
+                .cargo()
                 .map_or(&[][..], |cargo| cargo.passengers())
         };
         match operator {
@@ -574,8 +574,8 @@ impl Simulation {
         let count = self
             .substrate
             .entities
-            .get(target)
-            .map_or(0, |actor| actor.passenger_role().passenger_count());
+            .passenger_role(target)
+            .passenger_count();
         for _ in 0..count {
             let result = depart_cargo_head(
                 self,

@@ -1449,7 +1449,7 @@ impl Run<'_, '_, '_, '_> {
             Some((entity, entity_status))
                 if entity_status.is_object_alive()
                     && !entity_status.in_limbo()
-                    && entity.passenger_role().transporter().is_none() =>
+                    && self.sim.entities().passenger_role(id).transporter().is_none() =>
             {
                 match entity.category() {
                     EntityCategory::Infantry => true,

@@ -396,8 +396,8 @@ impl<'a> FireSubject<'a> {
         };
         let has_attachments = firer.has_attachments();
         let transport = if has_attachments {
-            firer
-                .passenger_role()
+            self.entities
+                .passenger_role(firer.stable_id())
                 .transporter()
                 .and_then(|id| self.entities.get(id))
         } else {
@@ -457,13 +457,20 @@ impl<'a> FireSubject<'a> {
                 berserk,
                 firer.is_falling_down(),
                 firer.sinking().is_active(),
-                firer.passenger_role().in_open_transport(),
+                self.entities
+                    .passenger_role(firer.stable_id())
+                    .in_open_transport(),
                 match transport {
                     None => Transporter::None,
                     Some(transport) if self.entities.is_warped_out(transport.stable_id()) => {
                         Transporter::WarpedOut
                     }
-                    Some(transport) if transport.passenger_role().transporter().is_some() => {
+                    Some(transport)
+                        if self
+                            .entities
+                            .passenger_role(transport.stable_id())
+                            .transporter()
+                            .is_some() =>
                         Transporter::Nested
                     }
                     Some(_) => Transporter::Plain,
@@ -1603,7 +1610,11 @@ impl FireQuery for WorldQuery<'_, '_> {
     /// Building vt+0x408 (`0x004581F0`), the occupant count that
     /// `BuildingClass::GetFireError` (`0x00447F10`) reads.
     fn occupants(&mut self) -> i32 {
-        self.subject.firer.passenger_role().occupants().count()
+        self.subject
+            .entities
+            .passenger_role(self.subject.firer.stable_id())
+            .occupants()
+            .count()
     }
 
     fn operational(&mut self) -> bool {
@@ -1658,6 +1669,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                 subject.rules,
                 obj,
                 &combat_weapon::attacker_facts_with_effective_mission(
+                    self.entities,
                     firer,
                     self.firer_effective_mission,
                     obj,
@@ -1859,6 +1871,7 @@ mod terrain_target_tests {
             firer,
             obj,
             &combat_weapon::attacker_facts_with_gattling_stage(
+                &world.substrate.entities,
                 firer,
                 world
                     .substrate

@@ -104,6 +104,7 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    passenger_role: &vera20k_sim_world::sim::passenger_state::PassengerRole,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -963,7 +964,7 @@ pub(super) fn hash_entity(
     }
 
     // Passenger/transport state.
-    let role = entity.passenger_role();
+    let role = passenger_role;
     match role.cargo() {
         Some(cargo) => {
             1u8.hash(hasher);

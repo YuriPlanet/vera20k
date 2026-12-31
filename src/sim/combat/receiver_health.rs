@@ -520,6 +520,12 @@ pub(super) fn commit_receiver_health(
                 ty,
                 rules,
                 world.object_tech_level(ty),
+                world
+                    .substrate
+                    .entities
+                    .passenger_role(target_id)
+                    .occupants()
+                    .count(),
             )
         });
         let facts = TargetFacts {

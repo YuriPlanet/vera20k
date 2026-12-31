@@ -2382,6 +2382,7 @@ fn finish_building_art_receiver(
             object,
             rules,
             type_tech_levels.get(object),
+            substrate.entities.passenger_role(target_id).occupants().count(),
         ) != entry_frame
     {
         refresh_building_damage_state(

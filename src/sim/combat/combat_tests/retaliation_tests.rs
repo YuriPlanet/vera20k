@@ -84,15 +84,18 @@ fn retaliates(case: RetaliationCase) -> bool {
             case.source_sub_x,
         ));
     if case.rider {
-        source.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
-            3, true,
-        ));
         let mut transport = make_entity(3, "SOURCE", source_rx, 5, case.source_health);
         transport.set_owner_for_test(source_owner);
         transport.set_type_ref_for_test(interner.intern("SOURCE"));
         insert_marked(&mut entities, transport);
+        insert_marked_with_passenger_role(
+            &mut entities,
+            source,
+            crate::sim::passenger::PassengerRole::boarded_for_test(3, true),
+        );
+    } else {
+        insert_marked(&mut entities, source);
     }
-    insert_marked(&mut entities, source);
     let mut victim = make_entity(2, "VICTIM", victim_rx, 5, 100);
     victim.set_owner_for_test(victim_owner);
     victim.set_type_ref_for_test(interner.intern("VICTIM"));
@@ -291,16 +294,14 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     occupant.set_owner_for_test(sim.substrate.entities.get(GATE_VICTIM).unwrap().owner());
     occupant.set_type_ref_for_test(sim.interner.intern("E1"));
     occupant.set_category_for_test(EntityCategory::Infantry);
-    occupant.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-        GATE_VICTIM,
-        false,
-    ));
-    sim.substrate.entities.insert(occupant);
+    sim.substrate.entities.insert_with_passenger_role_for_test(
+        occupant,
+        crate::sim::passenger::PassengerRole::inside_for_test(GATE_VICTIM, false),
+    );
     sim.substrate
         .entities
-        .get_mut(GATE_VICTIM)
+        .passenger_role_mut_for_test(GATE_VICTIM)
         .unwrap()
-        .passenger_role_mut_for_test()
         .occupants_mut()
         .add_for_test(occupant_id);
     assert!(combat_targeting::should_retaliate(

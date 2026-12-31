@@ -125,18 +125,22 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
 
     let mut cargo = crate::sim::passenger::PassengerCargo::new(2, 1.0);
     cargo.board_forced_chain(&[(2, 1.0)]);
-    let mut carrier = make_entity(1, "MTNK", 5, 5, 0);
-    carrier.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
-    insert_live(&mut store, carrier);
+    let carrier = make_entity(1, "MTNK", 5, 5, 0);
+    insert_live_with_passenger_role(
+        &mut store,
+        carrier,
+        crate::sim::passenger::PassengerRole::transport(cargo),
+    );
 
     let mut passenger = make_infantry_entity(2, "E1", 5, 5, 125);
-    passenger.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
-        1, false,
-    ));
     passenger
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
-    insert_live(&mut store, passenger);
+    insert_live_with_passenger_role(
+        &mut store,
+        passenger,
+        crate::sim::passenger::PassengerRole::inside_for_test(1, false),
+    );
     store.set_selected_for_test(2, true);
     store
         .attack_target_mut_for_test(2)
@@ -148,15 +152,14 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     let result = run_combat_death_handoff(&mut store, &rules, &mut interner, &[1], &[]);
 
     assert_eq!(result.immediate_uninit_ids, vec![1]);
-    let carrier = store.get(1).unwrap();
     assert_eq!(
-        carrier.passenger_role().cargo().unwrap().passengers(),
+        store.passenger_role(1).cargo().unwrap().passengers(),
         vec![2]
     );
-    let (passenger, passenger_core) = store.get_with_core(2).unwrap();
+    let (_, passenger_core) = store.get_with_core(2).unwrap();
     assert_eq!(passenger_core.health().current(), 125);
     assert!(!passenger_core.status().is_dying());
-    assert_eq!(passenger.passenger_role().inside_transport_id(), Some(1));
+    assert_eq!(store.passenger_role(2).inside_transport_id(), Some(1));
     assert!(store.is_selected(2));
     assert!(store.attack_target_of(2).is_some());
     assert!(passenger.navigation.nav_com().is_some());

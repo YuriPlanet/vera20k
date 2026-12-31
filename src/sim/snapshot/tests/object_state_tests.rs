@@ -139,16 +139,18 @@ fn fractional_passenger_sizes_roundtrip_and_recompute_after_remove() {
     let mut carrier = GameEntity::test_default(carrier_id, "TRAN", "Americans", 0, 0);
     carrier.set_owner_for_test(owner);
     carrier.set_type_ref_for_test(sim.intern("TRAN"));
-    carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
-    sim.substrate.entities.insert(carrier);
+    sim.substrate.entities.insert_with_passenger_role_for_test(
+        carrier,
+        PassengerRole::transport(cargo),
+    );
     for id in passenger_ids {
         let mut passenger = GameEntity::test_default(id, "E1", "Americans", 0, 0);
         passenger.set_owner_for_test(owner);
         passenger.set_type_ref_for_test(sim.intern("E1"));
-        passenger
-            .passenger_role_mut_for_test()
-            .set_inside_transport(carrier_id, false);
-        sim.substrate.entities.insert(passenger);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            passenger,
+            PassengerRole::inside_for_test(carrier_id, false),
+        );
     }
 
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -163,9 +165,7 @@ fn fractional_passenger_sizes_roundtrip_and_recompute_after_remove() {
     let cargo = restored
         .substrate
         .entities
-        .get(carrier_id)
-        .unwrap()
-        .passenger_role()
+        .passenger_role(carrier_id)
         .cargo()
         .unwrap();
     assert_eq!(cargo.passengers(), passenger_ids.as_slice());
@@ -185,9 +185,8 @@ fn fractional_passenger_sizes_roundtrip_and_recompute_after_remove() {
     let cargo = restored
         .substrate
         .entities
-        .get_mut(carrier_id)
+        .passenger_role_mut_for_test(carrier_id)
         .unwrap()
-        .passenger_role_mut_for_test()
         .cargo_mut()
         .unwrap();
     assert!(cargo.disembark(passenger_ids[1]));
@@ -198,9 +197,8 @@ fn fractional_passenger_sizes_roundtrip_and_recompute_after_remove() {
     restored
         .substrate
         .entities
-        .get_mut(passenger_ids[1])
+        .passenger_role_mut_for_test(passenger_ids[1])
         .unwrap()
-        .passenger_role_mut_for_test()
         .clear_carrier_relation();
     assert_ne!(restored.state_hash(), before);
 }

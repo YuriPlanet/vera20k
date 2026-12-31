@@ -31,6 +31,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
                 store.kratos_aircraft_attitude(id),
+                store.passenger_role(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -2842,8 +2843,10 @@ mod passenger_cargo_hash_tests {
         let mut cargo = PassengerCargo::new(5, 0.0);
         cargo.board_forced_chain(&[(10, first_size)]);
         cargo.board_forced_chain(&[(11, second_size)]);
-        carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
-        sim.substrate.entities.insert(carrier);
+        sim.substrate.entities.insert_with_passenger_role_for_test(
+            carrier,
+            PassengerRole::transport(cargo),
+        );
         sim
     }
 
@@ -2860,32 +2863,27 @@ mod passenger_cargo_hash_tests {
             let outside = sim.state_hash();
             sim.substrate
                 .entities
-                .get_mut(1)
+                .passenger_role_mut_for_test(1)
                 .unwrap()
-                .passenger_role_mut_for_test()
                 .set_inside_transport(20, false);
             let inside = sim.state_hash();
             assert_ne!(inside, outside);
             sim.substrate
                 .entities
-                .get_mut(1)
+                .passenger_role_mut_for_test(1)
                 .unwrap()
-                .passenger_role_mut_for_test()
                 .set_inside_transport(21, false);
             assert_ne!(sim.state_hash(), inside);
             sim.substrate
                 .entities
-                .get_mut(1)
+                .passenger_role_mut_for_test(1)
                 .unwrap()
-                .passenger_role_mut_for_test()
                 .clear_carrier_relation();
             assert_eq!(sim.state_hash(), outside);
             assert_eq!(
                 sim.substrate
                     .entities
-                    .get(1)
-                    .unwrap()
-                    .passenger_role()
+                    .passenger_role(1)
                     .cargo()
                     .unwrap()
                     .passengers(),

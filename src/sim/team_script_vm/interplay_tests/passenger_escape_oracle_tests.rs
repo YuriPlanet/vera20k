@@ -214,6 +214,17 @@ fn scene(input: &Value) -> Scene {
     let height = input["height"].as_i64().unwrap_or(0) as i32;
     let facing = input["facing"].as_u64().unwrap_or(0xC000) as u16;
     {
+        if sim
+            .entities()
+            .passenger_role(transport)
+            .cargo()
+            .is_none()
+        {
+            sim.entities_mut_for_test().set_passenger_role_for_test(
+                transport,
+                PassengerRole::transport(PassengerCargo::new(5, 0.0)),
+            );
+        }
         let (unit, status) = sim
             .entities_mut_for_test()
             .get_mut_with_status_for_test(transport)
@@ -232,9 +243,6 @@ fn scene(input: &Value) -> Scene {
         status.set_on_bridge_for_test(on_bridge);
         if input["gunner"] == true {
             unit.set_gunner_selection_for_test(0, -1);
-        }
-        if unit.passenger_role().cargo().is_none() {
-            unit.set_passenger_role_for_test(PassengerRole::transport(PassengerCargo::new(5, 0.0)));
         }
         // Settle the unit's body facing on the row's facing.
         let mut body = crate::sim::movement::FacingClass::new(facing, 0);
@@ -269,17 +277,13 @@ fn scene(input: &Value) -> Scene {
             sim.techno_limbo_with_rules(id, &rules),
             crate::sim::world::ConcealOutcome::Concealed
         );
+        sim.entities_mut_for_test().set_passenger_role_for_test(
+            id,
+            PassengerRole::boarded_for_test(transport, input["open_topped"] == true),
+        );
         sim.entities_mut_for_test()
-            .get_mut(id)
+            .passenger_role_mut_for_test(transport)
             .unwrap()
-            .set_passenger_role_for_test(PassengerRole::boarded_for_test(
-                transport,
-                input["open_topped"] == true,
-            ));
-        sim.entities_mut_for_test()
-            .get_mut(transport)
-            .unwrap()
-            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .board_forced_chain(&[(id, 1.0)]);
@@ -430,13 +434,7 @@ fn compare(row: &Value) {
     );
 
     let context = format!("row {name}");
-    let cargo = sim
-        .entities()
-        .get(transport)
-        .unwrap()
-        .passenger_role()
-        .cargo()
-        .unwrap()
+    let cargo = sim.entities().passenger_role(transport).cargo().unwrap()
         .passengers()
         .to_vec();
     let head = cargo.first().map_or(Value::Null, |id| {
@@ -501,9 +499,11 @@ fn compare(row: &Value) {
         );
         // Transporter (`+0x11C`) is cleared after a successful Unlimbo
         // (`0x007380FA`); the carrier relation ends with it.
-        let aboard = entity.passenger_role().inside_transport_id() == Some(transport);
+        let aboard =
+            sim.entities().passenger_role(entity.stable_id()).inside_transport_id()
+                == Some(transport);
         assert_eq!(
-            entity.passenger_role().transporter() == Some(transport),
+            sim.entities().passenger_role(entity.stable_id()).transporter() == Some(transport),
             expected["transporter"] == "transport",
             "{context}: transporter"
         );
@@ -669,13 +669,7 @@ fn a_grounded_crashable_transport_lets_its_passengers_out_with(npatch: bool, fix
         &mut crate::sim::world::FrameEffects::default(),
     );
     crate::sim::movement::answered_process::finish();
-    let cargo = sim
-        .entities()
-        .get(transport)
-        .unwrap()
-        .passenger_role()
-        .cargo()
-        .unwrap()
+    let cargo = sim.entities().passenger_role(transport).cargo().unwrap()
         .count();
     if !(npatch || fix) {
         assert_eq!(cargo, 2, "gamemd keeps both passengers aboard");
@@ -683,9 +677,9 @@ fn a_grounded_crashable_transport_lets_its_passengers_out_with(npatch: bool, fix
     }
     assert_eq!(cargo, 0, "both passengers left the cargo");
     for id in passengers {
-        let (entity, status) = sim.entities().get_with_status(id).unwrap();
+        let (_, status) = sim.entities().get_with_status(id).unwrap();
         assert!(!status.in_limbo(), "passenger {id} is on the map");
-        assert_eq!(entity.passenger_role().transporter(), None);
+        assert_eq!(sim.entities().passenger_role(id).transporter(), None);
         assert!(!sim.pending_delete().contains_object(&id));
     }
 }
