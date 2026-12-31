@@ -5,7 +5,7 @@ use super::*;
 mod rest;
 pub(super) use rest::heals;
 
-fn committed_bomber(p: &Profile) -> bool {
+pub(super) fn committed_bomber(p: &Profile) -> bool {
     p.flies && !p.airport_bound && p.passengers == 0 && p.speed <= 6
         && p.ground_range <= 3 && p.rate_vs_buildings() > 0
 }

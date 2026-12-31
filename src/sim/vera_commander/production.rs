@@ -1043,6 +1043,7 @@ pub(crate) fn plan_with_roster(
         let mut unlocked = std::collections::BTreeSet::new();
         let mut raiders = std::collections::BTreeSet::new();
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
+        let mut air_rider = None;
         let mut engineer = None;
         let mut can_mend = false;
         let mut spy = None;
@@ -1072,6 +1073,18 @@ pub(crate) fn plan_with_roster(
                 && can_build_obj(object)
             {
                 raid_carrier = Some(index as i32);
+                continue;
+            }
+            if seats && tuning.next_gen && tuning.crew_plan && kind == UnitChoiceKind::Infantry
+                && air_rider.is_none() && !situation.save_for_mcv
+                && situation.rider_seats.iter().any(|seat| seat.need & 2 != 0
+                    && super::army::fire_team::role(profiles, seat.car, type_id) == 2
+                    && seat.fits(sim, rules, profiles, type_id))
+                && super::army::fire_team::bomber_alert(profiles, view) && can_build_obj(object)
+                && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+            {
+                air_rider = Some(index as i32);
                 continue;
             }
             if profile.kind == Kind::Engineer {
@@ -1535,6 +1548,7 @@ pub(crate) fn plan_with_roster(
             .chain(engineer)
             .chain(spy)
             .chain(detector)
+            .chain(air_rider)
             .chain(repairer)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))

@@ -115,7 +115,7 @@ pub(super) fn roster(
         car,
         soldiers: Vec::new(),
         room: hull.passengers,
-        need: CORE,
+        need: requirements(profiles, view, car),
     };
     let site = factory(sim, profiles, view).unwrap_or(view.base_center);
     let mut ready = Vec::new();
@@ -169,7 +169,11 @@ pub(super) fn roster(
             continue;
         }
         plan.room -= size;
-        plan.need &= !weapon;
+        let next = fill(plan.need, weapon);
+        if next != plan.need {
+            reserved = None;
+            plan.need = next;
+        }
         if let Some(soldier) = soldier {
             plan.soldiers.push(soldier);
         }

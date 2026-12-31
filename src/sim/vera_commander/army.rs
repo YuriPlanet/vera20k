@@ -5511,6 +5511,12 @@ fn fill_carriers(
                     let Some((gain, against, with)) = weighed else {
                         continue;
                     };
+                    if need & fire_team::role(profiles, carrier.type_id, unit.type_id) == 2
+                        && fire_team::bomber_alert(profiles, view)
+                    {
+                        best = Some((gain, index, with));
+                        break;
+                    }
                     if super::crew_plan::gains(gain, against)
                         && best.as_ref().is_none_or(|(top, _, _)| gain > *top)
                     {

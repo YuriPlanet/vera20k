@@ -57,7 +57,50 @@ impl Vacancy {
     }
 }
 
-pub(super) const CORE: u8 = 1 | 2;
+const CORE: u8 = 1 | 2;
+
+// Bit 0 reserves the rifle. The other bits are individual missile seats.
+// Remove the highest one first so role 2 matches until the last seat is filled.
+fn complement(capacity: i32, incoming: bool) -> u8 {
+    if incoming && capacity >= 3 {
+        (1 << capacity.min(4)) - 1
+    } else {
+        CORE
+    }
+}
+
+// Train ahead of an approaching bomber. Filling the last seats only
+// after it reaches the base is too late, and a full car cannot swap riders.
+pub(in super::super) fn bomber_alert(profiles: &Profiles, view: &View) -> bool {
+    view.contacts().any(|e| profiles.get(e.type_id).is_some_and(recovery::committed_bomber))
+}
+
+fn requirements(profiles: &Profiles, view: &View, car: InternedId) -> u8 {
+    let incoming = bomber_alert(profiles, view);
+    complement(profiles.get(car).map_or(0, |p| p.passengers), incoming)
+}
+
+fn fill(need: u8, weapon: u8) -> u8 {
+    if weapon == 2 && need & 2 != 0 {
+        need & !(1 << need.ilog2())
+    } else {
+        need & !weapon
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_bomber_adds_two_missile_seats_without_displacing_the_rifle() {
+    let mut need = complement(5, true);
+    for left in [3, 2, 1] {
+        need = fill(need, 2);
+        assert_eq!(need.count_ones(), left);
+        assert_eq!(need & 1, 1);
+    }
+    assert_eq!(fill(need, 1), 0);
+    assert_eq!(complement(5, false), CORE);
+    assert_eq!(complement(2, true), CORE);
+}
 
 pub(in super::super) fn size(car: &Profile, profiles: &Profiles, rider: InternedId) -> i32 {
     if car.gunner || car.count_heads {
@@ -78,7 +121,9 @@ pub(super) fn missing(car: &Own, profiles: &Profiles, view: &View, state: &ArmyS
         .iter()
         .copied()
         .chain(assigned)
-        .fold(CORE, |need, id| need & !role(profiles, car.type_id, id))
+        .fold(requirements(profiles, view, car.type_id), |need, id| {
+            fill(need, role(profiles, car.type_id, id))
+        })
 }
 
 // Save seats for missing weapons only if it can be trained now.
@@ -99,7 +144,7 @@ pub(super) fn save_seat(
         || state
             .crew_wait
             .get(&car.id)
-            .is_some_and(|&since| view.frame.saturating_sub(since) >= BOARD_FRAMES / 2)
+            .is_some_and(|&since| view.frame.saturating_sub(since) >= if bomber_alert(profiles, view) { CREW_WAIT_FRAMES } else { BOARD_FRAMES / 2 })
     {
         return false;
     }
@@ -127,7 +172,8 @@ fn core_space(
     {
         let required = need & role(profiles, car, id);
         if required != 0 && cost <= funds && tech_rides::accepts(sim, rules, car, id) {
-            let space = size(p, profiles, id);
+            let count = if required == 2 { (need >> 1).count_ones() as i32 } else { 1 };
+            let space = size(p, profiles, id).saturating_mul(count);
             let slot = &mut minimum[required.trailing_zeros() as usize];
             *slot = (*slot).min(space);
         }
@@ -372,7 +418,8 @@ pub(super) fn assemble(
                 Some((!old, d, u))
             })
             .collect();
-        let mut filled = CORE & !missing(carrier, profiles, view, state);
+        let mut need = missing(carrier, profiles, view, state);
+        let alert = bomber_alert(profiles, view);
         let mut squad = Force::default();
         squad.add_loaded(profiles, carrier.type_id, carrier.hp, &carrier.cargo);
         while !candidates.is_empty() {
@@ -381,8 +428,8 @@ pub(super) fn assemble(
                     .iter()
                     .enumerate()
                     .min_by_key(|&(_, &(new, d, u))| {
-                        let missing = role(profiles, carrier.type_id, u.type_id) & !filled;
-                        (new, missing == 0, d, u.id)
+                        let missing = role(profiles, carrier.type_id, u.type_id) & need;
+                        (new, alert && missing != 2, missing == 0, d, u.id)
                     })
             else {
                 break;
@@ -396,8 +443,8 @@ pub(super) fn assemble(
             if size > room {
                 continue;
             }
-            if room - size < (CORE & !filled).count_ones() as i32
-                && role(profiles, carrier.type_id, u.type_id) & !filled == 0
+            if room - size < need.count_ones() as i32
+                && role(profiles, carrier.type_id, u.type_id) & need == 0
                 && save_seat(
                     sim,
                     rules,
@@ -405,7 +452,7 @@ pub(super) fn assemble(
                     view,
                     carrier,
                     state,
-                    CORE & !filled,
+                    need,
                     room - size,
                 )
             {
@@ -414,7 +461,8 @@ pub(super) fn assemble(
             let opposition = enemy.get_or_insert_with(|| {
                 super::super::production::planning_enemy(view, memory, profiles, tuning, sim).whole
             });
-            if !super::super::crew_plan::would_board(
+            let air_defense = alert && need & role(profiles, carrier.type_id, u.type_id) == 2;
+            if !air_defense && !super::super::crew_plan::would_board(
                 &squad,
                 opposition,
                 profiles,
@@ -425,7 +473,7 @@ pub(super) fn assemble(
                 continue;
             }
             state.boarding.insert(u.id, (carrier.id, view.frame));
-            filled |= role(profiles, carrier.type_id, u.type_id);
+            need = fill(need, role(profiles, carrier.type_id, u.type_id));
             reserved.extend([u.id, carrier.id]);
             room -= size;
             if room == 0 {
