@@ -1268,7 +1268,8 @@ fn attack_loop_on_an_airfield_cannot_hurry_reload_or_free_a_pad_with_the_fix() {
     use crate::sim::command::{Command, CommandEnvelope};
     // The original's loop frees the first pad every 30 to 40 frames, and an
     // aircraft still in the air then loses the pad again. Leaving 10 frames
-    // earlier or later, the fifth still lands before that.
+    // earlier or later, the fifth still lands before that. The whole scene
+    // shares one random stream, so an unrelated draw can move these frames.
     const FIFTH_LEAVES: i32 = 445;
     for fix in [false, true] {
         let crate::headless_scenario::RetailHarrierDockScene {
