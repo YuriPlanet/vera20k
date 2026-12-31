@@ -824,6 +824,9 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
         let factories = queued.production_mut_for_test().factories_mut();
         assert!(factories.test_enqueue_kernel(owner, Vehicle, worker, 1, 350));
         assert!(!factories.test_enqueue_kernel(owner, Vehicle, mcv, 2, 3000));
+        let line = factories.view(owner, Vehicle).unwrap();
+        assert_eq!(line.object.unwrap().type_id, worker);
+        assert_eq!(line.queue.front().unwrap().type_id, mcv);
         assert_eq!(pick(&mut queued, 3849, -1), -1);
         assert_eq!(pick(&mut queued, 3850, -1), boat);
     }
