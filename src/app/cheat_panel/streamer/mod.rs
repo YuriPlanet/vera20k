@@ -220,6 +220,7 @@ fn cycle<T>(items: &[T], selected: Option<usize>, delta: i8) -> Option<&T> {
 pub(super) struct Streamer {
     pub available: bool,
     pub mode: Mode,
+    mode_to_save: Option<Mode>,
     pack: Vec<Preset>,
     pub page: Page,
     pub live: bool,
@@ -448,7 +449,7 @@ impl Streamer {
         let path = self.path.as_ref().ok_or("VERA:StreamWriteError")?;
         presets::save(path, &rows).map_err(|_| "VERA:StreamWriteError")?;
         self.rows = rows;
-        self.select_mode(Mode::Custom);
+        self.choose_mode(Mode::Custom);
         self.select(Some(i.min(self.rows.len().saturating_sub(1))));
         Ok(())
     }
@@ -704,7 +705,7 @@ impl CheatPanelData {
                 if stream.live {
                     stream.dashboard.show_feedback("VERA:StreamStopFirst");
                 } else {
-                    stream.select_mode(mode);
+                    stream.choose_mode(mode);
                 }
             }
             Button::Guide => {
@@ -818,6 +819,10 @@ impl CheatPanelState {
     pub fn allow_streamer(&mut self, enabled: bool) {
         if self.data.streamer.available == enabled {
             return;
+        }
+        if enabled {
+            // A newly admitted dashboard supersedes any earlier suspended series.
+            self.ending_audience = None;
         }
         self.data.streamer = Streamer {
             available: enabled,
@@ -934,6 +939,7 @@ impl CheatPanelState {
     pub fn prepare_streamer(
         &mut self,
         dir: Option<&Path>,
+        remembered_mode: Option<Mode>,
         clipboard: &mut OsClipboard,
         players: impl FnOnce() -> Vec<String>,
         valid_waypoint: impl Fn(u32) -> bool,
@@ -964,11 +970,12 @@ impl CheatPanelState {
                 }
             };
             stream.select(Some(0));
-            stream.select_mode(if stream.path.as_deref().is_some_and(Path::is_file) {
+            let default_mode = if stream.path.as_deref().is_some_and(Path::is_file) {
                 Mode::Custom
             } else {
                 Mode::Reinforcements
-            });
+            };
+            stream.select_mode(remembered_mode.unwrap_or(default_mode));
             self.data.touch();
             return;
         }

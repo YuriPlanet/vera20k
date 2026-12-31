@@ -117,6 +117,132 @@ fn viewer_gifts_saved_rules_round_trip_without_names_or_session_data() {
 }
 
 #[test]
+fn viewer_gifts_restore_the_selected_mode_and_keep_custom_rules_separate() {
+    use crate::app::persistence::options_profile::RetailOptionsProfile;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ini = dir.path().join("VERA.INI");
+    let gifts = dir.path().join("StreamerGifts.json");
+    std::fs::write(&ini, "[VERA]\nViewerGifts=no\n[Other]\nKeep=1\n").unwrap();
+    let reload = || RetailOptionsProfile::from_ini_text(&std::fs::read_to_string(&ini).unwrap());
+    let open = |panel: &mut CheatPanelState, profile: &RetailOptionsProfile| {
+        panel.open_gifts_for_match();
+        panel.set_admitted(true);
+        panel.allow_streamer(true);
+        panel.prepare_streamer(
+            Some(dir.path()),
+            profile.viewer_gifts_mode(),
+            &mut OsClipboard::default(),
+            || vec!["Opponent".into()],
+            |_| true,
+        );
+        let stream = &panel.data.streamer;
+        assert!(!stream.live && !stream.connected && stream.feed.is_none());
+        assert!(stream.mode_to_save.is_none());
+    };
+    let mut panel = CheatPanelState::new();
+    let mut profile = reload();
+    open(&mut panel, &profile);
+    assert_eq!(panel.data.streamer.mode, Mode::Reinforcements);
+    assert!(!gifts.exists());
+    let mut rule = panel.data.streamer.rows[0].clone();
+    rule.count = 7;
+    panel.data.streamer.store(Some(rule.clone())).unwrap();
+    panel.persist_gift_mode(&mut profile, Some(dir.path()));
+    assert_eq!(reload().viewer_gifts_mode(), Some(Mode::Custom));
+    let saved_rules = std::fs::read(&gifts).unwrap();
+
+    // A new match uses the retained profile. A full restart reads it from disk.
+    panel.reset_for_new_match();
+    assert!(!panel.gifts_for_match() && !panel.take_dashboard_request());
+    open(&mut panel, &profile);
+    assert_eq!(panel.data.streamer.active_rows()[0], rule);
+    for mode in [
+        Mode::Audience,
+        Mode::Chaos,
+        Mode::Reinforcements,
+        Mode::Custom,
+    ] {
+        press(&mut panel, Button::Menu(Menu::Modes));
+        press(&mut panel, Button::Mode(mode));
+        panel.persist_gift_mode(&mut profile, Some(dir.path()));
+        assert_eq!(profile.viewer_gifts_mode(), Some(mode));
+        profile.commit_settings(dir.path()).unwrap();
+        profile = reload();
+        assert!(!profile.viewer_gifts() && !profile.skirmish_cheats());
+        assert_eq!(profile.viewer_gifts_mode(), Some(mode));
+        panel = CheatPanelState::new();
+        open(&mut panel, &profile);
+        assert_eq!(panel.data.streamer.mode, mode);
+        assert_eq!(panel.data.streamer.rows[0], rule);
+        assert_eq!(std::fs::read(&gifts).unwrap(), saved_rules);
+    }
+    assert!(std::fs::read_to_string(&ini).unwrap().contains("Keep=1"));
+
+    // Existing presets from before mode selection was remembered still win.
+    for ini_text in ["", "[VERA]\nViewerGiftsMode=Unknown\n"] {
+        let mut legacy = CheatPanelState::new();
+        open(&mut legacy, &RetailOptionsProfile::from_ini_text(ini_text));
+        assert_eq!(legacy.data.streamer.mode, Mode::Custom);
+        assert_eq!(legacy.data.streamer.active_rows()[0], rule);
+    }
+}
+
+#[test]
+fn viewer_gifts_failed_mode_write_keeps_the_last_saved_choice_and_can_retry() {
+    use crate::app::persistence::options_profile::RetailOptionsProfile;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut profile = RetailOptionsProfile::default();
+    let mut panel = streamer_match();
+    let invalid = dir.path().join("file");
+    std::fs::write(&invalid, b"").unwrap();
+    panel.data.stream_button(Button::Mode(Mode::Chaos));
+    panel.persist_gift_mode(&mut profile, Some(&invalid));
+    assert_eq!(profile.viewer_gifts_mode(), None);
+    assert_eq!(panel.data.streamer.mode, Mode::Chaos);
+    assert_eq!(
+        panel.data.streamer.dashboard_notice(),
+        Some("VERA:StreamModeSaveFailed")
+    );
+    panel.data.stream_button(Button::Mode(Mode::Chaos));
+    panel.persist_gift_mode(&mut profile, Some(dir.path()));
+    assert_eq!(profile.viewer_gifts_mode(), Some(Mode::Chaos));
+    assert_eq!(panel.data.streamer.dashboard_notice(), None);
+}
+
+#[test]
+fn viewer_gifts_shortcut_works_before_setup_and_ignores_other_chords_and_repeats() {
+    use winit::keyboard::{KeyCode, ModifiersState as Mods, PhysicalKey};
+
+    let mut panel = CheatPanelState::new();
+    let open = PhysicalKey::Code(KeyCode::KeyV);
+    let pause = PhysicalKey::Code(KeyCode::KeyP);
+    let both = Mods::CONTROL | Mods::ALT;
+    for mods in [
+        Mods::empty(),
+        Mods::CONTROL,
+        Mods::ALT,
+        both | Mods::SHIFT,
+        both | Mods::SUPER,
+    ] {
+        assert!(!panel.dashboard_shortcut(mods, open, false));
+    }
+    assert!(!panel.dashboard_shortcut(both, pause, false));
+    assert!(panel.dashboard_shortcut(both, open, true));
+    assert!(!panel.gifts_for_match());
+    assert!(panel.dashboard_shortcut(both, open, false));
+    assert!(panel.gifts_for_match() && !panel.gifts_enabled());
+    panel.set_admitted(true);
+    panel.allow_streamer(true);
+    assert!(panel.take_dashboard_request());
+    assert!(panel.dashboard_shortcut(both, open, true));
+    assert!(!panel.take_dashboard_request());
+    assert!(panel.dashboard_shortcut(both, open, false));
+    assert!(panel.take_dashboard_request());
+}
+
+#[test]
 fn viewer_gifts_window_owns_all_gift_controls_and_leaves_cheats_independent() {
     let mut panel = CheatPanelState::new();
     panel.set_admitted(true);
@@ -135,6 +261,7 @@ fn viewer_gifts_window_owns_all_gift_controls_and_leaves_cheats_independent() {
     let dir = tempfile::tempdir().unwrap();
     panel.prepare_streamer(
         Some(dir.path()),
+        None,
         &mut clip,
         || vec!["Soviet".into()],
         |n| n <= 1,
@@ -482,6 +609,7 @@ fn viewer_gifts_detection_does_not_start_interactions_and_lost_links_disarm() {
     assert!(!panel.has_pending_actions());
     panel.data.stream_button(Button::Mode(Mode::Chaos));
     assert_eq!(panel.data.streamer.mode, Mode::Reinforcements);
+    assert!(panel.data.streamer.mode_to_save.is_none());
     feed.lock().unwrap().events.push_back(rose(now));
     panel.poll_streamer(false, 0, 0);
     assert!(
@@ -497,6 +625,36 @@ fn viewer_gifts_detection_does_not_start_interactions_and_lost_links_disarm() {
     drop(fresh);
     panel.poll_streamer(false, 0, 0);
     assert!(!panel.has_pending_actions() && !panel.data.streamer.live);
+}
+
+#[test]
+fn viewer_gifts_opened_from_pause_need_resume_and_a_separate_start() {
+    let mut panel = streamer_match();
+    let feed = panel.data.streamer.feed.clone().unwrap();
+    panel.open_gifts_for_match();
+    panel.poll_streamer(true, 0, 0);
+    assert_eq!(
+        panel.data.streamer.dashboard_notice(),
+        Some("VERA:StreamResumeToStart")
+    );
+    assert_eq!(dashboard_target(&panel, Button::Start), None);
+    feed.lock().unwrap().events.push_back(rose(Instant::now()));
+    panel.poll_streamer(false, 0, 0);
+    assert!(!panel.data.streamer.live && !panel.has_pending_actions());
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    assert!(panel.data.streamer.active() && !panel.has_pending_actions());
+    panel.poll_streamer(true, 1, 0);
+    feed.lock().unwrap().events.push_back(rose(Instant::now()));
+    panel.poll_streamer(false, 1, 0);
+    acknowledge_start(&mut panel);
+    assert!(panel.data.streamer.active() && !panel.has_pending_actions());
+    feed.lock().unwrap().events.push_back(rose(Instant::now()));
+    panel.poll_streamer(false, 2, 0);
+    assert!(matches!(
+        &panel.take_pending_actions()[..],
+        [CheatPanelAction::StreamSpawn(_)]
+    ));
 }
 
 #[test]
@@ -630,8 +788,27 @@ fn viewer_gifts_audience_switching_cannot_repeat_free_units_or_redirect_earlier_
 }
 
 #[test]
+fn viewer_gifts_returning_to_play_cannot_revive_a_superseded_audience_series() {
+    let mut panel = streamer_match();
+    panel.open_gifts_for_match();
+    panel.data.stream_button(Button::Mode(Mode::Audience));
+    panel.refresh_gift_guide();
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    panel.freeze_audience();
+    assert!(panel.ending_audience.is_some());
+    panel.set_admitted(false);
+    panel.set_admitted(true);
+    panel.allow_streamer(true);
+    assert!(panel.take_dashboard_request());
+    assert!(!panel.data.streamer.live && panel.data.streamer.feed.is_none());
+    assert!(panel.take_audience().is_none());
+}
+
+#[test]
 fn viewer_gifts_only_the_same_live_duel_can_resume_and_queues_do_not_cross_rounds() {
     let mut panel = streamer_match();
+    panel.open_gifts_for_match();
     panel.data.stream_button(Button::Mode(Mode::Audience));
     panel.set_audience_match(true, |_| false);
     panel.refresh_gift_guide();
@@ -669,11 +846,14 @@ fn viewer_gifts_only_the_same_live_duel_can_resume_and_queues_do_not_cross_round
     feed.lock().unwrap().events.push_back(rose(now));
     panel.freeze_audience();
     panel.set_admitted(false);
+    assert!(panel.gifts_for_match());
     let mut series = panel.take_audience().unwrap();
     assert!(feed.lock().unwrap().paused && feed.lock().unwrap().events.is_empty());
     series.record_win(false);
     let mut next = streamer_match();
+    next.open_gifts_for_match();
     next.resume_audience(series);
+    assert!(next.gifts_for_match() && next.data.streamer.mode_to_save.is_none());
     assert!(next.data.streamer.live);
     assert_eq!(next.dashboard_profile(), WindowProfile::Compact);
     assert_eq!(next.data.streamer.recent, 0);
@@ -1197,7 +1377,12 @@ fn viewer_gifts_copy_response_temporarily_replaces_pause_hint() {
             assert_eq!(stream.dashboard_notice(), Some(key));
             let (_, end) = stream.dashboard.feedback.unwrap();
             assert!(stream.dashboard.expire_feedback(end));
-            assert_eq!(stream.dashboard_notice(), Some("VERA:StreamGamePaused"));
+            let hint = if live {
+                "VERA:StreamGamePaused"
+            } else {
+                "VERA:StreamResumeToStart"
+            };
+            assert_eq!(stream.dashboard_notice(), Some(hint));
         }
     }
 }

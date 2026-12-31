@@ -31,6 +31,8 @@ pub enum PauseMenuButton {
     /// VERA relay control, independent of the native local Options dialog.
     SharedPause,
     CheatMenu,
+    /// Opens the separate streamer window for an offline skirmish.
+    ViewerGifts,
 }
 
 impl PauseMenuButton {
@@ -42,7 +44,7 @@ impl PauseMenuButton {
         Self::Abort,
         Self::Resume,
     ];
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::GameControls,
         Self::Load,
         Self::Save,
@@ -51,6 +53,7 @@ impl PauseMenuButton {
         Self::Resume,
         Self::SharedPause,
         Self::CheatMenu,
+        Self::ViewerGifts,
     ];
 }
 
@@ -116,6 +119,13 @@ impl PauseMenuTemplate {
         }
     }
 
+    const fn extra_buttons(self) -> &'static [PauseMenuButton] {
+        match self {
+            Self::Offline => &[PauseMenuButton::CheatMenu, PauseMenuButton::ViewerGifts],
+            Self::Network | Self::Internet => &[PauseMenuButton::SharedPause],
+        }
+    }
+
     /// The template's section in `shell_layout.ini`.
     const fn section(self) -> &'static str {
         match self {
@@ -128,6 +138,9 @@ impl PauseMenuTemplate {
     pub fn control(self, button: PauseMenuButton) -> Option<&'static PauseMenuControl> {
         if button == PauseMenuButton::CheatMenu && self == Self::Offline {
             return Some(&CHEAT_MENU);
+        }
+        if button == PauseMenuButton::ViewerGifts && self == Self::Offline {
+            return Some(&VIEWER_GIFTS);
         }
         let table: &[PauseMenuControl] = match self {
             Self::Offline => &B5_BUTTONS,
@@ -207,6 +220,12 @@ const fn button(
 const GAME_CONTROLS: (&str, &str) = ("GUI:GameControls", "Game Controls");
 const ABORT: (&str, &str) = ("GUI:AbortMission", "Abort Mission");
 const RESUME: (&str, &str) = ("GUI:ResumeMission", "Resume Mission");
+
+const VIEWER_GIFTS: PauseMenuControl = button(
+    0x7E61,
+    ("VERA:ViewerGifts", "Viewer Gifts"),
+    "VERA:ViewerGiftsOpen",
+);
 
 const CHEAT_MENU: PauseMenuControl = button(
     0x7E62,
@@ -355,7 +374,7 @@ impl PauseMenuLayout {
         self.template
             .buttons()
             .iter()
-            .chain([&PauseMenuButton::SharedPause, &PauseMenuButton::CheatMenu])
+            .chain(self.template.extra_buttons())
             .filter_map(|button| Some((*button, self.button(*button)?)))
     }
 
@@ -419,16 +438,23 @@ impl PauseMenuLayout {
         }
     }
 
-    /// Leave a blank row between Abort and the panel toggle when there is room.
-    pub fn enable_cheat_menu(&mut self) {
+    /// Leave a gap below Abort when all the requested controls fit above Resume.
+    pub fn enable_offline_buttons(&mut self, cheats: bool, gifts: bool) {
         if self.template == PauseMenuTemplate::Offline
             && let Some(abort) = self.button(PauseMenuButton::Abort)
             && let Some(resume) = self.button(PauseMenuButton::Resume)
         {
-            let offset = if abort.y + 3 * abort.h <= resume.y { 2 } else { 1 };
-            let row = abort.translate(0, offset * abort.h);
-            if row.y + row.h <= resume.y {
-                self.buttons[PauseMenuButton::CheatMenu as usize] = Some(row);
+            let count = i32::from(cheats) + i32::from(gifts);
+            let gap = i32::from(abort.y + (count + 2) * abort.h <= resume.y);
+            let mut row = abort.translate(0, (1 + gap) * abort.h);
+            for (button, show) in [
+                (PauseMenuButton::CheatMenu, cheats),
+                (PauseMenuButton::ViewerGifts, gifts),
+            ] {
+                self.buttons[button as usize] = (show && row.y + row.h <= resume.y).then_some(row);
+                if show {
+                    row = row.translate(0, row.h);
+                }
             }
         }
     }
@@ -448,16 +474,12 @@ impl PauseMenuLayout {
     }
 }
 
-/// The match actions, optional relay button and Internet controls.
+/// The match actions, optional mode-specific buttons and Internet controls.
 pub fn spec(template: PauseMenuTemplate, positions: [i32; 2]) -> NodeSpec {
     let buttons = template
         .buttons()
         .iter()
-        .chain([if template == PauseMenuTemplate::Offline {
-            &PauseMenuButton::CheatMenu
-        } else {
-            &PauseMenuButton::SharedPause
-        }])
+        .chain(template.extra_buttons())
         .map(|button| {
             let help = template.control(*button).and_then(|control| control.help);
             NodeSpec::new(NodeKind::Button)
@@ -615,19 +637,31 @@ mod tests {
             let mut offline = b5;
             offline.enable_shared_pause();
             assert_eq!(offline, b5);
-
             let cheat = PauseMenuButton::CheatMenu;
-            let id = offline.template.id(cheat);
-            assert_eq!(offline.rect(id), None);
-            offline.enable_cheat_menu();
-            assert_eq!(offline.template.button(id), Some(cheat));
-            assert_eq!(offline.rect(id), Some(row(6)));
-            assert!(row(6).y + row(6).h <= resume.y);
+            let gift = PauseMenuButton::ViewerGifts;
+            let cheat_id = b5.template.id(cheat);
+            let gift_id = b5.template.id(gift);
+            assert_ne!(cheat_id, gift_id);
+            for (button, other) in [(cheat, gift), (gift, cheat)] {
+                let mut single = b5;
+                let id = single.template.id(button);
+                assert_eq!(single.rect(id), None);
+                single.enable_offline_buttons(button == cheat, button == gift);
+                assert_eq!(single.template.button(id), Some(button));
+                assert_eq!(single.rect(id), Some(row(6)));
+                assert_eq!(single.button(other), None);
+            }
+            offline.enable_offline_buttons(true, true);
+            let start = if row(7).y + row(7).h <= resume.y { 6 } else { 5 };
+            assert_eq!(offline.rect(cheat_id), Some(row(start)));
+            assert_eq!(offline.rect(gift_id), Some(row(start + 1)));
+            assert!(row(start + 1).y + row(start + 1).h <= resume.y);
             assert_eq!(offline.button(PauseMenuButton::Resume), Some(resume));
             assert_eq!(offline.button(PauseMenuButton::Abort), Some(row(4)));
             offline.show_options_column();
-            offline.enable_cheat_menu();
-            assert_eq!(offline.rect(id), None);
+            offline.enable_offline_buttons(true, true);
+            assert_eq!(offline.rect(cheat_id), None);
+            assert_eq!(offline.rect(gift_id), None);
 
             // BBA (425,122)/(425,149) and FF (424,128)/(424,154) both land on
             // the first two60B000 rows; Load/Save/Delete are absent.
@@ -637,9 +671,10 @@ mod tests {
                 assert_eq!(layout.button(PauseMenuButton::Abort), Some(row(1)));
                 assert_eq!(layout.button(PauseMenuButton::Resume), Some(resume));
                 let mut shared = layout;
-                shared.enable_cheat_menu();
+                shared.enable_offline_buttons(true, true);
                 assert_eq!(shared, layout);
-                assert_eq!(template.button(id), None);
+                assert_eq!(template.button(cheat_id), None);
+                assert_eq!(template.button(gift_id), None);
                 shared.enable_shared_pause();
                 assert_eq!(shared.button(PauseMenuButton::SharedPause), Some(row(2)));
                 assert_eq!(shared.button(PauseMenuButton::Resume), Some(resume));
@@ -679,6 +714,7 @@ mod tests {
                 let resume = native.button(PauseMenuButton::Resume).unwrap();
                 let mut menu = native;
                 menu.enable_shared_pause();
+                menu.enable_offline_buttons(true, true);
                 menu.show_options_column();
                 let (back, rows) = menu.page_column().split_last().unwrap();
                 assert_eq!(rows, (0..7).map(row).collect::<Vec<_>>());

@@ -137,6 +137,7 @@ impl OptionsPageOutput {
 pub enum PauseMenuAction {
     Resume,
     ToggleCheatMenu,
+    OpenViewerGifts,
     AbortConfirm,
     OpenSurrender,
     OpenSavedGame(SavedSeedMode),
@@ -228,8 +229,11 @@ pub fn current_layout(
     let category = menus.options_page().map(|page| page.dialog.category());
     if category.is_some() {
         layout.show_options_column();
-    } else if menus.pause_cheat_menu().is_some() && live_network.is_none() {
-        layout.enable_cheat_menu();
+    } else if live_network.is_none() {
+        layout.enable_offline_buttons(
+            menus.pause_cheat_menu().is_some(),
+            menus.pause_menu_viewer_gifts(),
+        );
     } else if multiplayer_control(sim_runtime, live_network).is_some() {
         layout.enable_shared_pause();
     }
@@ -802,6 +806,8 @@ pub fn button_states(
         highlighted: button == PauseMenuButton::CheatMenu && menus.pause_cheat_menu() == Some(true),
         enabled: if button == PauseMenuButton::CheatMenu {
             menus.pause_cheat_menu().is_some() && live_network.is_none()
+        } else if button == PauseMenuButton::ViewerGifts {
+            menus.pause_menu_viewer_gifts() && live_network.is_none()
         } else if button == PauseMenuButton::SharedPause {
             multiplayer_control(sim_runtime, live_network).is_some_and(|control| control.enabled)
         } else {
@@ -1023,6 +1029,7 @@ fn activate(
     match button {
         PauseMenuButton::GameControls => Some(PauseMenuAction::OpenControls),
         PauseMenuButton::CheatMenu => Some(PauseMenuAction::ToggleCheatMenu),
+        PauseMenuButton::ViewerGifts => Some(PauseMenuAction::OpenViewerGifts),
         PauseMenuButton::Resume => Some(PauseMenuAction::Resume),
         PauseMenuButton::Abort => {
             if sim_runtime
