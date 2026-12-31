@@ -294,12 +294,14 @@ impl EntityStore {
     /// bucket's entries come from the airborne set, which debug builds check
     /// against a walk of every entity on every call (the live-read check).
     /// The ids are read as the caller takes them, from the store it borrows,
-    /// so the copy needs no list of its own.
+    /// so the copy needs no list of its own. With `phobos` the buckets are
+    /// [`phobos_air_query_bucket_order`](crate::sim::occupancy_buckets::phobos_air_query_bucket_order)'s.
     pub fn airborne_in_query_order(
         &self,
         center_cell: &crate::sim::sim_geo::CellRef<'_>,
         radius_cells: i32,
         map_extent: (u16, u16),
+        phobos: bool,
     ) -> impl Iterator<Item = u64> + use<'_> {
         //412B6E calls Cell vt+48;413A30 truncates the returned XYZ's
         // X/Y toward zero and packs16. Read the resolved live Cell rather
@@ -316,14 +318,28 @@ impl EntityStore {
             !crate::sim::live_read_check_enabled() || *airborne == self.walk_airborne(),
             "the airborne set disagrees with the entities"
         );
-        crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
-            center.0,
-            center.1,
-            radius_cells,
-            map_extent.0,
-            map_extent.1,
-        )
-        .flat_map(move |bucket| {
+        let stock = (!phobos).then(|| {
+            crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
+                center.0,
+                center.1,
+                radius_cells,
+                map_extent.0,
+                map_extent.1,
+            )
+        });
+        let patched = phobos.then(|| {
+            crate::sim::occupancy_buckets::phobos_air_query_bucket_order(
+                (point.x >> 8, point.y >> 8),
+                radius_cells,
+                map_extent.0,
+                map_extent.1,
+            )
+        });
+        let buckets = stock.into_iter().flatten();
+        let buckets = buckets.chain(patched.into_iter().flatten());
+        // No aircraft in the air, no bucket to read.
+        let buckets = buckets.take_while(|_| !airborne.is_empty());
+        buckets.flat_map(move |bucket| {
             airborne
                 .range((bucket, 0, 0)..=(bucket, u64::MAX, u64::MAX))
                 .map(|&(_, _, id)| id)

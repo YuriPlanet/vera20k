@@ -194,12 +194,11 @@ pub(crate) fn scan(
     // Kratos `Wreck` (`kratos_freeze`): a frozen object neither scans for a
     // target nor retaliates, the target half of `OnUpdate_Freeze`'s clear.
     if rules.kratos()
-        && sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
-            .is_some_and(|object| object.kratos_freeze().frozen())
+        && sim.substrate.entities.get(id).is_some_and(|entity| {
+            entity.kratos_ae_frozen()
+                || entity_object_type(&sim.interner, entity, rules)
+                    .is_some_and(|object| object.kratos_freeze().frozen())
+        })
     {
         return false;
     }
@@ -895,7 +894,12 @@ pub(super) fn select_weapon(
         rules,
         firer,
         obj,
-        &combat_weapon::attacker_facts(firer, entities.mission_at(slot), obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            firer,
+            entities.mission_at(slot),
+            obj,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,

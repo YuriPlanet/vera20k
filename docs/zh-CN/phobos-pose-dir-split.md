@@ -49,6 +49,6 @@ PoseDir.Field=                        ; 整数，256 等分圆，默认取 32 * 
 
 ## 残留
 
-VERA20K 仍未覆盖 spawnee 的 `SpawnOwner` 朝向。`LandingDir`、`AircraftDockingDir*` 以及接触、停机位分支由飞行更新中的自定义降落朝向功能负责；本功能补上它们的 `PoseDir.Field` 回退。
+spawnee 的 `SpawnOwner` 朝向、`LandingDir`、`AircraftDockingDir*` 以及接触、停机位分支由飞行更新中的自定义降落朝向功能负责；本功能补上它们的 `PoseDir.Field` 回退。
 
 出厂出口与 GrandOpening 不读取飞机的 `LandingDir`：显式停靠朝向与 `PoseDir.Production` 已覆盖，但类型若应让 `LandingDir` 先于生产默认值生效，仍会使用姿态默认值。`AircraftDockingDir.DefaultToPoseDir=false` 已覆盖第一次出厂查询（`0x443FC7`，非生产），用于 Unlimbo；GrandOpening 属于生产查询，因此该 `false` 默认值不会改变它。

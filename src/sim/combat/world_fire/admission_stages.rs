@@ -143,7 +143,12 @@ pub(super) fn select_weapon<'r>(
                     rules,
                     firer,
                     obj,
-                    &combat_weapon::attacker_facts(firer, firer_mission, obj),
+                    &combat_weapon::attacker_facts_with_gattling_stage(
+                        firer,
+                        firer_mission,
+                        obj,
+                        entities.gattling_at(firer_slot).stage(),
+                    ),
                     Some(&snap.target),
                     entities,
                     terrain_objects,
@@ -192,7 +197,12 @@ pub(super) fn select_weapon<'r>(
                 rules,
                 firer,
                 obj,
-                &combat_weapon::attacker_facts(firer, firer_mission, obj),
+                &combat_weapon::attacker_facts_with_gattling_stage(
+                    firer,
+                    firer_mission,
+                    obj,
+                    entities.gattling_at(firer_slot).stage(),
+                ),
                 Some(&snap.target),
                 entities,
                 terrain_objects,
@@ -696,7 +706,6 @@ pub(super) fn recheck_infantry_after_action<'r>(
         && prone == facts.was_prone
         && actor.infantry_deploy_doing() == facts.was_deploy_doing
         && !matches!(post_doing, 0xB..=0xF | 0x14 | 0x15 | 0x22..=0x24);
-    let mut weapon_index = weapon_index;
     let mut selected = selected;
     let code = if reuse_frame0_ok {
         #[cfg(debug_assertions)]
@@ -706,7 +715,12 @@ pub(super) fn recheck_infantry_after_action<'r>(
                     rules,
                     actor,
                     obj,
-                    &combat_weapon::attacker_facts(actor, owners.entities.mission_at(slot), obj),
+                    &combat_weapon::attacker_facts_with_gattling_stage(
+                        actor,
+                        owners.entities.mission_at(slot),
+                        obj,
+                        owners.entities.gattling_at(slot).stage(),
+                    ),
                     target.as_ref(),
                     owners.entities,
                     owners.terrain_objects,
@@ -737,7 +751,12 @@ pub(super) fn recheck_infantry_after_action<'r>(
             rules,
             actor,
             obj,
-            &combat_weapon::attacker_facts(actor, owners.entities.mission_at(slot), obj),
+            &combat_weapon::attacker_facts_with_gattling_stage(
+                actor,
+                owners.entities.mission_at(slot),
+                obj,
+                owners.entities.gattling_at(slot).stage(),
+            ),
             target.as_ref(),
             owners.entities,
             owners.terrain_objects,
@@ -749,9 +768,8 @@ pub(super) fn recheck_infantry_after_action<'r>(
         ) else {
             return InfantryPostAction::Stop;
         };
-        weapon_index = next_index;
         selected = next_selected;
-        owners.fire_error_for_firer(rules, fog_enabled, obj, actor, target, weapon_index)
+        owners.fire_error_for_firer(rules, fog_enabled, obj, actor, target, next_index)
     };
     reach.code = Some(code);
     if code != fire_error::FireError::Ok {
@@ -808,6 +826,7 @@ pub(super) fn finish_admitted_fire<'r>(
     Some(AdmittedFire {
         prepared,
         snap: *snap,
+        attacker_override: None,
         obj,
         selected,
         target_coords,

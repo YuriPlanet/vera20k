@@ -358,10 +358,7 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
-            // BuildPerimeter is short across locales; share its row with MultiModMode
-            // so longer labels like SidebarSixTabs keep their full 420px width.
-            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 240);
-            check_with_width(&mut row, Check::MultiModMode, x + 250, next_y + 118, 170);
+            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
             check_with_width(&mut row, Check::PlacementPreview, x, next_y + 144, 420);
         }
         Category::Extensions => {
@@ -410,6 +407,22 @@ pub(super) fn controls(
             // VERA's HD art switch (`render::hd_switch`).
             let hd_y = lower + 34 + touch_checks.len() as i32 * pitch;
             combo(&mut row, Combo::HdLook, right, hd_y);
+            // The co-pilot and its permission to give orders, beside Phobos.
+            row(
+                Control::Label(PageLabel::Localized("VERA:Copilot")),
+                RectPx::new(right, under_npatch, OPTIONS_COMBO_W, 17),
+            );
+            row(
+                Control::Setting(Setting::List(Combo::Copilot)),
+                RectPx::new(right, under_npatch + 28, OPTIONS_COMBO_W, COMBO_FACE_H),
+            );
+            check_with_width(
+                &mut row,
+                Check::AutomationAllowed,
+                right - 7,
+                under_npatch + 60,
+                OPTIONS_COMBO_W,
+            );
             #[cfg(target_os = "android")]
             {
                 // Start under Phobos's open three-row dropdown and keep the

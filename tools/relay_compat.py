@@ -4,10 +4,12 @@
 itself (a control that the check works) and against the protocol crate of every
 build the lobby admits: each stable release from `OLDEST_ADMITTED` on and the
 newest dev build, once per distinct protocol crate. Each client then plays one
-short loopback match against the relay built from the checkout. The match
-carries frame ends, a batch and two departures, one of them the departure the
-relay writes when it removes a silent player. A client that cannot read one
-stalls, as a released game would, and one that cannot read a Status fails.
+loopback match against the relay built from the checkout. One of its three
+players falls silent while loading and comes back to the match the others
+began, then falls silent for good. The match carries frame ends, two batches
+and two departures, one of them the departure the relay writes when it removes
+that player for silence. A client that cannot read one stalls, as a released
+game would, and one that cannot read a Status fails.
 
 It runs only in GitHub Actions (`.github/workflows/relay-compat.yml`), on PRs
 that touch the relay and on demand with other `--client` tags or commits: it
@@ -48,7 +50,7 @@ OLDEST_ADMITTED = "0.2.7"
 STABLE_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
 DEV_TAG = re.compile(r"^v\d+\.\d+\.\d+-\d{8}-\d{6}$")
 FIXTURE_KEY = "49" * 32  # Public loopback key; the client signs with the same bytes.
-CLIENT_TIMEOUT = 200
+CLIENT_TIMEOUT = 840
 
 
 def git(*args: str, cwd: Path = ROOT) -> str:
@@ -217,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
             server, address = start_relay(relay, scratch / "relay-state")
             try:
                 print(f"Playing {len(clients)} clients against the checkout's relay at {address}; "
-                      "a compatible one finishes in about a minute.", flush=True)
+                      "a compatible one finishes in about eleven minutes.", flush=True)
                 with concurrent.futures.ThreadPoolExecutor(len(clients)) as pool:
                     results = dict(zip(clients, pool.map(lambda client: play(client, address), clients.values())))
             finally:

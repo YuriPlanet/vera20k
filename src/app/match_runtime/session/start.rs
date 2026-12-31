@@ -512,6 +512,7 @@ impl MatchSession {
             startup: Arc::clone(&startup),
             room_return: NetworkRoomReturn::Lobby,
             campaign_abort_pending: false,
+            begun: false,
         };
         self.staged_tiberium = crate::sim::scenario_session::TiberiumFlags::NETWORK_PREGAME;
         Ok(crate::app::match_bootstrap::LoadingStartup::Network(

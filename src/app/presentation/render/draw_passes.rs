@@ -1097,6 +1097,21 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
+    if let Some((buffer, count)) = pool.get("ice_charge_clocks")
+        && count > 0
+        && let Some(strip) = match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.bomb_clock())
+    {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            strip.texture(),
+            buffer,
+            count,
+        );
+    }
     // BeaconManager Draw 430AC0 (6D46B6) precedes BandBox. Its flags 600
     // bypass A and Z; each House row has its own Convert strip.
     if let Some(art) = match_state.match_presentation.atlases().beacon_art() {
@@ -1120,10 +1135,21 @@ pub(super) fn dispatch_draw_passes<S>(
         .atlases()
         .selection_overlay()
         .map(|overlay| overlay.white_texture());
+    let teammate_arrow = match_state
+        .match_presentation
+        .atlases()
+        .software_cursor()
+        .and_then(crate::app::presentation::teammate_cursor_marks::arrow)
+        .map(|(frame, _)| &frame.texture);
     for (texture, key) in [
         (beacon_label_solid, "beacon_label_fill"),
         (beacon_label_solid, "beacon_label_outline"),
         (Some(renderer.bit_font.atlas()), "beacon_label_text"),
+        // VERA's teammate cursors (`teammate_cursor_marks`).
+        (teammate_arrow, "teammate_cursor_arrows"),
+        (beacon_label_solid, "teammate_cursor_fill"),
+        (beacon_label_solid, "teammate_cursor_border"),
+        (Some(renderer.bit_font.atlas()), "teammate_cursor_names"),
     ] {
         draw_pooled_passthrough(
             &mut pass,
@@ -1987,6 +2013,9 @@ fn fogged_sources(
         .building_zshape()
         .map_or(batch.default_zshape_bind_group(), |z| &z.bind_group);
     let pages = runs.iter().filter_map(|run| match run.target {
+        ObjectTexture::UnitAtlasPage(page) => {
+            presentation.atlases().unit_atlas()?.pages().get(page)
+        }
         ObjectTexture::ShpPage(page) | ObjectTexture::SpriteAtlasEdit(page, _) => {
             presentation.atlases().sprite_atlas()?.pages().get(page)
         }

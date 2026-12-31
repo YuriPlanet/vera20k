@@ -9,8 +9,9 @@ use crate::sim::world::construction_state::CrushableFacts;
 
 impl GameEntity {
     /// The live type store's write (`type_conversion`): the new type and its
-    /// voxel flag, the Kratos attitude a type change drops, then the type
-    /// projection ([`Self::refresh_after_type_store`]).
+    /// voxel flag, then the type projection
+    /// ([`Self::refresh_after_type_store`]). The Kratos attitude a type
+    /// change drops is cleared by the caller in the same paired hand-out.
     pub fn store_live_type(
         &mut self,
         token: crate::sim::authority_tokens::LiveTypeStore,
@@ -20,7 +21,6 @@ impl GameEntity {
     ) {
         self.type_ref = new_type;
         self.is_voxel = Self::object_uses_voxel(&destination.id, destination, rules);
-        self.clear_kratos_aircraft_attitude();
         self.refresh_after_type_store(token, destination, rules);
     }
 

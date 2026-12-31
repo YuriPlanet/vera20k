@@ -53,9 +53,10 @@ impl App {
         {
             return;
         }
-        #[cfg(target_os = "android")]
-        if screen == ScreenPage::Mods && state.frontend.mods.name_dialog().is_some() {
-            crate::app::shell_mods::name_dialog_key(
+        if matches!(screen, ScreenPage::Mods | ScreenPage::MixMods)
+            && state.frontend.mods.name_dialog().is_some()
+        {
+            let made = crate::app::shell_mods::name_dialog_key(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -66,9 +67,16 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
-                true,
+                screen == ScreenPage::Mods,
                 event,
             );
+            if made {
+                Self::leave_shell_dialog_then(
+                    state,
+                    crate::app::frontend::shell_transition::ShellSlideKind::MixMods,
+                    crate::app::shell_driver::ShellExitThen::CloseMixMods,
+                );
+            }
             return;
         }
         // For Choose Map's search guard below; the guards before it only read.

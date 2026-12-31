@@ -212,3 +212,163 @@ fn same_cell_paid_walk_scold_clear_matches_original_commit_tail() {
     }
     assert_eq!(checked, 3);
 }
+
+/// The frames a `kind` needs for twelve cells of open ground, straight or
+/// diagonal, and the longest distance it covered in one of them.
+fn twelve_cells(phobos: bool, kind: &str, diagonal: bool) -> (u32, i32) {
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::command::{Command, CommandEnvelope};
+
+    let walk = "Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\nStrength=100\nArmor=none";
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nFixtureOnly=1\n[InfantryTypes]\n0=E1\n1=DOG\n[VehicleTypes]\n0=DRON\n1=SLOW\n2=MECH\n\
+         [E1]\n{walk}\nSpeed=4\nMovementZone=Infantry\n\
+         [DOG]\n{walk}\nSpeed=8\nMovementZone=Infantry\n\
+         [DRON]\n{walk}\nSpeed=10\nROT=20\nMovementZone=Normal\n\
+         [SLOW]\n{walk}\nSpeed=4\nROT=20\nMovementZone=Normal\n\
+         [MECH]\nLocomotor={{55D141B8-DB94-11d1-AC98-006008055BB5}}\nStrength=100\nArmor=none\n\
+         Speed=3\nROT=20\nMovementZone=Normal\n",
+    )))
+    .unwrap();
+    rules.set_phobos_for_test(phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    sim.set_input_delay_ticks(0);
+    let id = sim
+        .spawn_object(kind, "Americans", 8, 10, 64, &rules)
+        .unwrap();
+    let owner = sim.substrate.entities.get(id).unwrap().owner();
+    let tick = sim.session.tick() + 1;
+    sim.queue_command(CommandEnvelope::new(
+        owner,
+        tick,
+        Command::Move {
+            entity_id: id,
+            target_rx: 20,
+            target_ry: if diagonal { 22 } else { 10 },
+        },
+    ));
+    let at = |sim: &crate::sim::world::Simulation| {
+        crate::sim::movement::ground_pose::position_world_xy(
+            &sim.substrate.entities.get(id).unwrap().position,
+        )
+    };
+    let mut longest = 0;
+    for frame in 1..2000 {
+        let before = at(&sim);
+        let commands = sim.take_due_commands();
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        let _ = sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
+        let after = at(&sim);
+        longest = longest.max(crate::util::native_x87::sqrt_approx_length([
+            after[0] - before[0],
+            after[1] - before[1],
+        ]));
+        let mover = sim.substrate.entities.get(id).unwrap();
+        if mover.position.rx() == 20 && mover.navigation.nav_com().is_none() {
+            return (frame, longest);
+        }
+    }
+    panic!("{kind} never arrived");
+}
+
+#[test]
+fn walkers_arrive_by_their_own_speed_with_phobos() {
+    // At 10 leptons a frame the original jumps the last 16 of every cell, a
+    // frame early, and at 7 a mech the last 11.
+    for (kind, jump, speed) in [("E1", 16, 10), ("SLOW", 16, 10), ("MECH", 11, 7)] {
+        let (original, longest) = twelve_cells(false, kind, false);
+        assert_eq!(longest, jump, "{kind}");
+        let (phobos, longest) = twelve_cells(true, kind, false);
+        assert_eq!(longest, speed, "{kind}");
+        assert_eq!(phobos - original, 12, "{kind} {original} {phobos}");
+    }
+    // At 20 and 25 leptons a frame nothing is left to jump.
+    for kind in ["DOG", "DRON"] {
+        assert_eq!(
+            twelve_cells(false, kind, false),
+            twelve_cells(true, kind, false),
+            "{kind}"
+        );
+    }
+    // Diagonally the last step of a cell happens to end closer to its middle,
+    // so only the mech is slower.
+    for (kind, original, phobos) in [
+        ("E1", 457, 457),
+        ("SLOW", 460, 460),
+        ("DOG", 241, 241),
+        ("DRON", 205, 205),
+        ("MECH", 757, 769),
+    ] {
+        assert_eq!(twelve_cells(false, kind, true).0, original, "{kind}");
+        assert_eq!(twelve_cells(true, kind, true).0, phobos, "{kind}");
+    }
+}
+
+/// The frames a walker at `speed` leptons a frame, at most `limit` of them,
+/// needs to arrive at `head` within its cell by its own speed.
+fn frames_to_head(speed: i32, limit: i32, crawls: Option<bool>, head: [i32; 2]) -> Option<u32> {
+    let adjusted = SimFixed::from_num(speed * 15);
+    let mut entity = GameEntity::test_default(1, "E1", "Americans", 10, 10);
+    entity.set_category_for_test(EntityCategory::Infantry);
+    let at = |offset: i32| 10 * 256 + offset;
+    entity.position.put_location(DriveCoord {
+        x: at(5),
+        y: at(5),
+        z: 0,
+    });
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Walk);
+    loco.set_step_head(Some(DriveCoord {
+        x: at(head[0]),
+        y: at(head[1]),
+        z: 0,
+    }));
+    entity.locomotor = Some(loco);
+    let mut body = FacingClass::default();
+    (0..2000).find(|&frame| {
+        let now = walk_speed(
+            &entity,
+            entity.foot_speed.native_applied_fraction(),
+            adjusted,
+            limit,
+            crawls,
+            None,
+        );
+        let arrived = crate::sim::movement::movement_step::completed_walk_head(
+            &entity.position,
+            &entity.locomotor,
+            Some(now),
+        )
+        .is_some();
+        if !arrived {
+            advance(
+                &mut entity,
+                false,
+                &mut body,
+                adjusted,
+                limit,
+                crawls,
+                None,
+                frame,
+                None,
+                None,
+            );
+        }
+        arrived
+    })
+}
+
+#[test]
+fn a_crawling_or_paced_walker_still_arrives_by_its_own_speed() {
+    for head in [[245, 5], [245, 245], [245, 90], [60, 200], [128, 64]] {
+        for speed in 2..=30 {
+            for crawls in [None, Some(true), Some(false)] {
+                for limit in [i32::MAX, 2, 3, 5, 9] {
+                    assert!(
+                        frames_to_head(speed, limit, crawls, head).is_some(),
+                        "{head:?} speed {speed} limit {limit} crawls {crawls:?}"
+                    );
+                }
+            }
+        }
+    }
+}

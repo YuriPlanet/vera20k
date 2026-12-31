@@ -132,7 +132,12 @@ pub(crate) fn update_keep_target_on_move(
     let weapon = if weapon_index >= 0 {
         combat_weapon::get_weapon(entity, object, weapon_index, entities, rules, interner).cloned()
     } else {
-        let facts = combat_weapon::attacker_facts(entity, *orders, object);
+        let facts = combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            *orders,
+            object,
+            entities.gattling(id).stage(),
+        );
         combat_weapon::select_weapon_against(
             rules,
             entity,

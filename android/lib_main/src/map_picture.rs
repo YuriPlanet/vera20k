@@ -44,17 +44,33 @@ pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
         eprintln!("The map-picture service cannot use its folder: {error:#}");
         return JNI_FALSE;
     }
-    match vera20k::util::logging::init_file_logger("map-picture") {
+    // Resolve diagnostic mode before the logger records session.json, and
+    // install native crash handlers as the main entry does. The helper does
+    // not start the watchdog: it never drives the main event loop.
+    vera20k::util::diagnostics::configure_from_env_or_cli(false);
+    // The map-picture service is a helper of the running game, not a second
+    // main game; parallel services are allowed, so it takes no instance lock.
+    let mut handlers_installed = false;
+    let mut on_session_ready = |path: &Path| {
+        vera20k::util::logging::install_panic_hook(Some(path), None);
+        vera20k::util::crash::install_native_handlers(false);
+        handlers_installed = true;
+    };
+    match vera20k::util::logging::init_file_logger("map-picture", false, &mut on_session_ready) {
         Ok(path) => {
             eprintln!("Logging to {}", path.display());
-            vera20k::util::logging::install_panic_hook(Some(&path), None);
             vera20k::entry::log_banner(Some(&path));
         }
         Err(error) => {
             eprintln!("Failed to initialize the map-picture log: {error}");
             let _ = vera20k::util::logging::init_stderr_logger("info");
-            vera20k::util::logging::install_panic_hook(None, None);
+            if !handlers_installed {
+                vera20k::util::logging::install_panic_hook(None, None);
+            }
         }
+    }
+    if !handlers_installed {
+        vera20k::util::crash::install_native_handlers(false);
     }
     // The engine's map load needs an 8 MiB stack; the platform's JNI thread is
     // smaller, so the run gets a thread of its own and this call waits for it.
@@ -91,6 +107,9 @@ pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
         }
     };
     log::logger().flush();
+    // Panics are recorded by the hook and caught above; reaching here is an
+    // ordinary service completion, not an unclean process exit.
+    vera20k::util::crash::mark_run_clean();
     if ok { JNI_TRUE } else { JNI_FALSE }
 }
 

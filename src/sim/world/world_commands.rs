@@ -6,7 +6,8 @@
 //!
 //! Parts: `records` (native record encode/decode), `wall_sale` (selling a wall
 //! at a cell), `selection` (rally points and selection), `admission` (ownership
-//! checks and command subjects).
+//! checks and command subjects), `stand_orders` (the companions a key also
+//! orders), `stop` (Phobos's Stop).
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
@@ -127,6 +128,8 @@ pub(crate) use wall_sale::begin_wall_sale;
 mod admission;
 mod records;
 mod selection;
+mod stand_orders;
+mod stop;
 mod wall_sale;
 
 /// Decoded sender, grant, and planning metadata carried from
@@ -301,7 +304,10 @@ impl Simulation {
             && self
                 .interner
                 .key_id(owner.into())
-                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+                .is_some_and(|owner| {
+                    super::owner_is_human(&self.session, &self.houses, owner)
+                        && self.houses.get(&owner).is_some_and(|house| !house.bot_seat())
+                })
     }
 
     fn cameo_at_factory<'k>(
@@ -1196,11 +1202,16 @@ impl Simulation {
                 // ground drawn behind a cliff) ends the event here, before any
                 // write, as DEPLOY's arm does. A harvesting miner there keeps
                 // its mission and NavCom.
-                if crate::sim::movement::ground_pose::event_hidden_flat_cell(
+                let phobos_stop = rules.phobos_stop();
+                if phobos_stop {
+                    self.phobos_stop_deploy_fire(*entity_id, rules);
+                }
+                let hidden = crate::sim::movement::ground_pose::event_hidden_flat_cell(
                     &self.substrate.entities,
                     self.map.resolved_terrain.as_ref(),
                     *entity_id,
-                ) {
+                );
+                if hidden && !phobos_stop {
                     *skip_postlude = true;
                     return Ok(());
                 }
@@ -1235,7 +1246,7 @@ impl Simulation {
                 // Fix Original Gameplay Bugs: an aircraft on its pad keeps it,
                 // or another lands on top of it (Phobos 0x4C75DA). One still
                 // coming down loses it anyway to the Fly Stop below and lands
-                // as natively.
+                // as natively, unless Phobos plays (`phobos_stop`).
                 let keeps_pad = rules.stop_keeps_aircraft_pad()
                     && self
                         .substrate
@@ -1269,11 +1280,15 @@ impl Simulation {
                 // TarCom skips the Stop (`0x004D9672`). Building455D50 clears
                 // an eligible rally ArchiveTarget without touching Foot NavCom;
                 // its native matrix is factory_destination.json.
-                self.assign_null_destination(*entity_id, rules);
-                self.apply_call_follow_ups(rules, frame_effects);
-                // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
-                // destination4C75ED, including the Infantry class effects.
-                let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
+                if phobos_stop {
+                    self.phobos_stop(*entity_id, hidden, rules, frame_effects);
+                } else {
+                    self.assign_null_destination(*entity_id, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
+                    // destination4C75ED, including the Infantry class effects.
+                    let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
+                }
                 // NPatch (NPExt item 74, #2962): Stop must drop what this
                 // techno holds aloft, not only its radio and destination.
                 if rules.releases_lift_without_beam()
@@ -1300,7 +1315,7 @@ impl Simulation {
                     .get(*entity_id)
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.balloon_hover);
-                if balloon {
+                if balloon && !phobos_stop {
                     self.assign_null_destination(*entity_id, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
@@ -1756,8 +1771,7 @@ impl Simulation {
                     .entities
                     .get_with_status(*entity_id)
                     .and_then(|(entity, status)| {
-                        (entity.category().is_structure())
-                            .then_some(status.is_object_alive())
+                        (entity.category().is_structure()).then_some(status.is_object_alive())
                     })
                 else {
                     return Err(CommandRefusal::Other);
@@ -2181,7 +2195,8 @@ impl Simulation {
                 self.receive_ext_module_message(owner, *source, data)
             }
             // The picks of a player still choosing in the loadout phase: the
-            // draft so far (0x39), and the ones they continue with (0x38).
+            // draft so far (0x39), and the ones they continue with (0x38). A
+            // draft that changes nothing says only that they still choose.
             Command::DropshipLoadout { picks, base } | Command::DropshipDraft { picks, base } => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
@@ -2194,11 +2209,13 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 let continues = matches!(cmd, Command::DropshipLoadout { .. });
+                if !continues && picks == base {
+                    self.session.dropship_loadouts_mut().still_choosing(owner);
+                    return Ok(());
+                }
                 self.change_dropship_slots(owner, base, picks, rules);
                 if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
-                    self.session
-                        .dropship_loadouts_mut()
-                        .hear(sender, continues);
+                    self.session.dropship_loadouts_mut().hear(sender, continues);
                 }
                 if continues {
                     let slots = self.dropship_picks(owner).slot_picks();
@@ -2462,7 +2479,7 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                CommandRefusal::Other.unless(production::toggle_repair(
+                let toggled = production::toggle_repair(
                     &mut self.substrate,
                     &self.interner,
                     &self.session,
@@ -2471,7 +2488,13 @@ impl Simulation {
                     rules,
                     *entity_id,
                     production::RepairControl::Toggle,
-                ))
+                    production::RepairToggleSource::Command,
+                );
+                // Unify with every automatic/engineer/capture/selling switch:
+                // the low-level writer records only real 0<->1 transitions;
+                // drain them here into the exact `RepairToggled` event.
+                self.drain_repair_toggles(rules, frame_effects);
+                CommandRefusal::Other.unless(toggled)
             }
             Command::UnloadPassengers { transport_id } => {
                 if !command_entity_allowed(
@@ -2634,11 +2657,15 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 // Validate attacker has C4=yes or rank-granted C4 ability.
-                let c4_ok = self.substrate.entities.get_if_object_alive(*attacker_id).and_then(|e| {
-                    let obj = self.object_type(e.type_ref(), rules)?;
-                    crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
-                        .then_some(())
-                });
+                let c4_ok = self
+                    .substrate
+                    .entities
+                    .get_if_object_alive(*attacker_id)
+                    .and_then(|e| {
+                        let obj = self.object_type(e.type_ref(), rules)?;
+                        crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
+                            .then_some(())
+                    });
                 if c4_ok.is_none() {
                     return Err(CommandRefusal::Other);
                 }
@@ -2829,7 +2856,7 @@ impl Simulation {
         if let Some(actor) = ordinary_actor
             && let Some(batch) = self.path_batch.as_mut()
         {
-            batch.cancel_arrival(actor);
+            let last = batch.cancel_arrival(actor);
             batch.cancel_pace(actor);
             if let Some(order) = together
                 && !ctx.house_order
@@ -2862,6 +2889,7 @@ impl Simulation {
                 batch.prepare_move(
                     &self.substrate.entities,
                     unit,
+                    last,
                     self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     &self.interner,
@@ -3513,7 +3541,11 @@ impl Simulation {
         // itself and skips the SetTarget(NULL)/open-topped tail below. Every
         // other Unit MegaMission that reaches this common path clears the
         // latch before the setters; AreaGuard returned above.
-        let unit = self.substrate.entities.category_of(entity_id).is_some_and(|c| c.is_unit());
+        let unit = self
+            .substrate
+            .entities
+            .category_of(entity_id)
+            .is_some_and(|c| c.is_unit());
         let keep_target = mission == MissionType::Move
             && target.is_none()
             && unit

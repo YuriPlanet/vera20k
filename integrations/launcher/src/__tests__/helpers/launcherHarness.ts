@@ -254,6 +254,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.room.visitingLobby = false;
   app.state.online.room.isQuickMatch = false;
   app.state.online.room.qmAutoStarted = false;
+  app.state.online.room.unpublished = null;
   app.state.online.room.stagingDigest = '';
   app.state.online.room.randomMapMeta = null;
   app.state.online.room.seed = 4242;
@@ -339,7 +340,9 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.stopQuickMatchSearchTimer();
   app.cleanupQuickMatchObservers();
   app.state.qm.poolIndex = 0;
-  app.state.online.qm.inQueue = false;
+  Object.assign(app.state.online.qm, {
+    inQueue: false, paired: null, asked: false, cancelled: false, dropped: null, cancelling: null, stray: false,
+  });
   app.state.onlineMapSort = 'players';
   app.state.onlineMapCategory = 'choice';
   app.state.onlineMapPlayers = app.state.onlineMapSize = 'all';

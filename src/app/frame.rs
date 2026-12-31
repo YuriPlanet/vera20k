@@ -578,6 +578,10 @@ impl App {
         crate::app::match_runtime::network_quality::observe_pass(
             &state.platform,
             state.frontend.chrome.screen(),
+            matches!(
+                state.movie_player.return_to(),
+                Some(MovieReturn::RunningScenario)
+            ),
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
             state.match_state.paused(),
@@ -1047,6 +1051,14 @@ impl App {
                 ..Default::default()
             };
         }
+        // Before the service pass, which then sends it at once.
+        crate::app::lan_service_driver::send_teammate_cursor(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.settings,
+            &mut state.match_state,
+        );
         crate::app::lan_service_driver::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
         crate::app::online_driver::stage_result_event(
@@ -2181,12 +2193,28 @@ impl App {
         mut hidden_run: Option<&mut crate::app::hidden_run::HiddenRun>,
         pass: FramePass,
     ) -> Result<FrameRenderOutcome> {
+        // Interactive desktop launches show startup errors in their own modal
+        // window; until that window opens (or when it cannot be presented),
+        // the game window must not paint the old status card. Captures and
+        // hidden runs keep rendering it into their own target.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        let startup_dialog_owns_error = shell_capture.is_none()
+            && hidden_run.is_none()
+            && !state.startup_popup.is_fallback();
         // A lost device draws nothing more; the frame loop closes the game
         // (`App::close_after_graphics_loss`), or in the browser builds the
         // graphics again (`App::recover_graphics`).
         if state.renderer.gpu.device_lost().is_some() {
             return Ok(FrameRenderOutcome::Unavailable);
         }
+        let frame_phase = if state.loading.is_loading() {
+            crate::util::observability::Phase::Loading
+        } else {
+            crate::util::observability::Phase::Draw
+        };
+        let _frame_phase = (crate::util::observability::current_phase()
+            != crate::util::observability::Phase::UserModal)
+            .then(|| crate::util::observability::PhaseGuard::enter(frame_phase));
         // Publish the player's colour-vision matrix before any early-return
         // present and before synchronous loading repaints: all of them encode
         // through the shared filter on GpuContext, not just the frame's tail.
@@ -2887,6 +2915,23 @@ impl App {
         }
         match &state.frontend.chrome.screen() {
             _ if page == Some(ModalPage::ShellError) => {
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                if startup_dialog_owns_error {
+                    transitions::clear_screen(&mut encoder, &view);
+                } else {
+                    Self::render_shell_error(
+                        state.config.game_config(),
+                        &state.renderer,
+                        &mut state.frontend,
+                        &state.match_state.input,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.startup,
+                        &mut encoder,
+                        &view,
+                    )?;
+                }
+                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
                 Self::render_shell_error(
                     state.config.game_config(),
                     &state.renderer,
@@ -3198,11 +3243,11 @@ impl App {
                             PresentedShell::MovieList
                         })
                     }
-                    ScreenPage::Mods | ScreenPage::GetMods => {
-                        let (kind, presented) = if screen_page == ScreenPage::GetMods {
-                            (ShellSlideKind::GetMods, PresentedShell::Other)
-                        } else {
-                            (ShellSlideKind::Mods, PresentedShell::Mods)
+                    ScreenPage::Mods | ScreenPage::MixMods | ScreenPage::GetMods => {
+                        let (kind, presented) = match screen_page {
+                            ScreenPage::MixMods => (ShellSlideKind::MixMods, PresentedShell::Other),
+                            ScreenPage::GetMods => (ShellSlideKind::GetMods, PresentedShell::Other),
+                            _ => (ShellSlideKind::Mods, PresentedShell::Mods),
                         };
                         let exit_wave =
                             shell_transition::shell_exit_wave(&state.frontend.shell_exit, kind)
@@ -3606,17 +3651,36 @@ impl App {
                     // A page's entry-slide frames are not its steady page.
                     Some(_) if state.frontend.chrome.first_paint_slide().is_some() => {}
                     Some(shell) => presented_shell = shell,
-                    None => Self::render_shell_error(
-                        state.config.game_config(),
-                        &state.renderer,
-                        &mut state.frontend,
-                        &state.match_state.input,
-                        &state.process_assets,
-                        &state.strings,
-                        &mut state.startup,
-                        encoder,
-                        &view,
-                    )?,
+                    None => {
+                        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                        if startup_dialog_owns_error {
+                            transitions::clear_screen(encoder, &view);
+                        } else {
+                            Self::render_shell_error(
+                                state.config.game_config(),
+                                &state.renderer,
+                                &mut state.frontend,
+                                &state.match_state.input,
+                                &state.process_assets,
+                                &state.strings,
+                                &mut state.startup,
+                                encoder,
+                                &view,
+                            )?;
+                        }
+                        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                        Self::render_shell_error(
+                            state.config.game_config(),
+                            &state.renderer,
+                            &mut state.frontend,
+                            &state.match_state.input,
+                            &state.process_assets,
+                            &state.strings,
+                            &mut state.startup,
+                            encoder,
+                            &view,
+                        )?;
+                    }
                 }
                 if page == Some(ModalPage::ShellMessageBox) {
                     let rules = crate::app::shell_rules::active_rules(
@@ -4475,6 +4539,7 @@ impl App {
             .gpu
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
+        crate::util::observability::main_frame();
         crate::app::startup_timing::first_frame_submitted();
         let presented_at = Instant::now();
         if let Some(screen) = state.external_launch.screen() {

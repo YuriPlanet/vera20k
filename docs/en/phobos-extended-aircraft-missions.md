@@ -6,11 +6,11 @@ lang: en
 
 # Extended Aircraft Missions
 
-Phobos' `ExtendedAircraftMissions` family gives `AirportBound=yes` aircraft
-waypoint missions, water destinations and missions that keep flying when their
-target disappears. All keys are read with every build; with
-`[General] ExtendedAircraftMissions=no` (the default) the stock aircraft
-mission bodies run unchanged.
+With Phobos and `ExtendedAircraftMissions=yes`, aircraft with
+`AirportBound=yes` can use waypoints and continue flying after their target
+disappears. All builds read these keys. The option defaults to `no`.
+With Phobos enabled, aircraft with `SpeedType=Winged`
+can fly to water and tree cells with either setting.
 
 ```ini
 [General]                                      ; rulesmd.ini
@@ -34,9 +34,10 @@ available. `-1` crashes it at once (only meaningful with extended missions on);
 ## Mission behaviour
 
 - **Waypoints and water destinations.** With the switch on, aircraft planning
-  accepts waypoints and the landing-zone check uses the aircraft's own
+  accepts waypoints. The landing-zone check uses the aircraft's own
   `SpeedType=`/`MovementZone=` instead of the stock `Track`/`Normal` pair, so a
-  Winged aircraft can keep a water destination.
+  Winged aircraft can keep a water or tree destination. As in Phobos, that part
+  needs only Phobos on, not this switch.
 - **Guard / Area Guard.** `[G]` and `[Ctrl]+[Alt]` search around the current
   position and return as soon as the target dies or ammunition runs out
   (aircraft orders are one-shot). Guard puts the guard target in
@@ -86,7 +87,8 @@ available. `-1` crashes it at once (only meaningful with extended missions on);
   inherited accessors.
 - `sim/world/planning.rs` — waypoint admission, empty-ammo loop stop and
   `Simulation::try_next_planning_node`.
-- `sim/world/fly_landing.rs` — the aircraft's own speed type / movement zone.
+- `sim/world/fly_landing.rs` — the aircraft's own speed type / movement zone,
+  for every aircraft while Phobos is on.
 - `sim/world/aircraft_move.rs`, `sim/aircraft/move_mission.rs` — SmoothMoving.
 - `sim/aircraft/guard_mission.rs`,
   `sim/world/techno_ai/aircraft_guard.rs` — Guard / Area Guard and the sideways

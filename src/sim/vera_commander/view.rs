@@ -589,16 +589,21 @@ impl View {
                 on_bridge: status.on_bridge(),
                 passengers: entity.passenger_role().passenger_count(),
                 cargo,
-                docked: !profile.flies
-                    && (entity.seldom.tether.partner().is_some()
-                        || entity
-                            .seldom
-                            .radio_contacts
-                            .slot(0)
+                // A flying vehicle can still be attached to the war
+                // factory. Keep ordinary aircraft at their pads eligible.
+                docked: if profile.flies {
+                    entity.seldom.tether.partner()
+                        .or_else(|| entity.seldom.radio_contacts.slot(0))
+                        .and_then(|id| entities.get(id))
+                        .filter(|b| b.owner() == owner && b.category().is_structure())
+                        .and_then(|b| profiles.get(b.type_ref()))
+                        .is_some_and(|b| super::supply::producer_matches(b, entity.category()))
+                } else {
+                    entity.seldom.tether.partner().is_some()
+                        || entity.seldom.radio_contacts.slot(0)
                             .and_then(|contact| entities.get(contact))
-                            .is_some_and(|contact| {
-                                contact.category().is_structure()
-                            })),
+                            .is_some_and(|contact| contact.category().is_structure())
+                },
                 deployed: entity.infantry_deploy_doing()
                     || entity
                         .mission_leaf

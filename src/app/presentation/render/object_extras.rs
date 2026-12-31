@@ -24,13 +24,16 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUn
         let ObjectExtrasRun::Status {
             background,
             shield_background,
+            teammate_bar,
             fills,
             ..
         } = run
         else {
             continue;
         };
-        let first = if fills.start < fills.end {
+        let first = if let Some(bar) = *teammate_bar {
+            bar
+        } else if fills.start < fills.end {
             fills.start
         } else if let Some(border) = background.or(*shield_background) {
             border
@@ -40,6 +43,7 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUn
         let health = FrameHealthBar {
             background: background.take(),
             shield_background: shield_background.take(),
+            teammate_bar: teammate_bar.take(),
             fills: std::mem::replace(fills, fills.start..fills.start),
         };
         // Align the first pip so that a two-pixel row at half zoom
@@ -53,6 +57,7 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUn
             .background
             .into_iter()
             .chain(health.shield_background)
+            .chain(health.teammate_bar)
             .chain(health.fills.clone())
         {
             let instance = &mut layer.extras_instances[index as usize];
@@ -277,6 +282,9 @@ pub(super) fn prepare_status_batches(
                 }
             }
             let bg_end = compacted.len() as u32;
+            for &idx in &members {
+                remap_opt(&mut layer.frame_health[idx].teammate_bar, &old, &mut compacted);
+            }
             let fills_start = compacted.len() as u32;
             for &idx in &members {
                 let health = &mut layer.frame_health[idx];
@@ -290,9 +298,10 @@ pub(super) fn prepare_status_batches(
                 }
             }
             let fills_end = compacted.len() as u32;
-            if bg_start != bg_end || fills_start != fills_end {
+            if bg_start != fills_end {
                 layer.frame_health_batches.push(FrameHealthBatch {
                     backgrounds: bg_start..bg_end,
+                    teammate_bars: bg_end..fills_start,
                     fills: fills_start..fills_end,
                 });
             }
@@ -322,6 +331,7 @@ fn is_plain_batchable_status(run: &ObjectExtrasRun, instances: &[SpriteInstance]
         wrench: None,
         power_off: None,
         rank_insignia: None,
+        teammate_bar: None,
         self_heal,
         group_rectangles,
         group_text,
@@ -381,6 +391,7 @@ fn remap_status_run(
         rank,
         background,
         shield_background,
+        teammate_bar,
         fills,
         scale,
         self_heal,
@@ -403,6 +414,7 @@ fn remap_status_run(
     remap_opt(rank, old, out);
     remap_opt(background, old, out);
     remap_opt(shield_background, old, out);
+    remap_opt(teammate_bar, old, out);
     remap_range(fills, old, out);
     remap_range(scale, old, out);
     remap_opt(self_heal, old, out);
@@ -504,7 +516,7 @@ fn frame_health_screen_rect(
     camera: CameraUniform,
     screen: [u32; 2],
 ) -> Option<[u32; 4]> {
-    [health.background, health.shield_background]
+    [health.background, health.shield_background, health.teammate_bar]
         .into_iter()
         .flatten()
         .chain(health.fills.clone())
@@ -579,6 +591,13 @@ pub(super) fn draw_frame_health<'a>(
                     wave.backgrounds.clone(),
                 );
             }
+            batch.draw_frame_passthrough_range(
+                pass,
+                overlay.white_texture(),
+                buffer,
+                cameras[1],
+                wave.teammate_bars.clone(),
+            );
             if !wave.fills.is_empty()
                 && let Some(shape) = overlay.pips()
             {
@@ -600,6 +619,7 @@ pub(super) fn draw_frame_health<'a>(
             overlay,
             buffer,
             [health.background, health.shield_background],
+            health.teammate_bar,
             health.fills.clone(),
             cameras,
             true,
@@ -944,6 +964,7 @@ pub(super) fn status_footprint(
         rank,
         background,
         shield_background,
+        teammate_bar,
         fills,
         scale,
         self_heal,
@@ -976,6 +997,7 @@ pub(super) fn status_footprint(
         *rank,
         *background,
         *shield_background,
+        *teammate_bar,
         *self_heal,
         *talk_bubble,
     ]
@@ -1043,6 +1065,7 @@ fn status_instances<'a>(
         rank,
         background,
         shield_background,
+        teammate_bar,
         fills,
         scale,
         self_heal,
@@ -1068,6 +1091,7 @@ fn status_instances<'a>(
         *rank,
         *background,
         *shield_background,
+        *teammate_bar,
         *self_heal,
         *talk_bubble,
     ]
@@ -1131,6 +1155,7 @@ fn draw_status_prefix<'a>(
         rank_insignia,
         background,
         shield_background,
+        teammate_bar,
         fills,
         scale,
         health_text_rectangles,
@@ -1197,6 +1222,7 @@ fn draw_status_prefix<'a>(
         overlay,
         buffer,
         [*background, *shield_background],
+        *teammate_bar,
         fills.clone(),
         [batch.camera_bind_group(), batch.surface_camera_bind_group()],
         false,
@@ -1223,6 +1249,7 @@ fn draw_health_bar<'a>(
     overlay: &'a SelectionOverlay,
     buffer: &'a wgpu::Buffer,
     backgrounds: [Option<u32>; 2],
+    teammate_bar: Option<u32>,
     fills: std::ops::Range<u32>,
     cameras: [&'a wgpu::BindGroup; 2],
     on_frame: bool,
@@ -1250,6 +1277,10 @@ fn draw_health_bar<'a>(
         for index in backgrounds.into_iter().flatten() {
             draw(&mut *pass, shape.texture(), cameras[0], index..index + 1);
         }
+    }
+    if let Some(index) = teammate_bar {
+        let white = overlay.white_texture();
+        draw(&mut *pass, white, cameras[1], index..index + 1);
     }
     if let Some(shape) = overlay.pips() {
         draw(&mut *pass, shape.texture(), cameras[1], fills);
@@ -1412,6 +1443,7 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         rank_insignia: first_insignia,
         background: None,
         shield_background: None,
+        teammate_bar: None,
         fills,
         scale,
         self_heal: None,
@@ -1451,6 +1483,7 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         rank_insignia,
         background: None,
         shield_background: None,
+        teammate_bar: None,
         fills,
         scale,
         self_heal: None,

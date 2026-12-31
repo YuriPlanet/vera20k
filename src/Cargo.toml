@@ -1,6 +1,6 @@
 [package]
 name = "vera20k-core"
-version = "0.5.4"
+version = "0.5.5"
 edition = "2024"
 license.workspace = true
 description = "VERA20k's GPU-free engine facade and standalone binaries, re-exporting its layered crates"
@@ -153,6 +153,7 @@ vera20k-sim = { path = "sim", features = ["dev-overlays", "test-support"] }
 vera20k-sim-commander = { path = "sim/vera_commander", features = ["test-support"] }
 vera20k-sim-ext = { path = "sim/ext_modules", features = ["test-support"] }
 vera20k-net = { path = "net", features = ["test-support"] }
+vera20k-relay-protocol = { path = "../services/relay-protocol", features = ["test-support"] }
 vera20k-headless = { path = "headless_scenario", features = ["dev-overlays", "test-support"] }
 vera20k-play-cli = { path = "play_cli", features = ["test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }

@@ -184,7 +184,12 @@ pub(crate) fn fired(
         rules,
         source,
         object,
-        &super::combat_weapon::attacker_facts(source, substrate.entities.mission_at(slot), object),
+        &super::combat_weapon::attacker_facts_with_gattling_stage(
+            source,
+            substrate.entities.mission_at(slot),
+            object,
+            substrate.entities.gattling_at(slot).stage(),
+        ),
         Some(&target),
         &substrate.entities,
         &*terrain_objects,

@@ -566,7 +566,9 @@ impl App {
                 setup::route(state, input);
             }
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
-            ScreenPage::Mods | ScreenPage::GetMods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::Mods | ScreenPage::MixMods | ScreenPage::GetMods if left => {
+                Self::handle_mods_mouse(state, down)
+            }
             ScreenPage::PlayProfiles if left => {
                 let rules = crate::app::shell_rules::active_rules(
                     state.frontend.chrome.rules_source(),
@@ -1007,7 +1009,7 @@ impl App {
                 &state.saved_games,
                 &state.movies,
             ) == ScreenPage::Mods;
-            super::shell_mods::answer_name_dialog(
+            let _ = super::shell_mods::answer_name_dialog(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -1065,6 +1067,7 @@ impl App {
                 | ScreenPage::MovieList
                 | ScreenPage::Replays
                 | ScreenPage::Mods
+                | ScreenPage::MixMods
                 | ScreenPage::GetMods
                 | ScreenPage::PlayProfiles
                 | ScreenPage::Campaign
@@ -1184,6 +1187,11 @@ impl App {
             ScreenPage::Mods => {
                 Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods)
             }
+            ScreenPage::MixMods => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::MixMods,
+                ShellExitThen::CloseMixMods,
+            ),
             ScreenPage::GetMods => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::GetMods,
@@ -1385,6 +1393,7 @@ impl App {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
             ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::MixMods
             | ScreenPage::GetMods
             | ScreenPage::PlayProfiles
             | ScreenPage::Replays => super::shell_movies_credits::poll_family_list(window, dialogs),
@@ -1715,6 +1724,7 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
 
 impl ApplicationHandler for App {
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
+        crate::util::observability::main_turn();
         if let Some(job) = self.pending_initialization.as_mut() {
             job.admit_event_loop_turn();
         }
@@ -1741,6 +1751,9 @@ impl ApplicationHandler for App {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): ()) {}
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        crate::util::observability::main_turn();
+        // Also while the game still starts: it can have been away by then.
+        crate::util::match_exit::came_back();
         if self.pending_initialization.is_some() {
             return;
         }
@@ -1750,6 +1763,7 @@ impl ApplicationHandler for App {
                 let state = self.state.as_mut().expect("checked initialized app");
                 if let Err(error) = state.renderer.gpu.restore_surface() {
                     log::error!("Could not rebuild the surface: {error:#}");
+                    crate::util::match_exit::leaving(crate::util::match_exit::Ended::GraphicsLost);
                     event_loop.exit();
                     return;
                 }
@@ -1838,6 +1852,7 @@ impl ApplicationHandler for App {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        crate::util::match_exit::leaving(crate::util::match_exit::Ended::Background);
         #[cfg(target_os = "android")]
         {
             // winit requires every native render surface to be dropped before
@@ -1850,12 +1865,16 @@ impl ApplicationHandler for App {
             if let Some(state) = self.state.as_mut() {
                 state.renderer.gpu.suspend_surface();
             }
+            crate::util::observability::set_background_phase(
+                crate::util::observability::Phase::Sleeping,
+            );
             _event_loop.set_control_flow(ControlFlow::Wait);
         }
         log::info!("Application suspended");
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        crate::util::observability::main_turn();
         self.dispatch_window_event(event_loop, _id, event);
     }
 
@@ -1891,10 +1910,45 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        crate::util::observability::main_turn();
+        let background_loading = self.pending_initialization.is_some()
+            || self.startup_preparation.is_some()
+            || self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.loading.is_loading());
+        crate::util::observability::set_background_phase(if background_loading {
+            crate::util::observability::Phase::Loading
+        } else {
+            crate::util::observability::Phase::Idle
+        });
         self.run_about_to_wait(event_loop);
     }
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        crate::util::observability::set_background_phase(
+            crate::util::observability::Phase::ShuttingDown,
+        );
+        crate::util::match_exit::leaving(crate::util::match_exit::Ended::Closed);
+        // macOS ends the process without a window close when the player quits
+        // the game from the menu bar or the Dock, or with Cmd+Q outside a
+        // match, and waits for nobody. An online match that has not begun is
+        // left as a closed window leaves it, before this returns.
+        #[cfg(target_os = "macos")]
+        if let Some(state) = self.state.as_mut()
+            && !event_loop.exiting()
+            && crate::app::lan_service::online_start_pending(
+                state.match_state.lan_service.as_ref(),
+                state.match_state.live_network.as_ref(),
+            )
+        {
+            Self::close_game(state, event_loop);
+            while !event_loop.exiting() {
+                Self::poll_network_goodbye(state, event_loop);
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        }
         if let Some(state) = self.state.as_mut() {
             let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
             state.maps.stop_pictures_for_exit();

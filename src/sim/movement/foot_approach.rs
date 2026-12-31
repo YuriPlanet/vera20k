@@ -605,10 +605,11 @@ pub(super) fn foot_target_weapon<'r>(
         rules,
         actor,
         object,
-        &combat::combat_weapon::attacker_facts(
+        &combat::combat_weapon::attacker_facts_with_gattling_stage(
             actor,
             entities.mission(actor.stable_id()).unwrap_or_default(),
             object,
+            entities.gattling(actor.stable_id()).stage(),
         ),
         Some(&target),
         entities,
@@ -1817,6 +1818,7 @@ impl Simulation {
         let approach_speed_type = object.speed_type;
         let playfield_bounds = self.playfield_bounds();
         let (owner, coeff, actor_on_bridge, actor_in_tube) = {
+            let actor_in_tube = self.substrate.entities.active_tube(id).is_some();
             let (actor, actor_status) = self
                 .substrate
                 .entities
@@ -1828,7 +1830,7 @@ impl Simulation {
                     .navigation
                     .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id)),
                 actor_status.on_bridge(),
-                actor.active_tube().is_some(),
+                actor_in_tube,
             )
         };
         let memo_key =
@@ -1917,17 +1919,26 @@ impl Simulation {
                     let source_zone = match hoisted_source_zone {
                         Some(z) => z,
                         None => {
-                            let src = coord_cell(foot_navigation_coordinate(
+                            let navigation = foot_navigation_coordinate(
                                 &self.substrate.entities,
                                 self.map.resolved_terrain.as_ref(),
                                 id,
-                            )?);
+                            )?;
+                            let src = coord_cell(navigation);
+                            let bridge = approach_source_bridge(
+                                &cells,
+                                navigation,
+                                source,
+                                actor_on_bridge,
+                                actor_in_tube,
+                                rules,
+                            )?;
                             let z = zones
                                 .get_zone_id_native_in_query(
                                     cells.terrain(),
                                     (src.0 as u16, src.1 as u16),
                                     approach_movement_zone,
-                                    actor_on_bridge,
+                                    bridge,
                                     Some(&cells),
                                 )
                                 .ok_or("Approach source zone absent")?;
@@ -2660,6 +2671,24 @@ fn approach_cell_is_clear(
     ))
 }
 
+/// The bridge flag of the zone lookup that every candidate cell is compared
+/// with ([`RuleSet::approach_reads_bridge_ahead`]).
+fn approach_source_bridge(
+    cells: &NativeCellQuery<'_>,
+    navigation: DriveCoord,
+    current: DriveCoord,
+    on_bridge: bool,
+    in_tube: bool,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    if !rules.approach_reads_bridge_ahead() {
+        return Ok(on_bridge);
+    }
+    super::ground_pose::navigation_should_be_on_bridge(
+        cells, navigation, current, on_bridge, in_tube,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_approach_key(
     entities: &EntityStore,
@@ -2680,6 +2709,7 @@ fn build_approach_key(
     target: TargetKind,
     rules: &RuleSet,
 ) -> Option<ApproachKey> {
+    let actor_in_tube = entities.active_tube(id).is_some();
     let (weapon_index, selected) = foot_target_weapon(
         entities,
         interner,
@@ -2775,7 +2805,7 @@ fn build_approach_key(
         actor_coord: super::ground_pose::position_world_coord(&actor.position),
         source_nav,
         actor_on_bridge: actor_status.on_bridge(),
-        actor_in_tube: actor.active_tube().is_some(),
+        actor_in_tube,
         actor_in_playfield: actor_status.in_playfield(),
         active_locomotor: actor.locomotor.as_ref().map(|l| l.active_kind()),
         is_high_flying,
@@ -2848,6 +2878,7 @@ fn plan_foot_approach_readonly(
         return None;
     }
     let target = entities.attack_target_at(slot).target()?;
+    let actor_in_tube = entities.active_tube_at(slot).is_some();
     let actor_status = entities.status_at(slot);
     let actor = entities.get_slot(slot)?;
     if actor.infantry_deploy_doing()
@@ -3091,14 +3122,22 @@ fn plan_foot_approach_readonly(
         source_nav,
         source,
         actor_status.on_bridge(),
-        actor.active_tube().is_some(),
+        actor_in_tube,
     )
     .ok()?;
     let source_zone = zones.get_zone_id_native_in_query(
         terrain,
         (start.0 as u16, start.1 as u16),
         approach_movement_zone,
-        actor_status.on_bridge(),
+        approach_source_bridge(
+            &cells,
+            source_nav,
+            source,
+            actor_status.on_bridge(),
+            actor_in_tube,
+            rules,
+        )
+        .ok()?,
         Some(&cells),
     )?;
     let coeff = actor
@@ -3651,6 +3690,7 @@ fn approach_fallback(
     cells: &NativeCellQuery<'_>,
 ) -> Result<Option<(u16, u16)>, String> {
     use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+    let actor_in_tube = entities.active_tube(id).is_some();
     let (actor, actor_status) = entities
         .get_with_status(id)
         .ok_or("Approach actor retired")?;
@@ -3665,7 +3705,7 @@ fn approach_fallback(
         source,
         super::ground_pose::position_world_coord(&actor.position),
         actor_status.on_bridge(),
-        actor.active_tube().is_some(),
+        actor_in_tube,
     )?;
     let source = coord_cell(source);
     let zone = zone_grid

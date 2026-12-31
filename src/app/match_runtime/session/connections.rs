@@ -6,9 +6,92 @@ use crate::skirmish_launch::SkirmishHumanSlot;
 use std::net::SocketAddr;
 
 use super::{
-    ConnectionWatcher, LanRoomRejoin, MatchSession, NetworkPhase, NetworkReturnContext,
-    NetworkRoomReturn,
+    CampaignResult, ConnectionWatcher, LanRoomRejoin, MatchSession, NetworkPhase,
+    NetworkReturnContext, NetworkRoomReturn,
 };
+
+/// VERA: who a Multiplayer Campaign waits for where its games wait for each
+/// other (a cutscene's end, a mission's vote), and who leads them there.
+/// `lan_service::campaign_quorum` makes it afresh every pass from what the
+/// relay tells all games alike: a player it hears again is waited for again,
+/// and a host it hears again leads again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CampaignQuorum {
+    pub local: usize,
+    /// The players waited for, this game's own among them.
+    pub awaited: Vec<usize>,
+    host: Option<usize>,
+    /// A bit for each player the relay lost touch with at some time in this
+    /// match, back since or not.
+    lapsed: u32,
+}
+
+impl CampaignQuorum {
+    /// `absent` has a bit for each player nobody waits for any longer.
+    pub fn new(
+        playing: &[usize],
+        absent: u32,
+        lapsed: u32,
+        local: usize,
+        host: Option<usize>,
+    ) -> Self {
+        Self {
+            local,
+            awaited: playing
+                .iter()
+                .copied()
+                .filter(|&source| source == local || absent >> source & 1 == 0)
+                .collect(),
+            host,
+            lapsed,
+        }
+    }
+
+    /// The host, or the first player waited for while nobody waits for the
+    /// host.
+    pub fn lead(&self) -> usize {
+        self.host
+            .filter(|host| self.awaited.contains(host))
+            .or(self.awaited.first().copied())
+            .unwrap_or(self.local)
+    }
+
+    pub fn leads(&self) -> bool {
+        self.lead() == self.local
+    }
+
+    /// The other players waited for.
+    pub fn peers(&self) -> Vec<usize> {
+        self.awaited
+            .iter()
+            .copied()
+            .filter(|&source| source != self.local)
+            .collect()
+    }
+
+    /// Who has to hear that this player leaves the campaign: the lead, and
+    /// from the lead everyone.
+    pub fn told_of_leaving(&self) -> Vec<usize> {
+        if self.leads() {
+            self.peers()
+        } else {
+            vec![self.lead()]
+        }
+    }
+
+    pub fn lapsed(&self, source: usize) -> bool {
+        self.lapsed >> source & 1 != 0
+    }
+
+    /// Only those of them who also count for `counts`.
+    pub(super) fn only(&self, counts: impl Fn(usize) -> bool) -> Self {
+        let mut quorum = self.clone();
+        quorum
+            .awaited
+            .retain(|&source| source == self.local || counts(source));
+        quorum
+    }
+}
 
 impl MatchSession {
     /// The frozen launch's owner key of the House network participant
@@ -161,12 +244,10 @@ impl MatchSession {
         }
     }
 
-    /// The setup roster before launch, and the surviving playing sources
-    /// when preparing a continuation from the frozen launch.
+    /// The setup roster before launch, and those who played the stage to its
+    /// end when preparing a continuation from the frozen launch.
     pub fn campaign_launch_humans(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
-        let playing = self
-            .campaign_result()
-            .map(|_| self.network_connected_source_indices());
+        let playing = self.campaign_result().map(CampaignResult::playing_sources);
         self.network_setup()
             .into_iter()
             .flat_map(|launch| launch.humans.iter().enumerate())
@@ -238,15 +319,31 @@ impl MatchSession {
         }
     }
 
+    /// The frozen match has run, so the players who leave it now have played
+    /// it: their room does not come back on its campaign mission.
+    pub fn note_match_begun(&mut self) {
+        if let Some(NetworkPhase::Frozen { begun, .. }) =
+            self.network.as_mut().map(|network| &mut network.phase)
+        {
+            *begun = true;
+        }
+    }
+
     /// Match exit or failed loading returns to the active service lobby while
     /// retaining its connection/return context. A later setup is a new admission.
+    /// A campaign mission whose start was called off stays chosen for the room.
     pub fn return_to_network_lobby(&mut self) -> Option<NetworkReturnContext> {
         let network = self.network.as_mut()?;
-        let room_return = network.phase.room_return_mut().map(std::mem::take);
-        network.phase = NetworkPhase::Lobby {
-            room_return: room_return.unwrap_or_default(),
-        };
-        network.campaign_room = None;
+        let called_off = matches!(network.phase, NetworkPhase::Frozen { begun: false, .. });
+        let mut room_return = network
+            .phase
+            .room_return_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        if let Some(room) = network.campaign_room.take().filter(|_| called_off) {
+            room_return.retry_campaign(room);
+        }
+        network.phase = NetworkPhase::Lobby { room_return };
         network.endpoints.clear();
         network.send_requests.clear();
         network.loading_reports.clear();

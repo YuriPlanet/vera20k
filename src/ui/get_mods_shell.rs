@@ -1,6 +1,7 @@
 //! VERA's Get Mods page, opened by Get Mods on the Mods page
 //! ([`crate::ui::mods_shell`]) and shaped like it: the mods of the library,
-//! what the selected one says of itself, and Download and Back
+//! what the selected one says of itself, and Download (Update, or Uninstall
+//! for what is installed) and Back
 //! (docs/en/modding.md).
 //!
 //! The rows belong to `app::mod_library`; this is the page's shape.
@@ -40,4 +41,21 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
 
 pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
     mods_shell::wide_layout_of(&PAGE, screen_w, screen_h)
+}
+
+#[cfg(all(test, tests_ui))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_hit_box_matches_the_button_in_both_layouts() {
+        for layout in [
+            compute_layout(800, 600),
+            compute_wide_layout(1920, 1080).unwrap(),
+        ] {
+            let button = layout.page.button_rect(DOWNLOAD).unwrap();
+            assert_eq!(layout.rect_of(DOWNLOAD), Some(button));
+            assert_ne!(layout.rect_of(mods_shell::WARNING_TEXT), Some(button));
+        }
+    }
 }
