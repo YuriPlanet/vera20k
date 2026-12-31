@@ -495,11 +495,11 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH), the empty
-        // Kratos AE type catalog's `Some` tag and constructor value, the
-        // empty build-version string added to the snapshot header, and a House
-        // with no computer in a player's place, no player sign and Computer
-        // Takeover off.
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus the
+        // empty transport reloader passenger list, the empty Kratos AE type
+        // catalog's `Some` tag and constructor value, the empty build-version
+        // string added to the snapshot header, and a House with no computer in
+        // a player's place, no player sign and Computer Takeover off.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -522,6 +522,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + NONE_OPTION.len()
                 + EMPTY_MAP.len()
                 + 1
+                + EMPTY_MAP.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
@@ -1459,8 +1460,8 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 2,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option and the cloak generator field add their wire bytes"
+        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 1 + 2 + 1,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option, the absent original passenger owner, the cloak generator field and the rearm re-cloak flag add their wire bytes"
     );
 
     let mut missing = Vec::new();

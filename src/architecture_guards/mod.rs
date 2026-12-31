@@ -1120,11 +1120,12 @@ fn authority_token_issuers_are_pinned() {
     );
 }
 
-/// `GameEntity::attachments_mut`, `GameEntity::foot_air_mut` and
-/// `Attachments::emp_mut` allocate the attachment box (and the slot behind
-/// it) on first use, so a caller that only needed a read would change save
-/// bytes and state hashes (upstream fix ccda54aa5a). sim-world makes them
-/// public for the runtime owners; each caller here writes state it owns.
+/// `GameEntity::attachments_mut` and `Attachments::emp_mut` allocate
+/// the attachment box (and the slot behind it) on first use, so a caller
+/// that only needed a read would change save bytes and state hashes
+/// (upstream fix ccda54aa5a). sim-world makes them public for the
+/// runtime owners; each caller here writes state it owns. Foot air
+/// moved to the `EntityStore` column, so `foot_air_mut` is gone.
 #[test]
 fn allocating_attachment_handouts_have_pinned_callers() {
     let pinned: &[(&str, &[(&str, usize)])] = &[
@@ -1135,7 +1136,6 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 ("sim/game_entity/attachments.rs", 8),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
-                ("sim/game_entity/foot_air_entity.rs", 1),
                 ("sim/game_entity_state.rs", 4),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
@@ -1147,14 +1147,6 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             &[
                 ("sim/game_entity/emp.rs", 6),
                 ("sim/game_entity_state.rs", 1),
-            ],
-        ),
-        (
-            "foot_air_mut",
-            &[
-                ("sim/game_entity/foot_air_entity.rs", 3),
-                // The air shadow's write (`game_entity::foot_air`).
-                ("sim/game_entity/foot_air.rs", 1),
             ],
         ),
     ];
@@ -1171,7 +1163,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
         let Some(production) = file.production.as_deref() else {
             continue;
         };
-        for handout in ["attachments_mut", "foot_air_mut", "emp_mut"] {
+        for handout in ["attachments_mut", "emp_mut"] {
             let count = count_identifier(production, handout);
             if count > 0 {
                 found.insert((file.rel.as_str(), handout, count));
@@ -1440,6 +1432,70 @@ fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
                 "fn set_kratos_aircraft_attitude(",
                 "fn clear_kratos_aircraft_attitude(",
                 "fn kratos_aircraft_pitch(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Foot air lives only in the `Columns` column
+/// (`sim/entity_store/foot_air.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a foot-air accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::foot_air` is a delegate to the column, and
+/// `sim/game_entity/foot_air_state.rs` keeps the pure state's own
+/// field accessors; the store module is their only production
+/// caller for the column.
+#[test]
+fn foot_air_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    foot_air:")
+                    && !production.contains(".foot_air"),
+                "{} still references Attachments.foot_air",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::foot_air` is a delegate, and
+        // `foot_air_state.rs` owns the pure state's accessors.
+        if file.rel.as_str() != "sim/entity_store/foot_air.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity/foot_air_state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn foot_air(",
+                "fn foot_air_at(",
+                "fn foot_air_value(",
+                "fn foot_air_value_at(",
+                "fn foot_air_slot_at(",
+                "fn air_tracker_cell(",
+                "fn air_tracker_cell_at(",
+                "fn air_slot_cell(",
+                "fn air_slot_cell_at(",
+                "fn air_spatial_bucket(",
+                "fn air_spatial_bucket_at(",
+                "fn air_spatial_enter_order(",
+                "fn air_spatial_enter_order_at(",
+                "fn retain_air_tracker_cell(",
+                "fn occupy_air_slot(",
+                "fn set_air_membership_from_store(",
+                "fn with_air_spatial_membership_for_test(",
+                "fn with_air_tracker_cell_for_test(",
+                "fn with_air_slot_cell_for_test(",
             ] {
                 assert!(
                     !production.contains(accessor),

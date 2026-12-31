@@ -40,7 +40,6 @@ Die anderen Gameplay-Reste der Kette dokumentieren. Sie benötigen einen Mod-Key
 
 | Rest | Haken | Wo |
 |---|---|---|
-| Fliegende Träger: Der Spawn-Manager richtet seine Flugzeuge auf seine Zelle | `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Capture Manager und Parasit auf jedem Waffenslot (TechnoClass Init_1), mit den Parasiten-Slot-Hooks | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Gunner zeitlicher Tausch | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Schwebe `DeployToLand` Landung | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |

@@ -1257,7 +1257,7 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
       app.renderAll();
       expect(document.getElementById('toggle-raw-probe')).not.toBeNull();
 
-      // 6. Open Lobbies renders '—' instead of fake '20ms' when live room ping and server RTT are unknown
+      // 6. Only a gameplay ping can replace the dash, even when the lobby HTTP request is slow.
       app.state.online.stats = {
         ok: true,
         lobbyUrl: 'https://lobby.vera20k.org',
@@ -1294,20 +1294,19 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
       expect(pingEl.classList.contains('text-[#6c8bb0]')).toBe(true);
       expect(pingEl.textContent).not.toContain('20ms');
 
-      app.state.online.stats = {
-        ...app.state.online.stats,
-        rttMs: 34,
-      };
-      app.patchOpenLobbiesTelemetryDom(document.getElementById('main-stage')!);
+      app.state.online.stats = { ...app.state.online.stats, rttMs: 1365 };
+      const stage = document.getElementById('main-stage')!;
+      app.patchOpenLobbiesTelemetryDom(stage);
+      expect(pingEl.textContent).toBe('—');
+
+      app.state.online.liveChannels[0].ping = 34;
+      app.patchOpenLobbiesTelemetryDom(stage);
       expect(pingEl.textContent).toBe('34ms');
       expect(pingEl.classList.contains('text-[#f6c453]')).toBe(true);
       expect(pingEl.classList.contains('text-[#6c8bb0]')).toBe(false);
 
-      app.state.online.stats = {
-        ...app.state.online.stats,
-        rttMs: 0,
-      };
-      app.patchOpenLobbiesTelemetryDom(document.getElementById('main-stage')!);
+      app.state.online.liveChannels[0].ping = -1;
+      app.patchOpenLobbiesTelemetryDom(stage);
       expect(pingEl.textContent).toBe('—');
       expect(pingEl.classList.contains('text-[#6c8bb0]')).toBe(true);
     } finally {

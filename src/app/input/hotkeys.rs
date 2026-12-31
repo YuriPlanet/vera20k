@@ -292,6 +292,7 @@ pub enum HotkeyFallback {
     ArrowRight,
     ArrowDown,
     UnitTabBackward,
+    DeleteSelectedBeacon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,7 +367,7 @@ impl HotkeyFallback {
             Self::ArrowUp => Some(KeyCode::ArrowUp),
             Self::ArrowRight => Some(KeyCode::ArrowRight),
             Self::ArrowDown => Some(KeyCode::ArrowDown),
-            Self::DiplomacyDialog | Self::UnitTabBackward => None,
+            Self::DiplomacyDialog | Self::UnitTabBackward | Self::DeleteSelectedBeacon => None,
         }
     }
 }

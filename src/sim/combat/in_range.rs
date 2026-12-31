@@ -129,7 +129,7 @@ fn reach_leptons(
             ),
         );
     }
-    range_lep + open_topped_range_bonus_leptons(attacker, rules)
+    range_lep + open_topped_range_bonus_leptons(attacker, rules, interner, entities)
 }
 
 /// The weapon's range with the AttachEffect and module modifiers of the
@@ -233,8 +233,15 @@ impl RangeMemo {
         rules_context: (&RuleSet, &StringInterner),
         high: bool,
     ) -> bool {
-        self.flies(Party::Attacker, attacker, status, cells, rules_context, high)
-            .0
+        self.flies(
+            Party::Attacker,
+            attacker,
+            status,
+            cells,
+            rules_context,
+            high,
+        )
+        .0
     }
 
     /// The target's `ObjectClass::IsHighFlying @ 0x005F6B90` (`high`) or
@@ -354,8 +361,15 @@ impl RangeMemo {
         if let Some(drop) = self.elevation {
             return drop;
         }
-        let (drop, quiet) =
-            elevation_drop(attacker, attacker_status, target, rules, interner, cells, self);
+        let (drop, quiet) = elevation_drop(
+            attacker,
+            attacker_status,
+            target,
+            rules,
+            interner,
+            cells,
+            self,
+        );
         if Self::keeps(|| quiet) {
             self.elevation = Some(drop);
         }
@@ -531,12 +545,43 @@ fn occupied_range_leptons(
 /// (`Rules+0xF5C`, shifted to leptons). The stage runs before the
 /// MinimumRange test and the arcing split, so both arms and a cell target
 /// read it.
-fn open_topped_range_bonus_leptons(attacker: &GameEntity, rules: &RuleSet) -> i64 {
-    if attacker.passenger_role().in_open_transport() {
-        i64::from(rules.garrison_rules.open_topped_range_bonus) << 8
-    } else {
-        0
+fn open_topped_range_bonus_leptons(
+    attacker: &GameEntity,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
+) -> i64 {
+    if !attacker.passenger_role().in_open_transport() {
+        return 0;
     }
+    // Stock `0x006F72C8..0x006F72E1`: the global cell bonus, shifted to
+    // leptons. Phobos off always keeps this path.
+    let stock = || i64::from(rules.garrison_rules.open_topped_range_bonus.wrapping_shl(8));
+    if !rules.phobos() {
+        return stock();
+    }
+    // Phobos `0x6F72D2` only overrides when `Techno+0x11C Transporter` is
+    // set; without it the hook returns 0 and the stock global bonus runs.
+    let Some(transporter_id) = attacker.passenger_role().transporter() else {
+        return stock();
+    };
+    let transport_bonus = entities
+        .and_then(|entities| entities.get(transporter_id))
+        .and_then(|transport| interner.object_type(transport.type_ref(), rules))
+        .and_then(|obj| obj.open_topped_range_bonus())
+        .unwrap_or(rules.garrison_rules.open_topped_range_bonus);
+    let passenger_bonus = interner
+        .object_type(attacker.type_ref(), rules)
+        .and_then(|obj| obj.open_transport_range_bonus())
+        .unwrap_or(rules.garrison_rules.open_transport_range_bonus);
+    // Phobos `0x6F72D2..0x6F72E1`: the hook returns the sum of both signed
+    // cell bonuses in EAX; the stock tail shifts it left 8 and adds it to
+    // the lepton reach with 32-bit wrapping.
+    i64::from(
+        transport_bonus
+            .wrapping_add(passenger_bonus)
+            .wrapping_shl(8),
+    )
 }
 
 /// Which of InRange's two elevation bonuses to compute.
@@ -581,15 +626,27 @@ fn elevation_drop(
     memo: &mut RangeMemo,
 ) -> (Option<(i32, i32)>, bool) {
     let context = (rules, interner);
-    let (low, mut quiet) =
-        memo.flies(Party::Attacker, attacker, attacker_status, Some(cells), context, false);
+    let (low, mut quiet) = memo.flies(
+        Party::Attacker,
+        attacker,
+        attacker_status,
+        Some(cells),
+        context,
+        false,
+    );
     if !low {
         return (None, quiet);
     }
     let target_xy = match target {
         RangeTarget::Techno(target, target_status) => {
-            let (low, target_quiet) =
-                memo.flies(Party::Target, target, target_status, Some(cells), context, false);
+            let (low, target_quiet) = memo.flies(
+                Party::Target,
+                target,
+                target_status,
+                Some(cells),
+                context,
+                false,
+            );
             quiet &= target_quiet;
             if !low {
                 return (None, quiet);
@@ -1210,7 +1267,9 @@ fn ground_target_z(x: i32, y: i32, cells: &NativeCellQuery<'_>) -> (Option<i64>,
         && cells.find_world(x, y).is_some()
     {
         return (
-            Some(i64::from(crate::util::lepton::flat_ground_height_leptons(level))),
+            Some(i64::from(crate::util::lepton::flat_ground_height_leptons(
+                level,
+            ))),
             true,
         );
     }
@@ -1251,11 +1310,7 @@ fn native_source_under_bridge(
     let Ok(ground) = crate::sim::sim_geo::ground_height_in_cell(
         cells,
         cell,
-        crate::sim::components::DriveCoord {
-            x: sx,
-            y: sy,
-            z: 0,
-        },
+        crate::sim::components::DriveCoord { x: sx, y: sy, z: 0 },
     ) else {
         return false;
     };
@@ -1803,8 +1858,9 @@ pub fn mapless_in_range(
         }
         MaplessTarget::Point(point) => (None, point),
     };
-    let flies_high = techno
-        .is_some_and(|(entity, status)| is_high_flying(entity, status, None, Some((rules, interner))));
+    let flies_high = techno.is_some_and(|(entity, status)| {
+        is_high_flying(entity, status, None, Some((rules, interner)))
+    });
     let range = reach_leptons(
         attacker,
         flies_high,
@@ -2105,7 +2161,9 @@ mod tests {
             let mut actor_store = Simulation::new();
             actor_store.substrate.entities.insert(actor.clone());
             if let Some(status) = actor_store.substrate.entities.status_mut_for_test(1) {
-                status.lifecycle_mut_for_test().set_cell_marked_for_test(actor_marked);
+                status
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(actor_marked);
                 status.set_on_bridge_for_test(actor_on_bridge);
             }
             let actor_status = actor_store.substrate.entities.status(1).unwrap();
@@ -2488,7 +2546,13 @@ mod tests {
             crate::sim::entity_store::HotStatus,
             &[&str],
         ); 6] = [
-            ("both on the map", attacker.clone(), target.clone(), marked, &[]),
+            (
+                "both on the map",
+                attacker.clone(),
+                target.clone(),
+                marked,
+                &[],
+            ),
             (
                 "a high attacker off the map",
                 at(ground_attacker(20, 8, 4, "ATKR"), up),
@@ -2754,5 +2818,94 @@ mod tests {
         };
         assert!(!in_range(200), "the building between them refuses the shot");
         assert!(in_range(300), "a shot at the building itself");
+    }
+
+    #[test]
+    fn open_topped_range_bonus_sums_type_overrides_then_global_fallbacks() {
+        let make_rules = |transport_key: &str, passenger_key: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\n\
+                 [CombatDamage]\nOpenToppedRangeBonus=5\nOpenTransport.RangeBonus=2\n\
+                 [VehicleTypes]\n0=APC\n[APC]\nStrength=100\nOpenTopped=yes\n\
+                 {transport_key}\n\
+                 [InfantryTypes]\n0=GI\n[GI]\nStrength=100\n\
+                 {passenger_key}\n"
+            )))
+            .expect("open-topped range rules")
+        };
+        let rules = make_rules("OpenTopped.RangeBonus=3", "OpenTransport.RangeBonus=4");
+        let mut sim = Simulation::new();
+        sim.interner = test_interner();
+        let apc_id = sim.interner.intern("APC");
+        let gi_id = sim.interner.intern("GI");
+        let mut transport = GameEntity::test_default(1, "APC", "Test", 10, 10);
+        transport.set_type_ref_for_test(apc_id);
+        transport.set_category_for_test(EntityCategory::Unit);
+        sim.substrate.entities.insert(transport);
+        let mut passenger = GameEntity::test_default(2, "GI", "Test", 10, 10);
+        passenger.set_type_ref_for_test(gi_id);
+        passenger.set_category_for_test(EntityCategory::Infantry);
+        passenger.set_passenger_role_for_test(
+            crate::sim::passenger::PassengerRole::boarded_for_test(1, true),
+        );
+        sim.substrate.entities.insert(passenger.clone());
+        let bonus = |passenger: &GameEntity, rules: &RuleSet| {
+            open_topped_range_bonus_leptons(
+                passenger,
+                rules,
+                &sim.interner,
+                Some(&sim.substrate.entities),
+            )
+        };
+        assert_eq!(
+            bonus(&passenger, &rules),
+            (3 + 4) * 256,
+            "transport type bonus + passenger type bonus"
+        );
+        let without_passenger = make_rules("OpenTopped.RangeBonus=3", "");
+        assert_eq!(
+            bonus(&passenger, &without_passenger),
+            (3 + 2) * 256,
+            "passenger type falls back to [CombatDamage] OpenTransport.RangeBonus"
+        );
+        let without_transport = make_rules("", "");
+        assert_eq!(
+            bonus(&passenger, &without_transport),
+            (5 + 2) * 256,
+            "transport type falls back to [CombatDamage] OpenToppedRangeBonus"
+        );
+        let mut outside = passenger.clone();
+        outside.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::default());
+        assert_eq!(
+            bonus(&outside, &rules),
+            0,
+            "a passenger not in an open transport gets no bonus"
+        );
+
+        let stock_rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=no\n\
+             [CombatDamage]\nOpenToppedRangeBonus=5\nOpenTransport.RangeBonus=2\n\
+             [VehicleTypes]\n0=APC\n[APC]\nStrength=100\nOpenTopped=yes\n\
+             OpenTopped.RangeBonus=3\n\
+             [InfantryTypes]\n0=GI\n[GI]\nStrength=100\n\
+             OpenTransport.RangeBonus=4\n",
+        ))
+        .expect("stock open-topped range rules");
+        assert!(!stock_rules.phobos());
+        assert_eq!(
+            bonus(&passenger, &stock_rules),
+            5 * 256,
+            "Phobos=no ignores the type keys and adds only [CombatDamage] OpenToppedRangeBonus"
+        );
+
+        let mut without_transporter = passenger.clone();
+        without_transporter.set_passenger_role_for_test(
+            crate::sim::passenger::PassengerRole::inside_for_test(1, true),
+        );
+        assert_eq!(
+            bonus(&without_transporter, &rules),
+            5 * 256,
+            "Phobos 0x6F72D2 with no Transporter falls back to the stock global bonus"
+        );
     }
 }
