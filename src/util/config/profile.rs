@@ -482,6 +482,7 @@ impl<'a> StartupIni<'a> {
             },
             replay: ReplayConfig {
                 compress: self.flag("VERA", "CompressReplays", replay.compress)?,
+                share: self.flag("VERA", "ShareReplays", replay.share)?,
                 keep_segments: self
                     .get("VERA", "ReplayKeepSegments")?
                     .map(str::parse)

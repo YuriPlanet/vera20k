@@ -176,6 +176,7 @@ impl LiveService {
             match_id: None,
             switching_room: None,
             finishing: None,
+            sharing: Default::default(),
             leaving: None,
             logging_out: None,
             next_renewal_attempt: None,
@@ -855,6 +856,31 @@ impl LiveService {
         self.finish_winners = None;
         self.finish_decided = None;
         self.finishing = Some(self.retrying_command("finish", payload, now));
+    }
+
+    /// Send the lobby the replay of the match this game just played. The lobby
+    /// decides whether it is one to show; a launcher's own game service gets none.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub fn share_replay(&mut self, path: &std::path::Path) {
+        let watched = self.watching.is_some() || self.was_spawned_watch;
+        let Some(match_id) = self
+            .match_id
+            .clone()
+            .filter(|_| self.vera_lobby && !watched)
+        else {
+            return;
+        };
+        let sending = Arc::new(());
+        self.sharing = Arc::downgrade(&sending);
+        let _ = self.requests.send(http::Request::ShareReplay {
+            match_id,
+            path: path.to_owned(),
+            sending,
+        });
+    }
+
+    pub fn sharing_replay(&self) -> bool {
+        self.sharing.strong_count() != 0
     }
 
     /// A lobby match this game plays, loads or shows the score of, whose

@@ -835,6 +835,14 @@ pub fn online_match_id(wol: Option<&WolVisit>) -> Option<&str> {
     wol?.live_service.as_ref()?.match_id()
 }
 
+/// The online match's replay is written: the lobby may show it (`[VERA] ShareReplays`).
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn share_replay(wol: Option<&mut WolVisit>, path: &std::path::Path) {
+    if let Some(service) = wol.and_then(|visit| visit.live_service.as_mut()) {
+        service.share_replay(path);
+    }
+}
+
 /// This game's relay pass lapsed by `now_ms` (frame_pacer::wall_clock_ms).
 pub fn relay_pass_lapsed(wol: Option<&WolVisit>, now_ms: u32) -> bool {
     wol.and_then(|visit| visit.live_service.as_ref())

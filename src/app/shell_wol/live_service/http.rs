@@ -139,6 +139,14 @@ pub enum Request {
         operation: &'static str,
         payload: Value,
     },
+    /// Send the replay of a match this session played (`share_replay`).
+    /// Nothing answers; `sending` is dropped once it is over.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    ShareReplay {
+        match_id: String,
+        path: PathBuf,
+        sending: Arc<()>,
+    },
     /// `POST /v1/translate`, answered by [`Response::Translated`].
     Translate {
         id: u64,
@@ -1170,6 +1178,55 @@ fn spawn_translator(client: &Client, output: &Sender<Response>) -> Option<Sender
         .map(|_| jobs)
 }
 
+/// The largest replay the lobby takes (docs/en/lobby-protocol.md "Match replays").
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+const MAX_REPLAY_BYTES: u64 = 24 * 1024 * 1024;
+
+/// Sends the lobby a finished match's replay, which it shows on vera20k.org if
+/// anyone could join that match. Its own thread and agent: a slow upload holds
+/// up neither the match's `finish` nor the player. A lobby from before this
+/// answers 404, one that does not want this match 409. Nobody hears of either.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn share_replay(client: &Client, match_id: String, path: PathBuf, sending: Arc<()>) {
+    let Some(token) = client.token.clone().filter(|_| !client.watching) else {
+        return;
+    };
+    let url = format!("{}/v1/matches/{match_id}/replay", client.base);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(url.starts_with("https://"))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(12)))
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .into();
+    let send = move || -> anyhow::Result<u16> {
+        let size = std::fs::metadata(&path)?.len();
+        anyhow::ensure!(size <= MAX_REPLAY_BYTES, "{size} bytes are too many");
+        let bytes = std::fs::read(&path)?;
+        let response = agent
+            .post(&url)
+            .header("User-Agent", USER_AGENT)
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Content-Type", "application/octet-stream")
+            .send(&bytes[..])?;
+        Ok(response.status().as_u16())
+    };
+    let thread = std::thread::Builder::new()
+        .name("vera-share-replay".into())
+        .spawn(move || {
+            match send() {
+                Ok(status @ 200..300) => log::info!("Match replay sent ({status})"),
+                Ok(status) => log::info!("The lobby took no replay of this match ({status})"),
+                Err(error) => log::warn!("Match replay not sent: {error:#}"),
+            }
+            drop(sending);
+        });
+    if let Err(error) = thread {
+        log::warn!("Match replay not sent: {error}");
+    }
+}
+
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(super) fn run(
     base: String,
@@ -1469,6 +1526,10 @@ macro_rules! serial_driver {
                         let _ = output.send(Response::MapFailure { transfer, retryable: false });
                     }
                 }
+            }
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            Some(Request::ShareReplay { match_id, path, sending }) => {
+                share_replay(&client, match_id, path, sending);
             }
             Some(Request::MapFinished(reply)) => {
                 if maps.as_ref().is_some_and(|worker| worker.owns(&reply)) {

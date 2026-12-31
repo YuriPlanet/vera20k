@@ -103,6 +103,9 @@ pub struct ReplayConfig {
     pub keep_segments: usize,
     /// Newest segments left as plain JSON when `compress` is on.
     pub keep_plain_segments: usize,
+    /// `[VERA] ShareReplays=`: send the lobby the replay of an online match
+    /// anyone could join, for vera20k.org to show.
+    pub share: bool,
 }
 
 impl Default for ReplayConfig {
@@ -111,6 +114,7 @@ impl Default for ReplayConfig {
             compress: true,
             keep_segments: 20,
             keep_plain_segments: 5,
+            share: true,
         }
     }
 }
@@ -1947,12 +1951,13 @@ mod tests {
                 compress: true,
                 keep_segments: 20,
                 keep_plain_segments: 5,
+                share: true,
             }
         );
 
         // Explicit off plus custom counts.
         let cfg = StartupIni::new(
-            b"[VERA]\nCompressReplays=no\nReplayKeepSegments=50\nReplayKeepPlain=40\n",
+            b"[VERA]\nCompressReplays=no\nReplayKeepSegments=50\nReplayKeepPlain=40\nShareReplays=no\n",
         )
         .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
         .unwrap();
@@ -1962,6 +1967,7 @@ mod tests {
                 compress: false,
                 keep_segments: 50,
                 keep_plain_segments: 40,
+                share: false,
             }
         );
 

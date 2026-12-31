@@ -384,6 +384,8 @@ pub struct LiveService {
     // the original room. Resend the same ID when the outcome is uncertain.
     switching_room: Option<RetryingCommand>,
     finishing: Option<RetryingCommand>,
+    /// Alive while a match's replay is on its way to the lobby.
+    sharing: std::sync::Weak<()>,
     leaving: Option<RetryingCommand>,
     logging_out: Option<RetryingCommand>,
     /// Renewal deadlines on the low 32 bits of frame_pacer::wall_clock_ms.

@@ -90,8 +90,15 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
 // Only a replay the player can watch is offered to the caller.
     // `write_replay_log` records the written file (including `.json`
     // fallback segments) as the crash-dialog replay reference.
-    write_replay_log(&mut active.match_diagnostics, session_tick)
-        .filter(|path| crate::app::recent_replays::is_packed(path))
+    let replay = write_replay_log(&mut active.match_diagnostics, session_tick)
+        .filter(|path| crate::app::recent_replays::is_packed(path));
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    if let Some(path) = &replay
+        && state.config.replay_config().share
+    {
+        crate::app::shell_wol::share_replay(state.frontend.wol.as_mut(), path);
+    }
+    replay
 }
 
 /// A panicked frame may have written only a prefix. Keep the recorded
