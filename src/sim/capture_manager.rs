@@ -1335,7 +1335,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     };
     !object.module_immune(MindControl, object_type.immune_to_psionics)
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            &entities.invulnerability(id),
+            entities.invulnerability(id).as_ref(),
             binary_frame,
         )
         && !object_type.balloon_hover

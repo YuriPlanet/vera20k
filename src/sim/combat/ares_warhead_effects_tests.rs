@@ -103,7 +103,7 @@ fn area_damage_grants_the_warheads_iron_curtain_once() {
     let (victim, victim_core) = sim.entities().get_with_core(target).unwrap();
     assert!(
         crate::sim::superweapon::invulnerability::is_invulnerable(
-            &sim.substrate.entities.invulnerability(victim.stable_id()),
+            sim.substrate.entities.invulnerability(victim.stable_id()).as_ref(),
             frame,
         ),
         "the area detonation granted the warhead's Iron Curtain"

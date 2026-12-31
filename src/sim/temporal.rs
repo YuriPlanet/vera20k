@@ -684,7 +684,7 @@ fn can_warp_target(
         return false;
     }
     if crate::sim::superweapon::invulnerability::is_invulnerable(
-        &entities.invulnerability(target),
+        entities.invulnerability(target).as_ref(),
         binary_frame,
     ) {
         return false;

@@ -4510,7 +4510,7 @@ fn admit_weapon_and_state_gates(
     if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 {
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            &ctx.entities.invulnerability(candidate.stable_id()),
+            ctx.entities.invulnerability(candidate.stable_id()).as_ref(),
             frame,
         ) {
             return None;

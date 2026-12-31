@@ -562,7 +562,7 @@ pub(super) fn finish_sleep_check(
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
-        store.invulnerability_slot_at(slot).as_deref(),
+        store.invulnerability_slot_at(slot).as_ref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

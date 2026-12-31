@@ -678,7 +678,7 @@ impl<'a> FireSubject<'a> {
                     let target_status = resolved.status;
                     let category = entity.category();
                     let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
-                        &self.entities.invulnerability(entity.stable_id()),
+                        self.entities.invulnerability(entity.stable_id()).as_ref(),
                         frame,
                     );
                     let (sinking, parasite_lock_until) = if entity.has_attachments() {

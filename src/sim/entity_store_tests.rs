@@ -2888,9 +2888,9 @@ fn kratos_aircraft_attitude_writes_wake_ungated_and_reads_do_not() {
 fn invulnerability_for_test(
     start: i32,
     duration: i32,
-    kind: crate::sim::superweapon::invulnerability::InvulnKind,
-) -> crate::sim::superweapon::invulnerability::InvulnerabilityState {
-    crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
+    kind: crate::sim::superweapon::invulnerability_state::InvulnKind,
+) -> crate::sim::superweapon::invulnerability_state::InvulnerabilityState {
+    crate::sim::superweapon::invulnerability_state::InvulnerabilityState::new(
         crate::sim::timer::CdTimer::started(start, duration),
         kind,
     )
@@ -2898,7 +2898,7 @@ fn invulnerability_for_test(
 
 #[test]
 fn invulnerability_interleaved_some_and_none_and_middle_insert() {
-    use crate::sim::superweapon::invulnerability::InvulnKind;
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
     let mut store = EntityStore::new();
     store.insert(make_entity(1));
     store.insert(make_entity(5));
@@ -2928,7 +2928,7 @@ fn invulnerability_interleaved_some_and_none_and_middle_insert() {
 
 #[test]
 fn invulnerability_replace_resets_and_remove_deferred_compaction() {
-    use crate::sim::superweapon::invulnerability::InvulnKind;
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
     let mut store = EntityStore::new();
     for id in [1, 2, 3, 4] {
         store.insert(make_entity(id));
@@ -2960,7 +2960,7 @@ fn invulnerability_replace_resets_and_remove_deferred_compaction() {
 
 #[test]
 fn invulnerability_clone_is_independent() {
-    use crate::sim::superweapon::invulnerability::InvulnKind;
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
     let mut store = EntityStore::new();
     store.insert(make_entity(1));
     store.insert(make_entity(2));
@@ -2980,7 +2980,7 @@ fn invulnerability_clone_is_independent() {
 
 #[test]
 fn invulnerability_round_trip_some_none_and_default_without_attachments() {
-    use crate::sim::superweapon::invulnerability::InvulnKind;
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
     let mut store = EntityStore::new();
     for id in [1, 2, 3] {
         store.insert(make_entity(id));
@@ -3003,7 +3003,7 @@ fn invulnerability_round_trip_some_none_and_default_without_attachments() {
 
 #[test]
 fn invulnerability_writes_wake_ungated_and_reads_do_not() {
-    use crate::sim::superweapon::invulnerability::InvulnKind;
+    use crate::sim::superweapon::invulnerability_state::InvulnKind;
     let mut store = EntityStore::new();
     store.insert(make_entity(1));
     store.insert(make_entity(2));

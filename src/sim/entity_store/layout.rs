@@ -47,7 +47,7 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
-        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -92,7 +92,7 @@ impl EntityStore {
         mut entity: GameEntity,
         hot: HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
-        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     ) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
@@ -233,7 +233,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
-                    self.invulnerability_slot_at(slot).as_deref(),
+                    self.invulnerability_slot_at(slot).as_ref(),
                 ),
             )?;
         }

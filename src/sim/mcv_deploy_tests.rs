@@ -203,7 +203,7 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
         sim.substrate
             .entities
             .apply_invulnerability(id, frame, 1000, kind);
-        assert!(is_invulnerable(&sim.substrate.entities.invulnerability(id), frame));
+        assert!(is_invulnerable(sim.substrate.entities.invulnerability(id).as_ref(), frame));
         tick(&mut sim, &rules, Some(Command::DeployMcv { entity_id: id }));
         let mut yard = None;
         for _ in 0..200 {
@@ -288,7 +288,7 @@ fn undeploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
         sim.substrate
             .entities
             .apply_invulnerability(yard, frame, 1000, kind);
-        assert!(is_invulnerable(&sim.substrate.entities.invulnerability(yard), frame));
+        assert!(is_invulnerable(sim.substrate.entities.invulnerability(yard).as_ref(), frame));
         assert!(sim.undeploy_building(
             yard,
             false,

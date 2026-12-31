@@ -1450,7 +1450,7 @@ fn phobos_weapon_detonation_uses_cached_house_for_ares_callback_with_anim_projec
     let frame = live.sim.session.binary_frame();
     assert!(
         !crate::sim::superweapon::invulnerability::is_invulnerable(
-            &live.sim.entities().invulnerability(live.target),
+            live.sim.entities().invulnerability(live.target).as_ref(),
             frame,
         ),
         "a live invoker's later Russian owner decides the Ares callback even with \
@@ -1483,7 +1483,7 @@ fn phobos_weapon_detonation_uses_cached_house_for_ares_callback_with_anim_projec
     let frame = dead.sim.session.binary_frame();
     assert!(
         crate::sim::superweapon::invulnerability::is_invulnerable(
-            &dead.sim.entities().invulnerability(dead.target),
+            dead.sim.entities().invulnerability(dead.target).as_ref(),
             frame,
         ),
         "a dead invoker falls back to the cached American house for the Ares callback \

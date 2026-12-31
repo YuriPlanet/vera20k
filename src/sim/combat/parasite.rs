@@ -775,7 +775,7 @@ fn plan_expiry(
     let air_eject = npatch_air_eject(&substrate.entities, interner, map, victim, rules);
     // Owner vtable +0x160 (0x0041BF40): Iron Curtain protects it here.
     let owner_protected = crate::sim::superweapon::invulnerability::is_invulnerable(
-        &substrate.entities.invulnerability(owner),
+        substrate.entities.invulnerability(owner).as_ref(),
         frame,
     );
     if state.is_suppressed(frame) && !owner_protected {

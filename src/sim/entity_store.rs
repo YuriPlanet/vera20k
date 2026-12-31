@@ -201,7 +201,7 @@ struct Columns {
     /// `None` until a producer's first write; `Some` (even a spent timer)
     /// is a real saved/hash state, distinct from `None`. `insert` installs
     /// `None` and a load transfers the wire's value by move.
-    invulnerability: Vec<Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>>,
+    invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

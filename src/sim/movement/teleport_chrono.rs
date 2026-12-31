@@ -154,7 +154,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         ) || crate::sim::superweapon::invulnerability::is_invulnerable(
-            &self.substrate.entities.invulnerability(id),
+            self.substrate.entities.invulnerability(id).as_ref(),
             self.session.binary_frame(),
         ) || actor.chrono_warp_latch()
             || status.is_warped_out()
@@ -1366,7 +1366,7 @@ fn ares_chrono_make_room(
                 Some(other),
                 entity.category().is_infantry(),
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    &entities.invulnerability(other),
+                    entities.invulnerability(other).as_ref(),
                     frame,
                 ) || !crushable,
                 foot(entity.category()),
@@ -1422,7 +1422,7 @@ fn chrono_telefrag(
         return;
     };
     let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
-        &entities.invulnerability(other),
+        entities.invulnerability(other).as_ref(),
         frame,
     );
     if !iron_curtained && entity.category().is_infantry() && owner_infantry {
@@ -1608,7 +1608,7 @@ impl Simulation {
                     && !(rules.ares() && other == id)
                     && self.substrate.entities.get(other).is_some_and(|_| {
                         crate::sim::superweapon::invulnerability::is_invulnerable(
-                            &self.substrate.entities.invulnerability(other),
+                            self.substrate.entities.invulnerability(other).as_ref(),
                             frame,
                         )
                     })

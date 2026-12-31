@@ -99,7 +99,7 @@ pub struct GameEntityWireRef<'a> {
     )]
     legacy_spawn_wire: legacy_spawn_wire::Slot,
     fall: &'a Sparse<ObjectFallState>,
-    invulnerability: &'a Option<InvulnerabilityState>,
+    invulnerability: Option<&'a InvulnerabilityState>,
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
     temporal: &'a Sparse<crate::sim::temporal_state::TemporalState>,
     being_warped_out: Option<bool>,

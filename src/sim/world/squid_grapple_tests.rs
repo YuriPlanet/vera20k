@@ -494,7 +494,7 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
         assert_eq!(target_core.health().current(), 600);
         assert_eq!(target.parasite().eater(), None);
         assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
-            &scene.sim.substrate.entities.invulnerability(scene.ship),
+            scene.sim.substrate.entities.invulnerability(scene.ship).as_ref(),
             scene.sim.session.binary_frame(),
         ));
     }
@@ -712,7 +712,7 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
     );
 
     assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
-        &scene.sim.substrate.entities.invulnerability(scene.ship),
+        scene.sim.substrate.entities.invulnerability(scene.ship).as_ref(),
         scene.sim.session.binary_frame()
     ));
     scene.step();

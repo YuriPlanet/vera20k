@@ -548,7 +548,7 @@ fn warp_object(
         return;
     };
     if crate::sim::superweapon::invulnerability::is_invulnerable(
-        &sim.substrate.entities.invulnerability(id),
+        sim.substrate.entities.invulnerability(id).as_ref(),
         frame,
     ) || entity.chrono_warp_latch()
         || status.is_warped_out()
@@ -1182,7 +1182,7 @@ fn ares_chronoport(
         || entity.is_warping_in()
         || !warpable && !chrono.affect_unwarpable
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            &sim.substrate.entities.invulnerability(id),
+            sim.substrate.entities.invulnerability(id).as_ref(),
             frame,
         ) && !chrono.affect_iron_curtain
     {
@@ -2230,7 +2230,7 @@ fn stock_warp_target_in_playfield(
             let on_factory = category.is_unit()
                 && unit_in_contact_war_factory(occupancy, entities, interner, id, rules);
             if crate::sim::superweapon::invulnerability::is_invulnerable(
-                &entities.invulnerability(id),
+                entities.invulnerability(id).as_ref(),
                 frame,
             ) || entity.chrono_warp_latch()
                 || status.is_warped_out()
@@ -2330,7 +2330,7 @@ fn ares_warp_target_in_playfield(
             || entity.is_warping_in()
             || (!warpable && !chrono.affect_unwarpable)
             || (crate::sim::superweapon::invulnerability::is_invulnerable(
-                &entities.invulnerability(id),
+                entities.invulnerability(id).as_ref(),
                 frame,
             ) && !chrono.affect_iron_curtain)
         {

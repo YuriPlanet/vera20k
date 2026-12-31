@@ -907,7 +907,7 @@ fn area_isolation_dispatches(
         || entities.get(event.target_id).is_some_and(|_| {
             // 0x00489A4F: vt+0x160 IsIronCurtained (0x0041BF40).
             crate::sim::superweapon::invulnerability::is_invulnerable(
-                &entities.invulnerability(event.target_id),
+                entities.invulnerability(event.target_id).as_ref(),
                 current_tick as u32,
             )
         })

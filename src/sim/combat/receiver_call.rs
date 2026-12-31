@@ -580,7 +580,7 @@ pub(super) fn resolve_receive_damage_with_input(
         });
     let active_invulnerability = entities.invulnerability(event.target_id).filter(|_| {
         crate::sim::superweapon::invulnerability::is_invulnerable(
-            &entities.invulnerability(event.target_id),
+            entities.invulnerability(event.target_id).as_ref(),
             current_tick as u32,
         )
     });

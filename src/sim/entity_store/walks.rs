@@ -124,7 +124,7 @@ impl<'a> LiveSlot<'a> {
     #[inline]
     pub fn invulnerability(
         &self,
-    ) -> Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> {
+    ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
         self.store.invulnerability_at(self.slot)
     }
 }
