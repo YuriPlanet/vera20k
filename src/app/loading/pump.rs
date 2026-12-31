@@ -3424,6 +3424,10 @@ fn encode_loading_screen(
         }
         _ => None,
     });
+    // VERA's HD art: a loading screen shows in it from its first frame on.
+    renderer
+        .batch_renderer
+        .follow_hd_interface(&renderer.gpu, true);
     render::encode_native_loading_frame(
         renderer,
         native,
