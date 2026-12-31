@@ -9,7 +9,7 @@ use crate::sim::world::cost_of;
 type Cell = (u16, u16);
 
 pub(super) fn prefer_raid(net: i64, live_kill: i64) -> bool {
-    net > live_kill.max(0)
+    net >= MIN_CLUSTER_VALUE && net > live_kill.max(0)
 }
 
 fn review(plan: WarpPlan, eta: i32, frame: u32) -> bool {
@@ -260,6 +260,9 @@ fn plan_a_new_cycle_then_compare_live_losses_and_collisions() {
     let structures = vec![(4000, 90), (3000, 100), (2000, 180)];
     let net = proceeds(structures.clone(), 10000, 500, 0);
     assert_eq!(net, 4000);
+    assert!(!prefer_raid(1, 0));
+    assert!(!prefer_raid(MIN_CLUSTER_VALUE - 1, 0));
+    assert!(prefer_raid(MIN_CLUSTER_VALUE, 0));
     assert!(prefer_raid(net, 3000));
     assert!(!prefer_raid(net, 5000));
     assert!(prefer_raid(

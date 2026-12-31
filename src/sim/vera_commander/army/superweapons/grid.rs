@@ -77,7 +77,7 @@ pub(super) fn gather(
         .filter_map(|u| saved(u))
         .min_by_key(|o| o.frame);
     // Allow normal combat orders between assembly attempts, even if they replace the saved move.
-    if !warp && previous.is_none() && view.frame % 450 >= 150
+    if !warp && tanks.len() < 6 && previous.is_none() && view.frame % 450 >= 300
     {
         return false;
     }
@@ -91,6 +91,10 @@ pub(super) fn gather(
                 .any(|u| inside(u.cell, cell) && !tanks.iter().any(|t| t.id == u.id))
     };
     let prior = previous.map(|o| decode_cell_key(o.target));
+    if !warp && tanks.iter().any(|u|
+        square(u.cell).any(|c| tanks.iter().filter(|v| inside(v.cell,c)).count() >= 9)) {
+        return false;
+    }
     // A tank parked next to a factory rarely has nine open cells around
     // it. If every occupied center is obstructed, try a nearby empty square.
     let fits = |c| {
@@ -104,18 +108,19 @@ pub(super) fn gather(
         (
             !danger(c),
             warp.then(|| tanks.iter().filter(|u| inside(u.cell, c)).count()),
-            tanks.iter().filter(|u| distance_sq(c,u.cell)<=8*8).count().min(9),
+            tanks.iter().filter(|u| distance_sq(c,u.cell)<=10*10).count().min(9),
+            tanks.iter().filter(|u| inside(u.cell, c)).count(),
             warp && tanks.iter().any(|u| u.cell==c && artillery(u.type_id)),
             std::cmp::Reverse(c),
         )
     };
     let center = prior.filter(|&c| !warp || fits(c)).or_else(|| {
         let occupied = tanks.iter().take(32).map(|u| u.cell);
-        if warp {
+        if warp || tanks.len() >= 6 {
             if let Some(c) = occupied.clone().filter(|&c| fits(c)).max_by_key(rank) {
                 return Some(c);
             }
-            for ring in 1i16..=6 {
+            for ring in 1i16..=if warp {6} else {2} {
                 let nearby = tanks.iter().take(9).flat_map(|u| {
                     (-ring..=ring).flat_map(move |dx| (-ring..=ring).filter_map(move |dy| {
                         if dx.abs().max(dy.abs()) != ring { return None; }
@@ -139,13 +144,14 @@ pub(super) fn gather(
         } else if warp {
             1800
         } else {
-            180
+            300
         }
     {
         state.orders.retain(|_, o| o.kind != kind);
         return false;
     }
-    if blocked(center) || (hot && warp) {
+    if (blocked(center) && (warp || prior.is_none() || friendly_infantry_in_3x3(view,profiles,center)
+        || view.contacts().any(|e| inside(e.cell,center)))) || (hot && warp) {
         return false;
     }
     tanks.retain(|u| {
@@ -155,9 +161,16 @@ pub(super) fn gather(
             } else if warp {
                 36 * 36
             } else {
-                64
+                14 * 14
             }
     });
+    if !warp {
+        // Preserve occupied slots and previous assignments; fill from
+        // close by instead of calling distant tanks through the formation.
+        tanks.sort_by_key(|u| (saved(u).is_none(),
+            std::cmp::Reverse(profiles.get(u.type_id).map(|p|p.value(u.hp))),
+            distance_sq(u.cell,center), u.id));
+    }
     let slots = [
         (0, 0),
         (-1, 0),
@@ -180,7 +193,7 @@ pub(super) fn gather(
         .filter(|&c| {
             !orders.blocks_ground_cell(c, false)
                 && (hot || !danger(c))
-                && !tanks.iter().any(|u| u.cell == c)
+                && !view.own.iter().any(|u| u.cell == c) && !view.allies.iter().any(|u| u.cell == c)
         })
         .collect();
     let mut moves = Vec::new();

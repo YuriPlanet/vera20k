@@ -1514,6 +1514,7 @@ pub(crate) fn think_keeping(
             continue;
         }
         match unit.kind {
+            Kind::Vehicle if tuning.next_gen && superweapons::charging(state, unit) => orders.hold(unit.id),
             Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),

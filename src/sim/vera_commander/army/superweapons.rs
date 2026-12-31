@@ -10,6 +10,17 @@
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
 mod grid;
+
+const CURTAIN_CHARGE: u8 = 55;
+
+/// Let the attack-move finish while the shield lasts. A unit with a
+/// completed or interrupted order is available again immediately.
+pub(super) fn charging(state: &ArmyState, unit: &Own) -> bool {
+    unit.invulnerable && !unit.docked && !unit.deployed
+        && matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
+        && state.orders.get(&unit.id).is_some_and(|o| o.kind == CURTAIN_CHARGE)
+}
+
 mod forecast;
 pub(super) use forecast::prepare;
 mod relocation;
@@ -174,9 +185,7 @@ fn try_iron_curtain(
     assemble: bool,
     log: &mut Vec<String>,
 ) {
-    let Some((sw_type_id, _)) =
-        find_ready_super(sim, rules, view.owner, SuperWeaponKind::IronCurtain)
-    else {
+    let Some((sw_type_id, _)) = find_ready_super(sim, rules, view.owner, SuperWeaponKind::IronCurtain) else {
         state.pair_wait[0] = None;
         return;
     };
@@ -184,32 +193,69 @@ fn try_iron_curtain(
     if allied::reserve_curtain(sim, rules, view, state) {
         return;
     }
-    // Priority 1: Shield an advancing armored spearhead closing on enemy fire.
-    if state.mode == Mode::Advance {
-        let candidates: Vec<&Own> = main
-            .iter()
-            .copied()
-            .filter(|u| {
-                u.kind == Kind::Vehicle
-                    && !u.invulnerable
-                    && !u.docked
-                    && (state.wave.contains(&u.id) || state.relief.contains(&u.id))
-            })
-            .filter(|u| {
-                distance_sq(u.cell, state.target_cell) <= 20 * 20
-                    || view.contacts().any(|e| {
-                        (e.kind == Kind::Defense || e.kind.fights())
-                            && distance_sq(e.cell, u.cell) <= 12 * 12
-                    })
-            })
-            .collect();
-
+    // A local armor engagement can start while the global army is
+    // still rallying. Do not wait for every front to switch to Advance.
+    if state.mode == Mode::Advance || (assemble && state.mode != Mode::Retreat) {
+        // Use a reachable ground objective. A target across a strait
+        // cannot justify gathering armor or spending the charge.
+        let objective = |u: &Own, e: &Seen| {
+            !e.invulnerable
+                && (e.kind.building() || e.kind == Kind::Vehicle)
+                && distance_sq(e.cell, u.cell) <= 36 * 36
+                && profiles.get(u.type_id).zip(profiles.get(e.type_id)).is_some_and(|(p, q)| p.rate_vs(q) > 0)
+                && reach_of(sim, profiles, u).is_none_or(|r| reaches(sim, r, e.cell, 2))
+        };
+        let mut candidates = Vec::new();
+        for &u in main {
+            if u.kind != Kind::Vehicle || u.invulnerable || u.docked {
+                continue;
+            }
+            if !assemble {
+                if (state.wave.contains(&u.id) || state.relief.contains(&u.id))
+                    && (distance_sq(u.cell, state.target_cell) <= 20 * 20
+                        || view.contacts().any(|e| {
+                            (e.kind == Kind::Defense || e.kind.fights())
+                                && distance_sq(e.cell, u.cell) <= 12 * 12
+                        }))
+                {
+                    candidates.push(u);
+                }
+                continue;
+            }
+            if u.in_team
+                || u.deployed
+                || u.on_bridge
+                || u.deploy_transitioning
+                || orders.held(u.id)
+                || state.boarding.contains_key(&u.id)
+                || state.raiders.contains_key(&u.id)
+                || u.mission == Some(MissionType::Enter)
+                || !profiles.get(u.type_id).is_some_and(|p| {
+                    !p.naval
+                        && !p.flies
+                        && !p.organic
+                        && p.speed > 0
+                        && p.hits_land
+                        && p.rate_vs_buildings() > 0
+                        && !p.repairs()
+                        && p.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE
+                })
+            {
+                continue;
+            }
+            if view.contacts().any(|e| objective(u, e)) {
+                candidates.push(u);
+            }
+        }
         if assemble && grid::gather(sim, view, profiles, state, orders, &candidates, false) {
             return;
         }
         let mut best: Option<(i64, usize, (u16, u16))> = None;
-        for &anchor in &candidates {
-            let center = anchor.cell;
+        let centers: BTreeSet<_> = candidates
+            .iter()
+            .flat_map(|u| grid::square(u.cell).filter(move |&cell| assemble || cell == u.cell))
+            .collect();
+        for center in centers {
             if friendly_infantry_in_3x3(view, profiles, center) {
                 continue;
             }
@@ -230,9 +276,7 @@ fn try_iron_curtain(
             let mut value: i64 = 0;
             let mut count: usize = 0;
             for &unit in &candidates {
-                if (i32::from(unit.cell.0) - cx).abs() <= 1
-                    && (i32::from(unit.cell.1) - cy).abs() <= 1
-                {
+                if (i32::from(unit.cell.0) - cx).abs() <= 1 && (i32::from(unit.cell.1) - cy).abs() <= 1 {
                     value += i64::from(profiles.get(unit.type_id).map_or(0, |p| p.cost));
                     count += 1;
                 }
@@ -240,20 +284,48 @@ fn try_iron_curtain(
             if count >= MIN_IC_PUSH_UNITS
                 && value >= MIN_CLUSTER_VALUE
                 && best.is_none_or(|(v, c, cell)| {
-                    (value, count, std::cmp::Reverse(center)) > (v, c, std::cmp::Reverse(cell))
+                    (count, value, std::cmp::Reverse(center)) > (c, v, std::cmp::Reverse(cell))
                 })
             {
                 best = Some((value, count, center));
             }
         }
         if let Some((value, count, cell)) = best {
+            if assemble {
+                // A lone skirmish must not spend the army's shield while
+                // a larger formation can still be assembled. Under fire,
+                // commit six vehicles rather than wait for the last three.
+                let under_fire = view.contacts().any(|e| {
+                    profiles.get(e.type_id).is_some_and(|p| {
+                        p.ground_range > 0 && distance_sq(e.cell, cell) <= p.ground_range.min(64).pow(2)
+                    })
+                });
+                let ready = if under_fire { 6 } else { 9 };
+                if count < candidates.len().min(ready) {
+                    return;
+                }
+            }
             orders.launch_super_weapon(sw_type_id, cell);
             if assemble {
-                let push: Vec<_> = candidates.iter().copied()
-                    .filter(|u| grid::inside(u.cell, cell)).collect();
-                for u in &push { state.orders.remove(&u.id); }
-                orders.attack_move(state, &push, state.target_cell);
-                for u in push { orders.hold(u.id); }
+                let push: Vec<_> =
+                    candidates.iter().copied().filter(|u| grid::inside(u.cell, cell)).collect();
+                let dest = view
+                    .contacts()
+                    .filter(|e| push.iter().any(|u| objective(u, e)))
+                    .min_by_key(|e| (distance_sq(cell, e.cell), e.id))
+                    .map_or(state.target_cell, |e| e.cell);
+                for u in &push {
+                    state.orders.remove(&u.id);
+                }
+                orders.attack_move(state, &push, dest);
+                for u in push {
+                    if let Some(o) = state.orders.get_mut(&u.id)
+                        && o.kind == ATTACK_MOVE
+                    {
+                        o.kind = CURTAIN_CHARGE;
+                    }
+                    orders.hold(u.id);
+                }
             }
             log.push(format!(
                 "superweapon: Iron Curtain on {} advancing vehicles worth {} at {:?}",
@@ -279,16 +351,43 @@ fn try_iron_curtain(
                 || ty.super_weapon.is_some()
                 || ty.factory_type().is_some()
                 || profile.refinery
-                || rules
-                    .build_tech_types
-                    .iter()
-                    .any(|n| n.eq_ignore_ascii_case(&ty.id));
+                || rules.build_tech_types.iter().any(|n| n.eq_ignore_ascii_case(&ty.id));
+            if assemble {
+                // Only interrupt a future push to prevent an imminent,
+                // expensive loss. A passing scout is not a siege.
+                if b.hp * 3 >= profile.hp.max(1)
+                    || (!ty.construction_yard
+                        && ty.super_weapon.is_none()
+                        && !(critical
+                            && profile.cost >= 1500
+                            && view.own.iter().filter(|u| u.type_id == b.type_id).count() == 1))
+                {
+                    return None;
+                }
+                if view.contacts().any(|e| {
+                    if e.kind.building() {
+                        building_overlaps_3x3(sim, rules, e.cell, e.type_id, b.cell)
+                    } else {
+                        grid::inside(e.cell, b.cell) && e.kind != Kind::Infantry
+                    }
+                }) {
+                    return None;
+                }
+                if !view.contacts().any(|e| {
+                    profiles.get(e.type_id).is_some_and(|p| {
+                        p.rate_vs(profile) > 0
+                            && sim.entities().attack_target_of(e.id).and_then(|t| t.object_id()) == Some(b.id)
+                    })
+                }) {
+                    return None;
+                }
+                return Some((building_worth(profiles, b.type_id), b.id, b.cell, b.type_id));
+            }
             if !critical {
                 return None;
             }
-            let threatened = view
-                .contacts()
-                .any(|e| e.kind.fights() && distance_sq(e.cell, b.cell) <= 12 * 12);
+            let threatened =
+                view.contacts().any(|e| e.kind.fights() && distance_sq(e.cell, b.cell) <= 12 * 12);
             threatened.then_some((building_worth(profiles, b.type_id), b.id, b.cell, b.type_id))
         })
         .max_by_key(|&(worth, id, _, _)| (worth, std::cmp::Reverse(id)));

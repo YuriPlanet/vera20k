@@ -2386,13 +2386,15 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
     inst.set_is_ready_for_test(true);
     crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut ic_sim, ic_owner, ic_sw, inst);
     let ic_profiles = Profiles::new(ic_sim.interner(), &ic_rules);
+    // Put the enemy between the two vehicles. A neighbor on the
+    // outside can now be excluded by shifting the center one cell.
     let ic_tanks: Vec<Own> = (1..=2u64)
         .map(|id| Own {
             type_id: apoc,
             kind: Kind::Vehicle,
             hp: 800,
             category: EntityCategory::Unit,
-            ..engineer_at(id, (20, 20))
+            ..engineer_at(id, (18 + id as u16 * 2, 20))
         })
         .collect();
     let ic_refs: Vec<&Own> = ic_tanks.iter().collect();
@@ -2429,13 +2431,40 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
         ic_orders.groups().is_empty(),
         "Iron Curtain must not fire when an enemy heavy tank overlaps the 3x3 box"
     );
-    ic_view.seen.clear();
+    ic_view.seen[0].cell = (25,20);
     superweapons::try_iron_curtain_for_test(
         &ic_sim, &ic_rules, &ic_view, &ic_profiles, &mut ic_state, &mut ic_orders, &ic_refs,
     );
     let mut commands = ic_orders.groups().iter().flatten();
     assert!(matches!(commands.next().unwrap().payload, Command::LaunchSuperWeapon { .. }));
     assert!(commands.next().is_some(), "charge immediately after shielding");
+    drop(commands);
+
+    let square: Vec<_> = (0..9u16).map(|i| Own {
+        id: u64::from(i + 1),
+        cell: (19 + i % 3, 19 + i / 3),
+        ..ic_tanks[0].clone()
+    }).collect();
+    ic_view.own = square.clone();
+    ic_state.wave = (1..=9).collect();
+    let mut full = Orders::new(ic_owner, 530, 530);
+    superweapons::try_iron_curtain_for_test(
+        &ic_sim, &ic_rules, &ic_view, &ic_profiles, &mut ic_state, &mut full,
+        &square.iter().collect::<Vec<_>>(),
+    );
+    let mut commands = full.groups().iter().flatten();
+    assert!(matches!(commands.next().unwrap().payload,
+        Command::LaunchSuperWeapon {target_rx: 20, target_ry: 20, ..}));
+    assert_eq!(commands.filter(|c| matches!(c.payload,Command::AttackMove{..})).count(),9);
+    let mut charging = square[0].clone();
+    charging.invulnerable = true;
+    charging.mission = Some(MissionType::Move);
+    assert!(superweapons::charging(&ic_state, &charging));
+    charging.invulnerable = false;
+    assert!(!superweapons::charging(&ic_state, &charging));
+    charging.invulnerable = true;
+    charging.mission = Some(MissionType::Guard);
+    assert!(!superweapons::charging(&ic_state, &charging));
 }
 
 #[test]
