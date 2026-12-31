@@ -734,10 +734,21 @@ fn unit_choice_is_harvester(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
+    // VERA: a base its player may come back to that has no miner builds no
+    // soldiers beside one. Yuri's Slave Miner is no `HarvesterUnit=`.
+    let choice = house.ai_unit_choices().get(UnitChoiceKind::Unit);
+    if house.player_may_return()
+        && house.tracking().resource_gatherers() <= 0
+        && rules
+            .type_array_at(ObjectCategory::Vehicle, choice)
+            .is_some_and(|unit| unit.resource_gatherer)
+    {
+        return true;
+    }
     let country_bit = rules.country_owner_mask(interner.resolve(house.house_type_id()));
     crate::sim::ai_buildable::first_owner_compatible_harvester(rules, country_bit)
         .and_then(|harvester| rules.type_array_index(ObjectCategory::Vehicle, &harvester.id))
-        .is_some_and(|index| index == house.ai_unit_choices().get(UnitChoiceKind::Unit))
+        .is_some_and(|index| index == choice)
 }
 
 /// Whether `node` is an unplaced WallTower node that `choose_building` routes
