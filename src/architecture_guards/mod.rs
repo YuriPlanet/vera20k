@@ -548,6 +548,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/crash/unix.rs",
                 "util/diagnostics/events.rs",
                 "util/diagnostics/export.rs",
+                // The desktop Discord worker uses a deadline for IPC replies.
+                // Only the local worker waits. Game ticks never read this clock.
+                "util/discord_ipc.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
 "util/observability.rs",
@@ -595,6 +598,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/diagnostics/events.rs",
                 "util/diagnostics/export.rs",
                 "util/diagnostics/mode.rs",
+                // Runtime and temporary directories locate the user's Discord
+                // socket. They do not supply any game or simulation settings.
+                "util/discord_ipc.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
