@@ -1404,10 +1404,17 @@ fn temporal_is_owned_only_by_the_entity_store_column() {
                 file.rel
             );
         }
+        // `building_power_state.rs` and `shield_state.rs` own pure
+        // state transitions/getters named `temporal` (GoOffline latch /
+        // shield flag), and `rules/phobos_shields.rs` owns the INI
+        // `IdleAnimAction::temporal` flag; none is the store column.
         if file.rel.as_str() != "sim/entity_store/temporal.rs"
             && file.rel.as_str() != "sim/entity_store/walks.rs"
             && file.rel.as_str() != "architecture_guards/mod.rs"
             && file.rel.as_str() != "sim/game_entity/wire.rs"
+            && file.rel.as_str() != "sim/building_power_state.rs"
+            && file.rel.as_str() != "sim/shield_state.rs"
+            && file.rel.as_str() != "rules/phobos_shields.rs"
         {
             for accessor in [
                 "fn temporal(",
