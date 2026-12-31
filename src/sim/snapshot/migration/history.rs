@@ -1404,6 +1404,16 @@ const HISTORY: &[Writer] = &[
         after: &[0x9AF0_7497],
         adds: &[Fields("DropshipLoadouts", &["choosing"])],
     },
+    // New saves record the VERA20K release that wrote them. Older saves have
+    // no stored version and keep relying on their saved layout id.
+    Writer {
+        layout: 0xF88A_2CE0,
+        after: &[0x9645_885F],
+        adds: &[
+            Fields("GameSnapshot", &["build_version"]),
+            Fields("GameSnapshotHeader", &["build_version"]),
+        ],
+    },
     // Kratos AttachEffect state and the current main branch were added on
     // separate branches.
     Writer {
@@ -1411,10 +1421,22 @@ const HISTORY: &[Writer] = &[
         after: &[0x9645_885F, 0x8702_DB0C],
         adds: &[],
     },
+    // What this merges.
+    Writer {
+        layout: 0x97E3_04EA,
+        after: &[0xF88A_2CE0, 0xAF2F_5E5F],
+        adds: &[],
+    },
     // The cloak field and the later changes on main were saved separately.
     Writer {
         layout: 0xC0F5_D3D6,
         after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
+    },
+    // The build version and main's later writers were added on separate branches.
+    Writer {
+        layout: 0x9B2E_75EB,
+        after: &[0x97E3_04EA, 0xC0F5_D3D6],
         adds: &[],
     },
     // VERA's Computer Takeover: whether a match has it, who a computer stands
@@ -1431,6 +1453,12 @@ const HISTORY: &[Writer] = &[
             Variant("Command", "HandOver"),
             Variant("Command", "Presence"),
         ],
+    },
+    // The build version and Computer Takeover were added on separate branches.
+    Writer {
+        layout: 0xD86A_0673,
+        after: &[0x9B2E_75EB, 0xE94A_E689],
+        adds: &[],
     },
 ];
 

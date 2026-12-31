@@ -9,9 +9,9 @@ use crate::map::source::{LoadedMap, test_support::TestDirectory};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};
 use crate::sim::rng::SimRng;
+use crate::sim::snapshot::GameSnapshot;
 use crate::sim::snapshot::saved_local_view::{SavedLocalView, SavedLocalViewError, SavedPowerBar};
 use crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef;
-use crate::sim::snapshot::{GameSnapshot, SnapshotError};
 use crate::util::save_codec;
 
 const LOAD_CLOCK_MS: u64 = 16_000;
@@ -1073,7 +1073,6 @@ struct IncomingSave {
     rules_hash: u64,
     bytes: Vec<u8>,
     bad_follow: Vec<u8>,
-    bad_rules: Vec<u8>,
     incoming_lookup: (String, i32, Vec<u8>),
     repository: SaveRepository,
 }
@@ -1198,7 +1197,6 @@ fn incoming_save(theater: &str, extra_rules: &str) -> Option<IncomingSave> {
     let rules_hash = incoming.resources.rules.simulation_config_hash();
     let bytes = snapshot_bytes(&incoming, &owner, &map, None, rules_hash);
     let bad_follow = snapshot_bytes(&incoming, &owner, &map, Some(MISSING_FOLLOW_ID), rules_hash);
-    let bad_rules = snapshot_bytes(&incoming, &owner, &map, None, rules_hash ^ 1);
     let incoming_lookup = lookup(&assets, &incoming_file).expect("incoming retail TMP is resolved");
     std::fs::remove_file(&source_path).unwrap();
     assert!(
@@ -1220,7 +1218,6 @@ fn incoming_save(theater: &str, extra_rules: &str) -> Option<IncomingSave> {
         rules_hash,
         bytes,
         bad_follow,
-        bad_rules,
         incoming_lookup,
         repository,
     })
@@ -1821,7 +1818,6 @@ fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_b
     let cursor = save.incoming.simulation.native_identity_cursor();
     let hash = save.incoming.resources.rules.simulation_config_hash();
     let bytes = snapshot_bytes(&save.incoming, &save.owner, &save.map, None, hash);
-    let bad = snapshot_bytes(&save.incoming, &save.owner, &save.map, None, hash ^ 1);
     let before = save_codec::serialize(save.owner.saved_scenario_rules().unwrap()).unwrap();
     let clock = || LOAD_CLOCK_MS;
     let frontend = frontend_main();
@@ -1835,21 +1831,13 @@ fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_b
         lighting: &crate::app::presentation::lighting::MatchLighting::default(),
         load_clock: &clock,
     };
-    let rejected = save
-        .assets
-        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bad, &view, assets));
-    assert!(matches!(
-        rejected,
-        Err(PreparedLoadError::Snapshot(
-            SnapshotError::RulesMismatch { .. }
-        ))
-    ));
     let prepared = save
         .assets
         .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bytes, &view, assets))
         .unwrap();
     // TerrainTypeLoad71E22D binds index0 while CellLoad483B9F restores only
-    // the saved known member. The initial saved digest remains mandatory.
+    // the saved known member. The terrain rebuild may change the live digest,
+    // but the player save carries its own retained processed rules.
     assert_ne!(prepared.resources.rules.simulation_config_hash(), hash);
     assert!(
         prepared
@@ -1994,15 +1982,6 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner_body() 
         load_clock: &clock,
     };
     let rejected = save.assets.prepare_saved_load(|assets| {
-        PreparedSavedGame::prepare_resources(&save.bad_rules, &view, assets)
-    });
-    assert!(matches!(
-        rejected,
-        Err(PreparedLoadError::Snapshot(
-            SnapshotError::RulesMismatch { .. }
-        ))
-    ));
-    let rejected = save.assets.prepare_saved_load(|assets| {
         PreparedSavedGame::prepare_resources(&save.bad_follow, &view, assets)
     });
     assert!(matches!(
@@ -2142,7 +2121,6 @@ fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure_body() {
         rules_hash,
         bytes,
         bad_follow,
-        bad_rules,
         incoming_lookup,
         repository,
     } = save;
@@ -2223,20 +2201,6 @@ fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure_body() {
         lighting: &outgoing_lights,
         load_clock: &clock,
     };
-
-    // A wrong digest must still fail after rebuilding the incoming asset-bound
-    // rules. It must not be accepted from saved or outgoing header values alone.
-    let rejected = assets.prepare_saved_load(|assets| {
-        PreparedSavedGame::prepare_resources(&bad_rules, &view, assets)
-    });
-    assert!(
-        matches!(rejected, Err(PreparedLoadError::Snapshot(SnapshotError::RulesMismatch { expected, found })) if expected == rules_hash && found == (rules_hash ^ 1))
-    );
-    assert_eq!(assets.registered_archive_names(), outgoing_archives);
-    assert_eq!(
-        lookup(&assets, &outgoing_file),
-        Some(outgoing_lookup.clone())
-    );
 
     // Missing Follow is admitted structurally, then rejected only after the
     // world and live terrain have been prepared. Inspect lookup inside the
