@@ -417,7 +417,7 @@ impl App {
         // The browser build has no tapped output.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let keep_mixing = false;
-        crate::audio::speaker_gate::set_window_active(active);
+        crate::audio::speaker_gate::set_window_active(platform.focus.application_active());
         let audible = active || keep_mixing;
         // The score's gate is the audio runtime's
         // ([`AppAudioRuntime::apply_score_output_gate`]): it also answers the
@@ -1592,6 +1592,11 @@ impl App {
             return;
         }
 
+        let verdict = state
+            .match_state
+            .scenario_exit
+            .as_ref()
+            .and_then(|exit| exit.verdict());
         let destination = state.match_state.scenario_exit.as_mut().and_then(
             crate::app::match_runtime::scenario_exit::ScenarioExitCascade::take_destination,
         );
@@ -1600,6 +1605,34 @@ impl App {
             log::error!("Scenario exit finished without a destination");
             return;
         };
+        // Only a real win or loss can advance an explicitly started
+        // Audience War. An abort also has a score page but no verdict.
+        let series = state.match_state.cheat_panel_mut().take_audience();
+        if let (Some(outcome), Some(mut series)) = (verdict, series)
+            && state.settings.viewer_gifts()
+            && !state.exit.saying_goodbye()
+            && state.match_state.session_mode()
+                == crate::app::match_runtime::session::SessionMode::Skirmish
+            && state.match_state.live_network.is_none()
+            && !state.match_state.is_watching()
+            && !state.match_state.match_diagnostics.is_replay_playback()
+            && let Some(session) = state.match_state.startup.offline_launch().cloned()
+        {
+            series.record_win(outcome == crate::sim::house_state::HouseOutcomeKind::Victory);
+            Self::retire_running_scenario(state);
+            match Self::start_skirmish_session(
+                state,
+                session,
+                &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
+            ) {
+                Ok(()) => {
+                    state.external_launch.clear_result();
+                    state.loading.continue_audience(series);
+                    return;
+                }
+                Err(error) => log::warn!("Audience War rematch unavailable: {error:#}"),
+            }
+        }
         // Browser launchers own their result UI. Snapshot before teardown;
         // external launches skip score/movie/next-mission presentation.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
