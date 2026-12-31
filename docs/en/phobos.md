@@ -181,7 +181,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Crush tilt and slowdown](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` and `SkipCrushSlowdown`)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
-- Submarines, Dolphins and Giant Squids dive again while they attack: a weapon with `DecloakToFire=no` neither keeps its firer in sight while it reloads nor while its target is in range. The Boomer does so with its torpedoes. A shell in flight still counts for a firer that cloaks meanwhile
+- [Cloaking while rearming and in range](phobos-recloak-reload.md) (submarines, Dolphins and Giant Squids dive again while they attack: a weapon with `DecloakToFire=no` neither keeps its firer in sight while it reloads nor while its target is in range. The Boomer does so with its torpedoes. A shell in flight still counts for a firer that cloaks meanwhile)
 - [Local-only screen shake](phobos-local-screen-shake.md) (`ShakeIsLocal` per warhead and globally)
 - [Warhead debris animations and limits](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` and `DebrisMinimums` per warhead, with the global `Debris.Conventional`)
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
@@ -211,6 +211,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Custom electric bolts](phobos-electric-bolt.md) (`Bolt.Disable1/2/3`, `Bolt.Arcs`, `Bolt.Duration`, `Bolt.FollowFLH`, and `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding` globally and per weapon)
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)
 - [Delayed automatic attacks on mind-controlled units](phobos-mind-control-threat-delay.md) (`[General]` and per-warhead `MindControl.ThreatDelay`)
+- [Mind control enhancements, custom overload and conversion reset](phobos-mind-control.md) (`MindControlRangeLimit`, `MindControlSize`, `MindControl.IgnoreSize`, `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`, warhead `MindControl.Anim`, `Overload.*` and `Convert.ResetMindControl`)
 - [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
 - Anti-air fire on bridges: a unit on a high bridge can shoot at aircraft over the same bridge. The original refuses the shot
 - [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
@@ -220,6 +221,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Animation palettes and lighting](phobos-anim-palette.md) (`AltPalette` owner/default scheme, `NO_REMAP` and fog layer, cell-drawer precedence, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, building slots and `TheaterPalette=`)
 - [Tiled animation spacing and alignment](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` and the Tiled `CustomPalette=` palette hook)
 - [Cloaked attachment translucency and keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, `Translucency`/`Translucency.Cloaked` keyframes, deferred `Absolute=` resolution, building-slot frames and interpolation)
+- [Transport passengers, open-topped fire and shared ammo](phobos-transport-passengers.md) (`PassengerDeletion.*`, `OpenTopped.*`/`OpenTransport.*` overrides, `Ammo.Shared*`, `Passengers.SyncOwner*` and `ReloadInTransport`)
 - [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
 
 ## Reference only

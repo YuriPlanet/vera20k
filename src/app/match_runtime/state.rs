@@ -1723,15 +1723,13 @@ mod tests {
     fn pause_lock_cancels_active_cheat_panel_drag() {
         let mut panel = crate::app::cheat_panel::CheatPanelState::new();
         panel.set_admitted(true);
-        let chip = panel.layout().collapsed_chip;
-        let _ = panel.pointer_button(
-            chip.x + 10.0,
-            chip.y + 10.0,
-            winit::event::MouseButton::Left,
-            true,
-        );
-        assert!(panel.pointer_moved(chip.x - 40.0, chip.y + 30.0));
-        assert!(panel.is_dragging(), "chip drag must start an active drag");
+        assert!(panel.toggle_open());
+        let title = panel.layout().title_bar;
+        let x = title.x + 10.0;
+        let y = title.y + title.h * 0.5;
+        assert!(panel.pointer_button(x, y, winit::event::MouseButton::Left, true).0);
+        assert!(panel.pointer_moved(x - 40.0, y + 30.0));
+        assert!(panel.is_dragging(), "title drag must start an active drag");
 
         super::cancel_cheat_panel_gesture_on_lock(&mut panel, false);
         assert!(

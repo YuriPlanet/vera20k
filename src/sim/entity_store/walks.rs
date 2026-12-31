@@ -135,6 +135,13 @@ impl<'a> LiveSlot<'a> {
         self.store.invulnerability_at(self.slot)
     }
 
+    /// The object's effective foot-air state: the stored value, or
+    /// `FootAirState::new(stable_id)` when its row is unwritten.
+    #[inline]
+    pub fn foot_air(&self) -> crate::sim::game_entity::foot_air_state::FootAirState {
+        self.store.foot_air_value_at(self.slot)
+    }
+
     /// The object's idle-wander state, by value.
     #[inline]
     pub fn idle_wander(&self) -> crate::sim::visceroid_state::IdleWander {

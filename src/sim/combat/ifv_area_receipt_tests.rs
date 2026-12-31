@@ -653,7 +653,8 @@ fn iron_curtain_isolation_precedes_ground_range_and_aircraft_damage_scaling() {
                 .set_sub_x_for_test(SimFixed::from_num(x % 256));
             actor.position.set_sub_y_for_test(SimFixed::from_num(128));
             actor.position.set_exact_z_leptons_for_test(Some(z));
-            assert_eq!(actor.air_spatial_bucket().is_some(), air);
+            drop(actor);
+            assert_eq!(world.substrate.entities.air_spatial_bucket(id).is_some(), air);
             if air {
                 world.add_entity_occupancy(id);
             }

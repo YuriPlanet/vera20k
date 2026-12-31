@@ -9,6 +9,7 @@
 use std::io;
 use std::path::Path;
 
+use crate::app::cheat_panel::streamer::Mode as ViewerGiftsMode;
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
@@ -52,7 +53,7 @@ const WONLINE_SECTION: &str = "WOnline";
 const NETWORK_SECTION: &str = "Network";
 /// VERA's own display preferences. gamemd never reads this section.
 const VERA_SECTION: &str = "VERA";
-const VERA_OPTION_COUNT: usize = 96
+const VERA_OPTION_COUNT: usize = 97
     + 3 * cfg!(target_os = "android") as usize
     + cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) as usize;
 
@@ -336,6 +337,10 @@ pub struct RetailOptionsProfile {
     cheat_rpc: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
     skirmish_cheats: bool,
+    /// Automatically open Viewer Gifts at the start of an offline skirmish.
+    viewer_gifts: bool,
+    /// Last explicit mode choice. Independent of opening the window or going live.
+    viewer_gifts_mode: Option<ViewerGiftsMode>,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
     /// Each superweapon may be built that many times and each building
     /// charges its own shot (`docs/en/superweapon-limit.md`). Like Terrain
@@ -713,6 +718,8 @@ impl Default for RetailOptionsProfile {
             retail_pathfinding: false,
             cheat_rpc: false,
             skirmish_cheats: false,
+            viewer_gifts: false,
+            viewer_gifts_mode: None,
             superweapon_limit: 0,
             production_queue_limit: 0,
         superweapon_limits: std::collections::BTreeMap::new(),
@@ -1115,6 +1122,12 @@ impl RetailOptionsProfile {
             self.terrain_deformation =
                 vera.read_bool("TerrainDeformation", self.terrain_deformation);
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
+            self.viewer_gifts = vera.read_bool("ViewerGifts", self.viewer_gifts);
+            if let Some(name) = vera.read_name("ViewerGiftsMode", 32) {
+                self.viewer_gifts_mode = ViewerGiftsMode::ALL
+                    .into_iter()
+                    .find(|mode| mode.settings_name().eq_ignore_ascii_case(name));
+            }
             self.cheat_rpc = vera.read_bool("CheatRpc", self.cheat_rpc);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
@@ -1619,6 +1632,7 @@ impl RetailOptionsProfile {
                     "SkirmishCheats",
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
+                ("ViewerGifts", format_bool(self.viewer_gifts).to_string()),
                 ("CheatRpc", format_bool(self.cheat_rpc).to_string()),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
                 ("RA2Mode", format_bool(self.ra2_mode).to_string()),
@@ -2052,6 +2066,39 @@ impl RetailOptionsProfile {
     pub fn skirmish_cheats(&self) -> bool {
         self.launch_cheats.unwrap_or(self.skirmish_cheats)
     }
+    pub fn viewer_gifts_option(&self) -> Option<bool> {
+        crate::app::cheat_panel::streamer::SUPPORTED.then_some(self.viewer_gifts)
+    }
+    pub fn viewer_gifts(&self) -> bool {
+        self.viewer_gifts_option() == Some(true)
+    }
+    pub fn set_viewer_gifts(&mut self, enabled: bool) {
+        self.viewer_gifts = enabled;
+    }
+
+    pub fn viewer_gifts_mode(&self) -> Option<ViewerGiftsMode> {
+        self.viewer_gifts_mode
+    }
+
+    /// Write just the dashboard choice, even when opening it for one match.
+    pub fn remember_viewer_gifts_mode(
+        &mut self,
+        dir: &Path,
+        mode: ViewerGiftsMode,
+    ) -> io::Result<()> {
+        if self.viewer_gifts_mode != Some(mode) {
+            profile_file::update(dir, |bytes| {
+                set_ini_values(
+                    bytes,
+                    VERA_SECTION,
+                    &[("ViewerGiftsMode", mode.settings_name())],
+                )
+            })?;
+            self.viewer_gifts_mode = Some(mode);
+        }
+        Ok(())
+    }
+
     pub fn cheat_rpc_default(&self) -> bool {
         self.skirmish_cheats() && self.cheat_rpc
     }
@@ -3292,6 +3339,24 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             written.contains("SkipIntro=yes") && !written.contains("SkipStartupLogo"),
             "{written}"
         );
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn viewer_gifts_local_setting_keeps_cheat_rpc_off() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(
+            &startup,
+            b"[VERA]\nCheatRpc=yes\nDiscordPresence=no\nTeammateCursors=no\n",
+        )
+        .retained_profile;
+        assert!(!profile.viewer_gifts());
+        profile.set_viewer_gifts(true);
+        let saved = profile.transform_settings(b"");
+        let loaded = load_snapshot(&startup, &saved).retained_profile;
+        assert!(loaded.viewer_gifts());
+        assert!(!loaded.discord_presence() && !loaded.teammate_cursors());
+        assert!(!loaded.skirmish_cheats() && !loaded.cheat_rpc_default());
     }
 
     #[test]

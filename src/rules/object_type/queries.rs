@@ -1133,10 +1133,7 @@ impl ObjectType {
     /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
     /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
     /// switched on reads the key; the stock answer is true.
-    pub fn building_radio_link_sync_owner(
-        &self,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
+    pub fn building_radio_link_sync_owner(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         if !rules.phobos() {
             return true;
         }
@@ -1450,6 +1447,71 @@ impl ObjectType {
     /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
     pub fn open_transport_damage_multiplier(&self) -> Option<f32> {
         self.open_transport_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::ReloadInTransport`.
+    pub fn reload_in_transport(&self) -> Option<bool> {
+        self.reload_in_transport
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_RangeBonus`.
+    pub fn open_topped_range_bonus(&self) -> Option<i32> {
+        self.open_topped_range_bonus
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_WarpDistance`.
+    pub fn open_topped_warp_distance(&self) -> Option<i32> {
+        self.open_topped_warp_distance
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_IgnoreRangefinding`.
+    pub fn open_topped_ignore_rangefinding(&self) -> Option<bool> {
+        self.open_topped_ignore_rangefinding
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfDeactivated`.
+    pub fn open_topped_allow_firing_if_deactivated(&self) -> Option<bool> {
+        self.open_topped_allow_firing_if_deactivated
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfAttackedByLocomotor`.
+    pub fn open_topped_allow_firing_if_attacked_by_locomotor(&self) -> Option<bool> {
+        self.open_topped_allow_firing_if_attacked_by_locomotor
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_ShareTransportTarget`.
+    pub fn open_topped_share_transport_target(&self) -> Option<bool> {
+        self.open_topped_share_transport_target
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`.
+    pub fn open_topped_decloak_to_fire(&self) -> Option<bool> {
+        self.open_topped_decloak_to_fire
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`.
+    pub fn open_transport_range_bonus(&self) -> Option<i32> {
+        self.open_transport_range_bonus
+    }
+
+    /// Phobos `TechnoTypeExt::Ammo_Shared`.
+    pub fn ammo_shared(&self) -> bool {
+        self.ammo_shared
+    }
+
+    /// Phobos `TechnoTypeExt::Ammo_Shared_Group`, default `-1` (wildcard).
+    pub fn ammo_shared_group(&self) -> i32 {
+        self.ammo_shared_group.unwrap_or(-1)
+    }
+
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner`.
+    pub fn passengers_sync_owner(&self) -> Option<bool> {
+        self.passengers_sync_owner
+    }
+
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner_RevertOnExit`.
+    pub fn passengers_sync_owner_revert_on_exit(&self) -> Option<bool> {
+        self.passengers_sync_owner_revert_on_exit
     }
 
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
@@ -2191,6 +2253,15 @@ impl ObjectType {
         // ctor710FA5=-1. Unknown/empty later reads retain a valid override.
         self.mind_cleared_sound = section
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
+        self.overload_death_sound = section.and_then(|section| {
+            crate::rules::phobos_switch::phobos_read(|| {
+                SoundRegistry::read_nullable_reference(
+                    Some(sounds),
+                    section,
+                    "Overload.DeathSound",
+                )
+            })
+        });
         if self.category == ObjectCategory::Building {
             let wall_cue = |key| {
                 section.and_then(|section| {
@@ -2306,6 +2377,7 @@ impl ObjectType {
             .iter()
             .chain(&self.cloak_sounds)
             .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
+            .chain([&self.overload_death_sound])
             .flatten();
         let airstrike_voices = [false, true]
             .into_iter()

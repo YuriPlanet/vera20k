@@ -282,9 +282,9 @@ registered object list as `phobos-auto-death-objects-v1`.
   shroud test still runs, and the disguise test is bypassed as the source
   jump does.
 - `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` reaches its revert branch
-  only through Phobos `Passengers.SyncOwner` (`Ext/Techno/Hooks.Transport.cpp`);
-  VERA has no SyncOwner owner, so that latch is currently always false. The
-  rest of the owner-change keys are live.
+  through Phobos `Passengers.SyncOwner` (`Ext/Techno/Hooks.Transport.cpp`);
+  VERA's transport-exit revert holds the latch across the owner restore, and
+  the rest of the owner-change keys are live.
 - Phobos limbo-delivered superweapon buildings register in
   `ScenarioExt::AutoDeathObjects` and start their countdown at delivery
   (`Ext/SWType/FireSuperWeapon.cpp:161-168`); VERA has no limbo-delivery

@@ -193,6 +193,8 @@ pub struct MatchRules {
     pub unit_rebalance: bool,
     pub retail_pathfinding: bool,
     pub skirmish_cheats: bool,
+    /// Local desktop preference. Absent on platforms without TikFinity.
+    pub viewer_gifts: Option<bool>,
     pub building_production_queue: bool,
     pub auto_repair: bool,
     pub dropship_loadout: bool,
@@ -218,6 +220,7 @@ impl MatchRules {
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::UnitRebalance => Some(&mut self.unit_rebalance),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
+            GameOptionsControl::ViewerGifts => self.viewer_gifts.as_mut(),
             GameOptionsControl::BuildingProductionQueue => {
                 Some(&mut self.building_production_queue)
             }
@@ -281,6 +284,7 @@ pub enum GameOptionsControl {
     NoHarvesterAutoAttack,
     TerrainDeformation,
     SkirmishCheats,
+    ViewerGifts,
     ExtraUpgradeCrates,
     /// Button on the dedicated Superweapons page that resets per-weapon overrides.
     SuperweaponsReset,
@@ -298,7 +302,7 @@ pub enum GameOptionsControl {
 }
 
 /// Every control in paint order.
-const CONTROLS: [GameOptionsControl; 22] = [
+const CONTROLS: [GameOptionsControl; 23] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -310,6 +314,7 @@ const CONTROLS: [GameOptionsControl; 22] = [
     GameOptionsControl::NoHarvesterAutoAttack,
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
+    GameOptionsControl::ViewerGifts,
     GameOptionsControl::ExtraUpgradeCrates,
     GameOptionsControl::FixOriginalBugs,
     GameOptionsControl::Pathfinding,
@@ -370,6 +375,7 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => 1,
             Self::TerrainDeformation => 2,
             Self::SkirmishCheats => 3,
+            Self::ViewerGifts => 33,
             Self::Ok => 4,
             Self::Slider(GameOptionsSlider::TechLevel) => 6,
             Self::Bases => 7,
@@ -422,7 +428,7 @@ impl GameOptionsControl {
     ];
 
     /// Every checkbox control Skirmish Game Options can display across pages.
-    pub const ALL_CHECKBOXES: [Self; 14] = [
+    pub const ALL_CHECKBOXES: [Self; 15] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -437,6 +443,7 @@ impl GameOptionsControl {
         Self::BuildingProductionQueue,
         Self::AutoRepair,
         Self::DropshipLoadout,
+        Self::ViewerGifts,
     ];
 
     /// The control's caption.
@@ -455,6 +462,7 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_LABEL,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
+            Self::ViewerGifts => "VERA:ViewerGifts",
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
             Self::SuperweaponsReset => superweapons::RESET_LABEL,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
@@ -485,6 +493,7 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_HELP,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
+            Self::ViewerGifts => "VERA:ViewerGiftsHelp",
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
             Self::SuperweaponsReset => superweapons::HELP,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
@@ -625,10 +634,17 @@ impl GameOptionsBox {
     }
 
     fn visible_checkboxes(&self) -> impl Iterator<Item = GameOptionsControl> + '_ {
-        self.visible.iter().filter_map(|&key| {
+        // Keep the local integration outside shared rule profiles. Show it
+        // beside Allow cheat codes, or last if a profile hides that option.
+        let show = self.rules.viewer_gifts.is_some();
+        let separate = show && !self.visible.contains(&SkirmishControlKey::SkirmishCheats);
+        self.visible.iter().flat_map(move |&key| {
             let control = GameOptionsControl::from_skirmish_key(key);
-            matches!(control, GameOptionsControl::Slider(_)).then_some(()).is_none().then_some(control)
-        })
+            let checkbox = (!matches!(control, GameOptionsControl::Slider(_))).then_some(control);
+            let gifts = (show && key == SkirmishControlKey::SkirmishCheats)
+                .then_some(GameOptionsControl::ViewerGifts);
+            checkbox.into_iter().chain(gifts)
+        }).chain(separate.then_some(GameOptionsControl::ViewerGifts))
     }
 
     /// Sliders displayed on the active page (all visible sliders sit on page 0).
@@ -1418,6 +1434,33 @@ mod tests {
         fn rules(&self) -> MatchRules {
             self.1.game_options().unwrap().rules
         }
+    }
+
+    #[test]
+    fn viewer_gifts_checkbox_toggles_without_changing_cheats() {
+        let mut open = Open::all_visible(MatchRules {
+            viewer_gifts: Some(false),
+            ..Default::default()
+        });
+        let control = GameOptionsControl::ViewerGifts;
+        let rect = layout()
+            .placement_for(open.1.game_options().unwrap())
+            .checkbox_rect(control)
+            .unwrap();
+        for enabled in [true, false] {
+            let (x, y) = (rect.x + 4, rect.y + 8);
+            assert_eq!(open.mouse_down(x, y), [PageCue::Checkbox]);
+            open.mouse_up(x, y);
+            assert_eq!(open.rules().viewer_gifts, Some(enabled));
+            assert!(!open.rules().skirmish_cheats);
+        }
+        let other = Open::all_visible(MatchRules::default());
+        assert!(
+            layout()
+                .placement_for(other.1.game_options().unwrap())
+                .checkbox_rect(control)
+                .is_none()
+        );
     }
 
     #[test]

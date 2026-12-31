@@ -61,8 +61,8 @@ impl TacticalCaptureSession {
                             Ok(coord) => (Some([coord.x, coord.y, coord.z]), None),
                             Err(cause) => (None, Some(cause)),
                         };
-                    let tracker_cell = entity.air_tracker_cell();
-                    let slot_cell = entity.air_slot_cell();
+                    let tracker_cell = sim.entities().air_tracker_cell(id);
+                    let slot_cell = sim.entities().air_slot_cell(id);
                     // Read the active Walk owner's retained coordinates and
                     // moving byte. Nav and fresh ground samples cannot stand
                     // in for its paid head or destination; other active classes
@@ -116,8 +116,8 @@ impl TacticalCaptureSession {
                         "air": {
                             "tracker_cell_560": [tracker_cell.0, tracker_cell.1],
                             "slot_cell_564": [slot_cell.0, slot_cell.1],
-                            "spatial_bucket": entity.air_spatial_bucket(),
-                            "spatial_enter_order": entity.air_spatial_enter_order(),
+                            "spatial_bucket": sim.entities().air_spatial_bucket(id),
+                            "spatial_enter_order": sim.entities().air_spatial_enter_order(id),
                             "current_cell_slot_holder": sim.air_slots().holder(
                                 entity.position.rx(), entity.position.ry()),
                             "tracker_cell_slot_holder": sim.air_slots().holder(

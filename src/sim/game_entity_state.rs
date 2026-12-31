@@ -433,11 +433,6 @@ pub struct Attachments {
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
     emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
-    /// Foot's independent tracker Cell, slot-notification Cell and retained
-    /// airborne-vector membership. Only the shared Foot air owner writes them.
-    /// `None` represents `FootAirState::new(self.stable_id)`.
-    #[serde(default)]
-    foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
     /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
     /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
     /// [`PassengerRole`] that `sim::passenger` owns.
@@ -729,6 +724,12 @@ pub struct Seldom {
     /// (`Ext/House/Hooks.cpp:225`).
     #[serde(default)]
     pub phobos_revert_on_exit_latch: crate::sim::auto_death_state::RevertOnExitLatch,
+    /// Phobos `FootExt::OriginalPassengerOwner` (`Ext/Foot/Body.h`): the
+    /// passenger's owner when it boarded a transport whose
+    /// `Passengers.SyncOwner` and `Passengers.SyncOwner.RevertOnExit` both
+    /// resolve true. Saved and hashed when present.
+    #[serde(default)]
+    pub original_passenger_owner: Option<InternedId>,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -1085,6 +1086,12 @@ pub struct Seldom {
     /// [`Self::shield`] is absent meanwhile.
     #[serde(default)]
     pub saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+    /// Phobos `TechnoExt::CanCloakDuringRearm` (`Ext/Techno/Body.h:49`):
+    /// whether the weapon that started the current rearm timer has
+    /// `DecloakToFire=no`. Written by `GameEntity::rearm_after_fire` and read
+    /// by `CanAutoCloak`'s rearm gate while Phobos plays.
+    #[serde(default)]
+    can_cloak_during_rearm: bool,
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt
@@ -1313,6 +1320,12 @@ impl GameEntity {
         &mut self.seldom.passenger_deletion_timer
     }
 
+    /// Phobos `TechnoExt::CanCloakDuringRearm`, set by the weapon that last
+    /// started this object's rearm timer (`0x6FCFE0`, `rearm_after_fire`).
+    pub fn can_cloak_during_rearm(&self) -> bool {
+        self.seldom.can_cloak_during_rearm
+    }
+
     /// Infantry+6D9: building survivor identity, not Type.Nominal.
     /// Added_To_Game502C3C skips its active counter; UI-name51F2C0 uses
     /// TXT_TECHNICIAN. The flag persists across placement and capture.
@@ -1470,6 +1483,12 @@ impl GameEntity {
         self.seldom.ammo.as_mut()
     }
 
+    /// Drops the ammo component for a passenger whose type still authors ammo.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_ammo_for_test(&mut self) {
+        self.seldom.ammo = None;
+    }
+
     /// Building442C81, Unit735592, Infantry517D69 and Aircraft414033 writes.
     pub fn initialize_ammo_from_type(&mut self, object: &crate::rules::object_type::ObjectType) {
         let ammo = TechnoAmmo::from_type(object);
@@ -1496,8 +1515,21 @@ impl GameEntity {
         damage: i32,
         now: i32,
     ) {
+        if self.reduce_ammo_readiness(object, damage) {
+            self.start_reloading_ammo(object, now);
+        }
+    }
+
+    /// The count write of [`Self::reduce_ammo_for_damage`], without the
+    /// trailing `StartReloading`. World callers run the Phobos shared-ammo
+    /// hook between the two steps. Answers whether an ammo owner was ready.
+    pub fn reduce_ammo_readiness(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        damage: i32,
+    ) -> bool {
         if !object.damage_reduces_readiness {
-            return;
+            return false;
         }
         if let Some(ammo) = self.ammo_mut() {
             ammo.reduce_readiness(
@@ -1506,7 +1538,9 @@ impl GameEntity {
                 object.ammo,
                 object.readiness_reduction_multiplier,
             );
-            self.start_reloading_ammo(object, now);
+            true
+        } else {
+            false
         }
     }
 
@@ -1559,6 +1593,21 @@ impl GameEntity {
         is_moving: impl FnOnce(&Self) -> Option<bool>,
     ) -> Result<(), String> {
         if !object.mobile_fire {
+            self.reanchor_unit_reload_for_motion(object, now, is_moving)?;
+        }
+        self.reload_techno_ammo(object, now, ares);
+        Ok(())
+    }
+
+    /// The MobileFire clock re-anchor at the head of [`Self::reload_unit_ammo`]
+    /// (`UnitClass::Reload736CA0` before its inherited Techno Reload).
+    pub fn reanchor_unit_reload_for_motion(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        is_moving: impl FnOnce(&Self) -> Option<bool>,
+    ) -> Result<(), String> {
+        if !object.mobile_fire {
             let moving = is_moving(self).ok_or_else(|| {
                 "Unit Reload736CA0 requires ILocomotion+10 (E_POINTER)".to_owned()
             })?;
@@ -1569,7 +1618,6 @@ impl GameEntity {
                     .start(now, remaining.wrapping_add(1));
             }
         }
-        self.reload_techno_ammo(object, now, ares);
         Ok(())
     }
 
@@ -1634,20 +1682,35 @@ impl GameEntity {
         now: i32,
         ares: bool,
     ) {
-        if self.techno_ammo_reloads(object, now) {
-            let ammo = self.ammo_mut().unwrap();
-            if ares {
-                ammo.reload_rounds(
-                    object.techno_combat().ammo().reload_amount(ammo.current()),
-                    object.ammo,
-                );
-            } else {
-                ammo.reload_round();
-            }
+        if self.reload_techno_ammo_round(object, now, ares) {
             // Foot/Unit Mark(2)4D3780 returns immediately, before any
             // callback or spatial write. No redraw event is synthesized.
             self.start_reloading_ammo(object, now);
         }
+    }
+
+    /// The round addition of [`Self::reload_techno_ammo`] without its trailing
+    /// `StartReloading` (`0x6FB080`). World callers run the Phobos shared-ammo
+    /// hook between the two steps. Answers whether a round was added.
+    pub fn reload_techno_ammo_round(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        ares: bool,
+    ) -> bool {
+        if !self.techno_ammo_reloads(object, now) {
+            return false;
+        }
+        let ammo = self.ammo_mut().unwrap();
+        if ares {
+            ammo.reload_rounds(
+                object.techno_combat().ammo().reload_amount(ammo.current()),
+                object.ammo,
+            );
+        } else {
+            ammo.reload_round();
+        }
+        true
     }
 
     /// Techno+0x284, the Chronosphere warp-in's frames.
@@ -3116,8 +3179,6 @@ mod ext_state_modifiers_entity;
 mod game_entity_attach_effect_entity;
 #[path = "game_entity/emp_entity.rs"]
 mod game_entity_emp_entity;
-#[path = "game_entity/foot_air_entity.rs"]
-mod game_entity_foot_air_entity;
 #[path = "game_entity/pip_fill_entity.rs"]
 mod game_entity_pip_fill_entity;
 #[path = "infantry_entity.rs"]

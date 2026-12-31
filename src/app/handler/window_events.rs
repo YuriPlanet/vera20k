@@ -26,6 +26,25 @@ impl App {
             }
             return;
         }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if let Some(state) = self.state.as_mut()
+            && _id != state.platform.window.id()
+        {
+            state.platform.handle_dashboard_event(
+                _id,
+                event,
+                state.match_state.cheat_panel_mut(),
+                &mut state.audio,
+            );
+            state.match_state.cheat_panel_mut().persist_gift_mode(
+                &mut state.settings,
+                state
+                    .config
+                    .game_config()
+                    .map(|cfg| cfg.paths.settings_dir()),
+            );
+            return;
+        }
         // Android may deliver a queued redraw after suspension. Keep focus and
         // input-release events flowing, but never render on a destroyed surface.
         #[cfg(target_os = "android")]
@@ -1380,6 +1399,29 @@ impl App {
                 | WindowEvent::CursorLeft { .. } => {}
                 _ => return true,
             }
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if let WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } = event
+            && event.state.is_pressed()
+            && state.platform.modifiers.live().control_key()
+            && state.platform.modifiers.live().alt_key()
+            && crate::app::cheat_panel_runtime::viewer_gifts_available(
+                state.frontend.chrome.screen(),
+                state.match_state.cheat_admission_facts(),
+                &state.match_state.sim_runtime,
+            )
+            && state.match_state.cheat_panel_mut().dashboard_shortcut(
+                state.platform.modifiers.live(),
+                event.physical_key,
+                event.repeat,
+            )
+        {
+            state.platform.window.request_redraw();
+            return true;
         }
         if Self::handle_status_screen_event(state, event, event_loop) {
             return true;
