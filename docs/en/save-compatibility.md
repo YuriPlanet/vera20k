@@ -18,7 +18,14 @@ description (for example `(v0.5.3)`). New saves and saves written by Convert
 record the version of the build that wrote them in the snapshot header. Older
 saves without that field fall back to the release mapped to their layout, and
 this build's own layout shows this build's version. The label is display-only
-and is not saved in the description.
+and is not saved in the description. `build_version` records the game build
+only; a mod's name and version are not stored. A save from a modded game
+carries its processed rules, including the extension switches and inputs the
+match ran with, and ordinary Wasm module slots carry their saved module binary
+and state, so restoring uses that saved module code instead of the currently
+installed `rules.wasm`. The installed mod still has to provide the matching
+resources the load binds (fixed ART is checked against the save), so load a
+modded save with the same mod and assets.
 
 Loading requires the resources used by the save. Ordinary single-player loads
 use the save's retained processed rules; the recorded rules digest is
@@ -255,10 +262,12 @@ earlier layout converts with an empty routine map.
 
 Layout `0xF88A2CE0` adds the writing build's version (`build_version`) to the
 snapshot and its header. Layout `0x97E304EA` merges that change with the
-Kratos AttachEffect layout and adds no saved fields. Earlier saves migrate with
-an empty version field; the converter then records this build's version in the
-converted snapshot, while an untouched older file in the list falls back to
-its layout's release.
+Kratos AttachEffect layout, layout `0x9B2E75EB` merges it with main's
+cloak-field layout `0xC0F5D3D6`, and layout `0xD86A0673` merges it with VERA's
+Computer Takeover layout `0xE94AE689`; these merge layouts add no saved
+fields. Earlier saves migrate with an empty version field; the converter then
+records this build's version in the converted snapshot, while an untouched
+older file in the list falls back to its layout's release.
 
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it
