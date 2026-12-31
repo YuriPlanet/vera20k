@@ -271,6 +271,7 @@ impl<'a> EntryReadContext<'a> {
             self.entities.mission_at(slot),
             core.foot_occupation_enabled().get(),
             frame,
+            self.entities.invulnerability_at(slot),
         ))
     }
 

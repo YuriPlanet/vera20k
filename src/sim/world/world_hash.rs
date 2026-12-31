@@ -545,6 +545,7 @@ impl Simulation {
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
                 slot.kratos_aircraft_attitude(),
+                slot.invulnerability(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1607,6 +1608,7 @@ fn entity_digest(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1625,6 +1627,7 @@ fn entity_digest(
         gattling,
         kratos_aircraft_attitude,
         slot.rare_links(),
+        invulnerability,
         slave_managers,
         spawn_managers,
         miners,

@@ -32,6 +32,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.gattling(id),
                 store.kratos_aircraft_attitude(id),
                 store.rare_links(id),
+                store.invulnerability(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,

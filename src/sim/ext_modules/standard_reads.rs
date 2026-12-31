@@ -1533,7 +1533,7 @@ impl<'a> StandardSeatView<'a> {
             return (-1, Status::Ok);
         }
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability(),
+            sim.entities().invulnerability(id).as_ref(),
             sim.session().binary_frame(),
         ) {
             // Native visible_strike_building_damage returns 0 for an
@@ -2661,7 +2661,7 @@ impl<'a> StandardSeatView<'a> {
             return (0, Status::Ok);
         }
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            target_entity.invulnerability(),
+            sim.entities().invulnerability(target_id).as_ref(),
             sim.session().binary_frame(),
         ) {
             return (0, Status::Ok);
@@ -3071,7 +3071,7 @@ impl<'a> StandardSeatView<'a> {
             || kind.jumpjet
             || kind.balloon_hover
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability(),
+                sim.entities().invulnerability(actor).as_ref(),
                 frame,
             )
         {
@@ -3656,7 +3656,7 @@ impl<'a> StandardSeatView<'a> {
         }
         let frame = sim.session().binary_frame();
         let invulnerable = crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability(),
+            sim.entities().invulnerability(id).as_ref(),
             frame,
         );
         (i64::from(invulnerable), Status::Ok)
@@ -4311,11 +4311,9 @@ impl<'a> StandardSeatView<'a> {
                 (i64::from(warping), Status::Ok)
             }
             "InvulnerabilityLeft" => {
-                use crate::sim::superweapon::invulnerability::{
-                    ares_curtain_time_left, is_invulnerable,
-                };
-                let left = if is_invulnerable(entity.invulnerability(), frame) {
-                    i64::from(ares_curtain_time_left(entity, frame).max(0))
+                use crate::sim::superweapon::invulnerability::is_invulnerable;
+                let left = if is_invulnerable(sim.entities().invulnerability(id).as_ref(), frame) {
+                    i64::from(sim.entities().ares_curtain_time_left(id, frame).max(0))
                 } else {
                     0
                 };
@@ -4836,15 +4834,9 @@ impl<'a> StandardSeatView<'a> {
                 // `VisibleEnemyInvulnerable` instead.
                 if !own { return Some(HIDDEN); }
                 let frame = sim.session().binary_frame();
-                let active = crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
-                    frame,
-                );
-                let kind = if active {
-                    entity.invulnerability().map(|state| state.kind())
-                } else {
-                    None
-                };
+                let kind = sim.entities().invulnerability(entity.stable_id())
+                    .filter(|state| state.is_active(frame as i32))
+                    .map(|state| state.kind());
                 use crate::sim::superweapon::invulnerability::InvulnKind;
                 match name {
                     "InvulnerabilityKind" => {

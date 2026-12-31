@@ -244,6 +244,20 @@ impl App {
         {
             return ServiceWake::Return;
         }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && !state.platform.capture.running()
+            && !Self::invisible_spawn_window(&state.platform, &state.external_launch)
+        {
+            self.discord_presence.update(
+                state.settings.discord_presence(),
+                &state.frontend,
+                &state.match_state,
+                &state.maps,
+                &state.strings,
+            );
+        }
         Self::follow_window_full_screen(
             &mut state.platform,
             &state.config,

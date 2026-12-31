@@ -2477,9 +2477,7 @@ fn penetrates_iron_curtain_gates_attachment_on_curtained_targets() {
     let frame = sim.session.binary_frame();
     sim.substrate
         .entities
-        .get_mut(target)
-        .unwrap()
-        .set_invulnerability(Some(
+        .set_invulnerability(target, Some(
             crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(frame as i32, 100),
                 crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
