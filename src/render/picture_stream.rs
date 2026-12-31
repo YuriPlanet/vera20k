@@ -48,23 +48,10 @@ const FAILED: u8 = 4;
 /// summary.
 const NO_ROOM: u8 = 5;
 
-/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB`. Desktop
-/// keeps half for the HD pages so the rest of the renderer (the sprite,
-/// picture and model pages, render targets and the swapchain) has room on
-/// 4 GiB cards; a shared-memory GPU leaves more to the rest of the process.
-/// A phone or tablet screen of about 4 million pixels shows a few pages'
-/// worth of frames at once, and its memory is shared with the whole app, so
-/// its pool is smaller still.
-#[cfg(not(any(target_os = "android", target_os = "horizon")))]
-const DEFAULT_BUDGET_MB: u64 = 512;
-#[cfg(target_os = "android")]
-const DEFAULT_BUDGET_MB: u64 = 256;
-#[cfg(target_os = "horizon")]
-const DEFAULT_BUDGET_MB: u64 = 192;
-/// A desktop GPU that draws from shared system memory (`shared_memory_graphics`)
-/// gets this smaller HD page budget unless the environment overrides it.
-#[cfg(not(any(target_os = "android", target_os = "horizon")))]
-const SHARED_MEMORY_BUDGET_MB: u64 = 256;
+/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB` lives in
+/// `render::gpu_memory` together with the combined budget shared by all HD
+/// picture streams (the sprite atlas's streamed pictures and HD voxel
+/// pictures).
 /// An HD page's side in texels (or the device's limit): about 36 MiB with
 /// its mips, index plane and house layer, so a full budget is a few dozen
 /// pages and an eviction frees a small part of it. 512 game pixels for 4x
@@ -95,6 +82,13 @@ const THREADS: bool = !cfg!(all(
     target_arch = "wasm32",
     target_os = "unknown"
 ));
+
+// One-shot fault injection for the production upload → error scope →
+// fallback path in the GPU regression test.
+#[cfg(all(test, tests_render_a_r))]
+thread_local! {
+    static FAIL_NEXT_HD_PAGE_OOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The streamed HD copies of the sprite atlas's picture frames: what each
 /// frame and key has, the demand the draws record, the decode workers and
@@ -205,33 +199,7 @@ struct KeyStream {
 
 impl Default for PictureStream {
     fn default() -> Self {
-        let budget_mb = std::env::var("VERA_PICTURE_HD_BUDGET_MB")
-            .ok()
-            .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or_else(default_budget_mb);
-        Self::with_limits(budget_mb.saturating_mul(1 << 20), u32::MAX)
-    }
-}
-
-/// The default HD page budget without `VERA_PICTURE_HD_BUDGET_MB`: desktop
-/// GPUs keep half of the old 1 GiB pool, shared-memory GPUs a quarter.
-fn default_budget_mb() -> u64 {
-    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
-    {
-        desktop_budget_mb(gpu_memory::shared_memory_adapter())
-    }
-    #[cfg(any(target_os = "android", target_os = "horizon"))]
-    {
-        DEFAULT_BUDGET_MB
-    }
-}
-
-#[cfg(not(any(target_os = "android", target_os = "horizon")))]
-fn desktop_budget_mb(shared_memory: bool) -> u64 {
-    if shared_memory {
-        SHARED_MEMORY_BUDGET_MB
-    } else {
-        DEFAULT_BUDGET_MB
+        Self::with_limits(gpu_memory::picture_hd_stream_budget_bytes(), u32::MAX)
     }
 }
 
@@ -679,7 +647,13 @@ impl PictureStream {
         if self.stopped || self.slots[slot as usize].state.load(Ordering::Relaxed) != PENDING {
             return;
         }
-        let can_add = u8::try_from(pages.len()).is_ok();
+        let new_page_bytes = page_bytes(self.pool.side(tile.scale), tile.scale);
+        let can_add = u8::try_from(pages.len()).is_ok()
+            && gpu_memory::picture_hd_pool_has_room(
+                self.memory_slot,
+                self.pool.bytes(),
+                new_page_bytes,
+            );
         let spare = self.spare(slot, &tile);
         let room = spare.map_or(tile.extent, |spare| self.slots[spare as usize].room);
         let place = match spare {
@@ -768,6 +742,7 @@ impl PictureStream {
         let released_bytes = self.pool.bytes();
         let budget = self.pool.budget;
         let retired = self.drop_hd_state_after_oom();
+        let mut retired_ok = true;
         if !retired.is_empty() {
             // Creating the tiny placeholders can fail too on a spent device;
             // catch it in its own scope so the stream simply stops rather than
@@ -785,19 +760,30 @@ impl PictureStream {
                     }
                 }
             } else {
+                retired_ok = false;
                 log::warn!(
                     "Picture HD: could not create placeholder pages after out-of-memory; old pages stay bound but unused"
                 );
             }
         }
-        log::warn!(
-            "Picture HD: out of GPU memory making a {side}px page at {scale}x; released {released_pages} pages ({released_bytes} bytes) and keep game-pixel pictures: {error:?}"
-        );
+        if retired_ok {
+            log::warn!(
+                "Picture HD: out of GPU memory making a {side}px page at {scale}x; released {released_pages} pages ({released_bytes} bytes) and keep game-pixel pictures: {error:?}"
+            );
+        } else {
+            log::warn!(
+                "Picture HD: out of GPU memory making a {side}px page at {scale}x; stream stopped and keeps game-pixel pictures, old pages stay bound: {error:?}"
+            );
+        }
         crate::util::crash::breadcrumb("gpu/hd_oom_fallback", released_pages as u32);
+        gpu_memory::note_picture_hd_oom();
+        let frame = self.frame;
         gpu_memory::update_stream(
             self.memory_slot,
             PictureHdStats {
                 budget,
+                frame,
+                counts_frame: frame,
                 stopped: true,
                 ..Default::default()
             },
@@ -849,6 +835,7 @@ impl PictureStream {
             self.pool.pages.len() as u64,
             self.pool.bytes(),
             self.pool.budget,
+            self.frame,
             self.stopped,
         );
     }
@@ -1005,6 +992,8 @@ impl PictureStream {
                 frames_hd: resident as u64,
                 pending: pending as u64,
                 wanted: self.wanted.len() as u64,
+                frame: self.frame,
+                counts_frame: self.frame,
                 stopped: self.stopped,
             },
         );
@@ -1024,7 +1013,14 @@ fn create_hd_page(
     let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let page = PictureHdPage::empty(device, side, levels);
     let texture = page.texture(device, batch);
-    match crate::render::gpu::block_on(scope.pop()) {
+    let captured = crate::render::gpu::block_on(scope.pop());
+    #[cfg(all(test, tests_render_a_r))]
+    if FAIL_NEXT_HD_PAGE_OOM.with(|flag| flag.replace(false)) {
+        return Err(wgpu::Error::OutOfMemory {
+            source: Box::new(std::io::Error::other("injected HD page out-of-memory")),
+        });
+    }
+    match captured {
         Some(error) => Err(error),
         None => Ok((page, texture)),
     }
@@ -1733,10 +1729,122 @@ mod tests {
         assert!(stream.files.iter().all(|file| !file.busy));
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     #[test]
-    fn desktop_hd_budget_drops_for_shared_memory_graphics() {
-        assert_eq!(desktop_budget_mb(false), 512);
-        assert_eq!(desktop_budget_mb(true), 256);
+    #[ignore = "requires a wgpu adapter"]
+    fn hd_page_oom_through_upload_retires_pages_and_stops_stream() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter =
+            crate::render::gpu::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: None,
+                ..Default::default()
+            }))
+            .expect("explicit GPU regression test requires a wgpu adapter");
+        let (device, queue) =
+            crate::render::gpu::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("HD OOM regression device"),
+                ..Default::default()
+            }))
+            .expect("request offscreen test device");
+        let batch =
+            BatchRenderer::new_with_device(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut stream = PictureStream::default();
+        let file: PictureFile = ("BOOM.png".into(), Some([4, 4]));
+        let bytes =
+            crate::assets::mix_archive::SharedBytes::from(std::sync::Arc::<[u8]>::from(&[0u8][..]));
+        stream.add_file(
+            file.clone(),
+            HdSource {
+                bytes: crate::render::picture_atlas::PictureBytes {
+                    picture: bytes,
+                    mask: None,
+                },
+                canvas: [4, 4],
+                scale: 4,
+            },
+            16384,
+        );
+        let id0 = PictureFrameId {
+            file: file.0.clone(),
+            size: file.1,
+            frame: 0,
+            deferred: false,
+        };
+        let id1 = PictureFrameId {
+            file: file.0.clone(),
+            size: file.1,
+            frame: 1,
+            deferred: false,
+        };
+        stream.add_frame(&id0, [0, 0], [4, 4]);
+        stream.add_frame(&id1, [0, 0], [4, 4]);
+        let entry = ShpSpriteEntry {
+            custom_palette: false,
+            uv_origin: [0.5, 0.5],
+            uv_size: [0.1, 0.1],
+            pixel_size: [4.0, 4.0],
+            offset_x: -4.0,
+            offset_y: -4.0,
+            canvas_rect: [-4.0, -4.0, 8.0, 8.0],
+            extended: true,
+            page: 3,
+            source_palette: 0,
+        };
+        stream.add_key(&key(0), &id0, &entry);
+        stream.add_key(&key(1), &id1, &entry);
+        stream.pool.page_side = 32;
+        stream.pool.max_side = 32;
+        stream.pool.budget = 2 * page_bytes(32, 4);
+        stream.frame = 1;
+        stream.active = true;
+        stream.slots[0].state.store(PENDING, Ordering::Relaxed);
+        stream.slots[1].state.store(PENDING, Ordering::Relaxed);
+        let rgba = vec![255u8; 16 * 16 * 4];
+        let sprite0 = hd_page_sprite(&rgba, None, [4, 4], 4, [0, 0], [4, 4], HouseColor::Own);
+        let sprite1 = hd_page_sprite(&rgba, None, [4, 4], 4, [0, 0], [4, 4], HouseColor::Own);
+        let tile0 = HdTile::new(&sprite0);
+        let tile1 = HdTile::new(&sprite1);
+        let entries = HashMap::from([(key(0), entry), (key(1), entry)]);
+        let mut pages = Vec::new();
+        let mut picture_pages = HashSet::new();
+
+        stream.upload(
+            &device,
+            &queue,
+            &batch,
+            &mut pages,
+            &mut picture_pages,
+            &entries,
+            0,
+            tile0,
+        );
+        assert_eq!(pages.len(), 1);
+        assert_eq!((pages[0].width, pages[0].height), (32, 32));
+        assert!(stream.entry(&key(0)).is_some());
+        assert_eq!(stream.pool.pages.len(), 1);
+
+        FAIL_NEXT_HD_PAGE_OOM.with(|flag| flag.set(true));
+        stream.upload(
+            &device,
+            &queue,
+            &batch,
+            &mut pages,
+            &mut picture_pages,
+            &entries,
+            1,
+            tile1,
+        );
+
+        assert!(stream.stopped);
+        assert!(stream.pool.pages.is_empty());
+        assert_eq!(stream.pool.bytes(), 0);
+        assert_eq!(pages.len(), 1);
+        assert_eq!((pages[0].width, pages[0].height), (1, 1));
+        assert!(stream.entry(&key(0)).is_none());
+        assert!(stream.entry(&key(1)).is_none());
+        assert!(stream.slots.iter().all(|slot| slot.place.is_none()));
+        let _ = gpu_memory::take_picture_hd_oom_notice();
     }
 }
