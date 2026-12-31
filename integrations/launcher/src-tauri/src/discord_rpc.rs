@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use vera20k_util::util::discord_ipc::IpcSocket;
+use vera20k_util::util::discord_ipc::{IpcSocket, APPLICATION_ID};
 
 const RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
 
@@ -70,7 +70,7 @@ fn resolve_app_id(configured: Option<&str>) -> (Option<String>, &'static str) {
             return (Some(id), "env");
         }
     }
-    (None, "none")
+    (Some(APPLICATION_ID.to_owned()), "default")
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {
@@ -189,7 +189,20 @@ impl DiscordRpcManager {
                     }
                 };
 
-                while let Ok(cmd) = rx.recv() {
+                loop {
+                    let cmd = if enabled && desired_presence.is_some() && sock.is_none() {
+                        match rx.recv_timeout(RECONNECT_BACKOFF) {
+                            Ok(cmd) => cmd,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                RpcCommand::SetPresence(desired_presence.clone())
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else if let Ok(cmd) = rx.recv() {
+                        cmd
+                    } else {
+                        break;
+                    };
                     match cmd {
                         RpcCommand::Shutdown(done) => {
                             if let Some(s) = sock.take() {
@@ -217,6 +230,7 @@ impl DiscordRpcManager {
                                 }
                             }
                             let final_status = if !enabled {
+                                desired_presence = None;
                                 update_status(
                                     &worker_status,
                                     false,
@@ -306,8 +320,11 @@ impl DiscordRpcManager {
                             }
                         }
                         RpcCommand::SetPresence(next_presence) => {
-                            desired_presence = next_presence.clone();
                             if !enabled {
+                                continue;
+                            }
+                            desired_presence = next_presence;
+                            if desired_presence.is_none() && sock.is_none() {
                                 continue;
                             }
                             let Some(ref active_id) = app_id else {
@@ -434,6 +451,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn launcher_uses_the_game_application_unless_overridden() {
+        let (id, source) = resolve_app_id(None);
+        if source == "default" {
+            assert_eq!(id.as_deref(), Some(APPLICATION_ID));
+        } else {
+            assert_eq!(source, "env");
+            assert!(id.is_some());
+        }
+        assert_eq!(
+            resolve_app_id(Some("123456789012345678")),
+            (Some("123456789012345678".into()), "config")
+        );
+    }
+
+    #[test]
     fn validate_discord_app_id_enforces_snowflake_digits() {
         assert_eq!(
             validate_discord_app_id(" 123456789012345678 "),
@@ -476,14 +508,17 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
-        let st = rt.block_on(mgr.configure_async(true, None));
-        assert!(st.enabled);
+        let st = rt.block_on(mgr.configure_async(false, Some("123456789012345678".into())));
+        assert!(!st.enabled);
         assert!(!st.connected);
-        assert!(!st.has_app_id);
-        assert!(st.last_error.is_some());
+        assert!(st.has_app_id);
+        assert_eq!(st.app_id_source, "config");
+        assert!(st.last_error.is_none());
 
         let st_off = rt.block_on(mgr.configure_async(false, None));
         assert!(!st_off.enabled);
+        assert!(st_off.has_app_id);
+        assert!(matches!(st_off.app_id_source.as_str(), "default" | "env"));
         assert!(st_off.last_error.is_none());
 
         mgr.shutdown();

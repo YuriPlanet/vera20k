@@ -807,6 +807,19 @@ impl<V: Copy> CategoryIndex<V> {
     }
 }
 
+/// How TypeSelect's native ID match admits a building type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildingTypeSelectAdmission {
+    /// The ID match refuses the building type.
+    Refused,
+    /// RA2's ID-only match or YR's independent `UndeploysInto=` arm admits it
+    /// without `CanBeSelectedNow`'s TechnoClass checks.
+    Unconditional,
+    /// `BuildingClass::CanBeSelectedNow`'s type query admits the type; each
+    /// building must still pass its TechnoClass checks (`0x006FC030`).
+    CanBeSelectedNow,
+}
+
 /// Master container for all game data parsed from rules.ini.
 ///
 /// Name lookups are case-insensitive (matching the engine's find-or-allocate),

@@ -100,6 +100,9 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'MCV kan packas ihop',
       optNoHarv: 'Ingen autoattack på skördare',
       optExtraUpgradeCrates: 'Extra uppgraderingslådor',
+      optComputerTakeover: 'Datorn tar över',
+      computerTakeoverHelp:
+        'När en spelare lämnar eller tappar anslutningen spelar datorn basen tills spelaren är tillbaka. Matchen blir orankad.',
       upgradeCrateLimit: 'Gräns för uppgraderingslådor',
       upgradeCrateLimitOff: 'Av',
       optTerrainDeform: 'Terrängdeformation',
@@ -1057,7 +1060,6 @@ export const SV_LOCALE: ExtraLocaleBundle = {
     Resources: 'Resurser',
     Restart: 'Starta om',
     Restore: 'Återställ',
-    'Resume Match': 'Återuppta match',
     'Retail Assets (ra2_dir)': 'Originalresurser (ra2_dir)',
     'Retail Default': 'Originalstandard',
     'Retail YR': 'Original-YR',

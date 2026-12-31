@@ -107,9 +107,11 @@ fn player_proxy_manual_records_hold_only_what_they_command() {
         .write_into(&mut cameo);
     let special = SpecialPlaceRecord { house_id, frame, type_index: 0, cell: (12, 10) }.encode().unwrap();
     let planning = CommandRecord::encode(0x2B, i32::from(house_id), frame, header.payload()).unwrap();
+    let here = scene.sim.encode_presence_record(owner, true, 0).unwrap();
     assert_eq!(left(cameo), (true, [true, false, true, true]));
     assert_eq!(left(place(0, 12, 10)), (true, [true, true, false, true]));
     assert_eq!(left(place(-1, 0, 0)), (false, [true; 4]), "a finished unit leaves by itself");
+    assert_eq!(left(here), (false, [true; 4]), "the game says by itself that its player is here");
     assert_eq!(left(special), (true, [true, true, true, false]));
     assert_eq!(left(planning), (true, [false, true, true, true]));
     assert_eq!(left(stop(actor)), (true, [false, true, true, true]));

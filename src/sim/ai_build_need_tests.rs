@@ -601,6 +601,342 @@ fn a_house_with_a_refinery_and_a_war_factory_rebuilds_its_harvester() {
     assert!(!hunting(&sim, owner));
 }
 
+/// The factory builds a building or a vehicle and has paid so much for it.
+fn begins(sim: &mut Simulation, rules: &RuleSet, factory: u64, (name, paid): (&str, i32)) {
+    let owner = sim.substrate.entities.get(factory).unwrap().owner();
+    let object = rules.object(name).unwrap();
+    if object.category == ObjectCategory::Building {
+        yard_builds(sim, rules, owner, factory, name);
+    } else {
+        let unit = rules.type_array_index(ObjectCategory::Vehicle, name);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house
+            .ai_unit_choices_mut()
+            .set(UnitChoiceKind::Unit, unit.unwrap());
+        let effects = &mut FrameEffects::default();
+        crate::sim::production::factory_ai(sim, rules, factory, None, effects);
+    }
+    sim.production
+        .factories_mut()
+        .test_building_factory_mut(factory)
+        .expect("a factory at work")
+        .set_balance_for_test(object.cost - paid);
+}
+
+/// What these factories build, and what they have paid for it.
+fn orders(sim: &Simulation, rules: &RuleSet, factories: &[u64]) -> String {
+    let order = |&factory: &u64| {
+        let factory = sim.production.factories().building_factory(factory)?;
+        let name = sim.interner.resolve(factory.object()?.type_id);
+        let paid = rules.object(name)?.cost - factory.balance();
+        Some(format!("{name} {paid}"))
+    };
+    let orders: Vec<_> = factories.iter().filter_map(order).collect();
+    orders.join(", ")
+}
+
+/// [`RULES`] by which a player could order a miner and a refinery too.
+fn player_rules() -> String {
+    RULES
+        .replace("[HARV]\n", "[HARV]\nTechLevel=1\n")
+        .replace("[REFN]\n", "[REFN]\nTechLevel=1\n")
+}
+
+/// The buildings that a computer holds for a player who may come back.
+fn held_base(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    buildings: &[(&str, (u16, u16))],
+) -> Vec<u64> {
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.seat_stand_in_for_test();
+    house.enable_scripted_production();
+    plan(sim, rules, owner, buildings)
+}
+
+/// VERA: such a base has the need for as long as it has no miner, however much
+/// money it holds. While a refinery goes up, its miner is still to come and
+/// the other orders go on.
+#[test]
+fn a_held_base_watches_its_money_while_it_has_no_income() {
+    let ini = player_rules().replace("[REFN]\n", "[REFN]\nFreeUnit=HARV\n");
+    for (miner, goes_up, need, left) in [
+        (false, false, true, ""),
+        (false, true, true, "MCV 1000"),
+        (true, false, false, "MCV 1000"),
+    ] {
+        let (mut sim, rules, owner) = fixture_with(rules_from(&ini), 10_000);
+        let base = [("YARD", (10, 10)), ("WEAP", (18, 10)), ("REFN", (14, 10))];
+        let ids = held_base(&mut sim, &rules, owner, &base);
+        // The refinery brought its miner.
+        let units = |sim: &Simulation| {
+            let entities = &sim.substrate.entities;
+            entities.owned_ids(owner, EntityCategory::Unit).to_vec()
+        };
+        assert_eq!(units(&sim).len(), 1);
+        if !miner {
+            sim.despawn_entity_for_test(units(&sim)[0]);
+        }
+        begins(&mut sim, &rules, ids[1], ("MCV", 1_000));
+        if goes_up {
+            let construction = MissionId::from_known(MissionType::Construction);
+            let frame = sim.session.binary_frame();
+            sim.substrate
+                .mission_assign_exact(ids[2], construction, frame)
+                .unwrap();
+        }
+        let needs = check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            owner,
+        );
+        assert_eq!(needs, need, "{miner} {goes_up}");
+        set_credits(&mut sim, owner, 1_000);
+        if needs {
+            manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+        }
+        assert_eq!(orders(&sim, &rules, &ids), left, "{miner} {goes_up}");
+    }
+}
+
+/// It sells nothing for the income it lacks. Once the money doesn't cover that
+/// and all it has begun, the other orders go, if they pay for the way back.
+/// That can be a new miner, or what is under way: a miner, a refinery that
+/// comes with one, or a unit that deploys into the refinery. The base takes
+/// the one that still costs least.
+#[test]
+fn a_held_base_drops_its_other_orders_for_its_income() {
+    let ini = player_rules()
+        .replace("1=MCV\n", "1=MCV\n2=SMIN\n")
+        .replace("[REFN]\n", "[REFN]\nFreeUnit=HARV\n")
+        .replace(
+            "[MCV]\n",
+            "[SMIN]\nStrength=1000\nCost=1700\nDeploysInto=REFN\nOwner=Americans\nSpeed=4\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n[MCV]\n",
+        );
+    let needs_gate = ini.replace("[HARV]\n", "[HARV]\nPrerequisite=GATE\n");
+    // The miner costs 1400, the refinery 2000, the slave miner 1700.
+    for (ini, credits, begun, left, mode) in [
+        // A new miner: too little, enough, enough for both and 500 more.
+        (&ini, 899, "PLAIN 500", "PLAIN 500", 0),
+        (&ini, 900, "PLAIN 500", "", 2),
+        (&ini, 1_999, "PLAIN 500", "", 2),
+        (&ini, 2_000, "PLAIN 500", "PLAIN 500", 0),
+        // It can't be had.
+        (&needs_gate, 900, "PLAIN 500", "PLAIN 500", 0),
+        // The miner under way.
+        (&ini, 0, "PLAIN 199, HARV 1200", "PLAIN 199, HARV 1200", 0),
+        (&ini, 0, "PLAIN 200, HARV 1200", "HARV 1200", 2),
+        (&ini, 1_299, "PLAIN 0, HARV 1200", "HARV 1200", 2),
+        (&ini, 1_300, "PLAIN 0, HARV 1200", "PLAIN 0, HARV 1200", 0),
+        // Two at once would both stop halfway.
+        (&ini, 0, "HARV 700, HARV 750", "HARV 750", 2),
+        // The refinery under way, nearer than a new miner and not so near.
+        (&ini, 0, "REFN 600, MCV 1400", "REFN 600", 1),
+        (&ini, 0, "REFN 600, MCV 1399", "", 2),
+        (&ini, 0, "REFN 599, MCV 1401", "", 2),
+        // The unit that becomes the refinery.
+        (&ini, 200, "PLAIN 600, SMIN 900", "SMIN 900", 2),
+        (&ini, 199, "PLAIN 600, SMIN 900", "PLAIN 600, SMIN 900", 0),
+    ] {
+        let case = format!("{credits}, {begun}");
+        let (mut sim, rules, owner) = fixture_with(rules_from(ini), 10_000);
+        let mut base = vec![("YARD", (10, 10)), ("WEAP", (18, 10)), ("WEAP", (22, 10))];
+        let slave_miner = begun.contains("SMIN");
+        if !slave_miner {
+            base.push(("REFN", (14, 10)));
+        }
+        let ids = held_base(&mut sim, &rules, owner, &base);
+        let mut war_factories = ids[1..3].iter();
+        for order in begun.split(", ") {
+            let (name, paid) = order.split_once(' ').unwrap();
+            let factory = match name {
+                "PLAIN" | "REFN" => ids[0],
+                _ => *war_factories.next().unwrap(),
+            };
+            begins(&mut sim, &rules, factory, (name, paid.parse().unwrap()));
+        }
+        set_credits(&mut sim, owner, credits);
+
+        manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+
+        assert_eq!(orders(&sim, &rules, &ids), left, "{case}");
+        assert!(!ids.iter().any(|&id| selling(&sim, id)), "{case}");
+        assert!(!hunting(&sim, owner), "{case}");
+        let paid = |orders: &str| -> i32 {
+            let words = orders.split([' ', ',']);
+            words.filter_map(|word| word.parse::<i32>().ok()).sum()
+        };
+        let house = &sim.houses[&owner];
+        let refund = paid(begun) - paid(left);
+        assert_eq!(house.economy().credits(), credits + refund, "{case}");
+        assert_eq!(house.ai_production().mode(), mode, "{case}");
+        if mode == 2 {
+            let miner = if slave_miner { "SMIN" } else { "HARV" };
+            let choice = house.ai_unit_choices().get(UnitChoiceKind::Unit);
+            let index = rules.type_array_index(ObjectCategory::Vehicle, miner);
+            assert_eq!(Some(choice), index, "{case}");
+        }
+    }
+}
+
+/// While no ore is in reach, VERA AI drops nothing for a miner. The original
+/// computers' mark for it can be out of date.
+#[test]
+fn a_held_base_buys_no_miner_without_ore_in_reach() {
+    use crate::rules::vera_ai::AiProfile;
+    for (profile, no_ore, left) in [
+        (AiProfile::Vera, true, "MCV 1000"),
+        (AiProfile::Vera, false, ""),
+        (AiProfile::Original, true, ""),
+    ] {
+        let (mut sim, rules, owner) = fixture_with(rules_from(&player_rules()), 10_000);
+        let base = [("YARD", (10, 10)), ("WEAP", (18, 10)), ("REFN", (14, 10))];
+        let ids = held_base(&mut sim, &rules, owner, &base);
+        begins(&mut sim, &rules, ids[1], ("MCV", 1_000));
+        set_credits(&mut sim, owner, 1_000);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.play_ai_profile(profile, &rules, 0, 0);
+        house.set_harvester_no_ore_for_test(no_ore);
+
+        manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+
+        assert_eq!(orders(&sim, &rules, &ids), left, "{profile:?} {no_ore}");
+    }
+}
+
+/// The base's power: what its plants give and its buildings take.
+fn set_power(sim: &mut Simulation, owner: InternedId, output: i32, drain: i32) {
+    let mut power = PowerState::default();
+    power.set_total_output_for_test(output);
+    power.set_total_drain_for_test(drain);
+    power.set_is_low_power_for_test(drain > output);
+    sim.power_states.map_mut_for_test().insert(owner, power);
+}
+
+/// [`player_rules`] with a power plant that gives 200 for 800 credits. A
+/// refinery needs one to be ordered, and takes `drain`.
+fn rules_with_power(drain: i32) -> RuleSet {
+    let plant = "[POWR]\nStrength=750\nPower=200\nCost=800\nTechLevel=1\nOwner=Americans\n";
+    rules_from(
+        &player_rules()
+            .replace("[AI]\n", "[AI]\nBuildPower=POWR\n")
+            .replace("5=BUNKER\n", "5=BUNKER\n6=POWR\n")
+            .replace(
+                "[REFN]\n",
+                &format!("[REFN]\nPrerequisite=POWR\nPower=-{drain}\n"),
+            )
+            .replace("[HARV]", &format!("{plant}[HARV]")),
+    )
+}
+
+/// A refinery takes the yard. Without the power for it a plant comes first if
+/// the money covers both, else the refinery at once if a plant stands. One
+/// that takes no power waits for the plant under way if the base is short of
+/// it.
+#[test]
+fn a_held_base_drops_its_units_for_a_refinery_and_its_power() {
+    for (lost, drain, output, credits, begun, left, choice) in [
+        ("", 50, 200, 999, "", "MCV 1000", ""),
+        ("", 50, 200, 1_000, "", "", "REFN"),
+        ("", 50, 199, 999, "", "MCV 1000", ""),
+        ("", 50, 199, 1_000, "", "", "REFN"),
+        ("", 50, 199, 1_799, "", "", "REFN"),
+        ("", 50, 199, 1_800, "", "", "POWR"),
+        ("", 50, 199, 1_499, "POWR", "", "REFN"),
+        ("", 50, 199, 1_500, "POWR", "POWR 300", "POWR"),
+        ("", 0, 149, 1_500, "POWR", "POWR 300", "POWR"),
+        ("", 0, 149, 1_499, "POWR", "", "REFN"),
+        ("POWR", 50, 0, 1_799, "", "MCV 1000", ""),
+        ("POWR", 50, 0, 1_800, "", "", "POWR"),
+        ("YARD", 50, 200, 1_000, "", "MCV 1000", ""),
+    ] {
+        let case = format!("{lost} {drain} {output} {credits} {begun}");
+        let (mut sim, rules, owner) = fixture_with(rules_with_power(drain), 10_000);
+        let base = [("YARD", (10, 10)), ("WEAP", (18, 10)), ("POWR", (22, 10))];
+        let ids = held_base(&mut sim, &rules, owner, &base);
+        set_power(&mut sim, owner, output, 150);
+        if !begun.is_empty() {
+            begins(&mut sim, &rules, ids[0], (begun, 300));
+        }
+        begins(&mut sim, &rules, ids[1], ("MCV", 1_000));
+        set_credits(&mut sim, owner, credits);
+        if let Some(at) = base.iter().position(|(name, _)| *name == lost) {
+            sim.despawn_entity_for_test(ids[at]);
+        }
+
+        // A second look finds the same.
+        for _ in 0..2 {
+            manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+        }
+
+        assert!(!hunting(&sim, owner), "{case}");
+        assert!(!selling(&sim, ids[1]), "{case}");
+        assert_eq!(orders(&sim, &rules, &ids), left, "{case}");
+        let production = sim.houses[&owner].ai_production();
+        let dropped = !left.contains("MCV");
+        assert_eq!(production.mode(), i32::from(dropped), "{case}");
+        let index = rules.building_type_index(choice).unwrap_or(-1);
+        assert_eq!(production.building_choice(), index, "{case}");
+        let planned = sim.houses[&owner].base_plan().nodes().len() - base.len();
+        assert_eq!(planned, usize::from(left.is_empty()), "{case}");
+    }
+}
+
+/// A replay takes only the new plan from the recording. It finds by itself
+/// which orders the base dropped.
+#[test]
+fn a_replay_drops_a_held_bases_orders_alike() {
+    let (mut live, rules, owner) = fixture_with(rules_with_power(50), 10_000);
+    let base = [("YARD", (10, 10)), ("WEAP", (18, 10))];
+    let ids = held_base(&mut live, &rules, owner, &base);
+    set_power(&mut live, owner, 199, 150);
+    begins(&mut live, &rules, ids[1], ("MCV", 1_000));
+    set_credits(&mut live, owner, 1_800);
+    let mut viewer = live.clone();
+    live.begin_action_capture().unwrap();
+    viewer.play_computer_inputs().unwrap();
+
+    manage_build_queue(&mut live, &rules, owner, None, &mut FrameEffects::default());
+    let recorded = live.take_frame_actions().computers;
+    assert_eq!(recorded.len(), 1);
+    viewer.queue_computer_inputs(&recorded).unwrap();
+    manage_build_queue(&mut viewer, &rules, owner, None, &mut FrameEffects::default());
+
+    viewer.check_computer_inputs().unwrap();
+    assert_eq!(orders(&viewer, &rules, &ids), "");
+    let (seen, played) = (&live.houses[&owner], &viewer.houses[&owner]);
+    assert_eq!(played.base_plan(), seen.base_plan());
+    assert_eq!(viewer.state_hash(), live.state_hash());
+}
+
+/// A base that is short of power goes on with a power plant as well as the
+/// miner, if it can pay both in full.
+#[test]
+fn a_held_base_short_of_power_keeps_its_plant_if_it_can() {
+    // The miner costs 1400.
+    for (output, credits, left) in [(199, 900, "POWR 300"), (199, 899, ""), (200, 900, "")] {
+        let case = format!("{output} {credits}");
+        let (mut sim, rules, owner) = fixture_with(rules_with_power(50), 10_000);
+        let base = [("YARD", (10, 10)), ("WEAP", (18, 10)), ("REFN", (14, 10))];
+        let ids = held_base(&mut sim, &rules, owner, &base);
+        set_power(&mut sim, owner, output, 200);
+        begins(&mut sim, &rules, ids[0], ("POWR", 300));
+        begins(&mut sim, &rules, ids[1], ("MCV", 1_000));
+        set_credits(&mut sim, owner, credits);
+
+        manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+
+        assert_eq!(orders(&sim, &rules, &ids), left, "{case}");
+        assert_eq!(sim.houses[&owner].ai_production().mode(), 2, "{case}");
+    }
+}
+
 /// A house that cannot pay even after selling every node keeps its
 /// production and sends everything to hunt.
 #[test]

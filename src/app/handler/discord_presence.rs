@@ -10,13 +10,10 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::shell_route::ShellRoute;
 use crate::map::scenario_menu::MapMenuEntry;
 use crate::skirmish_launch::SkirmishLaunchSession;
-use crate::util::discord_ipc::IpcSocket;
+use crate::util::discord_ipc::{APPLICATION_ID, IpcSocket};
 use serde_json::{Value, json};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-// Public identifier of the VERA20K game application.
-const APPLICATION: &str = "1578830580760584343";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Activity {
@@ -317,7 +314,7 @@ fn run(rx: Receiver<Activity>) {
         if socket.is_none() {
             socket = IpcSocket::connect_any()
                 .and_then(|mut ipc| {
-                    ipc.handshake(APPLICATION)?;
+                    ipc.handshake(APPLICATION_ID)?;
                     Ok(ipc)
                 })
                 .ok();

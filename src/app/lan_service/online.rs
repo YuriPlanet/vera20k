@@ -2,7 +2,7 @@
 //! direct spawn launches and their derived admissions, and the online relay,
 //! latency, restore and start-timing queries on the same service.
 
-use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext, WayBack};
 use crate::net::lan_messages::{LanMessage, LanNamedMessage, SessionScope};
 use crate::net::live_commands::LiveCommandSession;
 use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
@@ -323,7 +323,9 @@ pub fn leave_failed_start(lan_service: Option<&mut LanService>, session: &MatchS
 /// A player on the way back to a match gives up the seat as well: the lobby
 /// lets nobody return after this game's `finish`, so the seat would only stand
 /// idle. The others hear of it from the relay alone, as a farewell would also
-/// end the load of a slow player whom a running match still waits for.
+/// end the load of a slow player whom a running match still waits for. Where
+/// the computer plays on for a player who leaves, the lobby does let them
+/// return, and they keep the seat ([`WayBack::Kept`]).
 ///
 /// A game that lost its graphics device (`gpu_lost`) says nothing, as later in
 /// a match: its player can come back.
@@ -334,6 +336,12 @@ pub fn leave_closed_start(
     session: &MatchSession,
 ) {
     if gpu_lost {
+        return;
+    }
+    if session.way_back() == WayBack::Kept {
+        if let Some(transport) = player_route(lan_service) {
+            transport.drop_relay();
+        }
         return;
     }
     if let Some(live) = live_network {
@@ -499,8 +507,8 @@ mod tests {
         }
 
         fn step(&mut self) {
-            for (service, _) in &mut self.players {
-                let service = service.as_mut().unwrap();
+            // A game that has nothing left to say closed its visit at once.
+            for service in self.players.iter_mut().flat_map(|(service, _)| service) {
                 service.transport.as_mut().unwrap().service(self.tick);
             }
             self.relay.serve();
@@ -583,6 +591,22 @@ mod tests {
             assert_eq!([0, 2].map(|other| game.departed(other)), [None, None]);
             poll_online_retirement(&mut game.players[1].0);
             assert!(!online_retirement_pending(game.players[1].0.as_ref()));
+        }
+    }
+
+    /// Where the computer plays on for a player who leaves, one who closes
+    /// the game on the way back keeps the seat too, whatever ends the game's
+    /// online visit after that.
+    #[test]
+    fn a_player_who_can_return_again_keeps_the_seat() {
+        for own_menus in [false, true] {
+            let mut game = LoadingMatch::of(3);
+            let (service, session) = &mut game.players[1];
+            mark_online_restore(service.as_mut()).unwrap();
+            session.set_way_back(WayBack::Kept);
+            game.close(own_menus);
+            assert!(!online_retirement_pending(game.players[1].0.as_ref()));
+            assert_eq!([0, 2].map(|other| game.departed(other)), [None, None]);
         }
     }
 

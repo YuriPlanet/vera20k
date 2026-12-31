@@ -153,7 +153,16 @@ fn timed_start(
         pings,
     )?;
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    external_launch.confirm_rejoin(&match_id, pings);
+    if external_launch.confirm_rejoin(&match_id, pings)
+        && match_state
+            .session
+            .network_setup()
+            .is_some_and(|launch| launch.options.computer_takeover)
+    {
+        match_state
+            .session
+            .set_way_back(crate::app::match_runtime::session::WayBack::Offered);
+    }
     let count = match_state
         .session
         .network_setup()
@@ -735,6 +744,9 @@ pub(super) fn poll_spawned_exit(
     let Some(spawned) = frontend.wol.as_mut().and_then(|visit| visit.spawned_mut()) else {
         return;
     };
+    if external_launch.place_kept() {
+        service.leave_for_now();
+    }
     let now = Instant::now();
     if spawned_exit_due(spawned, service, result, opponents_left, reading, now) {
         spawned.mark_quit();
