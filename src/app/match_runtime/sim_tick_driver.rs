@@ -4325,7 +4325,12 @@ fn finish_simulation_frame(
         // Early sample, then once a minute for as long as the match runs. A fixed set of
         // early ticks missed the symptom entirely: the interesting state is a mostly-explored
         // map with holes left in it, which only appears well into a session.
-        if !watcher_catching_up
+        #[cfg(target_os = "horizon")]
+        let run_black_cell_census = crate::util::logging::horizon_diagnostic_logs_enabled();
+        #[cfg(not(target_os = "horizon"))]
+        let run_black_cell_census = true;
+        if run_black_cell_census
+            && !watcher_catching_up
             && census_tick.is_some_and(|tick| tick == 150 || (tick > 150 && tick % 900 == 0))
         {
             crate::app::input::dispatch::report_black_cell_causes(

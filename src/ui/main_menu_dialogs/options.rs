@@ -1275,6 +1275,9 @@ pub enum LauncherCheckboxId {
     /// Android applies the saved edition when the player next starts the app.
     #[cfg(target_os = "android")]
     Ra2Mode,
+    /// Horizon (Switch): write verbose info logs and periodic diagnostics to SD.
+    #[cfg(target_os = "horizon")]
+    DiagnosticLogs,
     /// The wheel changes battle view distance.
     MouseWheelZoom,
     /// Scrolling over a mobile unit cameo queues or cancels builds.
@@ -1547,6 +1550,8 @@ pub const ROWS: &[Row] = {
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),
+        #[cfg(target_os = "horizon")]
+        row!(Display, Checkbox(DiagnosticLogs), "DiagnosticLogs"),
         row!(Gameplay, List(Ares), "AresSetting"),
         row!(Gameplay, List(Kratos), "KratosSetting"),
         row!(Extensions, List(Npatch), "NPatchSetting"),

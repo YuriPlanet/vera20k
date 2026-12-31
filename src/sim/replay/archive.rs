@@ -455,7 +455,20 @@ impl MinuteStore {
         );
         let file = match &mut self.spool {
             Some(file) => file,
-            slot => slot.insert(tempfile::tempfile()?),
+            slot => {
+                #[cfg(target_os = "horizon")]
+                let temp = {
+                    // `client_frontend.rs` already chdirs to the profile data
+                    // dir; use a relative `tmp` path because `sdmc:/...` is
+                    // treated as non-absolute by Unix `Path::is_absolute()`.
+                    let tmp = std::path::Path::new("tmp");
+                    let _ = std::fs::create_dir_all(tmp);
+                    tempfile::tempfile_in(tmp)?
+                };
+                #[cfg(not(target_os = "horizon"))]
+                let temp = tempfile::tempfile()?;
+                slot.insert(temp)
+            }
         };
         file.write_all(&data)?;
         self.bytes += data.len();

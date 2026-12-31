@@ -311,6 +311,8 @@ pub(super) fn controls(
                 Check::WideMainMenu,
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
                 Check::DiscordPresence,
+                #[cfg(target_os = "horizon")]
+                Check::DiagnosticLogs,
             ]
             .into_iter()
             .filter(|&id| preference_visible(plan, id))
