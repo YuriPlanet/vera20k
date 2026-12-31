@@ -1701,7 +1701,12 @@ fn insert_with_recoil(
     id: u64,
     recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
 ) {
-    store.insert_with_hot_and_voxel_recoil(make_entity(id), HotRow::constructed(0, 100), recoil);
+    store.insert_with_hot_and_voxel_recoil(
+        make_entity(id),
+        HotRow::constructed(0, 100),
+        recoil,
+        crate::sim::temporal_state::TemporalState::default(),
+    );
 }
 
 #[test]
