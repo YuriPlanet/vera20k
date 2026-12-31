@@ -1,3 +1,4 @@
+import { modPickerHtml } from './mods';
 import { isTauriRuntime } from '../backend/tauriBridge';
 import { offlineCheats } from '../state/matchDefaults';
 import { persistConfig } from '../state/persistence';
@@ -115,7 +116,9 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   stage.innerHTML = `
     ${renderPreflightBannerHtml(state.lang, ctx.getPreflightSnapshot(), isTauriRuntime(), state.engine.preflightBannerDismissed)}
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-2.5">
-      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+      <div class="flex items-center flex-wrap gap-3"><h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          ${modPickerHtml()}
+        </div>
       <div class="flex flex-wrap items-center gap-1.5 min-w-0">
         ${groups
           .map((g) => {

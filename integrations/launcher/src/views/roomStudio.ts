@@ -1,3 +1,4 @@
+import { modPickerHtml } from './mods';
 import { roomPreferences } from '../state/playPreferences';
 import { freshRoomOptions } from '../state/store';
 import { persistConfig } from '../state/persistence';
@@ -43,11 +44,13 @@ import {
 } from '../ui/mapPreviews';
 import {
   computeRoomOdds,
+  countryIndexToLabel,
   enforceRoomBansOnSeats,
   getActiveRoomSpawns,
   getColorByIndex,
   getColorLabel,
   getRoomColorPalette,
+  getSelectableCountries,
   isCountryBannedInRoom,
   lobbyHostLabel,
   localizeRoomTitle,
@@ -341,6 +344,9 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const rm = state.online.room;
   const isHost = !liveRoom || rm.isHost;
   const map = MAPS[r.mapId] || MAPS.heck;
+  const roomCountries = state.user.activeMod && !rm.isQuickMatch && state.engine.liveProbeJson?.countries
+    ? ['Random', ...getSelectableCountries().map(country => countryIndexToLabel(country.index))]
+    : COUNTRIES;
   const roomPreview = getActiveRoomMapPreview(map);
   const liveMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
   const liveMapName = liveRoom
@@ -452,6 +458,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(localizeRoomTitle(r.name, r.nameZh, r.nameDe))}</h1>
           ${liveRoom ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#0b2a1c]/85 border border-[#36e388]/50 text-[#5ef0a2]">LIVE · ${esc(lobbyHostLabel())}</span>` : ''}
           ${rm.isQuickMatch ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#241b07] border border-[#f59e0b]/50 text-[#fbbf24]">${esc(L('QUICK MATCH', '快速匹配', 'SCHNELLSPIEL', 'จับคู่ด่วน', 'ĐẤU NHANH'))}</span>` : ''}
+          ${rm.isQuickMatch ? '' : modPickerHtml()}
           <span data-room-uploading-host class="contents">${mapUploadStatus()}</span>
 
         </div>
@@ -598,10 +605,12 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                           <span class="inline-flex items-center gap-1.5 shrink-0">
                             ${renderFlagSvg(resolveCountryFlagCode(seat.country), { width: 18, height: 12 })}
                             <select data-seat-country="${safeSeatId}" ${!canEditSeat ? 'disabled' : ''} class="inline-select h-6 pl-2 text-[13px] w-24 xl:w-28 cursor-pointer ${!canEditSeat ? 'opacity-55' : ''}">
-                              ${COUNTRIES.map((c) => {
+                              ${roomCountries.map((c) => {
                                 const banned = isCountryBannedInRoom(c);
                                 const fl = resolveCountryFlagCode(c);
-                                return `<option value="${c}"${fl ? ` data-flag="${fl}"` : ''} ${seat.country === c ? 'selected' : ''} ${banned ? 'disabled' : ''}>${esc(tr().countries[c] || c)}${banned ? ' ✕' : ''}</option>`;
+                                const labels = tr().countries;
+                                const label = Object.hasOwn(labels, c) ? labels[c as keyof typeof labels] : c;
+                                return `<option value="${esc(c)}"${fl ? ` data-flag="${fl}"` : ''} ${seat.country === c ? 'selected' : ''} ${banned ? 'disabled' : ''}>${esc(label)}${banned ? ' ✕' : ''}</option>`;
                               }).join('')}
                             </select>
                           </span>
