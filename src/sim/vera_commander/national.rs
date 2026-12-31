@@ -29,6 +29,37 @@ pub(super) fn skip(rules: &RuleSet, ty: &ObjectType, p: &model::Profile) -> bool
     }
 }
 
+// Some long-range batteries do not advertise themselves as base defenses.
+pub(super) fn blocks_column(
+    view: &view::View, profiles: &model::Profiles, target: &view::Seen, gun: &model::Profile,
+) -> bool {
+    target.kind.building() && !target.invulnerable && gun.ground_range > 0
+        && view.own.iter().any(|u| {
+            u.kind.fights() && !u.docked && !u.invulnerable
+                && model::distance_sq(u.cell, target.cell) <= (gun.ground_range.clamp(0, 64) + 3).pow(2)
+                && profiles.get(u.type_id).is_some_and(|p| !p.flies && p.hits_ground()
+                    && gun.rate_vs(p) > 0 && gun.ground_range > p.ground_range)
+        })
+}
+
+// Count one complete reload per aircraft. Splash against other objects
+// cannot finish a single gun.
+pub(super) fn shortfall(
+    sim: &Simulation, rules: &RuleSet, view: &view::View, profiles: &model::Profiles,
+) -> Option<usize> {
+    view.contacts().filter_map(|target| {
+        let gun = profiles.get(target.type_id)?;
+        if !blocks_column(view, profiles, target, gun) { return None }
+        let damage = view.own.iter().filter_map(|u| {
+            let p = profiles.get(u.type_id)?;
+            let ty = sim.interner().object_type(u.type_id, rules)?;
+            (strike_jet(ty, p) && p.rate_vs(gun) > 0).then_some(i64::from(p.direct_load[gun.armor]))
+        }).sum::<i64>();
+        let missing = i64::from(target.hp) - damage;
+        (missing > 0).then_some((missing, gun.armor))
+    }).max().map(|(_, armor)| armor)
+}
+
 fn full_airfields(airfields: i32, docks: i32, aircraft: usize) -> bool {
     (1..3).contains(&airfields) && docks > 0 && aircraft >= docks as usize
 }
@@ -65,6 +96,7 @@ pub(super) fn expansion(
     factories: &production::Factories,
     roster: &PlayerBuildRoster<'_>,
     losses: bool,
+    need_strike: bool,
     power: impl Fn() -> Option<i32>,
 ) -> Option<i32> {
     let owner = view.owner;
@@ -82,9 +114,8 @@ pub(super) fn expansion(
             Some(state),
         ),
     );
-    let building = if let Some(gun) = cannon {
-        gun
-    } else if !losses {
+    let airfield = || {
+        if losses { return None; }
         let count=view.own.iter().filter(|u| profiles.get(u.type_id)
             .zip(sim.interner().object_type(u.type_id,rules))
             .is_some_and(|(p,ty)|strike_jet(ty,p))).count();
@@ -95,9 +126,12 @@ pub(super) fn expansion(
             .airfield_plan_indices()
             .iter()
             .filter_map(|&idx| rules.building_type_at(idx))
-            .find(|b| !b.naval && roster.can_build(sim, rules, b))?
+            .find(|b| !b.naval && !site_failed(h, b.base_plan_type_index) && roster.can_build(sim, rules, b))
+    };
+    let building = if need_strike {
+        airfield().or(cannon)?
     } else {
-        return None;
+        cannon.or_else(airfield)?
     };
     let idx = building.base_plan_type_index;
     if site_failed(h, idx) || !roster.can_build(sim, rules, building) {

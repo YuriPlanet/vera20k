@@ -217,7 +217,7 @@ pub(super) fn plan<'a>(
         }
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
-            if marks.is_empty() && profile.kind==Kind::Defense && profile.hits_ground()
+            if marks.is_empty() && profile.kind.building() && profile.hits_ground()
                 && support::breach(gain,loss,air.value,damage>=hp)
                 && let Some(push)=&push
             {
@@ -294,14 +294,8 @@ fn priority_does_not_pay_for_lost_airframes() {
 /// A static gun engaging the column can be worth a second pass. A
 /// lone jet still needs a realistic finish within those two passes.
 fn blocks_advance(view: &View, profiles: &Profiles, target: &Seen, gun: &Profile, damage: i64) -> bool {
-    target.kind == Kind::Defense && gun.ground_range > 0
-        && damage.saturating_mul(2) >= i64::from(target.hp)
-        && view.own.iter().any(|u| {
-            u.kind.fights() && !u.docked && !u.invulnerable
-                && distance_sq(u.cell, target.cell) <= (gun.ground_range.clamp(0, 64) + 3).pow(2)
-                && profiles.get(u.type_id).is_some_and(|p| !p.flies && p.hits_ground()
-                    && gun.rate_vs(p) > 0 && gun.ground_range > p.ground_range)
-        })
+    damage.saturating_mul(2) >= i64::from(target.hp)
+        && super::super::national::blocks_column(view, profiles, target, gun)
 }
 
 fn terminal_fire(dangers: &Dangers, profiles: &Profiles, fire: &[i64], hp: i64, cell: (u16, u16)) -> i64 {

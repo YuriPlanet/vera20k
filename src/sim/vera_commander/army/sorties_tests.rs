@@ -33,6 +33,17 @@ Locomotor={4A582747-9839-11d1-B709-00A024DDAFD1}
 1=POWR
 2=REF
 3=RIG
+4=BATTERY
+[BATTERY]
+Primary=LongGun
+Strength=900
+Cost=2000
+[LongGun]
+Damage=100
+ROF=80
+Range=15
+Warhead=AP
+Projectile=Missile
 [RIG]
 Capturable=yes
 NeedsEngineer=yes
@@ -164,6 +175,29 @@ fn arena(jets: &[(u64, (u16, u16))]) -> Arena {
         view,
         memory: Memory::default(),
     }
+}
+
+#[test]
+fn an_untagged_gun_needs_a_full_strike_only_while_it_outranges_the_column() {
+    let mut a = arena(&[(1, (10,10)), (2, (11,10)), (3, (12,10))]);
+    a.sees(50, "BATTERY", (35, 30));
+    let mut tank = a.view.own[0].clone();
+    tank.cell = (24,30);
+    tank.kind = Kind::Vehicle;
+    tank.type_id = a.sim.interner().get("TANK").unwrap();
+    tank.id = 4;
+    a.view.own.push(tank);
+    let target = &a.view.seen[0];
+    assert_eq!(target.kind, Kind::Building);
+    let gun = a.profiles.get(target.type_id).unwrap();
+    assert!(blocks_advance(&a.view, &a.profiles, target, gun, 600));
+    assert!(!blocks_advance(&a.view, &a.profiles, target, gun, 300));
+    let need = |v: &View| super::super::super::national::shortfall(&a.sim, &a.rules, v, &a.profiles);
+    assert_eq!(need(&a.view), None);
+    a.view.own.remove(0);
+    assert_eq!(need(&a.view), Some(gun.armor));
+    a.view.own.last_mut().unwrap().cell = (10, 10);
+    assert_eq!(need(&a.view), None);
 }
 
 fn air_routes() -> BrainTuning {

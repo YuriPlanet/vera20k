@@ -2568,6 +2568,18 @@ pub(crate) fn think_keeping(
     if tuning.next_gen && state.mode != Mode::Retreat {
         reinforce(view,sim,profiles,state,orders,&walkers,&air_guard,&mut defenders);
     }
+    // A teleport raid has no approach warning. Reserve the local screen
+    // before assigning passengers and attacks, after responding to real raids.
+    if tuning.next_gen && tuning.guard && state.mode != Mode::Retreat
+        && view.enemies.iter().any(|&e| superweapons::imminent_sphere(sim, rules, e)
+            || superweapons::sphere_eta(sim, rules, e).is_some())
+    {
+        let free = walkers.iter().copied().filter(|u| !air_guard.contains(&u.id)
+            && !defenders.iter().any(|d| d.id == u.id)
+            && !fronts::committed(state, u.id)).collect::<Vec<_>>();
+        let screen = home_guard::screen(sim, view, profiles, state, orders, free.into_iter());
+        defenders.extend(screen);
+    }
     // Transports carry land units over the water.
     let free: Vec<&Own> = walkers
         .iter()

@@ -104,6 +104,19 @@ impl<'a> Orders<'a> {
         ));
     }
 
+    pub(crate) fn keep_beams(&mut self, sim: &crate::sim::world::Simulation, view: &super::View) {
+        if let Some(s) = &mut self.schedule {
+            for u in &view.own {
+                if sim.entities().get(u.id).and_then(|e| e.temporal().warp_target())
+                    .is_some_and(|id| sim.entities().get(id).is_some_and(|e| e.temporal().is_warped())
+                        && sim.entities().health(id).is_some_and(|h| h.current() > 0))
+                {
+                    s.beams.insert(u.id);
+                }
+            }
+        }
+    }
+
     pub(in super::super) fn reconcile_jobs(&self, state: &mut ArmyState) {
         lifecycle::reconcile(&self.jobs, state);
     }

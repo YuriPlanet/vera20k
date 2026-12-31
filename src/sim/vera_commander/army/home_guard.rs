@@ -419,3 +419,102 @@ mod tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "air_guard_ships_tests.rs"]
 mod ship_tests;
+fn separate(a: (u16, u16), b: (u16, u16)) -> bool {
+    a.0.abs_diff(b.0) > 2 || a.1.abs_diff(b.1) > 2
+}
+
+/// Leave a mixed reserve near the base while an enemy can teleport a raid.
+/// Keep the existing posts if possible, even as new units leave the factory.
+pub(super) fn screen<'a>(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    available: impl Iterator<Item = &'a Own>,
+) -> Vec<&'a Own> {
+    use super::{Duty, Kind};
+    let mut pool: Vec<_> = available
+        .filter(|u| {
+            matches!(u.kind, Kind::Vehicle | Kind::Infantry)
+                && !u.in_team
+                && !u.docked
+                && !u.deployed
+                && !u.airborne
+                && !busy_with_task(state, u.id)
+                && !orders.held(u.id)
+                && orders.available_for(u.id, Duty::Guard)
+                && profiles
+                    .get(u.type_id)
+                    .is_some_and(|p| p.speed > 0 && !p.flies && p.hits_ground())
+        })
+        .collect();
+    let budget = (pool.len() / 5).clamp(1, 6);
+    let home = view.base_center;
+    pool.retain(|u| {
+        distance_sq(u.cell, home) <= 18 * 18 && sim.entities().attack_target_of(u.id).is_none()
+    });
+    pool.sort_by_key(|u| (orders.duty_of(state, u.id) != Some(Duty::Guard), u.id));
+    let mut posts = Vec::new();
+    let mut guards = Vec::new();
+    let ring = [
+        (6, 0),
+        (-6, 0),
+        (0, 6),
+        (0, -6),
+        (5, 5),
+        (-5, -5),
+        (-5, 5),
+        (5, -5),
+    ];
+    for slot in 0..budget {
+        let kind = if slot % 2 == 0 {
+            Kind::Vehicle
+        } else {
+            Kind::Infantry
+        };
+        while !pool.is_empty() {
+            let index = pool.iter().position(|u| u.kind == kind).unwrap_or(0);
+            let u = pool.remove(index);
+            let free = |cell| posts.iter().all(|&p| separate(cell, p));
+            let at = if distance_sq(u.cell, home) <= 10 * 10 && free(u.cell) {
+                u.cell
+            } else {
+                let Some(cell) = ring
+                    .iter()
+                    .filter_map(|&(x, y)| {
+                        Some((home.0.checked_add_signed(x)?, home.1.checked_add_signed(y)?))
+                    })
+                    .filter(|&cell| {
+                        free(cell)
+                            && !orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
+                            && unit_reaches(sim, profiles, u, cell, 0)
+                    })
+                    .min_by_key(|&cell| (distance_sq(u.cell, cell), cell))
+                else {
+                    continue;
+                };
+                cell
+            };
+            if !orders.reserve(u.id, Duty::Guard) {
+                continue;
+            }
+            if u.cell != at {
+                orders.during(Duty::Guard, |o| o.move_to_exact(state, u, at));
+            }
+            orders.hold(u.id);
+            guards.push(u);
+            posts.push(at);
+            break;
+        }
+    }
+    guards
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn guard_posts_must_not_share_a_three_by_three_footprint() {
+    assert!(!separate((10, 10), (12, 12)));
+    assert!(separate((10, 10), (13, 12)));
+    assert!(separate((10, 10), (9, 7)));
+}

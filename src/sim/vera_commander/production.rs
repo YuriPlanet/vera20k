@@ -170,6 +170,7 @@ pub(crate) struct Situation {
     /// Its fliers were lost lately at `AIR_LESSON_HOLD` places or more
     /// (`AirLessons=`): its airfields build no new aircraft.
     pub hold_jets: bool,
+    pub breach_armor: Option<usize>,
     /// With no way over the water for its land units (`StrandedArmy=`):
     /// what its army may be worth before its factories stop building land
     /// units that cannot cross. 0: the usual [`FERRY_ARMY`].
@@ -1477,8 +1478,12 @@ pub(crate) fn plan_with_roster(
             {
                 entry.0 = entry.0.saturating_mul(3);
             }
-            if tuning.next_gen && !object.required_houses.is_empty() && super::national::strike_jet(object,profile) && !needs_cover && !situation.hold_jets {
-                entry.0=entry.0.saturating_mul(3)/2;
+            if tuning.next_gen && super::national::strike_jet(object,profile) && !needs_cover && !situation.hold_jets {
+                if situation.breach_armor.is_some_and(|armor| profile.direct_load[armor] > 0) {
+                    entry.0 = entry.0.saturating_mul(3);
+                } else if !object.required_houses.is_empty() {
+                    entry.0 = entry.0.saturating_mul(3) / 2;
+                }
             }
             let speed = i128::from(profile.speed.clamp(3, 10) - 3);
             let bonus = match situation.approach {

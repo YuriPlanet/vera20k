@@ -8,6 +8,7 @@ use super::jobs::{Job, Jobs};
 #[derive(Default)]
 pub(super) struct Schedule {
     active: BTreeMap<u64, UnitTask>,
+    pub(super) beams: BTreeSet<u64>,
     jobs: Jobs,
     wave: BTreeSet<u64>,
     launch: Option<u32>,
@@ -236,6 +237,7 @@ impl Schedule {
         });
         Self {
             active,
+            beams: BTreeSet::new(),
             jobs,
             wave: state.wave.iter().chain(&state.relief).copied().collect(),
             launch,
@@ -292,7 +294,10 @@ impl Schedule {
         };
         let old = self.active.get(&id).copied();
         let wave = self.launch.is_some() && self.wave.contains(&id);
-        let accepted = self.available_for(id, next)
+        // Changing targets releases a temporal victim and loses all progress.
+        // Only an explicit escape can break a live beam.
+        let accepted = (!self.beams.contains(&id) || matches!(next, Evade | Withdraw | Service))
+            && self.available_for(id, next)
             && old.is_none_or(|t| can_interrupt(t, next, wave));
         let resume_wave = if temporary(next) {
             old.and_then(|t| t.resume_wave).or(self.launch.filter(|_| wave))
@@ -454,6 +459,17 @@ pub(super) fn follow(
 mod tests {
     use super::super::tests::{engineer_at, huts_view};
     use super::*;
+
+    #[test]
+    fn a_live_temporal_link_keeps_its_victim_until_escape_or_release() {
+        let mut s = Schedule::default();
+        s.beams.insert(7);
+        let switch = Command::Attack { attacker_id: 7, target_id: 12 };
+        assert!(!s.admit(7, Engage, &switch));
+        assert!(!s.renew(7, Guard));
+        assert!(s.renew(7, Evade));
+        assert!(Schedule::default().admit(7, Engage, &switch));
+    }
 
     #[test]
     fn completed_turns_stay_behind_until_danger_or_a_new_trip() {

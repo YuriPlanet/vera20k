@@ -1109,6 +1109,7 @@ fn think_with_cache(
         state.army.repair_queue.clear();
         state.army.courses.clear();
         orders.start_tasks(&mut state.army,&view,log_on);
+        orders.keep_beams(sim, &view);
         state.wanted_building = None;
         state.team.report = None;
         // If this house was in an active alliance, leave any owned `team.plan`
@@ -1203,6 +1204,7 @@ fn think_with_cache(
         ));
     if controls_forces && tuning.next_gen {
         orders.start_tasks(&mut state.army,&view,log_on);
+        orders.keep_beams(sim, &view);
     } else {
         state.army.tasks.clear();
         state.army.repair_queue.clear();
@@ -1787,6 +1789,9 @@ fn think_with_cache(
             .short()
             .then(|| army::spy_watch::detector_with_roster(sim, rules, profiles, owner, Some(&roster)))
             .flatten(),
+        breach_armor: if tuning.next_gen && factories.airfields > 0 {
+            national::shortfall(sim, rules, &view, profiles)
+        } else { None },
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
@@ -2460,7 +2465,7 @@ fn think_with_cache(
                         || factories.war_factories == 0 || situation.income_inactive
                         || money < 3000 || own_army_value < 6000 {return None;}
                     national::expansion(sim,rules,&view,state,profiles,&factories,&roster,
-                        situation.hold_jets,wanted_power)
+                        situation.hold_jets,situation.breach_armor.is_some(),wanted_power)
                 })
                 .or_else(training_capacity)
                 .or_else(tech)
