@@ -1599,25 +1599,36 @@ pub(super) fn reposition(
     {
         let arcs = coastal_fire(view,profiles,hull);
         let reach = (gun.range_leptons / 256).clamp(1,24);
-        if let Some(at) = opening(ship.cell,site.cell,reach,&arcs,wet)
-            .filter(|&at| at != ship.cell)
-            .or_else(|| opening(ship.cell,site.cell,(reach-1).max(1),&arcs,wet)
-                .filter(|&at| at != ship.cell))
-        {
+        if let Some(at) = closer_shot(ship.cell, site.cell, reach, gun.minimum_range_leptons, &arcs, wet) {
             orders.move_to_exact(state, ship, at);
             return true;
         }
-        // Keep a legal in-range shot available. Otherwise use the next
-        // clear firing lane, even when the fleet has a different target.
-        if !contacts::in_range(Some(gun),ship,site) {
-            if let Some((id,at)) = coastal_raid(sim,view,profiles,hull,Some(ship.cell))
-                && id != site.id && let Some(other) = view.contact(id)
-            {
-                if at == ship.cell { orders.attack(state,&[ship],other); }
-                else { orders.move_to_exact(state,ship,at); }
+        // Center-to-center range can round in our favor while the engine
+        // drops the shot. Try a nearby alternative from safe water.
+        let other = view.contacts().filter_map(|e| {
+            if !e.kind.building() || e.id == site.id || e.invulnerable
+                || distance_sq(ship.cell, e.cell) > (reach + 6).pow(2) {
+                return None;
             }
-            return true;
+            let target = profiles.get(e.type_id)?;
+            if target.is_wall || target.is_insignificant || target.capturable_tech
+                || hull.rate_vs(target) <= 0 {
+                return None;
+            }
+            let weapon = selected_weapon(sim, rules, ship, e)?;
+            if weapon.spawner || weapon.never_use || weapon.damage <= 0
+                || weapon.range_leptons < 256 { return None; }
+            let at = opening(ship.cell, e.cell, weapon.range_leptons / 256, &arcs, wet)?;
+            if !outside_minimum(at, e.cell, weapon.minimum_range_leptons) {
+                return None;
+            }
+            Some((distance_sq(ship.cell,at), std::cmp::Reverse(building_worth(profiles,e.type_id)),e.id,at))
+        }).min();
+        if let Some((_,_,id,at)) = other && let Some(target) = view.contact(id) {
+            if at == ship.cell { orders.attack(state, &[ship], target); }
+            else { orders.move_to_exact(state, ship, at); }
         }
+        return true;
     }
     if patrol_aircraft(sim,rules,view,profiles,state,orders,ship,hull) {
         return true;
@@ -1732,6 +1743,36 @@ fn opening(
     firing_water(from, target, range, |at| {
         wet(at) && clear_water(at, guns) && safe_course(from, at, guns, &wet)
     })
+}
+
+fn outside_minimum(at: (u16, u16), target: (u16, u16), minimum: i32) -> bool {
+    i64::from(distance_sq(at, target)) * 256 * 256 >= i64::from(minimum.max(0)).pow(2)
+}
+
+// Exclude the failed origin before ranking water. A closer cell can
+// still be in the same whole-cell range band as the rejected shot.
+fn closer_shot(
+    from: (u16, u16), target: (u16, u16), range: i32, minimum: i32, guns: &[FireArc],
+    wet: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    let old = distance_sq(from, target);
+    firing_water(from, target, range, |at| {
+        distance_sq(at, target) < old && outside_minimum(at, target, minimum)
+            && wet(at) && clear_water(at, guns)
+            && safe_course(from, at, guns, &wet)
+    })
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn retry_uses_a_closer_cell_even_in_the_same_range_band() {
+    let wet = |c| matches!(c, (15,16) | (14,16));
+    let target = (10,10);
+    assert_eq!(opening((15,16),target,8,&[],wet), Some((15,16)));
+    assert_eq!(opening((15,16),target,7,&[],wet), None);
+    assert_eq!(closer_shot((15,16),target,8,0,&[],wet), Some((14,16)));
+    assert_eq!(closer_shot((15,16),target,8,0,&[((13,16),1)],wet), None);
+    assert_eq!(closer_shot((15,16),target,8,1900,&[],wet), None);
 }
 
 // Sail beyond the edge of the firing arc. The nearest point outside
