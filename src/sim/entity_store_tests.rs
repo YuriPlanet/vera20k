@@ -176,10 +176,12 @@ fn shared_air_query_bucket_and_entity_order_match_original() {
             for token in bucket["ids"].as_array().unwrap() {
                 order += 1;
                 let id = token.as_u64().unwrap();
-                store.insert(make_entity(id).with_air_spatial_membership_for_test(
+                store.insert(make_entity(id));
+                store.with_air_spatial_membership_for_test(
+                    id,
                     Some(bucket["bucket"].as_u64().unwrap() as u16),
                     order,
-                ));
+                );
             }
         }
         let expected: Vec<_> = row["copied_ids"]
@@ -408,6 +410,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed invulnerability.
                     None,
+                    // Foot air, as stored.
+                    store.foot_air(id),
                 ),
             )
         })
@@ -737,7 +741,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert!(loaded.get(1).unwrap().was_dropped_as_bomb());
     assert_eq!(loaded.rare_links(1).behind_anim, Some(777));
     assert_eq!(loaded.get(3).unwrap().emp_remaining(), 0);
-    assert_eq!(loaded.get(3).unwrap().air_spatial_enter_order(), 3);
+    assert_eq!(loaded.air_spatial_enter_order(3), 3);
 }
 
 #[test]

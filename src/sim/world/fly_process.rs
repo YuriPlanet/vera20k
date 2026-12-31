@@ -520,7 +520,7 @@ fn fly_update_flight_motion(
         .as_ref()
         .and_then(|locomotor| locomotor.fly_runtime())
         .is_some_and(crate::sim::movement::fly_height::FlyRuntime::is_moving_now);
-    if cell != entity.air_tracker_cell() && moving_now {
+    if cell != substrate.entities.air_tracker_cell(id) && moving_now {
         crate::sim::world::Simulation::aircraft_tracker_update_cell(session, substrate, id, cell);
     }
     let (entity, mission) = substrate.entities.get_mut_with_mission(id).unwrap();
