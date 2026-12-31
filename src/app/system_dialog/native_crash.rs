@@ -6,8 +6,8 @@
 //! has written the minidump, so nothing here touches the crashing game.
 
 use super::{
-    NativeCrashText, native_crash_text, native_export_folder, native_export_summary,
-    native_hang_text, split_path_lines,
+    NativeDialogContent, NativeDialogText, native_crash_text, native_export_folder,
+    native_export_summary, native_hang_text, split_path_lines,
 };
 use crate::util::crash::{CrashDialogInfo, HangDialogInfo};
 use crate::util::diagnostics::{ExportReport, export_runtime_diagnostics_for_dialog};
@@ -36,10 +36,21 @@ const PANEL_W: f32 = 604.0;
 const PANEL_TOP: f32 = 86.0;
 const LABEL_X: f32 = 46.0;
 const VALUE_X: f32 = 128.0;
-const BUTTON_Y: f32 = 342.0;
 const BUTTON_H: f32 = 32.0;
 const CONTENT_RIGHT: f32 = 632.0;
 const DETAILS_RIGHT: f32 = 614.0;
+const FATAL_PAD_X: f32 = 16.0;
+const FATAL_PAD_Y: f32 = 14.0;
+const FATAL_GAP: f32 = 12.0;
+const FATAL_FOLDER_ROW_H: f32 = 46.0;
+const DETAILS_PANEL_H: f32 = 188.0;
+const FATAL_SCROLLBAR_W: f32 = 5.0;
+const FATAL_SCROLLBAR_GAP: f32 = 9.0;
+const FATAL_BODY_GUTTER: f32 = FATAL_SCROLLBAR_W + FATAL_SCROLLBAR_GAP;
+const FATAL_SCROLLBAR_MIN_H: f32 = 20.0;
+const FATAL_SCROLL_STEP: f32 = 48.0;
+const HEADER_TEXT_X: f32 = 78.0;
+const SUBTITLE_H: f32 = 36.0;
 const COPY_TIMER: usize = 1;
 const PROJECT_HOMEPAGE_URL: &str = "https://github.com/YuriPlanet/vera20k";
 
@@ -64,6 +75,7 @@ const WM_SETCURSOR: u32 = 0x0020;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
+const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_TIMER: u32 = 0x0113;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
@@ -78,8 +90,14 @@ const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
+const VK_PRIOR: u32 = 0x21;
+const VK_NEXT: u32 = 0x22;
+const VK_END: u32 = 0x23;
+const VK_HOME: u32 = 0x24;
 const VK_LEFT: u32 = 0x25;
+const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
+const VK_DOWN: u32 = 0x28;
 
 const TME_LEAVE: u32 = 0x0000_0002;
 const SRCCOPY: u32 = 0x00CC_0020;
@@ -372,6 +390,15 @@ unsafe extern "system" {
     fn GdipSetTextRenderingHint(graphics: GpGraphics, hint: i32) -> i32;
     fn GdipSetInterpolationMode(graphics: GpGraphics, mode: i32) -> i32;
     fn GdipScaleWorldTransform(graphics: GpGraphics, sx: f32, sy: f32, order: i32) -> i32;
+    fn GdipSetClipRect(
+        graphics: GpGraphics,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        combine_mode: i32,
+    ) -> i32;
+    fn GdipResetClip(graphics: GpGraphics) -> i32;
     fn GdipGraphicsClear(graphics: GpGraphics, color: u32) -> i32;
     fn GdipCreateSolidFill(color: u32, brush: *mut GpBrush) -> i32;
     fn GdipDeleteBrush(brush: GpBrush) -> i32;
@@ -452,7 +479,7 @@ fn wide(text: &str) -> Vec<u16> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Close,
-    OpenCrashDir,
+    OpenInfoDir,
     OpenExportDir,
     Export,
     OpenProjectHomepage,
@@ -539,8 +566,14 @@ impl Drop for Fonts {
 
 struct DialogState {
     dpi: u32,
-    crash_dir: PathBuf,
-    text: NativeCrashText,
+    text: NativeDialogText,
+    /// Visible logical height of a fatal dialog's wrapped message; zero for
+    /// the fixed crash/hang details layout.
+    body_height: f32,
+    /// Current and maximum vertical scroll offset of a fatal message taller
+    /// than the visible body area.
+    body_scroll: f32,
+    body_scroll_max: f32,
     export_done_heading: String,
     export_done_subtitle: String,
     export_package_label: String,
@@ -586,16 +619,75 @@ impl Drop for DialogState {
     }
 }
 
+fn fatal_body_view_h(has_info_dir: bool) -> f32 {
+    if has_info_dir {
+        DETAILS_PANEL_H - FATAL_PAD_Y - FATAL_GAP - FATAL_FOLDER_ROW_H
+    } else {
+        DETAILS_PANEL_H - 2.0 * FATAL_PAD_Y
+    }
+}
+
+fn fatal_scroll_max(content_height: f32, has_info_dir: bool) -> f32 {
+    (content_height - fatal_body_view_h(has_info_dir)).max(0.0)
+}
+
+fn scroll_body_offset(current: f32, delta: f32, max: f32) -> f32 {
+    if max <= 0.0 {
+        return 0.0;
+    }
+    if !delta.is_finite() {
+        return current.clamp(0.0, max);
+    }
+    (current + delta).clamp(0.0, max)
+}
+
 impl DialogState {
     fn fonts(&self) -> Option<&Fonts> {
         self.fonts.as_ref()
+    }
+
+    fn has_info_dir(&self) -> bool {
+        self.text.has_info_dir()
+    }
+
+    fn is_fatal(&self) -> bool {
+        self.text.is_fatal()
+    }
+
+    fn fatal_panel_height(&self) -> f32 {
+        DETAILS_PANEL_H
+    }
+
+    fn footer_line_y(&self) -> f32 {
+        CLIENT_H as f32 - 74.0
+    }
+
+    fn button_y(&self) -> f32 {
+        CLIENT_H as f32 - 54.0
+    }
+
+    fn body_scrollable(&self) -> bool {
+        self.body_scroll_max > 0.0 && !matches!(self.view, View::Exported(_))
+    }
+
+    fn scroll_body(&mut self, delta: f32) -> bool {
+        if !self.body_scrollable() {
+            return false;
+        }
+        let next = scroll_body_offset(self.body_scroll, delta, self.body_scroll_max);
+        if next == self.body_scroll {
+            false
+        } else {
+            self.body_scroll = next;
+            true
+        }
     }
 
     fn view_copy_path(&self) -> String {
         match &self.view {
             View::Exported(report) => report.exported_to.display().to_string(),
             View::Crashed | View::Exporting | View::ExportFailed(_) => {
-                self.crash_dir.display().to_string()
+                self.text.info_dir.display().to_string()
             }
         }
     }
@@ -609,15 +701,34 @@ impl DialogState {
                 value_x: VALUE_X,
             };
         };
-        let labels: Vec<&str> = match &self.view {
-            View::Exported(_) => vec![&self.export_package_label, &self.export_files_label],
-            View::Crashed | View::Exporting | View::ExportFailed(_) => vec![
-                &self.text.error_type_label,
-                &self.text.address_label,
-                &self.text.thread_label,
-                &self.text.dump_label,
-                &self.text.dir_label,
+        let labels: Vec<&str> = match (&self.view, &self.text.content) {
+            (View::Exported(_), _) => vec![&self.export_package_label, &self.export_files_label],
+            (
+                View::Crashed | View::Exporting | View::ExportFailed(_),
+                NativeDialogContent::Crash {
+                    error_type_label,
+                    address_label,
+                    thread_label,
+                    dump_label,
+                    ..
+                },
+            ) => vec![
+                error_type_label,
+                address_label,
+                thread_label,
+                dump_label,
+                &self.text.info_dir_label,
             ],
+            (
+                View::Crashed | View::Exporting | View::ExportFailed(_),
+                NativeDialogContent::Fatal { .. },
+            ) => {
+                if self.has_info_dir() {
+                    vec![&self.text.info_dir_label]
+                } else {
+                    Vec::new()
+                }
+            }
         };
         let widest_label = labels
             .into_iter()
@@ -625,15 +736,17 @@ impl DialogState {
             .fold(0.0f32, f32::max);
         let value_x = (LABEL_X + widest_label + 14.0).clamp(VALUE_X, 186.0);
         let items: Vec<(Action, String, f32, bool)> = match &self.view {
-            View::Crashed | View::Exporting | View::ExportFailed(_) => vec![
-                (Action::Close, self.text.close.clone(), 78.0, false),
-                (
-                    Action::OpenCrashDir,
-                    self.text.open_crash_dir.clone(),
-                    122.0,
-                    false,
-                ),
-                (
+            View::Crashed | View::Exporting | View::ExportFailed(_) => {
+                let mut items = vec![(Action::Close, self.text.close.clone(), 78.0, false)];
+                if !self.is_fatal() || self.has_info_dir() {
+                    items.push((
+                        Action::OpenInfoDir,
+                        self.text.open_info_dir.clone(),
+                        122.0,
+                        false,
+                    ));
+                }
+                items.push((
                     Action::Export,
                     if matches!(self.view, View::Exporting) {
                         self.exporting_label.clone()
@@ -642,8 +755,9 @@ impl DialogState {
                     },
                     116.0,
                     true,
-                ),
-            ],
+                ));
+                items
+            }
             View::Exported(_) => vec![
                 (Action::Close, self.text.close.clone(), 78.0, false),
                 (
@@ -654,6 +768,7 @@ impl DialogState {
                 ),
             ],
         };
+        let button_y = self.button_y();
         let mut buttons = Vec::with_capacity(items.len());
         let mut right = CONTENT_RIGHT;
         for (action, label, min_width, primary) in items.into_iter().rev() {
@@ -662,7 +777,7 @@ impl DialogState {
             right -= width;
             buttons.push(ButtonLayout {
                 action,
-                rect: RectF::new(right, BUTTON_Y, width, BUTTON_H),
+                rect: RectF::new(right, button_y, width, BUTTON_H),
                 label,
                 primary,
                 disabled: matches!(self.view, View::Exporting),
@@ -677,9 +792,26 @@ impl DialogState {
                 .max(canvas.measure(fonts.copy, &self.text.copied))
         };
         let copy_width = (copy_measured + 24.0).max(78.0).ceil();
-        let copy_y = match self.view {
-            View::Exported(_) => PANEL_TOP + (48.0 - 26.0) / 2.0,
-            View::Crashed | View::Exporting | View::ExportFailed(_) => 228.0 + (46.0 - 26.0) / 2.0,
+        let (copy_y, copy_visible) = match &self.view {
+            View::Exported(_) => (PANEL_TOP + (48.0 - 26.0) / 2.0, true),
+            View::Crashed | View::Exporting | View::ExportFailed(_) => match &self.text.content {
+                NativeDialogContent::Crash { .. } => (228.0 + (46.0 - 26.0) / 2.0, true),
+                NativeDialogContent::Fatal { .. } => {
+                    let sep_y = PANEL_TOP
+                        + FATAL_PAD_Y
+                        + fatal_body_view_h(self.has_info_dir())
+                        + FATAL_GAP;
+                    (
+                        sep_y + (FATAL_FOLDER_ROW_H - 26.0) / 2.0,
+                        self.has_info_dir(),
+                    )
+                }
+            },
+        };
+        let copy = if copy_visible {
+            RectF::new(DETAILS_RIGHT - copy_width, copy_y, copy_width, 26.0)
+        } else {
+            RectF::new(0.0, 0.0, 0.0, 0.0)
         };
         let buttons_left = buttons
             .first()
@@ -691,8 +823,8 @@ impl DialogState {
             .ceil();
         Layout {
             buttons,
-            copy: RectF::new(DETAILS_RIGHT - copy_width, copy_y, copy_width, 26.0),
-            project_link: RectF::new(PANEL_X - 4.0, BUTTON_Y, project_width, BUTTON_H),
+            copy,
+            project_link: RectF::new(PANEL_X - 4.0, button_y, project_width, BUTTON_H),
             value_x,
         }
     }
@@ -733,9 +865,9 @@ impl DialogState {
                 }
                 None
             }
-            Action::OpenCrashDir => {
-                Some(DeferredOpen::Folder(self.crash_dir.display().to_string()))
-            }
+            Action::OpenInfoDir => Some(DeferredOpen::Folder(
+                self.text.info_dir.display().to_string(),
+            )),
             Action::OpenExportDir => match &self.view {
                 View::Exported(report) => Some(DeferredOpen::Folder(
                     native_export_folder(report).display().to_string(),
@@ -799,7 +931,11 @@ impl DialogState {
                 let text =
                     crate::i18n::tr_fill("VERA:CrashDialogExportFailedText", &[("error", &error)]);
                 self.view = View::ExportFailed(text);
-                self.focus = 2;
+                self.focus = if self.is_fatal() && !self.has_info_dir() {
+                    1
+                } else {
+                    2
+                };
             }
         }
         self.layout = None;
@@ -834,6 +970,25 @@ impl Canvas {
     unsafe fn clear(&self, color: u32) {
         unsafe {
             GdipGraphicsClear(self.graphics, color);
+        }
+    }
+
+    unsafe fn set_clip_rect(&self, rect: RectF) {
+        unsafe {
+            GdipSetClipRect(
+                self.graphics,
+                rect.x,
+                rect.y,
+                rect.w.max(0.0),
+                rect.h.max(0.0),
+                0,
+            );
+        }
+    }
+
+    unsafe fn reset_clip(&self) {
+        unsafe {
+            GdipResetClip(self.graphics);
         }
     }
 
@@ -952,6 +1107,36 @@ impl Canvas {
             );
             GdipDeleteStringFormat(format);
             if status == 0 { bounds.w } else { 0.0 }
+        }
+    }
+
+    /// Height of `text` wrapped to `width`, used to decide whether the fatal
+    /// dialog's fixed message pane scrolls.
+    unsafe fn measure_wrapped(&self, font: GpFont, text: &str, width: f32) -> f32 {
+        if text.is_empty() || font.is_null() {
+            return 0.0;
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut format = ptr::null_mut();
+        let mut bounds = RectF::new(0.0, 0.0, 0.0, 0.0);
+        let layout = RectF::new(0.0, 0.0, width.max(1.0), 100_000.0);
+        unsafe {
+            if GdipCreateStringFormat(0, 0, &mut format) != 0 || format.is_null() {
+                return 0.0;
+            }
+            let status = GdipMeasureString(
+                self.graphics,
+                wide.as_ptr(),
+                wide.len() as i32,
+                font,
+                &layout,
+                format,
+                &mut bounds,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+            GdipDeleteStringFormat(format);
+            if status == 0 { bounds.h } else { 0.0 }
         }
     }
 
@@ -1494,6 +1679,30 @@ fn draw_project_link(
     }
 }
 
+fn draw_fatal_scrollbar(canvas: &Canvas, state: &DialogState, view: RectF) {
+    if state.body_scroll_max <= 0.0 || view.h <= 0.0 {
+        return;
+    }
+    let content = view.h + state.body_scroll_max;
+    let thumb_h = (view.h * view.h / content).clamp(FATAL_SCROLLBAR_MIN_H.min(view.h), view.h);
+    let travel = (view.h - thumb_h).max(0.0);
+    let progress = (state.body_scroll / state.body_scroll_max).clamp(0.0, 1.0);
+    let x = view.x + view.w + FATAL_SCROLLBAR_GAP;
+    let radius = FATAL_SCROLLBAR_W / 2.0;
+    unsafe {
+        canvas.fill_round_rect(
+            RectF::new(x, view.y, FATAL_SCROLLBAR_W, view.h),
+            radius,
+            COLOR_ROW_SEP,
+        );
+        canvas.fill_round_rect(
+            RectF::new(x, view.y + travel * progress, FATAL_SCROLLBAR_W, thumb_h),
+            radius,
+            COLOR_BUTTON_BORDER,
+        );
+    }
+}
+
 fn draw(canvas: &Canvas, state: &DialogState) {
     let Some(fonts) = state.fonts() else {
         return;
@@ -1501,7 +1710,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
     let Some(layout) = state.layout.as_ref() else {
         return;
     };
-    let text_x = 78.0;
+    let text_x = HEADER_TEXT_X;
     let text_w = CONTENT_RIGHT - text_x;
     let value_x = layout.value_x;
     let path_width = layout.copy.x - 12.0 - value_x;
@@ -1530,7 +1739,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             fonts.body,
             COLOR_BODY_TEXT,
             subtitle,
-            RectF::new(text_x, 46.0, text_w, 36.0),
+            RectF::new(text_x, 46.0, text_w, SUBTITLE_H),
             STRING_ALIGN_NEAR,
             STRING_ALIGN_NEAR,
             0,
@@ -1538,8 +1747,8 @@ fn draw(canvas: &Canvas, state: &DialogState) {
         );
     }
 
-    let privacy_y = match &state.view {
-        View::Exported(_) => {
+    let privacy_y = match (&state.view, &state.text.content) {
+        (View::Exported(_), _) => {
             let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, 88.0);
             unsafe {
                 canvas.fill_round_rect(panel, 6.0, COLOR_WHITE);
@@ -1601,8 +1810,89 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             draw_copy_button(canvas, fonts, state, layout.copy);
             190.0
         }
-        View::Crashed | View::Exporting | View::ExportFailed(_) => {
-            let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, 188.0);
+        (
+            View::Crashed | View::Exporting | View::ExportFailed(_),
+            NativeDialogContent::Fatal { body },
+        ) => {
+            let panel_h = state.fatal_panel_height();
+            let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, panel_h);
+            unsafe {
+                canvas.fill_round_rect(panel, 6.0, COLOR_WHITE);
+                canvas.stroke_round_rect(
+                    RectF::new(PANEL_X + 0.5, PANEL_TOP + 0.5, PANEL_W - 1.0, panel_h - 1.0),
+                    6.0,
+                    COLOR_PANEL_BORDER,
+                    1.0,
+                );
+            }
+            let body_y = PANEL_TOP + FATAL_PAD_Y;
+            let body_view = RectF::new(
+                PANEL_X + FATAL_PAD_X,
+                body_y,
+                fatal_body_width(state.body_scroll_max > 0.0),
+                fatal_body_view_h(state.has_info_dir()),
+            );
+            unsafe {
+                canvas.set_clip_rect(body_view);
+                canvas.text_rect(
+                    fonts.body,
+                    COLOR_VALUE_TEXT,
+                    body,
+                    RectF::new(
+                        body_view.x,
+                        body_y - state.body_scroll,
+                        body_view.w,
+                        state.body_height + state.body_scroll_max + 2.0,
+                    ),
+                    STRING_ALIGN_NEAR,
+                    STRING_ALIGN_NEAR,
+                    0,
+                    STRING_TRIM_NONE,
+                );
+                canvas.reset_clip();
+            }
+            draw_fatal_scrollbar(canvas, state, body_view);
+            if state.has_info_dir() {
+                let sep_y = body_y + fatal_body_view_h(state.has_info_dir()) + FATAL_GAP;
+                unsafe {
+                    canvas.line(LABEL_X, sep_y, DETAILS_RIGHT, sep_y, COLOR_ROW_SEP, 1.0);
+                }
+                draw_details_label(
+                    canvas,
+                    fonts,
+                    &state.text.info_dir_label,
+                    sep_y,
+                    FATAL_FOLDER_ROW_H,
+                    value_x,
+                );
+                draw_path_block(
+                    canvas,
+                    fonts,
+                    &state.text.info_dir_parent,
+                    &state.text.info_dir_leaf,
+                    sep_y + 7.0,
+                    path_width,
+                    value_x,
+                );
+                draw_copy_button(canvas, fonts, state, layout.copy);
+            }
+            PANEL_TOP + panel_h + 14.0
+        }
+        (
+            View::Crashed | View::Exporting | View::ExportFailed(_),
+            NativeDialogContent::Crash {
+                error_type_label,
+                address_label,
+                thread_label,
+                dump_label,
+                error_type,
+                address,
+                thread_id,
+                dump_name,
+                dump_size,
+            },
+        ) => {
+            let panel = RectF::new(PANEL_X, PANEL_TOP, PANEL_W, DETAILS_PANEL_H);
             unsafe {
                 canvas.fill_round_rect(panel, 6.0, COLOR_WHITE);
                 canvas.stroke_round_rect(
@@ -1617,18 +1907,11 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             let row3 = PANEL_TOP + 74.0;
             let row4 = PANEL_TOP + 108.0;
             let row5 = PANEL_TOP + 142.0;
-            draw_details_label(
-                canvas,
-                fonts,
-                &state.text.error_type_label,
-                row1,
-                40.0,
-                value_x,
-            );
+            draw_details_label(canvas, fonts, error_type_label, row1, 40.0, value_x);
             draw_value(
                 canvas,
                 fonts.body,
-                &state.text.error_type,
+                error_type,
                 row1,
                 40.0,
                 DETAILS_RIGHT,
@@ -1637,18 +1920,11 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             unsafe {
                 canvas.line(LABEL_X, row2, DETAILS_RIGHT, row2, COLOR_ROW_SEP, 1.0);
             }
-            draw_details_label(
-                canvas,
-                fonts,
-                &state.text.address_label,
-                row2,
-                34.0,
-                value_x,
-            );
+            draw_details_label(canvas, fonts, address_label, row2, 34.0, value_x);
             draw_value(
                 canvas,
                 fonts.value,
-                &state.text.address,
+                address,
                 row2,
                 34.0,
                 DETAILS_RIGHT,
@@ -1657,11 +1933,11 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             unsafe {
                 canvas.line(LABEL_X, row3, DETAILS_RIGHT, row3, COLOR_ROW_SEP, 1.0);
             }
-            draw_details_label(canvas, fonts, &state.text.thread_label, row3, 34.0, value_x);
+            draw_details_label(canvas, fonts, thread_label, row3, 34.0, value_x);
             draw_value(
                 canvas,
                 fonts.value,
-                &state.text.thread_id,
+                thread_id,
                 row3,
                 34.0,
                 DETAILS_RIGHT,
@@ -1670,12 +1946,12 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             unsafe {
                 canvas.line(LABEL_X, row4, DETAILS_RIGHT, row4, COLOR_ROW_SEP, 1.0);
             }
-            draw_details_label(canvas, fonts, &state.text.dump_label, row4, 34.0, value_x);
-            if let Some(size) = &state.text.dump_size {
+            draw_details_label(canvas, fonts, dump_label, row4, 34.0, value_x);
+            if let Some(size) = dump_size {
                 draw_value(
                     canvas,
                     fonts.value,
-                    &state.text.dump_name,
+                    dump_name,
                     row4,
                     34.0,
                     DETAILS_RIGHT,
@@ -1697,7 +1973,7 @@ fn draw(canvas: &Canvas, state: &DialogState) {
                 draw_value(
                     canvas,
                     fonts.body,
-                    &state.text.dump_name,
+                    dump_name,
                     row4,
                     34.0,
                     DETAILS_RIGHT,
@@ -1707,12 +1983,19 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             unsafe {
                 canvas.line(LABEL_X, row5, DETAILS_RIGHT, row5, COLOR_ROW_SEP, 1.0);
             }
-            draw_details_label(canvas, fonts, &state.text.dir_label, row5, 46.0, value_x);
+            draw_details_label(
+                canvas,
+                fonts,
+                &state.text.info_dir_label,
+                row5,
+                46.0,
+                value_x,
+            );
             draw_path_block(
                 canvas,
                 fonts,
-                &state.text.crash_dir_parent,
-                &state.text.crash_dir_leaf,
+                &state.text.info_dir_parent,
+                &state.text.info_dir_leaf,
                 row5 + 7.0,
                 path_width,
                 value_x,
@@ -1733,7 +2016,14 @@ fn draw(canvas: &Canvas, state: &DialogState) {
             0,
             STRING_TRIM_ELLIPSIS_CHARACTER,
         );
-        canvas.line(PANEL_X, 322.0, CONTENT_RIGHT, 322.0, COLOR_FOOTER_SEP, 1.0);
+        canvas.line(
+            PANEL_X,
+            state.footer_line_y(),
+            CONTENT_RIGHT,
+            state.footer_line_y(),
+            COLOR_FOOTER_SEP,
+            1.0,
+        );
     }
     for (index, button) in layout.buttons.iter().enumerate() {
         let hovered = state.hover == Some(index) && !state.copy_pressed;
@@ -2058,7 +2348,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                     state.focus = project_focus;
                     deferred = state.activate(hwnd, project_focus);
                 }
-                invalidate = !state.crash_dir.as_os_str().is_empty();
+                invalidate = state.has_info_dir();
             }
             // Clipboard and shell calls can re-enter the window procedure; run
             // them only after the DialogState borrow has ended.
@@ -2096,6 +2386,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_CHAR => 0,
+        WM_MOUSEWHEEL => {
+            let mut changed = false;
+            if let Some(state) = unsafe { state_mut(hwnd) } {
+                let delta = ((wparam >> 16) as u16) as i16 as f32;
+                if delta != 0.0 && state.body_scrollable() {
+                    changed = state.scroll_body(-delta / 120.0 * FATAL_SCROLL_STEP);
+                }
+            }
+            if changed {
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+            0
+        }
         WM_KEYDOWN => {
             let mut deferred = None;
             let mut invalidate = false;
@@ -2142,6 +2447,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                         VK_RETURN | VK_SPACE => {
                             let index = state.focus.min(count - 1);
                             deferred = state.activate(hwnd, index);
+                        }
+                        VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END
+                            if state.body_scrollable() =>
+                        {
+                            let delta = match key {
+                                VK_UP => -FATAL_SCROLL_STEP,
+                                VK_DOWN => FATAL_SCROLL_STEP,
+                                VK_PRIOR => -state.body_height,
+                                VK_NEXT => state.body_height,
+                                VK_HOME => -state.body_scroll_max,
+                                _ => state.body_scroll_max,
+                            };
+                            if state.scroll_body(delta) {
+                                invalidate = true;
+                            }
                         }
                         VK_ESCAPE => close = true,
                         _ => call_default = true,
@@ -2210,17 +2530,108 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
 /// without showing anything when the window or its fonts could not be created,
 /// so the caller can fall back to the message box.
 pub(super) fn show(info: &CrashDialogInfo) -> bool {
-    show_prepared(info.crash_dir.clone(), native_crash_text(info))
+    show_prepared(native_crash_text(info))
 }
 
 /// Show the same window for a hang dump written while the game is still
 /// running. The helper calls the callback on its own loop; the app spawns a
 /// thread so multiple hangs or a later crash never queue behind this window.
 pub(super) fn show_hang(info: &HangDialogInfo) -> bool {
-    show_prepared(info.crash_dir.clone(), native_hang_text(info))
+    show_prepared(native_hang_text(info))
 }
 
-fn show_prepared(crash_dir: PathBuf, text: NativeCrashText) -> bool {
+/// Show a fatal error (Rust panic, startup failure or a lost graphics device)
+/// in the same self-drawn window as native crashes, with wrapped message text
+/// and the crash folder row when one exists.
+pub(super) fn show_fatal(text: NativeDialogText) -> bool {
+    show_prepared(text)
+}
+
+fn fatal_body_width(scrollable: bool) -> f32 {
+    let gutter = if scrollable { FATAL_BODY_GUTTER } else { 0.0 };
+    PANEL_W - 2.0 * FATAL_PAD_X - gutter
+}
+
+fn measure_fatal_body(canvas: &Canvas, fonts: &Fonts, body: &str, width: f32) -> f32 {
+    if body.is_empty() {
+        return 0.0;
+    }
+    let measured = unsafe { canvas.measure_wrapped(fonts.body, body, width) };
+    measured.ceil().max(0.0)
+}
+
+/// A first paragraph that wraps past the subtitle rectangle keeps the window
+/// compact only by dropping text; move it into the wrapped body instead.
+fn merge_overflowing_subtitle(subtitle: &mut String, body: &mut String, subtitle_height: f32) {
+    if subtitle.is_empty() || subtitle_height <= SUBTITLE_H {
+        return;
+    }
+    let first = std::mem::take(subtitle);
+    if body.is_empty() {
+        *body = first;
+    } else {
+        *body = format!("{first}\n\n{body}");
+    }
+}
+
+fn measure_fatal_body_logical(
+    hwnd: Handle,
+    fonts: &Fonts,
+    text: &mut NativeDialogText,
+    width: f32,
+) -> f32 {
+    let NativeDialogText {
+        subtitle, content, ..
+    } = text;
+    let NativeDialogContent::Fatal { body } = content else {
+        return 0.0;
+    };
+    if body.is_empty() && subtitle.is_empty() {
+        return 0.0;
+    }
+    let hdc = unsafe { GetDC(hwnd) };
+    if hdc.is_null() {
+        return 0.0;
+    }
+    let measured = match unsafe { Canvas::new(hdc, 96) } {
+        Some(canvas) => {
+            if !subtitle.is_empty() {
+                let width = CONTENT_RIGHT - HEADER_TEXT_X;
+                let height = unsafe { canvas.measure_wrapped(fonts.body, subtitle, width) };
+                merge_overflowing_subtitle(subtitle, body, height);
+            }
+            measure_fatal_body(&canvas, fonts, body, width)
+        }
+        None => 0.0,
+    };
+    unsafe {
+        ReleaseDC(hwnd, hdc);
+    }
+    measured
+}
+
+fn outer_size_for_client(dpi: u32, logical_h: f32) -> (i32, i32) {
+    let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    let ex_style = WS_EX_TOPMOST | WS_EX_APPWINDOW;
+    let scale = dpi.max(96) as f32 / 96.0;
+    let client_w = (CLIENT_W as f32 * scale).round().max(CLIENT_W as f32) as i32;
+    let client_h = (logical_h * scale).round().max(logical_h) as i32;
+    let mut window_rect = Rect {
+        left: 0,
+        top: 0,
+        right: client_w,
+        bottom: client_h,
+    };
+    unsafe {
+        AdjustWindowRectExForDpi(&mut window_rect, style, 0, ex_style, dpi);
+    }
+    (
+        (window_rect.right - window_rect.left).max(client_w),
+        (window_rect.bottom - window_rect.top).max(client_h),
+    )
+}
+
+fn show_prepared(text: NativeDialogText) -> bool {
     // The helper is a plain Win32 process without a DPI-aware manifest. Opt in
     // before creating any window so the system does not bitmap-stretch the
     // dialog on high-DPI displays.
@@ -2239,14 +2650,14 @@ fn show_prepared(crash_dir: PathBuf, text: NativeCrashText) -> bool {
     if unsafe { GdiplusStartup(&mut token, &startup, ptr::null_mut()) } != 0 {
         return false;
     }
-    let shown = unsafe { show_inner(crash_dir, text) };
+    let shown = unsafe { show_inner(text) };
     unsafe {
         GdiplusShutdown(token);
     }
     shown
 }
 
-unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
+unsafe fn show_inner(mut text: NativeDialogText) -> bool {
     let class_name = wide(&format!(
         "Vera20kCrashDialog{}",
         DIALOG_CLASS_SEQ.fetch_add(1, Ordering::Relaxed)
@@ -2343,10 +2754,36 @@ unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
         }
         return false;
     }
+    let is_fatal = text.is_fatal();
+    let has_info_dir = text.has_info_dir();
+    let mut body_scroll_max = 0.0;
+    if is_fatal {
+        let mut content_height = match fonts.as_ref() {
+            Some(fonts) => {
+                measure_fatal_body_logical(hwnd, fonts, &mut text, fatal_body_width(false))
+            }
+            None => 0.0,
+        };
+        body_scroll_max = fatal_scroll_max(content_height, has_info_dir);
+        if body_scroll_max > 0.0
+            && let Some(fonts) = fonts.as_ref()
+        {
+            content_height =
+                measure_fatal_body_logical(hwnd, fonts, &mut text, fatal_body_width(true));
+            body_scroll_max = fatal_scroll_max(content_height, has_info_dir);
+        }
+    }
+    let body_height = if is_fatal {
+        fatal_body_view_h(has_info_dir)
+    } else {
+        0.0
+    };
     let state = Box::new(DialogState {
         dpi,
-        crash_dir,
         text,
+        body_height,
+        body_scroll: 0.0,
+        body_scroll_max,
         export_done_heading: crate::i18n::tr("VERA:CrashDialogExportDoneHeading"),
         export_done_subtitle: crate::i18n::tr("VERA:CrashDialogExportDoneSubtitle"),
         export_package_label: crate::i18n::tr("VERA:CrashDialogExportPackage"),
@@ -2368,7 +2805,7 @@ unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
         project_hover: false,
         project_pressed: false,
         copied: false,
-        focus: 2,
+        focus: if is_fatal && !has_info_dir { 1 } else { 2 },
         keyboard_focus: false,
         tracking_mouse: false,
         layout: None,
@@ -2384,20 +2821,7 @@ unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
         return false;
     }
     apply_dwm(hwnd);
-    let scale = dpi.max(96) as f32 / 96.0;
-    let client_w = (CLIENT_W as f32 * scale).round().max(CLIENT_W as f32) as i32;
-    let client_h = (CLIENT_H as f32 * scale).round().max(CLIENT_H as f32) as i32;
-    let mut window_rect = Rect {
-        left: 0,
-        top: 0,
-        right: client_w,
-        bottom: client_h,
-    };
-    unsafe {
-        AdjustWindowRectExForDpi(&mut window_rect, style, 0, ex_style, dpi);
-    }
-    let outer_w = (window_rect.right - window_rect.left).max(client_w);
-    let outer_h = (window_rect.bottom - window_rect.top).max(client_h);
+    let (outer_w, outer_h) = outer_size_for_client(dpi, CLIENT_H as f32);
     let mut position = Point { x: 0, y: 0 };
     unsafe {
         GetCursorPos(&mut position);
@@ -2459,7 +2883,7 @@ mod tests {
     use super::*;
 
     fn make_layout(disabled: [bool; 3]) -> Layout {
-        let actions = [Action::Close, Action::OpenCrashDir, Action::Export];
+        let actions = [Action::Close, Action::OpenInfoDir, Action::Export];
         Layout {
             buttons: actions
                 .into_iter()
@@ -2522,29 +2946,34 @@ mod tests {
         let text = || String::new();
         DialogState {
             dpi: 96,
-            crash_dir: PathBuf::from("crash-dir"),
-            text: NativeCrashText {
+            text: NativeDialogText {
+                info_dir: PathBuf::from("crash-dir"),
                 heading: text(),
                 subtitle: text(),
-                error_type_label: text(),
-                address_label: text(),
-                thread_label: text(),
-                dump_label: text(),
-                dir_label: text(),
-                error_type: text(),
-                address: text(),
-                thread_id: text(),
-                dump_name: text(),
-                dump_size: None,
-                crash_dir_parent: text(),
-                crash_dir_leaf: text(),
+                info_dir_label: text(),
+                info_dir_parent: text(),
+                info_dir_leaf: text(),
                 copy: text(),
                 copied: text(),
-                open_crash_dir: text(),
+                open_info_dir: text(),
                 privacy: text(),
                 export_action: text(),
                 close: text(),
+                content: NativeDialogContent::Crash {
+                    error_type_label: text(),
+                    address_label: text(),
+                    thread_label: text(),
+                    dump_label: text(),
+                    error_type: text(),
+                    address: text(),
+                    thread_id: text(),
+                    dump_name: text(),
+                    dump_size: None,
+                },
             },
+            body_height: 0.0,
+            body_scroll: 0.0,
+            body_scroll_max: 0.0,
             export_done_heading: text(),
             export_done_subtitle: text(),
             export_package_label: text(),
@@ -2585,5 +3014,68 @@ mod tests {
             Some(DeferredOpen::Url(url)) if url == PROJECT_HOMEPAGE_URL
         ));
         assert!(state.activate(ptr::null_mut(), 0).is_none());
+    }
+
+    #[test]
+    fn the_fixed_crash_layout_keeps_the_original_window_height() {
+        assert_eq!(fatal_body_view_h(true), 116.0);
+        assert_eq!(fatal_body_view_h(false), 160.0);
+        assert_eq!(
+            fatal_body_view_h(true) + FATAL_PAD_Y + FATAL_GAP + FATAL_FOLDER_ROW_H,
+            DETAILS_PANEL_H
+        );
+        assert_eq!(
+            fatal_body_view_h(false) + 2.0 * FATAL_PAD_Y,
+            DETAILS_PANEL_H
+        );
+        assert_eq!(
+            PANEL_TOP + DETAILS_PANEL_H + 14.0 + 34.0 + 20.0 + BUTTON_H + 22.0,
+            CLIENT_H as f32
+        );
+        assert_eq!(fatal_body_width(false), PANEL_W - 2.0 * FATAL_PAD_X);
+        assert_eq!(
+            fatal_body_width(true),
+            fatal_body_width(false) - FATAL_BODY_GUTTER
+        );
+    }
+
+    #[test]
+    fn a_subtitle_that_overflows_moves_into_the_wrapped_body() {
+        let mut subtitle = "a long first paragraph".to_owned();
+        let mut body = "the remaining details".to_owned();
+        merge_overflowing_subtitle(&mut subtitle, &mut body, SUBTITLE_H + 1.0);
+        assert!(subtitle.is_empty());
+        assert_eq!(body, "a long first paragraph\n\nthe remaining details");
+
+        let mut subtitle = "short".to_owned();
+        let mut body = "details".to_owned();
+        merge_overflowing_subtitle(&mut subtitle, &mut body, SUBTITLE_H);
+        assert_eq!(subtitle, "short");
+        assert_eq!(body, "details");
+
+        let mut subtitle = "only paragraph".to_owned();
+        let mut body = String::new();
+        merge_overflowing_subtitle(&mut subtitle, &mut body, SUBTITLE_H + 1.0);
+        assert!(subtitle.is_empty());
+        assert_eq!(body, "only paragraph");
+    }
+
+    #[test]
+    fn fatal_body_scrolls_instead_of_ellipsizing_overflow() {
+        assert_eq!(fatal_scroll_max(600.0, true), 484.0);
+        assert_eq!(fatal_scroll_max(116.0, true), 0.0);
+        assert_eq!(fatal_scroll_max(100.0, true), 0.0);
+        assert_eq!(fatal_scroll_max(160.0, false), 0.0);
+        assert_eq!(fatal_scroll_max(900.0, false), 740.0);
+        assert_eq!(fatal_scroll_max(0.0, false), 0.0);
+    }
+
+    #[test]
+    fn body_scroll_stays_within_the_measured_overflow() {
+        assert_eq!(scroll_body_offset(0.0, 48.0, 100.0), 48.0);
+        assert_eq!(scroll_body_offset(80.0, 48.0, 100.0), 100.0);
+        assert_eq!(scroll_body_offset(20.0, -48.0, 100.0), 0.0);
+        assert_eq!(scroll_body_offset(50.0, 48.0, 0.0), 0.0);
+        assert_eq!(scroll_body_offset(150.0, 0.0, 100.0), 100.0);
     }
 }
