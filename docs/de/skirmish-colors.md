@@ -24,6 +24,16 @@ In `uimd.ini` verbindet der Abschnitt `[Colors]` ein Farbfeld der Lobby mit der 
 
 Ab Platz 1 sind mindestens acht verschiedene Farbschemata in Folge nötig. `Count` begrenzt die Anzahl der gelesenen Plätze. VERA füllt die übrigen Plätze aus der Farbliste der Lobby auf und überspringt doppelte Einträge. Nummer 8 bleibt für Zuschauer reserviert, die neunte Spielerfarbe trägt daher die Nummer 9. Ist Ares ausgeschaltet, gilt die normale Liste.
 
+Enthält eine vom Client exportierte Offline-Datei `spawn.ini` sowohl `UIGameMode`
+als auch `UIMapName`, prüft VERA die `GameOptions.ini` des aktiven Client-Themes
+im Startverzeichnis. Enthält die vierte Spalte von `[MPColors]` lückenlos 9 bis
+30 Farbnummern ab 0, überspringt VERA beim Import für Spieler und Computer ab
+Nummer 8 den Zuschauerplatz. Die Client-Farbe 8 entspricht damit `Slot9`.
+Normale VERA-Startdateien und Netzwerkspiele behalten ihre Nummerierung.
+
+Offline ist für `SpecialHouseIsAlly` der Standardwert `Yes` auch ohne Angabe
+zulässig. Im Netzwerk bleibt die ausdrückliche Angabe `No` erforderlich.
+
 ## Die Liste
 
 Die Farben nach der Acht sind eine Liste in der Regel-INI, in der Reihenfolge, in der sie in der Lobby angezeigt werden:

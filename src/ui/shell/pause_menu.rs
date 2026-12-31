@@ -30,6 +30,7 @@ pub enum PauseMenuButton {
     Resume,
     /// VERA relay control, independent of the native local Options dialog.
     SharedPause,
+    CheatMenu,
 }
 
 impl PauseMenuButton {
@@ -41,7 +42,7 @@ impl PauseMenuButton {
         Self::Abort,
         Self::Resume,
     ];
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::GameControls,
         Self::Load,
         Self::Save,
@@ -49,6 +50,7 @@ impl PauseMenuButton {
         Self::Abort,
         Self::Resume,
         Self::SharedPause,
+        Self::CheatMenu,
     ];
 }
 
@@ -124,6 +126,9 @@ impl PauseMenuTemplate {
     }
 
     pub fn control(self, button: PauseMenuButton) -> Option<&'static PauseMenuControl> {
+        if button == PauseMenuButton::CheatMenu && self == Self::Offline {
+            return Some(&CHEAT_MENU);
+        }
         let table: &[PauseMenuControl] = match self {
             Self::Offline => &B5_BUTTONS,
             Self::Network => &BBA_BUTTONS,
@@ -202,6 +207,12 @@ const fn button(
 const GAME_CONTROLS: (&str, &str) = ("GUI:GameControls", "Game Controls");
 const ABORT: (&str, &str) = ("GUI:AbortMission", "Abort Mission");
 const RESUME: (&str, &str) = ("GUI:ResumeMission", "Resume Mission");
+
+const CHEAT_MENU: PauseMenuControl = button(
+    0x7E62,
+    ("VERA:CheatMenuOff", "Cheat Menu Off"),
+    "VERA:CheatMenuHelp",
+);
 
 /// B5 in [`PauseMenuButton::NATIVE`] order.
 const B5_BUTTONS: [PauseMenuControl; 6] = [
@@ -344,7 +355,7 @@ impl PauseMenuLayout {
         self.template
             .buttons()
             .iter()
-            .chain([&PauseMenuButton::SharedPause])
+            .chain([&PauseMenuButton::SharedPause, &PauseMenuButton::CheatMenu])
             .filter_map(|button| Some((*button, self.button(*button)?)))
     }
 
@@ -408,6 +419,20 @@ impl PauseMenuLayout {
         }
     }
 
+    /// Leave a blank row between Abort and the panel toggle when there is room.
+    pub fn enable_cheat_menu(&mut self) {
+        if self.template == PauseMenuTemplate::Offline
+            && let Some(abort) = self.button(PauseMenuButton::Abort)
+            && let Some(resume) = self.button(PauseMenuButton::Resume)
+        {
+            let offset = if abort.y + 3 * abort.h <= resume.y { 2 } else { 1 };
+            let row = abort.translate(0, offset * abort.h);
+            if row.y + row.h <= resume.y {
+                self.buttons[PauseMenuButton::CheatMenu as usize] = Some(row);
+            }
+        }
+    }
+
     /// Add one relay control in the row under Abort Mission, the last button
     /// of BBA and FF above Resume. No other button moves for it.
     pub fn enable_shared_pause(&mut self) {
@@ -428,7 +453,11 @@ pub fn spec(template: PauseMenuTemplate, positions: [i32; 2]) -> NodeSpec {
     let buttons = template
         .buttons()
         .iter()
-        .chain([&PauseMenuButton::SharedPause])
+        .chain([if template == PauseMenuTemplate::Offline {
+            &PauseMenuButton::CheatMenu
+        } else {
+            &PauseMenuButton::SharedPause
+        }])
         .map(|button| {
             let help = template.control(*button).and_then(|control| control.help);
             NodeSpec::new(NodeKind::Button)
@@ -587,6 +616,19 @@ mod tests {
             offline.enable_shared_pause();
             assert_eq!(offline, b5);
 
+            let cheat = PauseMenuButton::CheatMenu;
+            let id = offline.template.id(cheat);
+            assert_eq!(offline.rect(id), None);
+            offline.enable_cheat_menu();
+            assert_eq!(offline.template.button(id), Some(cheat));
+            assert_eq!(offline.rect(id), Some(row(6)));
+            assert!(row(6).y + row(6).h <= resume.y);
+            assert_eq!(offline.button(PauseMenuButton::Resume), Some(resume));
+            assert_eq!(offline.button(PauseMenuButton::Abort), Some(row(4)));
+            offline.show_options_column();
+            offline.enable_cheat_menu();
+            assert_eq!(offline.rect(id), None);
+
             // BBA (425,122)/(425,149) and FF (424,128)/(424,154) both land on
             // the first two60B000 rows; Load/Save/Delete are absent.
             for template in [PauseMenuTemplate::Network, PauseMenuTemplate::Internet] {
@@ -595,6 +637,9 @@ mod tests {
                 assert_eq!(layout.button(PauseMenuButton::Abort), Some(row(1)));
                 assert_eq!(layout.button(PauseMenuButton::Resume), Some(resume));
                 let mut shared = layout;
+                shared.enable_cheat_menu();
+                assert_eq!(shared, layout);
+                assert_eq!(template.button(id), None);
                 shared.enable_shared_pause();
                 assert_eq!(shared.button(PauseMenuButton::SharedPause), Some(row(2)));
                 assert_eq!(shared.button(PauseMenuButton::Resume), Some(resume));

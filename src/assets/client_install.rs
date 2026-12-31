@@ -382,6 +382,30 @@ fn game_options(root: &Path, directory: Option<&str>) -> ClientIni {
         .unwrap_or_default()
 }
 
+/// GameColorIndex is the fourth field of each client [MPColors] row.
+/// Only a complete zero-based set identifies a contiguous player palette.
+/// Row order and translated colour names carry no meaning here.
+pub fn contiguous_player_colors(root: &Path) -> Option<u8> {
+    let root = canonical(root).ok()?;
+    let path = resolve_file(&root, "Resources/ClientDefinitions.ini").ok()??;
+    let definitions = ClientIni::read(&path).ok()?;
+    let options = game_options(&root, selected_theme_dir(&root, &definitions));
+    let rows = options.entries("MPColors");
+    let count = u8::try_from(rows.len()).ok()?;
+    let mut seen = BTreeSet::new();
+    for (_, value) in rows {
+        let mut fields = value.split(',').map(str::trim);
+        for _ in 0..3 {
+            fields.next()?.parse::<u8>().ok()?;
+        }
+        let index = fields.next()?.parse::<u8>().ok()?;
+        if fields.next().is_some() || index >= count || !seen.insert(index) {
+            return None;
+        }
+    }
+    (count != 0).then_some(count)
+}
+
 fn lobby(ini: &ClientIni) -> Option<&'static str> {
     ["SkirmishLobby", "GameLobby", "MultiplayerGameLobby"]
         .into_iter()

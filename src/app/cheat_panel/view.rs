@@ -474,8 +474,8 @@ fn build_view(
     let pal = palette_for(state.snapshot.theme);
     view.begin(s);
 
-    if let Some(dock) = layout.dock {
-        dock::draw(view, state, dock, font, &pal);
+    if state.use_pause_menu {
+        dock::draw(view, state, font, &pal);
         if !state.open {
             if let Some(prompt) = state.snapshot.active_spawn_prompt.as_deref() {
                 let banner = layout.collapsed_banner;

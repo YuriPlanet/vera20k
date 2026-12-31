@@ -802,13 +802,6 @@ impl App {
             let fresh_skirmish = state.match_state.startup.offline_launch().is_some();
             let streamer_paused = state.match_state.paused()
                 || crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
-            let console_strip = crate::app::presentation::sidebar_build::command_bar::console_strip(
-                &state.platform,
-                &state.renderer,
-                state.frontend.chrome.screen(),
-                state.match_state.presentation_view(),
-                &state.settings,
-            );
             let cheat_theme = match crate::app::presentation::sidebar_render::current_sidebar_theme(
                 state.match_state.presentation_view(),
                 state.match_state.sim_runtime.rules(),
@@ -868,7 +861,6 @@ impl App {
                     .map(|cfg| cfg.paths.settings_dir()),
                 streamer_paused,
                 fresh_skirmish,
-                console_strip,
             );
             if !matches!(state.frontend.chrome.screen(), GameScreen::Loading)
                 && !sim_runtime.is_lent()

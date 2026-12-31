@@ -10,6 +10,10 @@ before the match. Open chat, type the full command (for example, `/help`),
 and press **Enter**. With cheats on, **/** also opens chat with the slash
 already entered.
 
+On desktop, press **Esc** and click **Cheat Menu Off** to open the panel and
+resume play. To hide it, press **Esc** again and click **Cheat Menu On**.
+**Ctrl+Alt+C** also toggles the panel. Hiding it leaves active cheats on.
+
 | Command | Effect |
 | --- | --- |
 | `/money 10000` | Adds 10,000 credits to your current balance. |

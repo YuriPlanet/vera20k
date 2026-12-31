@@ -26,6 +26,8 @@ pub struct MatchMenusState {
     /// cleared by a confirmed Abort; checked before opening any in-match modal.
     modal_latch: bool,
     pause_menu_has_saves: bool,
+    /// Panel visibility at menu entry, absent when the match disallows cheats.
+    pause_cheat_menu: Option<bool>,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground` (default no),
     /// applied to the active-game shell's background rectangle.
     center_pause_menu_background: bool,
@@ -64,6 +66,7 @@ impl Default for MatchMenusState {
             in_game_menu: InGameMenuState::default(),
             modal_latch: true,
             pause_menu_has_saves: false,
+            pause_cheat_menu: None,
             center_pause_menu_background: false,
             connection_ui: DialogController::default(),
             pause_menu_template: PauseMenuTemplate::default(),
@@ -103,6 +106,14 @@ impl MatchMenusState {
 
     pub fn set_modal_latch(&mut self, latch: bool) {
         self.modal_latch = latch;
+    }
+
+    pub fn pause_cheat_menu(&self) -> Option<bool> {
+        self.pause_cheat_menu
+    }
+
+    pub fn set_pause_cheat_menu(&mut self, open: Option<bool>) {
+        self.pause_cheat_menu = open;
     }
 
     pub fn pause_menu_has_saves(&self) -> bool {
