@@ -16,6 +16,7 @@ use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
+use crate::sim::visceroid_state::IdleWander;
 use crate::sim::world::lifecycle_state::ObjectLifecycle;
 use crate::util::sparse::Sparse;
 
@@ -149,6 +150,7 @@ impl<'a> GameEntityWireRef<'a> {
             Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
         rare_links: &'a Sparse<RareEntityLinks>,
         invulnerability: Option<&'a InvulnerabilityState>,
+        idle_wander: IdleWander,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -232,7 +234,12 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            seldom: save_order::SavedCold(
+                &entity.seldom,
+                hot.rearm_timer(),
+                hot.is_selected(),
+                idle_wander,
+            ),
             kratos_aircraft_attitude,
         }
     }
@@ -428,6 +435,7 @@ impl GameEntityWire {
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
         Sparse<RareEntityLinks>,
         Option<InvulnerabilityState>,
+        IdleWander,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -562,6 +570,7 @@ impl GameEntityWire {
             self.kratos_aircraft_attitude,
             rare_links,
             self.invulnerability,
+            self.seldom.3,
         )
     }
 }
@@ -588,13 +597,14 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                IdleWander::default(),
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -648,14 +658,43 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                IdleWander::default(),
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
+    }
+
+    #[test]
+    fn idle_wander_round_trips_through_the_wire_slot() {
+        let entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
+        let hot = HotRow::constructed(0, 100);
+        for direction in [-1, 0, 3, 7] {
+            let mut wander = IdleWander::default();
+            wander.turn_to(direction);
+            let bytes = save_codec::serialize(&GameEntityWireRef::from_parts(
+                &entity,
+                hot,
+                &Sparse::EMPTY,
+                None,
+                None,
+                crate::sim::combat::BerserkState::CALM,
+                None,
+                &Sparse::EMPTY,
+                None,
+                &Sparse::EMPTY,
+                None,
+                wander,
+            ))
+            .unwrap();
+            let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
+            let (_, _, _, _, _, _, _, _, _, _, _, restored_wander) = restored.into_parts();
+            assert_eq!(restored_wander.direction(), direction);
+        }
     }
 
     #[test]

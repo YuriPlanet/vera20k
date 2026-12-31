@@ -47,6 +47,7 @@ mod gattling;
 mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
+mod idle_wander;
 mod indexes;
 mod invulnerability;
 mod kratos_aircraft_attitude;
@@ -208,6 +209,11 @@ struct Columns {
     /// is a real saved/hash state, distinct from `None`. `insert` installs
     /// `None` and a load transfers the wire's value by move.
     invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
+    /// Idle-wander direction, slot-aligned with `slots.ids()`. A dense
+    /// `Copy` value: `-1` (none) is a real, always-present value.
+    /// `insert` installs `IdleWander::default()` and a load transfers
+    /// the wire's value by move.
+    idle_wander: Vec<crate::sim::visceroid_state::IdleWander>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

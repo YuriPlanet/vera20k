@@ -152,7 +152,7 @@ impl GameEntity {
                 display_type_override: Default::default(),
                 capture_infantry_type_index:
                     crate::sim::world::world_orders_state::CapturedInfantryType::constructed(),
-                idle_wander: Default::default(),
+                wire_idle_wander: Default::default(),
                 nominal_survivor: false,
                 deploy_attachment: Default::default(),
                 mcv_deploy_pending: Default::default(),

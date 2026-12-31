@@ -33,6 +33,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.kratos_aircraft_attitude(id),
                 store.rare_links(id),
                 store.invulnerability(id),
+                store.idle_wander(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -1009,6 +1010,29 @@ mod mission_authority_hash_tests {
                 KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 7)
             )),
             "type_ref reaches the fold"
+        );
+    }
+
+    fn hash_with_idle_wander(direction: i32) -> u64 {
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 5));
+        sim.substrate.entities.set_idle_wander(1, direction);
+        sim.state_hash()
+    }
+
+    #[test]
+    fn idle_wander_direction_folds_into_state_hash() {
+        assert_ne!(
+            hash_with_idle_wander(-1),
+            hash_with_idle_wander(3),
+            "idle_wander direction folds unconditionally"
+        );
+        assert_eq!(
+            hash_with_idle_wander(3),
+            hash_with_idle_wander(3),
+            "same direction, same hash"
         );
     }
 

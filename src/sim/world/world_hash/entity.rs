@@ -106,6 +106,7 @@ pub(super) fn hash_entity(
     >,
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    idle_wander: vera20k_sim_world::sim::visceroid_state::IdleWander,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -857,7 +858,7 @@ pub(super) fn hash_entity(
         None => false.hash(hasher),
     }
     entity.seldom.ares.display_production_to.hash_state(hasher);
-    entity.seldom.idle_wander.hash_state(hasher);
+    idle_wander.hash_state(hasher);
     entity.seldom.ares.ares_raid.hash_state(hasher);
     entity
         .seldom

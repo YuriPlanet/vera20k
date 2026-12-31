@@ -156,7 +156,7 @@ pub(crate) fn unit_update_visceroid(
                 rules,
                 false,
             );
-            set_idle_wander(&mut *entities, id, -1);
+            entities.set_idle_wander(id, -1);
             return;
         }
     }
@@ -166,10 +166,10 @@ pub(crate) fn unit_update_visceroid(
     if entity.navigation.nav_com().is_some() || entities.attack_target_of(id).is_some() {
         return;
     }
-    let kept = entity.seldom.idle_wander.direction();
+    let kept = entities.idle_wander(id).direction();
     let direction = if kept == -1 || rng.next_range_i32_inclusive(0, 2) == 0 {
         let direction = rng.next_range_i32_inclusive(0, 7);
-        set_idle_wander(&mut *entities, id, direction);
+        entities.set_idle_wander(id, direction);
         direction
     } else {
         kept
@@ -219,7 +219,7 @@ pub(crate) fn unit_update_visceroid(
         );
         return;
     }
-    set_idle_wander(&mut *entities, id, -1);
+    entities.set_idle_wander(id, -1);
 }
 
 /// The first ground object of a cell (`CellClass+0xE4`), when it is a
@@ -391,12 +391,6 @@ pub(crate) fn ares_visceroid_merge(
             crate::sim::world::Teardown::UnInit { id, effects: true },
         ));
     true
-}
-
-fn set_idle_wander(entities: &mut EntityStore, id: u64, direction: i32) {
-    if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.idle_wander.turn_to(direction);
-    }
 }
 
 #[cfg(all(test, tests_sim_t_z))]

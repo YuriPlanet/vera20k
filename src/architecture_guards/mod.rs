@@ -1552,6 +1552,50 @@ fn invulnerability_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Idle wander lives only in the `Columns` column
+/// (`sim/entity_store/idle_wander.rs`). `Seldom` no longer carries it:
+/// the `wire_idle_wander` placeholder in `sim/game_entity_state.rs`
+/// only preserves the released wire order through `save_order`'s
+/// `IdleWanderSlot`. `walks.rs` `LiveSlot::idle_wander` is a delegate
+/// to the column, and `visceroid_state.rs` keeps the pure `IdleWander`
+/// state methods; the store module is their only production caller
+/// for the column.
+#[test]
+fn idle_wander_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("\n    pub idle_wander:")
+                    && !production.contains(".idle_wander"),
+                "{} still references Seldom.idle_wander",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::idle_wander` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/idle_wander.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/visceroid_state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn idle_wander(",
+                "fn idle_wander_at(",
+                "fn set_idle_wander(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

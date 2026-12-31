@@ -134,6 +134,12 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
         self.store.invulnerability_at(self.slot)
     }
+
+    /// The object's idle-wander state, by value.
+    #[inline]
+    pub fn idle_wander(&self) -> crate::sim::visceroid_state::IdleWander {
+        self.store.idle_wander_at(self.slot)
+    }
 }
 
 impl EntityStore {

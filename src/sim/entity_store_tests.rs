@@ -408,6 +408,7 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed invulnerability.
                     None,
+                    store.idle_wander(id),
                 ),
             )
         })
@@ -3116,6 +3117,63 @@ fn invulnerability_replace_resets_and_remove_deferred_compaction() {
     // Re-inserting a removed id starts from `None`, not the hole.
     store.insert(make_entity(4));
     assert!(store.invulnerability(4).is_none());
+}
+
+#[test]
+fn idle_wander_installs_default_and_middle_remove_compacts_aligned() {
+    use crate::sim::visceroid_state::IdleWander;
+
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3] {
+        store.insert(make_entity(id));
+        assert_eq!(store.idle_wander(id).direction(), -1, "id {id} installs -1");
+    }
+    store.set_idle_wander(1, 0);
+    store.set_idle_wander(2, 3);
+    store.set_idle_wander(3, 7);
+    assert_eq!(store.idle_wander(1).direction(), 0);
+    assert_eq!(store.idle_wander(2).direction(), 3);
+    assert_eq!(store.idle_wander(3).direction(), 7);
+    assert_eq!(store.idle_wander(42).direction(), -1, "absent id reads default");
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert_eq!(
+        store.idle_wander(2).direction(),
+        -1,
+        "the removed hole resets to the default"
+    );
+    store.insert(make_entity(4));
+    assert_eq!(store.idle_wander(4).direction(), -1);
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+    assert_eq!(store.idle_wander(1).direction(), 0);
+    assert_eq!(store.idle_wander(3).direction(), 7);
+    assert_eq!(store.idle_wander(4).direction(), -1);
+    assert_eq!(IdleWander::default().direction(), -1);
+}
+
+#[test]
+fn idle_wander_write_wakes_once_even_when_stored_and_read_never_wakes() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+
+    // Writing the value already stored still wakes, like the old hand-out.
+    store.set_idle_wander(1, -1);
+    assert_eq!(store.idle_wander(1).direction(), -1);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(1), None);
+
+    let hand_outs = store.hand_outs();
+    store.set_idle_wander(42, 3);
+    assert_eq!(store.hand_outs(), hand_outs, "absent id: no wake");
+
+    let hand_outs = store.hand_outs();
+    assert_eq!(store.idle_wander(1).direction(), -1);
+    assert_eq!(store.hand_outs(), hand_outs, "read never wakes");
 }
 
 #[test]

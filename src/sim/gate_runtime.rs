@@ -801,9 +801,10 @@ mod tests {
                 // A gate carries no rare links.
                 &crate::util::sparse::Sparse::EMPTY,
                 None,
+                sim.substrate.entities.idle_wander(GATE),
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

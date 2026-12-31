@@ -995,12 +995,11 @@ pub struct Seldom {
     ///
     /// [`CapturedInfantryType`]: crate::sim::world::CapturedInfantryType
     pub capture_infantry_type_index: crate::sim::world::world_orders_state::CapturedInfantryType,
-    /// A Unit's `IdleWanderDirection` (`+0x6D4`), an [`IdleWander`] that
-    /// `sim::visceroid` owns.
-    ///
-    /// [`IdleWander`]: crate::sim::visceroid::IdleWander
-    #[serde(default)]
-    pub idle_wander: crate::sim::visceroid_state::IdleWander,
+    /// Preserve the released file position. The `EntityStore` column
+    /// owns the idle-wander state; this slot only carries it through
+    /// the cold record's wire order.
+    #[serde(default, rename = "idle_wander")]
+    wire_idle_wander: save_order::IdleWanderSlot,
     /// Infantry+6D9, initialized clear at517A98. Building crew producers
     /// mark it before death Unlimbo443127 or after sale Unlimbo44A747;
     /// placement, ownership transfer and removal never clear it.
