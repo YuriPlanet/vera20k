@@ -156,15 +156,16 @@ pub(crate) fn request_carrier(
                             0,
                         )
                         .is_none()
-                    || v.contacts().any(|d| {
-                        p.get(d.type_id).is_some_and(|t| t.detect_disguise)
-                            && distance_sq(d.cell, e.cell) <= 81
-                    }) && (ty.flies || !clear_dash(v, p, e.cell, e.cell))
                 {
                     continue;
                 }
+                let patrol = v.contacts().any(|d| {
+                    p.get(d.type_id).is_some_and(|t| t.detect_disguise)
+                        && distance_sq(d.cell, e.cell) <= tactics::patrol_range(sim, rules, d).pow(2)
+                });
                 let walk = reaches(sim, foot, e.cell, 4);
-                if walk && (!distant || !screened(v, p, v.base_center, e.cell))
+                if patrol && ty.flies
+                    || walk && (!distant || !patrol && !screened(v, p, v.base_center, e.cell))
                     || !walk && !ty.flies
                 {
                     continue;
@@ -172,7 +173,8 @@ pub(crate) fn request_carrier(
             } else if !distant || !prize(sim, rules, p, e) {
                 continue;
             }
-            if drop_site(zones, v, p, v.base_center, e, reach).is_none() {
+            if drop_site(zones, v, p, v.base_center, e, reach).is_none_or(|at|
+                spy && !ty.flies && !clear_dash(sim, v, p, at, e.cell)) {
                 continue;
             }
             // Rank the route before the price. A car at home cannot
@@ -288,10 +290,17 @@ pub(crate) fn has_spy_lift(
 
 /// A vehicle can cross a patrol's outer detection area while the spy
 /// stays inside. Leave a clear final dash from the rear exit to the door.
-pub(super) fn clear_dash(v: &View, p: &Profiles, from: Cell, door: Cell) -> bool {
-    distance_sq(from, door) <= 3 * 3 && !v.contacts().any(|e| {
-        p.get(e.type_id).is_some_and(|t| t.detect_disguise
-            && distance_to_way_sq(e.cell, from, door) <= (t.ground_range.clamp(1, 64) + 3).pow(2))
+pub(super) fn clear_dash(sim: &Simulation, v: &View, p: &Profiles, from: Cell, door: Cell) -> bool {
+    let steps = isqrt(distance_sq(from, door));
+    steps <= 4 && (0..=steps).all(|step| {
+        let (x, y) = toward(from, door, step);
+        !v.enemies.iter().any(|&h| sim.fog().detects_disguise_for_house(h, x, y))
+    }) && v.contacts().all(|e| {
+        p.get(e.type_id).is_none_or(|t| {
+            let d = distance_to_way_sq(e.cell, from, door);
+            (!t.detect_disguise || d > (t.ground_range.clamp(1, 64) + 3).pow(2))
+                && (!t.crusher || t.flies || t.naval || d > 4)
+        })
     })
 }
 
@@ -306,7 +315,7 @@ pub(super) fn can_drive(
                 && tech_rides::fits(sim, rules, u, rider)
                 && unit_reaches(sim, p, rider, u.cell, 1)
                 && approach(sim.zone_grid(), v, p, u, target, false)
-                    .is_some_and(|at| clear_dash(v, p, at, target.cell))
+                    .is_some_and(|at| clear_dash(sim, v, p, at, target.cell))
         })
     })
 }
@@ -550,6 +559,9 @@ pub(super) fn manage_raids(
                                 // A wide berth around defenses can put the exit
                                 // beyond the usual walking threshold. Don't pick
                                 // up the spy again for a flight to the same spot.
+                                if spy && !t.flies {
+                                    return clear_dash(sim, v, p, at, e.cell);
+                                }
                                 !t.flies
                                     || !unit_reaches(sim, p, rider, e.cell, 4)
                                     || (distance_sq(rider.cell, at) > 25
@@ -620,7 +632,7 @@ pub(super) fn manage_raids(
                             && sim.interner().object_type(e.type_id, rules)
                                 .is_some_and(|ty| rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some())
                             && !v.enemies.iter().any(|&h| sim.fog().detects_disguise_for_house(h, e.cell.0, e.cell.1))
-                            && clear_dash(v, p, w.cell, e.cell)
+                            && clear_dash(sim, v, p, w.cell, e.cell)
                             && unit_reaches(sim, p, w, e.cell, 3)
                     })
                 {
@@ -680,7 +692,8 @@ pub(super) fn manage_raids(
                     prize(sim, rules, p, e)
                 }
         });
-        let site = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air));
+        let site = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air)
+            .filter(|&at| !r.spy || air || clear_dash(sim, v, p, at, e.cell)));
         if !aboard {
             if let Some(w) = rider
                 && site.is_some()
@@ -724,6 +737,12 @@ pub(super) fn manage_raids(
             }
             if let Some(turn) = r.turning {
                 if u.cell == turn || age > 1800 {
+                    if r.spy && !air && !clear_dash(sim, v, p, u.cell, e.cell) {
+                        r.turning = None;
+                        r.target = 0;
+                        s.insertions.push(r);
+                        continue;
+                    }
                     o.unload(u.id);
                 } else {
                     o.move_to_exact(s, u, turn);
@@ -735,6 +754,8 @@ pub(super) fn manage_raids(
                 if !air
                     && let Some(turn) = turn_away(u.cell, e.cell, |turn, exit| {
                         unit_reaches(sim, p, u, turn, 0)
+                            && (!r.spy || clear_dash(sim, v, p, exit, e.cell)
+                                && clear_dash(sim, v, p, turn, e.cell))
                             && !o.blocks_ground_cell(turn, false)
                             && !o.blocks_ground_cell(exit, false)
                             && reach_at(sim, MovementZone::Infantry, u.cell)
@@ -743,8 +764,10 @@ pub(super) fn manage_raids(
                 {
                     r.turning = Some(turn);
                     o.move_to_exact(s, u, turn);
-                } else {
+                } else if !r.spy || air || clear_dash(sim, v, p, u.cell, e.cell) {
                     o.unload(u.id);
+                } else {
+                    r.target = 0;
                 }
                 send = true;
             } else if let (Some(grid), Some(ty)) = (dangers, p.get(u.type_id)) {

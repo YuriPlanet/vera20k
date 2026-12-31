@@ -1112,7 +1112,7 @@ pub(super) fn manage_drain_fliers(
     squad.iter().map(|u| u.id).collect()
 }
 
-fn patrol_range(sim: &Simulation, rules: &RuleSet, guard: &Seen) -> i32 {
+pub(super) fn patrol_range(sim: &Simulation, rules: &RuleSet, guard: &Seen) -> i32 {
     use crate::sim::combat::threat_range_leptons;
     let Some(unit) = sim.interner().object_type(guard.type_id, rules) else {
         return DETECTOR_AVOID_CELLS;
@@ -1369,7 +1369,7 @@ pub(super) fn manage_spies(
                 let Some(victim) = victim else { continue };
                 let Some(score) = rewards::score(sim,rules,view.owner,victim,ty,
                     isqrt(distance_sq(cell,spy.cell))) else {continue;};
-                if blocked && !insertion::clear_dash(view, profiles, spy.cell, cell) {
+                if blocked && !insertion::clear_dash(sim, view, profiles, spy.cell, cell) {
                     if insertion::can_drive(sim, rules, view, profiles, state, spy, id) {
                         if best.is_none_or(|(s,other,_,_)| rewards::prefer(score, id, s, other, previous.get(&spy.id).copied())) {
                             best = Some((score, id, cell, type_id));
@@ -1429,7 +1429,7 @@ pub(super) fn manage_spies(
             && let Some(car) = view.army().filter(|u| {
                 !orders.held(u.id) && !u.in_team && !u.docked
                     && u.cargo.first().is_some_and(|&rider| {
-                        profiles.part(Part::Gunner(u.type_id, rider)).is_some_and(|gun| {
+                        profiles.combat_gunner(u.type_id, rider) && profiles.part(Part::Gunner(u.type_id, rider)).is_some_and(|gun| {
                             gun.rate_vs(victim).saturating_mul(60) >= i64::from(guard.hp.max(1)) * 1000
                         })
                     })
@@ -1504,7 +1504,7 @@ pub(super) fn manage_spies(
         if tuning.next_gen {
             state.spy_goals.insert(spy.id, target_id);
             if detectors.iter().any(|&(dog, r)| distance_sq(dog, target_cell) <= r * r) {
-                if insertion::clear_dash(view, profiles, spy.cell, target_cell) {
+                if insertion::clear_dash(sim, view, profiles, spy.cell, target_cell) {
                     orders.capture(state, spy, target_id);
                 } else if matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
                     orders.push([Command::Stop { entity_id: spy.id }]);

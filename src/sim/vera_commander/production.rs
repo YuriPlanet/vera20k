@@ -584,7 +584,7 @@ fn balance_armor(carriers: i32, armor: i32, support: bool, line: bool) -> i128 {
 /// Training improves fragile long-range and ambush vehicles too. They
 /// need not meet the armor threshold for a front-line tank.
 fn trained_vehicle(score: i128, ty: &ObjectType, p: &Profile) -> i128 {
-    if !ty.trainable || p.naval || p.flies || p.kind != Kind::Vehicle {
+    if !ty.trainable || ty.naval || ty.category != crate::rules::object_type::ObjectCategory::Vehicle {
         return score;
     }
     if p.chrono_striker || (ty.disguise_when_still && p.speed > 0

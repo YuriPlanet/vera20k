@@ -1786,7 +1786,9 @@ fn think_with_cache(
         && army::tech_rides::request_shuttle(
             sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
         );
-    let prepare_spy = spy_window && spy_passenger.is_none();
+    let prepare_spy = (spy_window && spy_passenger.is_none())
+        || (tuning.next_gen && has_live_spy && money >= 2000
+            && frame % 450 < 90 && state.army.spy_goals.is_empty());
     let prepare_capture = !has_live_spy && free_engineers == 0 && frame >= 3600
         && frame % 4500 < 900 && own_army_value >= 5000 && money >= 2000;
     if raids_enabled && factories.war_factories > 0 && factories.barracks > 0

@@ -74,11 +74,29 @@ pub(crate) fn score(
 ) -> Option<i64> {
     let us = sim.houses().get(&owner)?;
     sim.houses().get(&victim)?;
-    // Mirror the engine's first applicable effect. A custom infiltration
-    // may replace all standard rewards, even on a training facility.
-    let (tier, weight) = if ty.radar || ty.power > 0
-        || (rules.ares_form() && ty.infiltration_rules().custom)
-    {
+    // A custom effect replaces the stock branch, even on a factory.
+    let effect = ty.infiltration_rules();
+    let (tier, weight) = if rules.ares_form() && effect.custom {
+        let vehicles = effect.vehicle_veterancy
+            || effect.unit_veterancy && ty.factory_type() == Some(FactoryType::UnitType);
+        let infantry = effect.infantry_veterancy
+            || effect.unit_veterancy && ty.factory_type() == Some(FactoryType::InfantryType);
+        if vehicles && !us.veteran_units() {
+            (6, 400)
+        } else if infantry && !us.veteran_infantry() {
+            (5, 320)
+        } else {
+            let balance = crate::sim::credit_income::available_money(sim.houses(), victim);
+            let percentage = effect.stolen_money_percentage;
+            let pays = if f32::from_bits(percentage.bits()) > 0.0 {
+                crate::sim::spy_infiltration::stolen_money(balance, percentage) > 0
+            } else {
+                effect.stolen_money_amount > 0
+            };
+            if balance <= 4000 || !pays { return None; }
+            (1, 360)
+        }
+    } else if ty.radar || ty.power > 0 {
         return None;
     } else if rules.is_build_tech(&ty.id) {
         let benefit = lab(sim, rules, owner, ty)?;
