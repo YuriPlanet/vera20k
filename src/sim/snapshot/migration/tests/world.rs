@@ -490,7 +490,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
-        // two zeroed parasite rules scalars, and the one-byte `None` tags for
+        // six-byte unreached Phobos InitialStrength pass state on that type,
+        // the two zeroed parasite rules scalars, and the one-byte `None` tags for
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
@@ -508,6 +509,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 12
                 + PARASITE_DEFAULT_READ.len()
                 + JUMPJET_DEFAULT_READ.len()
+                + PHOBOS_INITIAL_STRENGTH_DEFAULT_READ.len()
                 + 2
                 + 2 * NONE_OPTION.len()
                 + save_codec::serialize(&loadouts).unwrap().len()

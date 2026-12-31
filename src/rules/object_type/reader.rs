@@ -6,7 +6,7 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
+use crate::rules::ini_parser::ini_value::{PartialDoublePair, TechnoTypeCategory};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::phobos_switch::phobos_read;
@@ -16,6 +16,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 use super::PhobosOreGathering;
 use super::SelfHealGainType;
+use super::clamp_initial_strength;
 use super::{
     AbilityFlags, AircraftEdgeMode, BarrelVoxelOffsets, BuildCategory,
     BuildingHiddenOccupancyProfile,
@@ -133,6 +134,9 @@ impl ObjectType {
         aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
     ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
+        // Phobos `InitialStrength` clamps against the type's `Strength`; read
+        // it before the field so the nullable result can be clamped in place.
+        let strength = section.read_int("Strength", 0);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
                 section.read_name("Locomotor", 0x80),
@@ -234,7 +238,13 @@ impl ObjectType {
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
             not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
-            strength: section.read_int("Strength", 0),
+            strength,
+            // Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`), a
+            // nullable integer clamped to `1..=Strength` when authored.
+            initial_strength: phobos_read(|| {
+                section.read_phobos_nullable_int("InitialStrength", None)
+            })
+            .map(|value| clamp_initial_strength(value, strength)),
             dont_score: section.read_bool("DontScore", false),
             nominal: section.read_bool("Nominal", false),
             special_threat_value: section.read_double("SpecialThreatValue", 0.0),
@@ -1683,6 +1693,18 @@ impl ObjectType {
             nod_barracks,
             yuri_barracks,
             cloning: section.read_bool("Cloning", false),
+            // Phobos `BuildingTypeExt::InitialStrength_Cloning`
+            // (`Body.cpp:669`), read only for a building section.
+            initial_strength_cloning: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section.read_phobos_partial_double_pair(
+                        "InitialStrength.Cloning",
+                        PartialDoublePair::single(1.0),
+                    )
+                })
+            } else {
+                PartialDoublePair::single(1.0)
+            },
             // Read3Int (`0x00460FCD`).
             exit_coord: section
                 .read_coord3_value("ExitCoord")

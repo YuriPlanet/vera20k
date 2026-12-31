@@ -57,6 +57,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Warhead self-damage](phobos-allow-damage-on-self.md)
 - [Type select for buildings](phobos-building-type-selectable.md)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)
+- [Initial strength and cloned strength](phobos-initial-strength.md) (`InitialStrength` on TechnoTypes and `InitialStrength.Cloning` on BuildingTypes)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Per-type drop pods](phobos-drop-pod.md)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` and `MissileSpawnAttackCell`)

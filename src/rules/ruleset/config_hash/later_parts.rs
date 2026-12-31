@@ -10,6 +10,7 @@
 //! recorded digest differs. The inline parts stay where they are: moving one
 //! would change every digest.
 
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
 use crate::util::state_hasher::StateHasher;
@@ -18,6 +19,7 @@ use super::super::general::{
     DROPSHIP_COUNTDOWN_DEFAULT, DROPSHIP_START_COUNTDOWN_DEFAULT, DropshipDeliveryMode,
 };
 use super::super::{RadiationRules, RuleSet};
+use crate::rules::object_type::ObjectCategory;
 
 /// One later part of the rules digest.
 #[allow(dead_code, reason = "only the key probe test reads `keys`")]
@@ -100,6 +102,12 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
             "NoQueueUpToUnload.Buildings",
         ],
         fold: fold_phobos_no_queue,
+    },
+    DigestPart {
+        tag: "phobos-initial-strength-v1",
+        under: 0xCDAE_60BC,
+        keys: &["InitialStrength", "InitialStrength.Cloning"],
+        fold: fold_phobos_initial_strength,
     },
 ];
 
@@ -197,6 +205,59 @@ fn fold_phobos_no_queue(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     if globals != (false, None, 384, false, None) || !entries.is_empty() {
         globals.hash(hasher);
         entries.hash(hasher);
+    }
+}
+
+/// Phobos `InitialStrength` (every constructed object's starting health) and
+/// `InitialStrength.Cloning` (infantry exiting a Cloning=yes building).
+/// Values that match the stock answer fold nothing, so a Phobos game without
+/// them keeps the digest it had before this part.
+fn fold_phobos_initial_strength(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let initial_strengths: BTreeMap<(ObjectCategory, String), i32> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let strength = object.initial_strength?;
+            if strength == object.strength {
+                return None;
+            }
+            Some(((object.category, object.id.to_ascii_uppercase()), strength))
+        })
+        .collect();
+    if !initial_strengths.is_empty() {
+        b"initial-strength".hash(hasher);
+        initial_strengths.hash(hasher);
+    }
+    let cloning_initial_strengths: BTreeMap<(ObjectCategory, String), (u64, u64)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            if object.category != ObjectCategory::Building || !object.cloning {
+                return None;
+            }
+            let range = object.initial_strength_cloning;
+            if range.is_single() && range.low.to_bits() == 1.0_f64.to_bits() {
+                return None;
+            }
+            Some((
+                (object.category, object.id.to_ascii_uppercase()),
+                (
+                    range.low.to_bits(),
+                    if range.is_single() {
+                        0
+                    } else {
+                        range.high.to_bits()
+                    },
+                ),
+            ))
+        })
+        .collect();
+    if !cloning_initial_strengths.is_empty() {
+        b"initial-strength-cloning".hash(hasher);
+        cloning_initial_strengths.hash(hasher);
     }
 }
 

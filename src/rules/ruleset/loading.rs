@@ -483,6 +483,14 @@ impl RuleSet {
                 self.object_list[handle.0 as usize].project_phobos_drop_pod(drop_pod.clone());
             }
         }
+        for (category, name, state) in processed.techno_phobos_initial_strength_states() {
+            if !state.reached_section() {
+                continue;
+            }
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].initial_strength = state.initial_strength();
+            }
+        }
         for (category, name, retained) in processed.techno_combat_states() {
             if let Some(handle) = self.object_category_index.get(category, name) {
                 self.object_list[handle.0 as usize].bind_techno_combat_rules(retained);
