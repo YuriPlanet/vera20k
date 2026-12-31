@@ -78,7 +78,7 @@ fn stationary_refuses_strength(
     if hp < object.strength
         && (view.healing.due()
             || entities.estimated_health_at(slot).get() != hp
-            || entity.behind_anim().is_some()
+            || entities.rare_links_at(slot).behind_anim.is_some()
             || view.rules.ares()
             || entity
                 .seldom

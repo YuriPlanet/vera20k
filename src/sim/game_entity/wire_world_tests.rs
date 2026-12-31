@@ -20,12 +20,13 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             &Sparse::EMPTY,
             None,
             &Sparse::EMPTY,
+            &Sparse::EMPTY,
         ))
         .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }

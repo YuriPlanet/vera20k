@@ -113,6 +113,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            Sparse::EMPTY,
             Sparse::from_value(*bunker),
         );
         if changed_owner {

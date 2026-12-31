@@ -29,6 +29,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
+        self.rare_links.reserve(additional);
         self.bunker.reserve(additional);
     }
 
@@ -47,6 +48,7 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
         bunker: Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
@@ -70,6 +72,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
+        edit.write(&mut self.rare_links, rare_links);
         edit.write(&mut self.bunker, bunker);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
@@ -111,6 +114,9 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            // No construction installs rare links; a fresh actor reads
+            // the all-`None` sparse default.
+            Sparse::EMPTY,
             // No construction installs a bunker link; a fresh
             // actor reads the sparse default.
             Sparse::EMPTY,
@@ -156,6 +162,9 @@ impl EntityStore {
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
+        // Reset rare links before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.rare_links[slot], Sparse::EMPTY);
         // Reset the bunker row before any compaction can shift the hole,
         // so a deferred hole never resurrects a stored link.
         let _ = std::mem::replace(&mut cols.bunker[slot], Sparse::EMPTY);
@@ -191,6 +200,7 @@ impl EntityStore {
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
+            cols.rare_links[dest] = std::mem::take(&mut cols.rare_links[src]);
             cols.bunker[dest] = std::mem::take(&mut cols.bunker[src]);
         });
         let kept = cols.slots.len();
@@ -207,6 +217,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
+        cols.rare_links.truncate(kept);
         cols.bunker.truncate(kept);
     }
 }
@@ -234,6 +245,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+                    self.rare_links_sparse_at(slot),
                     self.bunker_sparse_at(slot),
                 ),
             )?;
@@ -258,6 +270,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                rare_links,
                 bunker,
             ) = wire.into_parts();
             store.cols.put(
@@ -271,6 +284,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                rare_links,
                 bunker,
             );
         }
