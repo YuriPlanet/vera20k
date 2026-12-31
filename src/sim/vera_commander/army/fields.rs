@@ -123,9 +123,15 @@ pub(super) fn guard(
         .army()
         .filter(|u| u.kind == Kind::Infantry && !u.in_team && !u.docked)
     {
-        let Some(_) = ps.get(u.type_id).filter(|p| p.field_radius > 0) else {
+        // A promotion can add a field to a previously unarmed deployment.
+        // Check the current weapon even if the base profile has no field.
+        if !sim
+            .interner()
+            .object_type(u.type_id, rules)
+            .is_some_and(|ty| ty.deployer && ty.immune_to_radiation)
+        {
             continue;
-        };
+        }
         if resting.contains(&u.id)
             || orders.held(u.id)
             || state.boarding.contains_key(&u.id)
@@ -134,6 +140,9 @@ pub(super) fn guard(
         {
             continue;
         }
+        let Some((radius, hurts)) = site(sim, rules, ps, u.type_id, Some(u.id)) else {
+            continue;
+        };
         let last = state.orders.get(&u.id);
         if u.deploy_transitioning
             || last.is_some_and(|o| {
@@ -144,9 +153,6 @@ pub(super) fn guard(
             orders.hold(u.id);
             continue;
         }
-        let Some((radius, hurts)) = site(sim, rules, ps, u.type_id, Some(u.id)) else {
-            continue;
-        };
         let enemies: Vec<_> = view
             .contacts()
             .filter(|e| {
