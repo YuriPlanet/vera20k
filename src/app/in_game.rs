@@ -728,6 +728,7 @@ impl App {
         }
         if next == InGameMenuState::Menu {
             let cheat_menu = (crate::app::cheat_panel::USE_PAUSE_MENU
+                && match_state.cheat_panel().cheats_enabled()
                 && crate::app::cheat_panel_runtime::admitted(
                     frontend.chrome.screen(),
                     match_state.cheat_admission_facts(),
