@@ -2020,15 +2020,13 @@ impl Simulation {
         bridge_state_changed: &mut bool,
     ) -> bool {
         let registry = ctx.overlay_registry;
-        let chain_head = self.substrate.entities.temporal(id).chain_head();
-        let Some((category, untouched)) = self
-            .substrate
-            .entities
-            .get_with_status(id)
-            .map(|(entity, status)| (entity.category(), !entity.needs_warp_ai(status, chain_head)))
-        else {
+        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
             return true;
         };
+        let status = self.substrate.entities.status_at(slot);
+        let chain_head = self.substrate.entities.temporal_at(slot).chain_head();
+        let category = entity.category();
+        let untouched = !entity.needs_warp_ai(status, chain_head);
         // VERA-only: with no head of its own and neither warped out nor
         // warping in, nothing below acts (no sparkle, no head Update, no warp
         // to process) and the object is not frozen, so one read answers it

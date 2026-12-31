@@ -2846,14 +2846,15 @@ impl Simulation {
                 // A quiet unit holds no tube (`world::quiet_units`). The mark only
                 // clears during a turn, so a turn that starts loud stays loud and
                 // asks no more; one that starts quiet asks the live mark.
-                let (tube_active_at_entry, was_structure, entered_quiet) = sim
+                let (entry_slot, tube_active_at_entry, was_structure, entered_quiet) = sim
                     .substrate
                     .entities
                     .get_in_hot_slot(stable_id)
-                    .map_or((false, false, false), |(slot, entity)| {
+                    .map_or((None, false, false, false), |(slot, entity)| {
                         let quiet = sim.substrate.entities.is_quiet_at(slot);
                         let status = sim.substrate.entities.status_at(slot);
                         (
+                            Some(slot),
                             !quiet
                                 && tube_active(
                                     entity,
@@ -2903,11 +2904,13 @@ impl Simulation {
                 outcome.destroyed_structure |= ai.destroyed_structure;
                 outcome.ownership_changed |= ai.ownership_changed();
                 // One read serves the three gates after the AI visit.
-                let Some((entity, status)) = sim.substrate.entities.get_with_status(stable_id)
+                let Some((slot, entity)) = entry_slot
+                    .and_then(|slot| sim.substrate.entities.get_at_slot(slot, stable_id))
                 else {
                     outcome.destroyed_structure |= was_structure;
                     return Ok(outcome);
                 };
+                let status = sim.substrate.entities.status_at(slot);
                 let dying = status.is_dying();
                 let foot = matches!(
                     entity.category(),
@@ -2932,7 +2935,7 @@ impl Simulation {
                 // A temporal-warped object's leaf AI returned before its locomotor
                 // Process (Unit 0x007362B5..0x007362CB, Infantry and Aircraft alike;
                 // `Simulation::temporal_ai_prologue`). A quiet unit is not warped.
-                let chain_head = sim.substrate.entities.temporal(stable_id).chain_head();
+                let chain_head = sim.substrate.entities.temporal_at(slot).chain_head();
                 if !quiet(sim) && entity.ai_frozen(status, chain_head) {
                     return Ok(outcome);
                 }

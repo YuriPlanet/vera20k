@@ -364,7 +364,7 @@ impl ActorView<'_> {
             return None;
         }
         self.scan(slot, entity, ScanCall::Turn, || {
-            scan_ahead(self, entity, core, mission, passive_scan, quiet)
+            scan_ahead(self, slot, entity, core, mission, passive_scan, quiet)
         })
     }
 
@@ -698,6 +698,7 @@ pub(in crate::sim::world) fn release_batched_scan_pick(
 /// (`world::quiet_units`).
 fn scan_ahead(
     reads: &ActorView<'_>,
+    slot: EntitySlot,
     entity: &GameEntity,
     core: crate::sim::entity_store::HotCore,
     mission: crate::sim::mission::MissionCom,
@@ -732,7 +733,7 @@ fn scan_ahead(
         ..
     } = *reads;
     if !quiet
-        && (entity.ai_frozen(status, entities.temporal(id).chain_head())
+        && (entity.ai_frozen(status, entities.temporal_at(slot).chain_head())
             || (matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
