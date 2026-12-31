@@ -394,15 +394,11 @@ impl<'a> FireSubject<'a> {
             EntityCategory::Aircraft => FirerClass::Aircraft,
             EntityCategory::Structure => FirerClass::Building,
         };
-        let has_attachments = firer.has_attachments();
-        let transport = if has_attachments {
-            self.entities
-                .passenger_role(firer.stable_id())
-                .transporter()
-                .and_then(|id| self.entities.get(id))
-        } else {
-            None
-        };
+        let transport = self
+            .entities
+            .passenger_role(firer.stable_id())
+            .transporter()
+            .and_then(|id| self.entities.get(id));
         // Only the Phobos and Ares transport checks below read the
         // transport's type: look it up once for both.
         let transport_type = transport

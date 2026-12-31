@@ -426,6 +426,7 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Sparse<PassengerRole>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {

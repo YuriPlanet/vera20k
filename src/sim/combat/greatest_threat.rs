@@ -4559,10 +4559,10 @@ fn admit_weapon_and_state_gates(
         return None;
     }
 
-    if candidate.has_attachments()
-        && ctx.entities
-            .passenger_role(candidate.stable_id())
-            .is_inside_transport()
+    if ctx
+        .entities
+        .passenger_role(candidate.stable_id())
+        .is_inside_transport()
     {
         return None;
     }
@@ -5259,14 +5259,11 @@ fn score_admitted_candidate<'a>(
                 needs_engineer: candidate_obj.needs_engineer,
                 factory: candidate_obj.has_factory(),
                 can_be_occupied: candidate_obj.can_be_occupied,
-                occupants: if candidate.has_attachments() {
-                    ctx.entities
-                        .passenger_role(candidate.stable_id())
-                        .occupants()
-                        .count()
-                } else {
-                    0
-                },
+                occupants: ctx
+                    .entities
+                    .passenger_role(candidate.stable_id())
+                    .occupants()
+                    .count(),
                 armed: ctx.mask & 0x2000 != 0
                     && is_armed(
                         candidate,

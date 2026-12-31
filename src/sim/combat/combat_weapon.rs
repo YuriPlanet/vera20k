@@ -1702,14 +1702,12 @@ pub fn attacker_facts_with_effective_mission_and_gattling_stage(
             .is_some_and(|leaf| leaf.deployed() != 0),
         TechnoKind::Aircraft | TechnoKind::Building => false,
     };
-    let has_attachments = entity.has_attachments();
     AttackerFacts {
         owner: entity.owner(),
         kind,
         veterancy: entity.veterancy.rank(),
         current_weapon_number: entity.current_weapon_number(),
         open_transport_weapon: if obj.open_transport_weapon != -1
-            && has_attachments
             && entities
                 .passenger_role(entity.stable_id())
                 .in_open_transport()
@@ -2209,7 +2207,6 @@ pub fn is_occupied(entities: &EntityStore, entity: &GameEntity, obj: &ObjectType
     entity.category().is_structure()
         && obj.can_be_occupied
         && obj.occupants_fire()
-        && entity.has_attachments()
         && entities
             .passenger_role(entity.stable_id())
             .occupants()
