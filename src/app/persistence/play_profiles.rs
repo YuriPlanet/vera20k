@@ -2074,6 +2074,7 @@ pub fn read_live_setting(
         "CustomEndGameScore" => SettingValue::Bool(options.custom_end_game_score()),
         "CustomEndGameMovie" => SettingValue::Bool(options.custom_end_game_movie()),
         "MinimapBeacons" => SettingValue::Bool(options.minimap_beacons()),
+        "TeammateCursors" => SettingValue::Bool(options.teammate_cursors()),
         _ => return None,
     })
 }
@@ -2280,6 +2281,7 @@ pub fn write_live_setting(
         "CustomEndGameScore" => tick(options, C::CustomEndGameScore, value),
         "CustomEndGameMovie" => tick(options, C::CustomEndGameMovie, value),
         "MinimapBeacons" => tick(options, C::MinimapBeacons, value),
+        "TeammateCursors" => tick(options, C::TeammateCursors, value),
         _ => {}
     }
 }
@@ -3935,7 +3937,7 @@ mod tests {
         options.tick_box(C::MixEditionPlaylists, true);
         options.tick_box(C::HighRefreshRateInBattle, true);
         options.choose_font(crate::ui::main_menu_dialogs::options::ClientFont::Noto);
-        options.show_hd_art(true);
+        options.show_hd_art(false);
         options.choose_ares(crate::util::ares_launch::AresSetting::On);
         options.choose_kratos(crate::util::kratos_launch::KratosSetting::On);
         options.choose_npatch(crate::util::npatch_launch::NpatchSetting::On);

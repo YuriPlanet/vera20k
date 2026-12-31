@@ -28,7 +28,7 @@ and never change your original game installation.
 <a id="try-the-trade-center-mod"></a>
 ## Try VERA20k Extended
 
-Open **Options → Mods**, choose **VERA20k Extended** and press **Use This Mod**.
+Open **Options → Mods**, choose **VERA20k Extended** and press **Play**.
 Start a local skirmish with any faction. Select a unit to open its command
 panel. Select several types to see the commands they share. Click a portrait to
 select just that type.
@@ -103,7 +103,7 @@ core INI files into a fresh mod folder for you, so you don't need any extra tool
    > only your changed section. To layer a small INI snippet onto every Skirmish and online map
    > without copying `rulesmd.ini`, see [Add to every map](#add-to-every-map).
 
-3. Back in **Options → Mods**, select your mod and press **Use This Mod**. VERA20k restarts
+3. Back in **Options → Mods**, select your mod and press **Play**. VERA20k restarts
    with your mod active (its name appears on the main menu), ready to test in Skirmish.
 
 ---
@@ -208,7 +208,9 @@ On desktop, `--settings-dir DIR` selects a profile for that launch. Otherwise VE
 looks in its working folder, beside the executable and then in the platform folder
 above. The macOS app and Linux AppImage start in the platform folder.
 Keep your profile outside the original game folder. Saves, replays and logs
-use the working folder.
+use the working folder. While you are in an online match, a small note on it stands
+beside VERA.INI in `OnlineMatches/`, which [tells the lobby](lobby-protocol.md#matches-a-game-went-away-from)
+if the game crashes. The game deletes it itself.
 
 On upgrade, the first normal start with game files available imports the former
 `config.toml` settings. If an old launcher crashed during a match, VERA uses its
@@ -605,7 +607,7 @@ Needs=0.4.8
   name if omitted).
 - `Author`, `About`, and `Terms` appear in the Mods menu when the mod is highlighted.
 - `Needs` sets the minimum VERA20k version required to play the mod. An older build shows the
-  required version in the Mods menu (disabling **Use This Mod**), and if already configured in
+  required version in the Mods menu (and cannot play or mix it), and if already configured in
   `VERA.INI`, explains why and starts unmodded. Leave it out unless your mod depends on a
   newer engine feature.
 
@@ -683,11 +685,44 @@ Phobos=no
 
 ### Pick a mod
 
-1. Open **Options → Mods**. The list shows **No mod** (original game) followed by every folder
-   in `Mods/`.
-2. Select a mod and press **Use This Mod**. VERA20k restarts into it and shows its name on the
+1. Open **Options → Mods**. The list shows **No mod** (original game), your [mixes](#mix-mods)
+   and every folder in `Mods/`.
+2. Select a mod and press **Play**. VERA20k restarts into it and shows its name on the
    main menu. Pick **No mod** the same way to return to the original game.
 3. On desktop, **Open Mods Folder** opens `Mods/` in your file manager.
+
+To remove a mod, select it and press **Delete**. VERA20k asks first, then deletes the mod's
+folder for good. On desktop, play something else first if the mod is in use. If a mix uses the
+mod, the question names the mix: it goes on without the mod, or goes too when only one mod is
+left in it or another mix has the same mods in the same order.
+
+<a id="mix-mods"></a>
+### Mix mods
+
+You can put up to 32 mods together in a mix, which you then play like a single mod:
+
+1. In **Options → Mods**, press **Mix Mods**. It lists your installed mods.
+   To change an existing mix, select it and press **Edit Mix**: the same page
+   opens with its mods in order. Make your changes, press **Save Mix**, confirm
+   its name, and the mix is updated in place.
+2. Select each mod you want and press **Add to Mix**. Mods in the mix move to the top of the list
+   with their place in the order: `[1]`, `[2]` and so on. For a mod that is in the mix, the same
+   button is **Remove from Mix**.
+3. The mods load in the order they stand in the list. Where two mods change the same thing, the
+   later one wins, so keep a big mod that changes the whole game first and small ones after it.
+   Select a mod in the mix and press **Move Up** or **Move Down** to change its place.
+4. For a new mix, press **Create Mix**, give it a name and press **OK**. It is now in the list
+   on the Mods page, marked with how many mods it has.
+5. Press **Play** there. VERA20k restarts with the mods in that order.
+
+Make as many mixes as you like and switch between them on the Mods page. To change a saved mix,
+select it, press **Edit Mix** and then **Save Mix**: its name, mods and order are updated in place.
+To remove one, select it and press **Delete**: the mods in it stay installed.
+
+Mixing doesn't change your mod folders. Not every pair of mods works together: the page warns you
+when two of them each replace the whole game's rules. For online and LAN games, everyone needs
+the same mods in the same order. [Playing several mods together](multi-mod-mode.md) explains how
+files are combined.
 
 Skirmish keeps your saved choices where the mod supports them; an unavailable faction reverts
 to **Random**. The Mods menu saves your selection under `[Paths] Mod` in `VERA.INI` (in the
@@ -716,33 +751,40 @@ On Windows, macOS and Linux, **Options → Mods → Get Mods** lists mods, oppon
 and co-pilots. For a mod, follow these steps.
 
 1. Select a mod to see its size, its maker, what it does and its terms, then press
-   **Download**. The button stays dark if you already have that version or a newer one, and
-   for a mod that needs a newer VERA20k.
+   **Download**. The button stays dark for a mod that needs a newer VERA20k.
 2. VERA20k checks the file, installs it in its own folder in `Mods/` and asks whether to play
-   it now. **Restart** starts it; **Later** keeps it for **Use This Mod**.
+   it now. **Restart** starts it; **Later** keeps it for when you want it.
 
 - After a short break in the connection the download continues by itself. When it stops, or
   you press **Cancel**, press **Download** again and it continues where it was. `Mods/` keeps
   the latest unfinished download, in a file whose name starts with `.vera20k-download-`.
 - **New version** marks a mod you have an older version of. The new one gets a folder of its
-  own, and the old one stays until you delete it.
+  own, and the old one stays until you delete it on the Mods page.
+- **Uninstall** takes the place of **Download** for a mod, bot or co-pilot you already have. It
+  asks first, then deletes the files. If you have several versions, it takes the one the library
+  has. The question names the folder when a mod's name doesn't tell it.
 
 #### Downloading bots and co-pilots
 
-Choose **Download** for a bot or co-pilot in **Get Mods**, then open **Skirmish**.
+Choose **Download** for a bot or co-pilot in **Get Mods**.
 Each download is a single checked WebAssembly file. You can use it without restarting
 or changing your active mod.
 
 - **Bot** takes a computer seat. Choose it in that seat's AI list. Bots go in `Bots/`.
-- **Co-pilot** helps you play your own side. Choose it in the **Co-pilot** menu, which
-  appears for installed modules, saved selections or an active automation permission.
-  **Off** clears the selection.
-- The same menu has a separate **Allow Automation** switch. It starts off. Turning it on
-  lets client modules issue automatic orders, including other modules in that game.
-  Choosing or clearing a co-pilot leaves this permission unchanged.
+- **Co-pilot** helps you play your own side in Skirmish. It cannot give orders in Campaign or
+  online. After the download the game asks whether to use it. **Yes** picks it and turns on
+  **Allow Automation**. **No** leaves it installed and unused.
+- **Options → Extensions** has both settings: the **Co-pilot** list, where **Off** clears the
+  choice, and **Allow Automation**, which starts off. It lets client modules give automatic
+  orders, including those of mods and maps. Choosing or clearing a co-pilot leaves this
+  permission unchanged.
+- While an installed co-pilot is picked and may give orders, Skirmish also shows a **Co-pilot**
+  menu with the same two settings. Without the permission the co-pilot does not load into
+  matches, nor into a save begun without it, so none of its buttons show.
 
 Changed your mind during a module download? **Cancel** discards the unfinished file.
-Updates keep the old version. Choose the new version in Skirmish when you want to switch.
+Updates keep the old version. Choose a new bot in its seat's AI list, and a new co-pilot in
+**Options → Extensions**.
 
 #### Importing mods in-game (`Add Mod`)
 
@@ -766,7 +808,7 @@ folders without copying files by hand. (Its **Make Your Own** starts a new mod i
    should restart if you are currently playing that mod. Your original downloads stay untouched.
 
 On **Android**, **Options → Mods** also includes **Export Mod** (as a ZIP or folder),
-**Rename Mod**, **Delete Mod**, and **Add Desktop Entry** (pins a home-screen shortcut for
+**Rename Mod** and **Add Desktop Entry** (pins a home-screen shortcut for
 that mod). See [Android](android.md).
 
 ### Mods distributed in parts
@@ -797,15 +839,21 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
 - **Extracted external client folders:** Drop the folder containing
   `Resources/ClientDefinitions.ini` and the game archives directly into `Mods/` and select it:
   - Uses the client's `MPMapsPath` catalog for offline Skirmish maps and modes. (Missing or
-    unreadable catalogs leave those maps unavailable; client-only forced options, random maps,
-    and multiplayer through the client catalog are not used.)
+    unreadable catalogs leave those maps unavailable. Random maps and multiplayer through the
+    client catalog are not supported.)
+  - Honors mode-level `ForceNoTeams` and forced-off checkboxes for `BuildOffAlly` and
+    `AlliesAllowed` in teamless modes. Other forced options remain unsupported. When
+    `[FreeForAll]` shares the `standard` filter and its override is missing, VERA uses the
+    client's teamless `Free for All` entry and its eligible maps if available.
   - Reads static filename rewrites from eligible DLL patch tables (or uses explicit names from
     `mod.ini`).
   - Automatically activates VERA20k's Ares reader when `ares.dll` and `ares.dll.inj` are
     present.
   - Displays the client theme's `splashScreen.png` and skirmish lobby background
     (`SkirmishLobby.ini` `BackgroundTexture`, falling back to `gamelobbybg.png`) under VERA20k's
-    controls.
+    controls. It also applies the client's default-enabled `GameOptions.ini` map-code files;
+    when a map-code `Superweapons` dropdown exists, turning VERA20k's Superweapons lobby
+    option off applies the dropdown's last item.
   - Lists the client's missions in **Single Player → New Campaign** from `CampaignStory.ini`
     (`[ChapterButtons]`) or `INI/` battle lists (`Battle.ini`, `BattleFSFileName*`), as long as
     the mission maps are readable loose files or in mounted archives (no multiplayer catalog
@@ -935,7 +983,7 @@ packs your mod make it
 ### If a mod doesn't start
 
 - **Missing folder or newer `Needs=` version:** VERA20k starts unmodded and explains why on the
-  main menu. Pick **No mod → Use This Mod** to clear the notice.
+  main menu. Pick **No mod → Play** to clear the notice.
 - **Invalid `mod.ini`:** Fix the reported loading key (remember `[Extensions]` rejects unknown
   keys set to `yes`, such as `NPatch=yes`) and restart.
 - **Required Ares, Kratos, or Phobos turned Off:** Open **Options → Extensions**, switch that
@@ -961,7 +1009,7 @@ tell us on [Discord](https://discord.gg/kmjRUn5m5F) or
 
 - [INI roots and archive names](ini-roots.md): complete `mod.ini` `[Files]` / `[Archives]` tables and CLI inspection.
 - [INI directives](ini-directives.md): `[#include]`, `$Inherits`, and `asset ini-expand`.
-- [Multi-Mod Mode](multi-mod-mode.md): experimental ordered multi-mod composition into one ephemeral `ActiveMod`, including sequential Wasm execution.
+- [Playing several mods together](multi-mod-mode.md): how mods in a load order are composed into one ephemeral `ActiveMod`, including sequential Wasm execution.
 - [Personal rules](personal-rules.md): why `VERARULES.INI` was retired in favor of **Make Your Own**.
 
 ### Art, audio, movies, text, and UI

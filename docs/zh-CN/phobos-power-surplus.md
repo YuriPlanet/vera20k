@@ -31,4 +31,4 @@ PowerSurplus.ScaleToDrainAmount=0 ; 整数
 ## 残留
 
 - Phobos 的 `AI.Power` 键尚未移植。没有它们时，Phobos 统计原版的耗电、执行原版的检查，VERA 也是如此。单位耗电是独立功能，见[单位耗电](phobos-unit-power.md)。
-- `HouseClass::ComputerTakeover`（0x50A5C0）也会读取备用额度。原版只有空模拟器断线会调用它（0x5F031A），VERA 没有移植。
+- 玩家离开调制解调器对战时，原版电脑会接管其基地，并再读取一次备用额度。这一步寻找耗电为负的建筑，因此永远找不到；VERA 自己的接管功能（[Computer Takeover](../en/computer-takeover.md)）省略了它。

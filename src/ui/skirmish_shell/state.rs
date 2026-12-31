@@ -122,6 +122,7 @@ pub struct SkirmishShellState {
     /// right panel rather than large under the player rows.
     panel_map: bool,
     selected_mode_allies_allowed: bool,
+    build_off_ally_locked: bool,
     selected_mode_must_ally: bool,
     /// Whether the selected mode's class admits observers.
     selected_mode_observers_allowed: bool,
@@ -513,10 +514,14 @@ impl SkirmishShellState {
         files
     }
 
-    /// Players can clear a stale selection or revoke permission even after
-    /// removing their last module.
+    /// Only while a co-pilot can play the next match: one is picked, still
+    /// installed, and allowed to give orders. Options, Extensions sets it up.
     pub fn shows_copilot_menu(&self) -> bool {
-        self.automation_allowed || !self.copilots.is_empty() || !self.selected_copilot.is_empty()
+        self.automation_allowed
+            && self
+                .copilots
+                .iter()
+                .any(|file| file.eq_ignore_ascii_case(&self.selected_copilot))
     }
 
     pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {
@@ -593,7 +598,9 @@ impl SkirmishShellState {
             SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy,
             SkirmishCheckboxId::CratesAppear0x696 => self.crates,
             SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons,
-            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally,
+            SkirmishCheckboxId::BuildOffAlly0x69d => {
+                self.build_off_ally && !self.build_off_ally_locked
+            }
         }
     }
 
@@ -610,7 +617,11 @@ impl SkirmishShellState {
             SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy = on,
             SkirmishCheckboxId::CratesAppear0x696 => self.crates = on,
             SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons = on,
-            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally = on,
+            SkirmishCheckboxId::BuildOffAlly0x69d => {
+                if !self.build_off_ally_locked {
+                    self.build_off_ally = on;
+                }
+            }
         }
     }
 

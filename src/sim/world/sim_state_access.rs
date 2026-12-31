@@ -1445,6 +1445,13 @@ impl Simulation {
         substrate_mut_for_test(&mut self.substrate)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn particle_systems_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::particles::ParticleSystemStore {
+        &mut self.substrate.particle_systems
+    }
+
     /// The world-owned harvester record of `id`.
     pub fn miner(&self, id: u64) -> Option<&crate::sim::miner::Miner> {
         self.substrate.miners.get(id)
@@ -1594,6 +1601,15 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolved_terrain_mut_for_test(&mut self) -> &mut Option<ResolvedTerrainGrid> {
         &mut self.map.resolved_terrain
+    }
+
+    /// Install/remove a canonical path-grid fixture, including intentional
+    /// absence for Unknown-vs-Unreachable contract tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn path_grid_mut_for_test(
+        &mut self,
+    ) -> &mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>> {
+        &mut self.map.path_grid
     }
 
     #[cfg(any(test, feature = "test-support"))]

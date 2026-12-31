@@ -38,6 +38,10 @@ pub(crate) struct ExternalLaunchReport {
     /// Wall time the match was on screen, in seconds (millisecond precision).
     pub(crate) duration_seconds: f64,
     pub(crate) opponents_left: bool,
+    /// `true` when the player left the match for now and can come back to it
+    /// (docs/en/spawn.md "Coming back"); absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) can_return: bool,
     /// The failure message of a `failed` launch.
     pub(crate) reason: Option<String>,
     /// Relay matches only: the match's network quality record.
@@ -88,6 +92,7 @@ impl ExternalLaunchReport {
             frames: progress.frames,
             duration_seconds: duration,
             opponents_left: progress.opponents_left,
+            can_return: false,
             reason: failure.map(str::to_owned),
             network_quality: None,
             frame_cost: progress.frame_cost.as_ref().and_then(|cost| cost.report()),
@@ -555,6 +560,7 @@ impl App {
                 SpawnTransport::Relay(relay) => {
                     progress.mode = ExternalLaunchMode::Relay;
                     progress.match_id = Some(relay.match_id.clone());
+                    progress.leave_keeps_place = relay.leave_keeps_place;
                     // A watcher stands in source 0's seat but is not that
                     // player (docs/en/spawn.md "Watching").
                     if relay.watch {
@@ -792,6 +798,8 @@ impl App {
             external_launch.map(ExternalLaunch::progress),
             failure,
         );
+        report.can_return =
+            failure.is_none() && external_launch.is_some_and(ExternalLaunch::place_kept);
         report.network_quality = network_quality.and_then(|quality| quality.report());
         if let Some(parts) =
             rules_mismatch.or_else(|| external_launch.and_then(ExternalLaunch::rules_mismatch))
@@ -1253,6 +1261,28 @@ mod tests {
                 &serde_json::Value::Null,
                 &serde_json::json!(true)
             )
+        );
+    }
+
+    /// docs/en/spawn.md "Coming back": only a player who left for now can.
+    #[test]
+    fn report_says_when_the_player_can_return() {
+        let report = |launch: &ExternalLaunch, failure| {
+            let report = App::external_launch_report(Some(launch), None, failure, None);
+            let value: serde_json::Value = serde_json::from_str(&report.json()).unwrap();
+            (value["result"].clone(), value["can_return"].clone())
+        };
+        let mut launch = ExternalLaunch::default();
+        launch.record_result(|| Some((ExternalMatchResult::Quit, None)));
+        assert_eq!(
+            report(&launch, None),
+            ("quit".into(), serde_json::Value::Null)
+        );
+        launch.keep_place();
+        assert_eq!(report(&launch, None), ("quit".into(), true.into()));
+        assert_eq!(
+            report(&launch, Some("boom")),
+            ("failed".into(), serde_json::Value::Null)
         );
     }
 

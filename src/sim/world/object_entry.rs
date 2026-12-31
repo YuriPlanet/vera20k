@@ -271,6 +271,7 @@ impl<'a> EntryReadContext<'a> {
             self.entities.mission_at(slot),
             core.foot_occupation_enabled().get(),
             frame,
+            self.entities.invulnerability_at(slot),
         ))
     }
 
@@ -1900,11 +1901,17 @@ fn full_foot_entry_inner<'a>(
             .ok_or("repair overlay receiver lacks registered type")?;
         // Infantry51C193..51C1AF always checks computer ownership.
         // Unit73F3EC..73F41D also gates crate avoidance at 0x0073F405.
-        if flags.crate_type
-            && (infantry || !live.session.rule_policy().uses_match_crates())
-            && !owner_is_human(live.session, live.houses, mover_owner)
-        {
-            return Ok(7);
+        if flags.crate_type && !owner_is_human(live.session, live.houses, mover_owner) {
+            // VERA issues player movement orders. Its collectors must be
+            // able to step on a match crate, including during path search.
+            // Leave authored crates and stock computer infantry alone.
+            if !live.session.rule_policy().uses_match_crates()
+                || (infantry && !live.houses.get(&mover_owner).is_some_and(|h| {
+                    h.commander_controls_units(live.rules) && h.commander_allows_crate_entry()
+                }))
+            {
+                return Ok(7);
+            }
         }
         if flags.wall {
             //4F9A10 asks the mover's House: its own index, or its Allies bit
@@ -2130,9 +2137,24 @@ fn full_foot_entry_inner<'a>(
                 // on Cloning vats but is infantry-only there, so a Cloning
                 // building is never a vehicle eater (no RA2 tank grinding).
                 let refund_eater = bt.grinding;
+                // Phobos 0x73F63F (`UnitClass::IsCellOccupied` hook): a
+                // `NoQueueUpToEnter` building with `UnitAbsorb=` and
+                // `Passengers > 0` lets an Eaten vehicle into its cell so the
+                // per-cell hook can ask CAN_LOAD and board it. Ares tunnels
+                // keep their stock path.
+                let no_queue_eater = bt.unit_absorb
+                    && bt.passengers > 0
+                    && bt.phobos_no_queue_up_to_enter(live.rules)
+                    && !crate::sim::ares_tunnel::is_ares_tunnel(
+                        live.entities,
+                        live.interner,
+                        blocker_id,
+                        live.rules,
+                    );
                 if mover.object_target_is(blocker_id)
                     && ((mission == Some(MissionType::Enter) && absorber)
-                        || (mission == Some(MissionType::Eaten) && refund_eater))
+                        || (mission == Some(MissionType::Eaten)
+                            && (refund_eater || no_queue_eater)))
                     && !b.warped_out()
                 {
                     return Ok(0);
@@ -2802,6 +2824,18 @@ mod tests {
         assert_eq!(probe(&sim, truck), Ok(0));
         assert_eq!(probe(&sim, infantry), Ok(7));
 
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        assert!(house.commander_controls_units(&rules));
+        assert_eq!(probe(&sim, infantry), Ok(0));
+        assert_eq!(probe(&sim, truck), Ok(0));
+        let mut legacy = sim.clone();
+        legacy.play_computer_inputs_with_crate_entry(false).unwrap();
+        assert_eq!(probe(&legacy, infantry), Ok(7));
+        sim.play_computer_inputs().unwrap();
+        assert_eq!(probe(&sim, infantry), Ok(0));
+
         let policy = sim.session.rule_policy().with_uses_match_crates(false);
         assert_eq!(policy.crates(), AuthoredCratePolicy::Skip);
         crate::sim::world::sim_state_access::install_session_admission(
@@ -2812,6 +2846,7 @@ mod tests {
             policy,
         );
         assert_eq!(probe(&sim, truck), Ok(7));
+        assert_eq!(probe(&sim, infantry), Ok(7));
     }
 
     #[test]

@@ -99,9 +99,16 @@ impl RuleSet {
     }
 
     /// RulesExt `[General] EnemyInsignia` (constructor true): a player not
-    /// allied with an object's owner sees its rank insignia.
+    /// allied with an object's owner sees its rank insignia. Rules read the
+    /// stock way leave the RulesExt controls at their defaults, but Ares'
+    /// rank leaf runs there too, so it takes the value the drawing block
+    /// reads in every game.
     pub fn ares_enemy_insignia(&self) -> bool {
-        self.ares_global_controls.general().enemy_insignia()
+        if self.reads_ares_way() {
+            self.ares_global_controls.general().enemy_insignia()
+        } else {
+            self.phobos_draw_globals.enemy_insignia
+        }
     }
 
     /// RulesExt `[CrateRules] RandomCrateMoney` (constructor 900).
@@ -311,6 +318,12 @@ impl RuleSet {
     /// Phobos AttachEffect `[General]` switches.
     pub fn attach_effect_globals(&self) -> &crate::rules::attach_effect::AttachEffectGlobals {
         &self.attach_effect_globals
+    }
+
+    pub fn kratos_attach_effect_types(
+        &self,
+    ) -> &crate::rules::kratos_attach_effect::KratosAeCatalog {
+        &self.kratos_attach_effect_types
     }
 
     /// Phobos `AttachEffect.AttachTypes` authored on a country/house type.

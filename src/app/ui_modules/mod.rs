@@ -799,10 +799,12 @@ fn copilot_storage_stem(file: &str) -> &str {
 }
 
 /// Whether this match may load the local player's `[VERA] Copilot=` module
-/// (`Source::Player`). Co-pilots run only in offline single-player matches
-/// (Skirmish or Campaign), never in online/LAN/WOL/Quick Match rooms, replays,
-/// live watching, or observer/spectator seats.
+/// (`Source::Player`). Co-pilots run only where they may give orders: in
+/// offline single-player matches with Allow Automation on, never in
+/// online/LAN/WOL/Quick Match rooms, replays, live watching, or
+/// observer/spectator seats. A campaign plays with the switch off.
 fn copilot_session_allowed(
+    automation_allowed: bool,
     session_mode: crate::app::match_runtime::session::SessionMode,
     lockstep_topology: bool,
     live_network_active: bool,
@@ -810,7 +812,8 @@ fn copilot_session_allowed(
     replay: bool,
     spectator_or_observer: bool,
 ) -> bool {
-    session_mode.is_single_player()
+    automation_allowed
+        && session_mode.is_single_player()
         && !lockstep_topology
         && !live_network_active
         && !watching
@@ -820,23 +823,22 @@ fn copilot_session_allowed(
 
 /// Loads the configured player co-pilot module bytes, if any.
 ///
-/// While the co-pilot UI is hidden (`!ui_visible`), a missing file (for
-/// example a stale `Copilot=autoplay_copilot.wasm` saved before bundled
-/// co-pilot packaging was dropped) or missing Copilots folder is logged rather
-/// than pushing a per-match red error line to the in-game console. Existing
-/// unreadable, symlink, non-file, or oversized entries still report their
-/// error.
+/// Without `report_missing`, a missing file (for example a stale
+/// `Copilot=autoplay_copilot.wasm` saved before bundled co-pilot packaging was
+/// dropped) or missing Copilots folder is logged rather than pushing a
+/// per-match red error line to the in-game console. Existing unreadable,
+/// symlink, non-file, or oversized entries still report their error.
 fn load_copilot_bytes(
     copilot_file: &str,
     dirs: Option<Vec<PathBuf>>,
-    ui_visible: bool,
+    report_missing: bool,
     lines: &mut Vec<(String, bool)>,
 ) -> Option<Vec<u8>> {
     if copilot_file.is_empty() {
         return None;
     }
     let Some(dirs) = dirs else {
-        if ui_visible {
+        if report_missing {
             lines.push((
                 format!("co-pilot {copilot_file}: no Copilots folder configured"),
                 true,
@@ -852,7 +854,7 @@ fn load_copilot_bytes(
     match crate::bot_files::try_read_wasm_in_dirs(&dirs, copilot_file) {
         Ok(Some(bytes)) => Some(bytes),
         Ok(None) => {
-            if ui_visible {
+            if report_missing {
                 let searched: Vec<String> =
                     dirs.iter().map(|dir| dir.display().to_string()).collect();
                 lines.push((
@@ -1053,8 +1055,8 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
 /// are installed (`loading::transitions::apply_map_load_result` for a new
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
 /// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
-/// player's co-pilot (only in offline non-replay, non-watcher playing
-/// sessions), the map's `[VeraUI]` parts, then `client_init` for each module.
+/// player's co-pilot (`copilot_session_allowed`), the map's `[VeraUI]` parts,
+/// then `client_init` for each module.
 pub fn install(
     ctx: &mut UiModuleCtx<'_>,
     mod_key: &str,
@@ -1080,13 +1082,16 @@ pub fn install(
     };
     let copilot_allowed = allow_player_copilot && {
         let match_view = ctx.match_state.as_view();
-        let sim_session = match_view
+        let simulation = &match_view
             .sim_runtime
             .runtime()
             .expect("checked above")
-            .simulation
-            .session();
+            .simulation;
+        let sim_session = simulation.session();
         copilot_session_allowed(
+            // A save keeps the switch its match began with, so the player's
+            // current choice counts too.
+            simulation.ext_modules().automation_allowed() && ctx.settings.automation_allowed(),
             match_view.session_mode(),
             sim_session.execution_topology().is_lockstep(),
             match_view.live_network.is_some(),
@@ -1102,6 +1107,9 @@ pub fn install(
     let copilot_file = if copilot_allowed {
         ctx.settings.copilot().trim()
     } else {
+        if allow_player_copilot && !ctx.settings.copilot().trim().is_empty() {
+            log::info!("The picked co-pilot stays out of this match: it may not give orders here");
+        }
         ""
     };
     let copilot_bytes = load_copilot_bytes(
@@ -2628,20 +2636,22 @@ mod tests {
     fn copilot_session_gate_allows_only_offline_playing_sessions() {
         use crate::app::match_runtime::session::SessionMode;
 
-        // Offline Skirmish and Campaign playing sessions allow loading a co-pilot.
+        // Offline playing sessions with Allow Automation on load a co-pilot.
         for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
-            assert!(copilot_session_allowed(mode, false, false, false, false, false));
+            assert!(copilot_session_allowed(true, mode, false, false, false, false, false));
+            // Without the permission it could only show controls that do nothing.
+            assert!(!copilot_session_allowed(false, mode, false, false, false, false, false));
             // Any lockstep, live network, watching, replay, or spectator/observer flag blocks it.
-            assert!(!copilot_session_allowed(mode, true, false, false, false, false));
-            assert!(!copilot_session_allowed(mode, false, true, false, false, false));
-            assert!(!copilot_session_allowed(mode, false, false, true, false, false));
-            assert!(!copilot_session_allowed(mode, false, false, false, true, false));
-            assert!(!copilot_session_allowed(mode, false, false, false, false, true));
+            assert!(!copilot_session_allowed(true, mode, true, false, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, true, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, true, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, true, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, false, true));
         }
         // Online / LAN / WOL (including Quick Match) and Other sessions never allow co-pilots.
         for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
-            assert!(!copilot_session_allowed(mode, false, false, false, false, false));
-            assert!(!copilot_session_allowed(mode, true, true, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, false, false, false, false, false));
+            assert!(!copilot_session_allowed(true, mode, true, true, false, false, false));
         }
     }
 
@@ -2655,7 +2665,7 @@ mod tests {
         std::fs::write(copilots.join("custom.wasm"), b"\0asm\x01\0\0\0").unwrap();
         std::fs::create_dir_all(copilots.join("bad_dir.wasm")).unwrap();
 
-        // Missing pre-#6561 autoplay_copilot.wasm while UI is hidden produces no chat error spam.
+        // Missing pre-#6561 autoplay_copilot.wasm produces no chat error spam unless asked to.
         let mut lines = Vec::new();
         assert_eq!(
             load_copilot_bytes(
@@ -2668,14 +2678,14 @@ mod tests {
         );
         assert!(lines.is_empty());
 
-        // Missing Copilots folder config while UI is hidden also stays quiet.
+        // Missing Copilots folder config also stays quiet.
         assert_eq!(
             load_copilot_bytes("autoplay_copilot.wasm", None, false, &mut lines),
             None
         );
         assert!(lines.is_empty());
 
-        // When co-pilot UI is visible, missing file reports an error notice.
+        // With `report_missing`, a missing file reports an error notice.
         assert_eq!(
             load_copilot_bytes(
                 "autoplay_copilot.wasm",
@@ -2688,7 +2698,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].1);
 
-        // An actually installed file still loads cleanly even while UI is hidden (RFC 0.6.7).
+        // An actually installed file still loads cleanly (RFC 0.6.7).
         lines.clear();
         assert_eq!(
             load_copilot_bytes(

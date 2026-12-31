@@ -664,10 +664,17 @@ impl Simulation {
             else {
                 return;
             };
-            if mission == Some(MissionType::Eaten)
-                && self.foot_per_cell_eaten(id, rules, registry, effects)
-            {
-                return;
+            if mission == Some(MissionType::Eaten) {
+                let eaten = match self.foot_per_cell_eaten(id, rules, registry, effects) {
+                    Ok(eaten) => eaten,
+                    Err(cause) => {
+                        log::error!("unit Eaten per-cell entry {id}: {cause:?}");
+                        return;
+                    }
+                };
+                if eaten {
+                    return;
+                }
             }
             if mission == Some(MissionType::Enter)
                 && self.unit_per_cell_absorber(id, rules, registry, effects)
@@ -1779,7 +1786,7 @@ impl Simulation {
             && (special_arm_ran || effective_mission == Some(MissionType::Eaten))
         {
             special_arm_ran = true;
-            if self.foot_per_cell_eaten(id, rules, registry, effects) {
+            if self.foot_per_cell_eaten(id, rules, registry, effects)? {
                 return Ok(false);
             }
         }
@@ -1995,7 +2002,7 @@ fn infantry_full_cell_scatter(
         cell,
         layer,
         None,
-        super::ScatterFlags::new(true, true),
+        super::CellScatter::Insist,
         rules,
     );
 }
@@ -2236,8 +2243,10 @@ impl Simulation {
     }
 
     /// The Infantry Enter arm's refusal (`0x0051A488..0x0051A4BC`): the NULL
-    /// destination, Guard queued and a Scatter from no coordinate.
-    fn infantry_per_cell_enter_refused(
+    /// destination, Guard queued and a Scatter from no coordinate. For this
+    /// Scatter Phobos (hook `0x0051D45B`) skips the locomotor's immediate
+    /// Process, so he leaves on his next turn.
+    pub(crate) fn infantry_per_cell_enter_refused(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -2257,6 +2266,7 @@ impl Simulation {
             .infantry_scatter_null(
                 id,
                 super::ScatterFlags::new(true, true),
+                !rules.phobos(),
                 rules,
                 registry,
                 effects,
@@ -2443,7 +2453,7 @@ impl Simulation {
     /// The Unit Enter arms' refusal (`0x0073A796..0x0073A7CF`): the NULL
     /// destination (vt+0x480(0, 1)), Guard queued (vt+0x1E8(5, 0)) and a
     /// forced Scatter from no coordinate (vt+0x174(null, 1, 1)).
-    fn unit_per_cell_enter_refused(
+    pub(crate) fn unit_per_cell_enter_refused(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -3026,6 +3036,9 @@ mod crush_tests;
 #[cfg(all(test, tests_sim_movement))]
 #[path = "per_cell_infantry_tail_tests.rs"]
 mod infantry_tail_tests;
+#[cfg(all(test, tests_sim_movement))]
+#[path = "per_cell_turned_away_tests.rs"]
+mod turned_away_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod discovery_tests {

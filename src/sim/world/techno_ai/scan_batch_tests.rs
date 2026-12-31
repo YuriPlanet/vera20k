@@ -921,3 +921,63 @@ fn harvester_can_guard_area_require_target_scan_obeys_threat_delay() {
         "on the threat frame the RequireTarget scan finds the controlled enemy and keeps AreaGuard"
     );
 }
+
+
+#[test]
+fn a_disguise_blink_invalidates_an_adaptive_guards_idle_scan() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
+    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, rules, 0, 0);
+    let target = sim.spawn_object("MGTK", "Americans", 16, 16, 64, rules).unwrap();
+    let scanner = sim.spawn_object("HTNK", "Russians", 18, 16, 64, rules).unwrap();
+    sim.session.set_binary_frame_for_test(100);
+    on_mission(&mut sim, scanner, MissionType::Guard);
+    crate::sim::cloak_disguise::update_unit_disguise(
+        &mut sim.substrate, &mut sim.interner, &sim.session, &mut sim.scenario_rng,
+        &sim.house_alliances, &sim.houses, sim.map.resolved_terrain.as_ref(), target, rules,
+    ).unwrap();
+    batch_target_scans(&mut sim.scan_batch);
+    sim.answer_team_patrol_scans(&[scanner], rules, None);
+    let planned = sim.scan_batch.as_ref().unwrap().answer_for(scanner).unwrap();
+    assert!(planned.outcome.met_idle_disguise());
+    let c = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(scanner).unwrap().position,
+    );
+    let scan_coord = Some([c.x, c.y, c.z]);
+    sim.substrate.entities.get_mut(target).unwrap()
+        .existing_disguise_for_test().start_fire_blink(100, 5);
+    note_disguise_blink_started(&mut sim.scan_batch);
+    let taken = take_batched_scan(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        ScanCall::Direct,
+        rules,
+        scanner,
+        ScanMission::Guard,
+        scan_coord,
+    );
+    assert!(taken.is_none(), "rescan instead of reusing a stale miss");
+}

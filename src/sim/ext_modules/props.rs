@@ -87,7 +87,8 @@
 
 use vera20k_wasm_ext::{
     Area, ENGAGE_ILLEGAL, ENGAGE_NO_DAMAGE, ENGAGE_OK, ENGAGE_OUT_OF_RANGE, FindPage, Invalid,
-    NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON, Query, SCOPE_CELLS, Status,
+    NAME_PROJECTILE, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON, Query,
+    SCOPE_CELLS, Status,
 };
 
 use super::{Reader, Ref, cell_ref, decode_ref, house_ref, techno_type, type_ref};
@@ -128,6 +129,9 @@ pub struct View {
     /// The query's TechnoType ID, which `Placeable` places (cells queries
     /// only).
     pub placing: Option<u32>,
+    /// The query's SuperWeapon type ID (SuperWeapon TypeRef in type_ref), used
+    /// only by the append-only superweapon target/affected/capture properties.
+    pub super_weapon: Option<u32>,
 }
 
 impl View {
@@ -137,6 +141,7 @@ impl View {
             house: house.map(|index| index as usize),
             object: None,
             placing: None,
+            super_weapon: None,
         }
     }
 }
@@ -169,10 +174,18 @@ impl Reader<'_> {
             }) if query.scope == SCOPE_CELLS => Some(id),
             _ => None,
         };
+        let super_weapon = match decode_ref(query.type_ref)? {
+            Some(Ref::Type {
+                kind: NAME_SUPER_WEAPON,
+                id,
+            }) => Some(id),
+            _ => None,
+        };
         Ok(View {
             house,
             object,
             placing,
+            super_weapon,
         })
     }
 
@@ -400,6 +413,33 @@ impl Reader<'_> {
                     None => 0,
                 },
             },
+            // The weapon its current slot selects: GetCurrentWeapon
+            // (gunner occupant/vehicle slot, else slot 0) of the live
+            // entity, as the weapon index `PrimaryWeapon` names. -1 for
+            // none. StandardPlayer seats are further restricted to own objects by
+            // `standard_reads` (seen foreign/disguised objects answer HIDDEN).
+            "ActiveWeapon" => match object() {
+                Some(object) => crate::sim::combat::combat_weapon::current_weapon(
+                    entity,
+                    object,
+                    self.entities,
+                    self.rules,
+                    self.interner,
+                )
+                .and_then(|weapon| self.rules.weapon_index(&weapon.id))
+                .map_or(-1, i64::from),
+                None => return (0, Status::NotFound),
+            },
+            // An occupied building's garrison firing reach in cells
+            // (`occupied_reach_cells`); 0 when the building is not an armed
+            // occupied structure. StandardPlayer seats read own structures only
+            // (seen foreign/disguised structures answer HIDDEN).
+            "OccupiedReach" => match object() {
+                Some(object) if crate::sim::combat::combat_weapon::is_occupied(entity, object) => {
+                    i64::from(crate::sim::combat::combat_weapon::occupied_reach_cells(object, self.rules))
+                }
+                _ => 0,
+            },
             // The local player's control groups exist only on the client: a
             // simulation read would differ between the machines.
             "ControlGroup" => return (0, Status::Unsupported),
@@ -551,8 +591,9 @@ impl Reader<'_> {
     }
 
     /// A string property's text (value type `string`): a type's `Name`, its
-    /// rules ID, and the global `GameMode`, the multiplayer mode class's
-    /// `mpmodes` section (empty without one). `None` for other properties.
+    /// rules ID, a house's public `Name` (its interned house name), and the
+    /// global `GameMode`, the multiplayer mode class's `mpmodes` section
+    /// (empty without one). `None` for other properties.
     pub(super) fn property_text(
         &self,
         reference: Ref,
@@ -564,6 +605,15 @@ impl Reader<'_> {
             return Ok(Some(text));
         }
         Ok(Some(match (reference, name) {
+            (Ref::House(index), "Name") => match self
+                .houses
+                .order()
+                .get(index)
+                .and_then(|id| self.houses.get(id))
+            {
+                Some(house) => Ok(self.interner.resolve(house.name()).to_owned()),
+                None => Err(Status::Gone),
+            },
             (Ref::Type { kind, id }, "Name") => match type_name(self.rules, kind, id)? {
                 Some(text) => Ok(text.to_owned()),
                 None => Err(Status::Unsupported),
@@ -802,6 +852,17 @@ pub fn type_property(
                 "Conventional" => i64::from(warhead.conventional),
                 "Rocker" => i64::from(warhead.rocker),
                 "InfDeath" => i64::from(warhead.inf_death),
+                _ => return Ok((0, Status::Unsupported)),
+            }
+        }
+        NAME_PROJECTILE => {
+            let projectile = rules
+                .projectile_at(id)
+                .ok_or_else(|| Invalid(format!("no ProjectileType {id}")))?;
+            match name {
+                "Inaccurate" => i64::from(projectile.inaccurate),
+                "Arcing" => i64::from(projectile.arcing),
+                "Shadow" => i64::from(projectile.shadow),
                 _ => return Ok((0, Status::Unsupported)),
             }
         }

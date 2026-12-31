@@ -535,15 +535,27 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             "clock",
             &[
                 // Saved-seed names, map cache ages, network transport and
-                // logs.
+                // logs. Crash reports, event queries, diagnostic exports
+                // and the watchdog's stall clock never feed simulation state.
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
                 "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
+                "util/crash/mod.rs",
+                "util/crash/breadcrumbs.rs",
+                "util/crash/unix.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
+                // The desktop Discord worker uses a deadline for IPC replies.
+                // Only the local worker waits. Game ticks never read this clock.
+                "util/discord_ipc.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+"util/observability.rs",
+                // The age of a note on an online match a game went away from.
+                "util/match_exit.rs",
                 // Only the local launcher's reconnect offer uses this file's
                 // heartbeat and expiry. Neither enters simulation or checksums.
                 "util/match_rejoin.rs",
@@ -579,6 +591,16 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/config.rs",
                 // One-shot startup launcher sign-in ticket for the online lobby.
                 "util/launch_ticket.rs",
+                // Crash/event metadata, diagnostic export metadata and the
+                // diagnostic-mode switch; none reaches simulation state.
+                "util/crash/mod.rs",
+                "util/crash/windows.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
+                "util/diagnostics/mode.rs",
+                // Runtime and temporary directories locate the user's Discord
+                // socket. They do not supply any game or simulation settings.
+                "util/discord_ipc.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
@@ -605,8 +627,16 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/scenario_sources.rs",
                 "map/source/cache.rs",
-                // Old log archives are pruned by sorted name.
+                // Old log archives are pruned by sorted name; crash reports and
+                // diagnostic exports also sort their own directory listings.
+                "util/crash/mod.rs",
+                "util/crash/analysis.rs",
+                "util/crash/history.rs",
+                "util/diagnostics/export.rs",
                 "util/logging.rs",
+                // Notes on online matches games went away from, told to the
+                // lobby newest first.
+                "util/match_exit.rs",
                 // Mod package staging: the game-root check asks whether any
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
@@ -627,6 +657,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             &[
                 // Results keep item order whatever the thread count.
                 "sim/parallel.rs",
+                // Log lines include the emitting thread's name; panic logs
+                // detect the main thread for fatal-dialog routing only.
+                "util/logging.rs",
             ],
         ),
     ];
@@ -662,11 +695,12 @@ fn engine_platform_and_process_reads_have_pinned_files() {
 /// Engine reads of what differs per client: PlayerPtr (`current_house`), the
 /// observer Houses, IsHumanPlayer (`0x0050B6F0`, `is_human_player` and its
 /// `house_is_human_player` wrapper), Techno+0x41A and +0x41B
-/// (`owned_by_current_house`, `discovered_by_current_house`) and the local
-/// player's name and defeat. In a network game no decision every peer shares
-/// may depend on them; `shared_owned_by_current_house` and HasOccurred53 show
-/// the adaptation. Each read pinned here, by file and count, was reviewed: it
-/// feeds drawing, sound, EVA or input, runs in campaigns only, is
+/// (`owned_by_current_house`, `discovered_by_current_house`), the local
+/// player's name and defeat, and what that player has selected. In a network
+/// game no decision every peer shares may depend on them;
+/// `shared_owned_by_current_house` and HasOccurred53 show the adaptation.
+/// Each read pinned here, by file and count, was reviewed: it feeds drawing,
+/// sound, EVA, input or the selection itself, runs in campaigns only, is
 /// network-adapted, or is unreachable.
 #[test]
 fn engine_per_client_reads_have_pinned_callers() {
@@ -706,6 +740,12 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // Cheat input reads the local player only in offline skirmish.
                 ("sim/skirmish_cheats.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 2),
+                // A base its player takes back answers to their keys on their
+                // machine alone: `player_control`, outside the shared hash.
+                // And whose signs this machine's game sends: the shared rules
+                // read them once they come back as orders. And whether the
+                // match has let this machine's player go, so its game closes.
+                ("sim/stand_in.rs", 5),
                 // Ares IsTimerVisible (10032E80): whether the local player
                 // sees a Super's timer line; only the timer drawing asks.
                 ("sim/superweapon/ares_presentation.rs", 1),
@@ -789,12 +829,19 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/score.rs", 1),
                 // The same offline command refuses a local observer.
                 ("sim/skirmish_cheats.rs", 1),
+                // An observer has no base to hand over or to lose while they
+                // are away, or to come back to, and is nobody's teammate; each
+                // peer holds the same observer list from the room.
+                ("sim/stand_in.rs", 5),
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
                 // Telemetry reports mark seated observers passive so dashboard
                 // tables exclude them from combatant party rows.
                 ("sim/telemetry.rs", 1),
+                // Phobos action 506's random player is never an observer's
+                // House; each peer holds the same observer list from the room.
+                ("sim/trigger_runtime/actions.rs", 1),
                 // The third is `only_ai_play`: it asks of every House,
                 // and each peer holds the same observer list from the room.
                 ("sim/world/house_defeat.rs", 3),
@@ -802,6 +849,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // eligible as network timing publisher after frame-1 defeat;
                 // every peer shares the same observer list from room launch.
                 ("sim/world/network_commands.rs", 1),
+                // An observer who leaves has no base to lose, by that same
+                // list.
+                ("sim/world/world_commands.rs", 1),
             ],
         ),
         (
@@ -892,6 +942,67 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/world_commands/selection.rs", 1),
                 ("sim/world/world_hash.rs", 1),
+            ],
+        ),
+        // What this player has selected. Every other machine has nothing
+        // selected for that player, so an order that depends on it is made
+        // where the player gives it (the key handlers in `app/input`), never
+        // while the simulation carries one out.
+        (
+            "is_selected",
+            &[
+                // Units a collapsing building throws out stay selected.
+                ("sim/ares_rubble.rs", 2),
+                // Mind-control lines, drawn only.
+                ("sim/capture_manager.rs", 2),
+                // Whether to select a parasite again when it comes out; the
+                // hash leaves that memo out.
+                ("sim/combat/parasite.rs", 1),
+                // Survivors of a selected unit are selected in its place.
+                ("sim/combat/receiver_death.rs", 1),
+                ("sim/combat/world_receiver/entity_phases.rs", 1),
+                // The column's own readers and its save record.
+                ("sim/entity_store/components.rs", 2),
+                ("sim/game_entity/wire.rs", 1),
+                // The idle comment (sound, on the unhashed Main RNG).
+                ("sim/infantry.rs", 1),
+                // A selected host's Kratos gifts are selected too.
+                ("sim/kratos_attach_effect.rs", 1),
+                // Losing power or an EMP doesn't deselect its victim.
+                ("sim/powered_unit.rs", 1),
+                // Planning mode: partners are selected together, routes drawn.
+                ("sim/world/follow_ups.rs", 1),
+                ("sim/world/planning.rs", 2),
+                // Deselects what the player's shroud covers.
+                ("sim/world/shroud_refresh.rs", 1),
+                ("sim/world/world_commands/selection.rs", 5),
+                // A unit stays selected when it deploys or packs up.
+                ("sim/world/world_spawn.rs", 2),
+            ],
+        ),
+        (
+            "selected_ids",
+            &[
+                // The offline trainer's promotion, and the debug event log.
+                ("sim/cheats.rs", 2),
+                ("sim/entity_store/components.rs", 1),
+                // A path search's own list of peers, not the player's.
+                ("sim/movement/path_markers.rs", 2),
+            ],
+        ),
+        (
+            "first_selected_id",
+            &[
+                ("sim/entity_store/components.rs", 1),
+                ("sim/world/world_commands/selection.rs", 3),
+            ],
+        ),
+        (
+            "selected_or_on_mission_ids",
+            &[
+                ("sim/entity_store/components.rs", 1),
+                // Which planned routes to draw.
+                ("sim/world/planning.rs", 1),
             ],
         ),
         (
@@ -1021,12 +1132,11 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 11),
-                ("sim/game_entity/behind_indicator.rs", 3),
-                ("sim/game_entity/emp_entity.rs", 3),
+                ("sim/game_entity/attachments.rs", 8),
+                ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity_state.rs", 7),
+                ("sim/game_entity_state.rs", 4),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
@@ -1277,6 +1387,160 @@ fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
                 "fn low_bridge_tube_state(",
                 "fn set_low_bridge_tube_state(",
                 "fn active_tube(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Kratos aircraft attitude lives only in the `Columns` column
+/// (`sim/entity_store/kratos_aircraft_attitude.rs`). `Attachments`
+/// no longer carries it, and no other production file defines a
+/// kratos-attitude accessor: readers and writers go through the
+/// store. `walks.rs` `LiveSlot::kratos_aircraft_attitude` is a
+/// delegate to the column. The `KratosAircraftAttitude` state
+/// methods and the `kratos_attitude` owner keep their own signatures;
+/// the store module is their only production caller for the column.
+#[test]
+fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                // The value-less `_kratos_aircraft_attitude` ghost tag
+                // (leading underscore) is pinned and stays; only the
+                // bare `Attachments` field is forbidden.
+                !production.contains("\n    kratos_aircraft_attitude:")
+                    && !production.contains(".kratos_aircraft_attitude"),
+                "{} still references Attachments.kratos_aircraft_attitude",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::kratos_aircraft_attitude` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/kratos_aircraft_attitude.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+            // `ObjectType::kratos_aircraft_attitude` is the INI data
+            // accessor (`KratosAircraftAttitudeData`), not the column.
+            && file.rel.as_str() != "rules/object_type/queries.rs"
+        {
+            for accessor in [
+                "fn kratos_aircraft_attitude(",
+                "fn set_kratos_aircraft_attitude(",
+                "fn clear_kratos_aircraft_attitude(",
+                "fn kratos_aircraft_pitch(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Rare links live only in the `Columns` column
+/// (`sim/entity_store/rare_links.rs`). `Attachments` no longer carries
+/// them, and no other production file defines a rare-links accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::rare_links` is a delegate to the column.
+#[test]
+fn rare_links_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    rare_links:")
+                    && !production.contains(".rare_links"),
+                "{} still references Attachments.rare_links",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::rare_links` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/rare_links.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn rare_links(",
+                "fn set_ares_super_weapon(",
+                "fn attach_ares_super_target(",
+                "fn retain_behind_anim(",
+                "fn take_behind_anim(",
+                "fn expire_behind_anim(",
+                "fn hash_behind_anim(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Invulnerability lives only in the `Columns` column
+/// (`sim/entity_store/invulnerability.rs`). `Attachments` no longer
+/// carries it, and no other production file defines an invulnerability
+/// accessor or writer: readers and writers go through the store.
+/// `walks.rs` `LiveSlot::invulnerability` is a delegate to the column.
+/// The `InvulnerabilityState` state methods and the curtain's pure
+/// helpers keep their own signatures; the store module is their only
+/// production caller for the column.
+#[test]
+fn invulnerability_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    invulnerability:"),
+                "{} still references Attachments.invulnerability",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::invulnerability` is a delegate.
+        // `building_art_state.rs` `TintSample::invulnerability` is the
+        // building relight sample's own field, not the column.
+        if file.rel.as_str() != "sim/entity_store/invulnerability.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+            && file.rel.as_str() != "sim/building_art_state.rs"
+        {
+            for accessor in [
+                "fn invulnerability(",
+                "fn invulnerability_at(",
+                "fn invulnerability_slot_at(",
+                "fn set_invulnerability(",
+                "fn invulnerability_mut_if(",
+                "fn apply_invulnerability(",
+                "fn techno_iron_curtain(",
+                "fn ares_write_curtain_timer(",
+                "fn ares_curtain_time_left(",
             ] {
                 assert!(
                     !production.contains(accessor),
@@ -1942,6 +2206,7 @@ fn app_state_contains_only_named_owners() {
         "loading",
         "random",
         "startup",
+        "startup_popup",
         "exit",
         "device_loss",
         "maps",
@@ -1957,7 +2222,7 @@ fn app_state_contains_only_named_owners() {
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
          process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
-         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         loading/random/startup/startup-popup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
          shell-art owner it is scoped to."
     );
 }
@@ -2733,10 +2998,123 @@ fn object_pass_functions_take_the_owners_they_use() {
     const TEAM_SCRIPTS: &str = "the attached team scripts bring a trigger's reinforcement team: \
                                 they build its members, place or chronoshift them and start \
                                 its script, across the world's owners";
+    const KRATOS_AE: &str = "Kratos AttachEffectTypes runtime hooks span the sparse AE state, \
+                             object/anim owners and deferred follow-ups; these entry points \
+                             are the feature's whole-world boundaries and stay explicit until \
+                             sliced into owner operations";
     const WHOLE: &[(&str, &str)] = &[
         (
             "sim/ext_state/mod.rs:Simulation::apply_module_offer",
             MODULE_HOST,
+        ),
+        (
+            "sim/anim_class/kratos_damage.rs:Simulation::play_kratos_warhead_anim_at",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_ae_hit",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_animation_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_attack_beacon_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_black_hole_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_broadcast_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_ae_attach_types",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_ae_feedback",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_apply_gift_health",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_apply_gift_inheritance",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_attach_gift_effects",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_attach_stand_effects",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_can_attack",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_gift_requests",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_gift_types",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_on_rocket_explosion",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_override_weapon",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_remove_stand_entity",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_simulate_burst_entry_valid",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_stand_drop_placement",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::play_kratos_damage_reaction_anims",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::queue_kratos_c4_damage",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:kratos_stand_targets",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:trigger_warhead_attach",
+            KRATOS_AE,
+        ),
+        (
+            "sim/world/display_registry.rs:Simulation::sync_kratos_stand_display_layer",
+            KRATOS_AE,
+        ),
+        (
+            "sim/scenario_bootstrap/launch_houses.rs:finish_launch",
+            "cold scenario launch orchestration; the world-function scan reaches it through \
+             the shared free `finish_launch` name used by IronCurtain",
+        ),
+        (
+            "sim/scenario_bootstrap/launch_houses.rs:apply_launch_shroud_option",
+            "cold scenario launch shroud setup called by `finish_launch`",
         ),
         ("sim/ext_state/mod.rs:Simulation::decide", MODULE_HOST),
         (
@@ -2774,6 +3152,10 @@ fn object_pass_functions_take_the_owners_they_use() {
         (
             "sim/world/world_spawn",
             "entity spawning and wall autofill orchestration",
+        ),
+        (
+            "sim/scenario_bootstrap/",
+            "scenario bootstrap house launch and shroud setup orchestration",
         ),
         (
             "sim/world/lifecycle",
@@ -3825,6 +4207,22 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "damage_fires_stored_mut",
             "same column hand-out, lent only when already stored so a clear allocates \
              nothing; wake and touch go through prepare_actor_edit",
+        ),
+        (
+            "sim/entity_store/kratos_aircraft_attitude.rs",
+            "get_mut_with_kratos_aircraft_attitude",
+            "the entity store owns the Kratos attitude column; the type-change reset \
+             takes one prepare_actor_edit hand-out and clears the column inside the \
+             same borrow as the type write and refresh_after_type_store, so a \
+             separate clear would double-wake",
+        ),
+        (
+            "sim/entity_store/rare_links.rs",
+            "get_mut_with_rare_links",
+            "the entity store owns the rare-links column; Anim-pointer expiry \
+             takes one prepare_actor_edit hand-out and expires the Behind anim \
+             inside the same borrow as the actor's other retained-Anim clears, \
+             so separate expire_behind_anim / get_mut hand-outs would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
@@ -5156,3 +5554,43 @@ mod ecs_ownership;
 
 // A ratchet that keeps combat and damage code on the owners it uses.
 mod combat_world;
+
+/// Production readers call these two world re-exports directly. A test-only
+/// cfg on the re-export makes non-test builds unresolved; keep the guard
+/// alongside the other source-level ownership invariants.
+#[test]
+fn world_reexports_used_by_production_are_not_cfg_test_gated() {
+    let path = src_root().join("sim/world/mod.rs");
+    let source = fs::read_to_string(&path).expect("read src/sim/world/mod.rs");
+    let lines: Vec<&str> = source.lines().collect();
+    for needle in [
+        "pub fn order_actor_admits(",
+        "use world_spawn::can_undeploy_building_runtime;",
+    ] {
+        let idx = lines
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing world re-export {needle}"));
+        assert!(
+            idx > 0,
+            "world re-export must stay in the production module"
+        );
+        let mut at = idx;
+        while at > 0 {
+            at -= 1;
+            let line = lines[at].trim();
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            if line.starts_with("#[") {
+                assert!(
+                    !(line.starts_with("#[cfg") && line.contains("test")),
+                    "{needle} is production-used and must not be cfg(test)-gated (line {})",
+                    at + 1
+                );
+                continue;
+            }
+            break;
+        }
+    }
+}

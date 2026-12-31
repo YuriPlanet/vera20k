@@ -48,6 +48,39 @@ fn zone(sim: &Simulation, movement: MovementZone, cell: (u16, u16)) -> Option<Re
     reach_at(sim, movement, zone_cell(sim, movement, cell)?)
 }
 
+/// The crossing ends before a busy construction queue can start the
+/// refinery. Recover the destination from an unserved yard on a separate
+/// land mass, without making an empty or blocked island hold the queue.
+pub(crate) fn unserved_yard(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    refinery: &crate::rules::object_type::ObjectType,
+) -> Option<(u16, u16)> {
+    let land = |u: &Own| zone(sim, MovementZone::Crusher, u.cell);
+    let refineries: Vec<_> = view.own.iter()
+        .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.refinery))
+        .filter_map(land)
+        .collect();
+    if refineries.is_empty() {
+        return None;
+    }
+    view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.construction_yard))
+        .find_map(|yard| {
+            let reach = land(yard)?;
+            if refineries.contains(&reach) {
+                return None;
+            }
+            let mut centers = Vec::new();
+            crate::sim::commander_bridge::refinery_field_near(
+                sim, rules, view.owner, refinery, super::super::FIELD_MIN_VALUE,
+                Some(&mut centers), Some(yard.cell),
+            )?;
+            centers.into_iter().any(|c| reaches(sim, reach, c, 0)).then_some(yard.cell)
+        })
+}
+
 pub(crate) fn site(
     sim: &Simulation,
     rules: &RuleSet,
@@ -58,25 +91,14 @@ pub(crate) fn site(
     let home = zone(sim, MovementZone::Normal, view.base_center)?;
     let hover = zone(sim, MovementZone::Amphibious, view.base_center)?;
     let yard = expand::house_yard_type(sim, rules, view)?;
-    let enemy = expand::enemy_home_hint(sim, rules, view, memory);
-    // Keep land expansions first. A channel must be crossable by a landing craft.
-    let spot =
-        expand::expansion_ore_site(sim, view, memory, rules, state, None, None, yard, enemy)?;
-    let land = reach_at(sim, MovementZone::Normal, spot)?;
-    // A wall that tanks can break does not justify buying a ferry.
-    let through_walls = zone(sim, MovementZone::Destroyer, view.base_center);
-    (land != home
-        && !through_walls.is_some_and(|r| reaches(sim, r, spot, 0))
-        && reaches(sim, hover, spot, 0)
-        && state
-            .ore
-            .iter()
-            .any(|&cell| distance_sq(cell, spot) <= 100 && reaches(sim, land, cell, 0))
-        && !view
-            .seen
-            .iter()
-            .any(|e| e.kind.fights() && distance_sq(e.cell, spot) <= 144))
-    .then_some(spot)
+    // An enemy outpost across the channel can be closer in a straight
+    // line. Use local opposition on the landing side instead of that race.
+    let route = expand::OreRoute::Ferry {
+        home,
+        hover,
+        through_walls: zone(sim, MovementZone::Destroyer, view.base_center),
+    };
+    expand::expansion_ore_site(sim, view, memory, rules, state, route, None, yard, None)
 }
 
 #[allow(
@@ -149,16 +171,33 @@ pub(super) fn reserve(
     if mcv.is_some() && !reaches(sim, home, pickup, 0) {
         return None;
     }
+    // Keep a land expansion's MCV on its own route, even if a different
+    // field on the map would require a ferry.
+    if state.land_reach == Some(true)
+        && expand::wants_early_expansion_mcv(
+            sim, view, memory, rules, state, true,
+            view.own.iter().filter(|o| profiles.get(o.type_id).is_some_and(|p| p.construction_yard)).count(),
+            false, false,
+        )
+    {
+        return None;
+    }
     let goal = site(sim, rules, view, memory, state)?;
     let passenger = sim.interner().object_type(kind, rules)?;
     let pickup_radius = if mcv.is_some() { 2 } else { 4 };
+    // A craft crossing its own shipyard can temporarily have neither a
+    // boardable cell nor a valid movement zone. Keep the rendezvous while
+    // it sails through. Actual loading still needs the engine's approval.
+    let sailing = |s: &Own| reach_of(sim, profiles, s).or_else(|| {
+        zone(sim, profiles.get(s.type_id)?.zone, s.cell)
+    });
     let available = ships
         .iter()
         .copied()
         .filter(|s| {
             profiles.get(s.type_id).zip(sim.interner().object_type(s.type_id, rules))
                 .is_some_and(|(p, ship)| carries(rules, p, ship, passenger))
-                && reach_of(sim, profiles, s)
+                && sailing(s)
                     .is_some_and(|r| reaches(sim, r, pickup, pickup_radius) && reaches(sim, r, goal, 0))
         })
         .collect::<Vec<_>>();
@@ -168,7 +207,6 @@ pub(super) fn reserve(
         .filter(|s| s.passengers == 0
             && state.tech_ride.is_none_or(|ride| ride.carrier != s.id)
             && !state.trips.iter().any(|t| t.transport == s.id))
-        .filter(|s| mcv.is_none_or(|unit| sim.can_enter_transport(rules, unit.id, s.id)))
         .min_by_key(|s| (distance_sq(s.cell, pickup), s.id));
     let Some(ship) = ship else {
         if let Some(unit) = mcv
@@ -181,10 +219,12 @@ pub(super) fn reserve(
         return None;
     };
     let Some(mcv) = mcv else { return Some(ship.id) };
-    if reaches(sim, home, ship.cell, 0) && distance_sq(ship.cell, mcv.cell) <= 36 {
+    if reaches(sim, home, ship.cell, 0) && distance_sq(ship.cell, mcv.cell) <= 36
+        && sim.can_enter_transport(rules, mcv.id, ship.id)
+    {
         orders.enter(state, &[mcv], ship.id);
     } else {
-        let pickup = reach_cell(sim, reach_of(sim, profiles, ship)?, mcv.cell, pickup_radius)?;
+        let pickup = reach_cell(sim, sailing(ship)?, mcv.cell, pickup_radius)?;
         orders.move_to_exact(state, ship, pickup);
     }
     orders.hold(mcv.id);

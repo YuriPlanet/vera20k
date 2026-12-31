@@ -56,6 +56,7 @@ mod emp_pulse;
 #[cfg(all(test, tests_sim_superweapon))]
 mod emp_pulse_tests;
 mod fire;
+pub(crate) use fire::launch_from_trigger;
 mod firewall;
 #[cfg(all(test, tests_sim_superweapon))]
 mod firewall_tests;
@@ -151,7 +152,8 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
-pub(crate) use targeting::ares_house_relation;
+pub use protect::techno_affected;
+pub use targeting::ares_house_relation;
 #[cfg(any(test, feature = "test-support"))]
 pub use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
@@ -432,9 +434,42 @@ pub(crate) type HouseSuperWeapons = std::collections::BTreeMap<InternedId, Super
 #[serde(transparent)]
 pub struct SuperWeapons {
     by_house: std::collections::BTreeMap<InternedId, HouseSuperWeapons>,
+    /// The House and type a map trigger is launching, for the length of that
+    /// launch (`fire::launch_from_trigger`).
+    #[serde(skip)]
+    trigger_launch: Option<(InternedId, InternedId)>,
 }
 
 impl SuperWeapons {
+    /// Whether the Launch of `owner`'s Super of `sw_type` runs for a map
+    /// trigger: Launch's second argument (`[ESP+8]`) is then 0 even for the
+    /// player's House, and its player tail does not run.
+    pub(super) fn trigger_launches(&self, owner: InternedId, sw_type: InternedId) -> bool {
+        self.trigger_launch == Some((owner, sw_type))
+    }
+
+    /// What Launch reports to the clients once it fired.
+    pub(super) fn launched_event(
+        &self,
+        owner: InternedId,
+        sw_type: InternedId,
+        world: crate::sim::anim_class::AnimWorldCoord,
+    ) -> SimSoundEvent {
+        if self.trigger_launches(owner, sw_type) {
+            SimSoundEvent::SuperWeaponLaunchedByTrigger {
+                owner,
+                sw_type,
+                world,
+            }
+        } else {
+            SimSoundEvent::SuperWeaponLaunched {
+                owner,
+                sw_type,
+                world,
+            }
+        }
+    }
+
     pub fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
         self.by_house.get(house)
     }
@@ -706,6 +741,17 @@ impl SuperWeaponInstance {
         self.is_ready
     }
 
+    /// Kratos `FireSuperManager::RealLaunch`: non-real launches force the
+    /// retained Super charged before the stock Launch consumes it.
+    pub(crate) fn force_charged_for_kratos(
+        &mut self,
+        sw: &crate::rules::superweapon_type::SuperWeaponType,
+        current_frame: u32,
+    ) {
+        self.is_active = true;
+        self.set_charged(sw, current_frame);
+    }
+
     /// Held for low power or by the user ([`Self::suspend`]).
     pub fn is_suspended(&self) -> bool {
         self.is_suspended
@@ -910,6 +956,12 @@ impl SuperWeaponInstance {
     /// the House's one charge.
     pub fn charge_owner(&self) -> Option<u64> {
         self.charge_owner
+    }
+
+    /// How many per-building secondary charges this Super currently tracks
+    /// (VERA's Superweapon Limit); zero in stock games.
+    pub fn building_charge_count(&self) -> usize {
+        self.building_charges.len()
     }
 
     /// Whether a launch from the left support powers bar names its building
@@ -1174,6 +1226,12 @@ impl SuperWeaponInstance {
     /// `SuperClass+0x62`, the Chronosphere's source cell.
     pub fn chrono_cell(&self) -> (u16, u16) {
         self.chrono_cell
+    }
+
+    /// Install a fixture source cell for ChronoSourceCell tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_chrono_cell_for_test(&mut self, cell: (u16, u16)) {
+        self.chrono_cell = cell;
     }
 
     /// `SuperClass+0x68`, the ChronoPlacement anim the Super holds.
@@ -1565,6 +1623,13 @@ impl SuperWeaponInstance {
             timer.pause(frame);
         }
         self.store_charge_timer(timer);
+    }
+
+    /// Put back the recharge `before` had, each building's own included.
+    fn restore_recharge(&mut self, before: Self) {
+        self.store_charge_timer(before.charge_timer());
+        self.charge_owner = before.charge_owner;
+        self.building_charges = before.building_charges;
     }
 
     /// ClickFire6CB954/6CB9D9: human stop/start. The timer/state writes
@@ -3176,11 +3241,11 @@ fn finish_ares_launch(
     // Common Launch10032F15 records success before its activation EVA.
     // Emit once here, after Activate has finished all immediate payloads.
     let [x, y, z] = deck_coords(terrain, cell);
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(super_weapons.launched_event(
         owner,
-        sw_type: typ,
-        world: crate::sim::components::DriveCoord { x, y, z }.into(),
-    });
+        typ,
+        crate::sim::components::DriveCoord { x, y, z }.into(),
+    ));
     // 10032FC3: the data type's EVA_Activated unless the Flags hold NoEVA.
     if !flags.has(F::NO_EVA) {
         sounds.emit(SimSoundEvent::AresSuperWeaponActivatedEva { sw_type: data });
@@ -3847,6 +3912,15 @@ pub(crate) fn spy_grant_super(
 }
 
 impl crate::sim::world::Simulation {
+    /// Initialize a house's superweapon instances from the native constructor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn construct_house_supers_for_test(&mut self, rules: &RuleSet, owner: InternedId) {
+        construct_house_supers(
+            &mut self.interner, &mut self.native_unique_ids, &mut self.super_weapons,
+            self.session.binary_frame(), rules, owner, false,
+        );
+    }
+
     /// [`trigger_grant_super`] of `type_id` to `owner` in this world.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_grant_super_for_test(

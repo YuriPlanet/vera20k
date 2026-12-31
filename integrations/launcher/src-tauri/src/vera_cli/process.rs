@@ -178,6 +178,8 @@ pub struct EngineExitEvent {
     pub duration_seconds: f64,
     pub frames: u32,
     pub watch: bool,
+    /// The player left the match for now, and can reconnect to it.
+    pub can_return: bool,
     pub log_tail: Option<String>,
     pub run_dir: String,
 }
@@ -375,6 +377,15 @@ pub(super) fn validate_probe_lang(lang: Option<&str>) -> Result<Option<&str>, St
     Ok(Some(tag))
 }
 
+// Use the same selection for probes, map generation, options and play.
+pub(super) fn mod_args(folder: Option<&str>) -> Vec<&str> {
+    match folder.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(crate::config::PROFILE_MODS) => Vec::new(),
+        Some(name) => vec!["--mod", name],
+        None => vec!["--no-mod"],
+    }
+}
+
 fn run_probe_with_options(
     vera_bin: &str,
     ra2_dir: Option<&str>,
@@ -392,14 +403,7 @@ fn run_probe_with_options(
         if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--ra2-dir", dir]);
         }
-        match mod_folder.filter(|s| !s.trim().is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(mod_folder));
         if let Some(map) = map_file.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--map", map]);
         }
@@ -475,14 +479,7 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, 
             "--output",
             &out_map.to_string_lossy(),
         ]);
-        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(req.mod_folder.as_deref()));
     } else if let Some(opts) = &req.options {
         let sed_path = work_dir.join(format!("req_{ts}.sed"));
         fs::write(&sed_path, build_random_map_sed(opts))
@@ -496,14 +493,7 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, 
             "--output",
             &out_map.to_string_lossy(),
         ]);
-        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(req.mod_folder.as_deref()));
     } else {
         return Err("Provide either a VR1 share code or random map options.".to_string());
     }
@@ -723,12 +713,12 @@ pub fn spawn_engine_managed_with_room(
     launch_settings(&mut cmd, &launcher_cfg.player_name, &launcher_cfg.engine_settings);
     cmd.current_dir(&work_dir);
     let mut preview_parts = vec![format!("\"{vera_bin}\"")];
-    if let Some(m) = mod_folder.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["--mod", m.trim()]);
-        preview_parts.push(format!("--mod \"{}\"", m.trim()));
-    } else {
-        cmd.arg("--no-mod");
-        preview_parts.push("--no-mod".to_string());
+    let selection = mod_args(mod_folder);
+    cmd.args(&selection);
+    match selection.as_slice() {
+        ["--mod", name] => preview_parts.push(format!("--mod \"{name}\"")),
+        ["--no-mod"] => preview_parts.push("--no-mod".into()),
+        _ => {}
     }
     if spawn_ini_text.is_some() {
         cmd.arg("-SPAWN");
@@ -777,6 +767,7 @@ pub fn spawn_engine_managed_with_room(
         hide_on_launch,
     );
 
+    let launched = player.map(|(launch, fresh)| (launch.clone(), fresh));
     let app_clone = app.clone();
     let running_clone = running.clone();
     let mode_owned = mode.to_string();
@@ -812,11 +803,19 @@ pub fn spawn_engine_managed_with_room(
                 })
         };
 
-        if let Some(id) = &match_id {
-            if matches!(result_str.as_str(), "won" | "lost" | "draw")
-                || (result_str == "quit" && exit_code == 0)
-            {
+        let can_return = !was_stopped
+            && report
+                .as_ref()
+                .and_then(|r| r.get("can_return"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        if match_is_over(&result_str, exit_code, can_return) {
+            if let Some(id) = &match_id {
                 vera20k_util::util::match_rejoin::forget(&rejoin_dir, id);
+            }
+        } else if let (Some((launch, fresh)), false) = (launched, can_return) {
+            if let Some(lobby) = app_clone.try_state::<crate::lobby_v4::LobbyManager>() {
+                lobby.game_lost(launch, fresh);
             }
         }
         let reason = if was_stopped {
@@ -903,6 +902,7 @@ pub fn spawn_engine_managed_with_room(
             duration_seconds,
             frames,
             watch,
+            can_return,
             log_tail,
             run_dir: work_dir_clone.to_string_lossy().to_string(),
         };
@@ -920,6 +920,13 @@ pub fn spawn_engine_managed_with_room(
         command_preview,
         used_bundle_dir: use_bundle_dir,
     })
+}
+
+/// Whether a game that closed with this result leaves its player no match to
+/// reconnect to.
+pub(super) fn match_is_over(result: &str, exit_code: i32, can_return: bool) -> bool {
+    !can_return
+        && (matches!(result, "won" | "lost" | "draw") || (result == "quit" && exit_code == 0))
 }
 
 fn cleanup_staged_files(

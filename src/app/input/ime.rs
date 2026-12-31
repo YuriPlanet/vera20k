@@ -16,11 +16,11 @@
 //! VERA20k takes the composition and the finished text from winit's `Ime`
 //! events, and asks for an input method only while an edit takes keys:
 //! the in-game line, the WOL lobby (`0x10F`), the WOL game room and LAN setup
-//! (C2/C9, BC/BD), the LAN lobby (BB), Choose Map's search line, and VERA's
-//! converted-save name edit. On Android they are the in-game line and the
+//! (C2/C9, BC/BD), the LAN lobby (BB), Choose Map's search line, VERA's
+//! converted-save name edit, and the name of a mix of mods. On Android they are the in-game line and the
 //! focused `Edit` of a GUI page (the LAN lobby's chat and name box, the setup
 //! room's chat, the WOL pages and lobby, the skirmish player name, Choose
-//! Map's search line, and the Mods page's name dialog). Finished text goes
+//! Map's search line, and the name dialog of the Mods pages). Finished text goes
 //! through each screen's own text path, as WM_IME_CHAR does.
 //!
 //! Player-name edits take no input method: NewEdit `0x00614B30` drops units at
@@ -311,6 +311,20 @@ fn edit_target<R>(
                 frontend.chrome.shell_route(),
                 &frontend.play_profiles,
                 dialogs,
+                shell_layout,
+                crate::app::frontend::shell_transition::blocks_shell_input(
+                    &frontend.slide_context(),
+                    exit,
+                ),
+            ),
+        ),
+        (
+            ImeTarget::MixName,
+            crate::app::shell_mods::ime_name_rect(
+                renderer,
+                shell_art,
+                frontend.chrome.screen(),
+                &frontend.mods,
                 shell_layout,
                 crate::app::frontend::shell_transition::blocks_shell_input(
                     &frontend.slide_context(),
@@ -610,9 +624,8 @@ enum GuiScreen {
     LoadSavedGame,
     /// The in-game saved-game browser, likewise.
     InGameSavedGame,
-    /// The Mods page's name dialog (a new mod, Rename Mod), which focuses its
-    /// edit when it opens.
-    #[cfg(target_os = "android")]
+    /// The name dialog of Mix Mods, and of Android's Mods page (a new mod,
+    /// Rename Mod), which focuses its edit when it opens.
     ModName,
     /// The Play Profiles page's inline search / rename edit bar.
     PlayProfiles,
@@ -712,8 +725,9 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
             crate::app::shell_wol::lobby::ime_gui(state.frontend.wol.as_ref())?,
         )),
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
-        #[cfg(target_os = "android")]
-        InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
+        InputLayer::Screen(ScreenPage::Mods | ScreenPage::MixMods)
+            if state.frontend.mods.name_dialog().is_some() =>
+        {
             Some((GuiScreen::ModName, shell.gui()))
         }
         // The page's one edit box (search, or the rename draft) is always
@@ -1029,14 +1043,13 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
             crate::app::App::saved_game_input(state, SavedGameInput::Key { code, text })
         }
-        #[cfg(target_os = "android")]
         GuiScreen::ModName => {
             let on_mods_page = crate::app::input::precedence::route_page(
                 &state.frontend,
                 &state.saved_games,
                 &state.movies,
             ) == crate::app::input::precedence::ScreenPage::Mods;
-            crate::app::shell_mods::name_dialog_input(
+            let made = crate::app::shell_mods::name_dialog_input(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -1051,6 +1064,13 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 code,
                 text,
             );
+            if made {
+                crate::app::App::leave_shell_dialog_then(
+                    state,
+                    crate::app::frontend::shell_transition::ShellSlideKind::MixMods,
+                    crate::app::shell_driver::ShellExitThen::CloseMixMods,
+                );
+            }
         }
         GuiScreen::PlayProfiles => {
             if let Some(action) = crate::app::shell_play_profiles::handle_play_profiles_key(
@@ -1409,6 +1429,25 @@ fn commit(state: &mut AppState, text: &str) {
                 &mut state.process_assets,
                 &state.strings,
                 &mut state.settings,
+                None,
+                Some(text),
+            );
+        }
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
+        Some(ImeTarget::MixName) => {
+            // Text alone answers nothing: the name waits for OK or Enter.
+            let _ = crate::app::shell_mods::name_dialog_input(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                false,
                 None,
                 Some(text),
             );

@@ -47,6 +47,10 @@ it cruises into a destination cell with a bridge. The original leaves it one
 bridge height too high there, so a carrier standing on a bridge never gets its
 aircraft back (hook `0x4CF3F9`, `src/sim/world/fly_process.rs`).
 
+With Phobos on, an aircraft that waits for the rest of its wing holds at the
+cell north of its carrier, where its launch sent it. The original moves it to
+the cell south of the carrier (hook `0x6B769F`).
+
 ## Source
 
 Phobos `BuildingExt::ApplyPoweredKillSpawns` (hook `0x0043FBEF`, called from

@@ -714,6 +714,8 @@ const DRAG_DISTANCE: i32 = 15;
 
 /// The animation clock: PR 2270's timers count 60 ticks a second.
 const TICK_MS: u64 = 1000 / 60;
+/// How often a player still choosing says so ([`DropshipScreen::still_choosing`]).
+const STILL_CHOOSING_MS: u64 = 5_000;
 
 pub(crate) struct DropshipScreen {
     house: InternedId,
@@ -766,6 +768,8 @@ pub(crate) struct DropshipScreen {
     /// of them, or by frame `sent_until` at the latest.
     awaiting: u32,
     sent_until: u64,
+    /// When this game last said that its player still chooses.
+    said_choosing_ms: Option<u64>,
     /// The layout editor's buttons are this wide: the longer label fits.
     edit_button_width: i32,
 }
@@ -959,6 +963,7 @@ impl DropshipScreen {
             sent: Vec::new(),
             awaiting: 0,
             sent_until: 0,
+            said_choosing_ms: None,
             edit_button_width: ["VERA:LayoutEditSave", "VERA:LayoutEditReset"]
                 .map(|key| renderer.bit_font.text_width(&crate::i18n::tr(key)) as i32 + 10)
                 .into_iter()
@@ -1749,6 +1754,23 @@ impl DropshipScreen {
             base: self.sent.clone(),
             heard,
         })
+    }
+
+    /// The draft that changes nothing, by which this game says that its
+    /// player still chooses, when it is time to say so again
+    /// ([`Self::said_choosing`]).
+    pub(crate) fn still_choosing(&self, now_ms: u64) -> Option<Command> {
+        let due = self
+            .said_choosing_ms
+            .is_none_or(|said_ms| now_ms.saturating_sub(said_ms) >= STILL_CHOOSING_MS);
+        (due && !self.committed).then(|| Command::DropshipDraft {
+            picks: self.sent.clone(),
+            base: self.sent.clone(),
+        })
+    }
+
+    pub(crate) fn said_choosing(&mut self, now_ms: u64) {
+        self.said_choosing_ms = Some(now_ms);
     }
 
     /// `record` was sent and joins the match by frame `until`.
@@ -5313,6 +5335,7 @@ mod tests {
             sent: Vec::new(),
             awaiting: 0,
             sent_until: 0,
+            said_choosing_ms: None,
             edit_button_width: EDIT_BUTTON_WIDTH,
         };
         (screen, keys, rules)
@@ -5433,6 +5456,24 @@ mod tests {
         s.pointer(SLOT_7, SIZE, Some(false), &keys, &rules);
         assert_eq!(ids(&s)[7], Some("MTNK"));
         assert_eq!(s.draft.money(), 2000 - 700);
+    }
+
+    #[test]
+    fn a_player_still_choosing_says_so_every_few_seconds_until_they_continue() {
+        let (mut s, keys, rules) = screen(2000);
+        s.draft.add(&keys, &rules, &s.candidates[0].clone());
+        // The picks as they were last sent, not the change on its way.
+        let same = Command::DropshipDraft {
+            picks: s.sent.clone(),
+            base: s.sent.clone(),
+        };
+        assert_eq!(s.still_choosing(70), Some(same.clone()));
+        s.said_choosing(70);
+        assert_eq!(s.still_choosing(70 + STILL_CHOOSING_MS - 1), None);
+        assert_eq!(s.still_choosing(70 + STILL_CHOOSING_MS), Some(same));
+        let draft = s.draft.clone();
+        s.lock(draft);
+        assert_eq!(s.still_choosing(60_000), None);
     }
 
     #[test]

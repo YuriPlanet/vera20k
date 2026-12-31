@@ -544,6 +544,8 @@ impl Simulation {
                 slot.berserk(),
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
+                slot.kratos_aircraft_attitude(),
+                slot.invulnerability(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1171,6 +1173,12 @@ fn hash_houses<'a>(
             house.player_control().hash(hasher);
         }
         (house.difficulty() as i32).hash(hasher);
+        // VERA's stand-in for a player, folded only while there is one.
+        if let Some(stand_in) = house.stand_in() {
+            b"house-stand-in-v1".hash(hasher);
+            (stand_in.difficulty() as i32).hash(hasher);
+            stand_in.player_left().hash(hasher);
+        }
         // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
         // without it hashes as before.
         match house.ai_profile() {
@@ -1597,6 +1605,10 @@ fn entity_digest(
     berserk: vera20k_sim_world::sim::combat::BerserkState,
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    kratos_aircraft_attitude: Option<
+        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
+    >,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1613,6 +1625,9 @@ fn entity_digest(
         berserk,
         low_bridge_tube_state,
         gattling,
+        kratos_aircraft_attitude,
+        slot.rare_links(),
+        invulnerability,
         slave_managers,
         spawn_managers,
         miners,

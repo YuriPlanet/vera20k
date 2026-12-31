@@ -282,7 +282,7 @@ pub(crate) fn install_world_presentation(
         settings.superweapon_building_timers(),
         settings.convenience_help(),
     );
-    strings.install_world(assets.csf);
+    strings.install_world(assets.csf, match_state.map_meta.source());
 
     let live = match_state.sim_runtime.runtime().and_then(|runtime| {
         runtime
@@ -381,6 +381,54 @@ pub(crate) fn build_minimap(
                 playfield_revision,
             )
         })
+}
+
+/// Read the pointers, and in a match its pips and markers, again: VERA's HD art
+/// went on or off, and with it their pictures (`render::interface_picture`).
+pub(crate) fn reload_interface_pictures(
+    renderer: &crate::app::renderer_state::RendererState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+) {
+    use crate::render::cursor_atlas as cursors;
+    use crate::render::interface_picture::PictureSizes;
+    let Some(assets) = process_assets.manager() else {
+        return;
+    };
+    let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
+    let rules = match_state.sim_runtime.rules();
+    let sizes = rules.map_or_else(
+        || process_assets.shell_cursor_picture_sizes(),
+        |rules| PictureSizes::Art(rules.art()),
+    );
+    let atlases = match_state.match_presentation.atlases();
+    let match_cursor = atlases.software_cursor().is_some().then(|| {
+        let ares = rules.filter(|rules| crate::app::input::ares_cursor::draws_through_list(rules));
+        match ares {
+            Some(rules) => cursors::build_ares_software_cursor(
+                gpu,
+                batch,
+                assets,
+                rules.ares_mouse_cursors(),
+                sizes,
+            ),
+            None => cursors::build_software_cursor(gpu, batch, assets, sizes),
+        }
+    });
+    let menu_cursor = atlases
+        .has_ra2_shell_cursor()
+        .then(|| cursors::build_ra2_shell_cursor(gpu, batch, assets, sizes));
+    let markers = atlases
+        .selection_overlay()
+        .is_some()
+        .then(|| build_selection_overlay(renderer, match_state, process_assets));
+    let presentation = &mut match_state.match_presentation;
+    presentation.install_shell_cursors(match_cursor.flatten(), menu_cursor.flatten());
+    if let Some(markers) = markers {
+        presentation
+            .atlases_mut()
+            .replace_selection_overlay(markers);
+    }
 }
 
 /// The selection overlay with the match's interface pictures; see [`build_minimap`].
@@ -861,6 +909,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         startup,
         crate::app::match_bootstrap::LoadingStartup::Replay { .. }
     );
+    let is_network_startup = matches!(
+        startup,
+        crate::app::match_bootstrap::LoadingStartup::Network(_)
+    );
     let (installation, initial_replay_effects) = acknowledge_scenario_startup(
         &state.platform,
         &state.config,
@@ -906,7 +958,19 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // the dashboard asks it to start (`app::match_hold`).
             crate::app::match_hold::arm(state);
         }
-        Err(err) => reject_scenario_startup(&mut state.frontend, &mut state.match_state, err),
+        Err(err) => {
+            if is_network_startup {
+                super::pump::give_up_start(
+                    state.renderer.gpu.device_lost().is_some(),
+                    state.match_state.lan_service.as_mut(),
+                    &state.match_state.session,
+                    state.frontend.wol.as_mut(),
+                    &err,
+                );
+            }
+            let err = err.to_string();
+            reject_scenario_startup(&mut state.frontend, &mut state.match_state, err);
+        }
     }
     refresh_loaded_sidebar_projection(
         &state.platform,
@@ -1340,6 +1404,7 @@ fn configure_loaded_view_and_chrome(
     // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
     // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
     match_state.match_presentation.reset_beacons();
+    match_state.match_presentation.reset_teammate_cursors();
     match_state
         .match_presentation
         .sidebar_mut()
@@ -1446,7 +1511,7 @@ fn acknowledge_scenario_startup(
     external_launch: &mut crate::app::external_launch::ExternalLaunch,
     startup: crate::app::match_bootstrap::LoadingStartup,
 ) -> (
-    Result<(), String>,
+    anyhow::Result<()>,
     Vec<crate::sim::trigger_runtime::TriggerEffect>,
 ) {
     let mut initial_replay_effects = Vec::new();
@@ -1468,15 +1533,16 @@ fn acknowledge_scenario_startup(
                     .simulation
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
-            installed
+            installed.map_err(anyhow::Error::msg)
         }
-        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => {
-            match_state.startup.acknowledge(
+        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => match_state
+            .startup
+            .acknowledge(
                 prepared,
                 match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
                 matches!(frontend.chrome.screen(), GameScreen::Loading),
             )
-        }
+            .map_err(anyhow::Error::msg),
         crate::app::match_bootstrap::LoadingStartup::Network(prepared) => {
             match_state.session.assert_network_start(&prepared);
             match_state.startup.clear();
@@ -1489,6 +1555,8 @@ fn acknowledge_scenario_startup(
                     .simulation
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
+            let connected =
+                crate::app::lan_service::relay_holds_place(match_state.lan_service.as_ref());
             let installed = crate::app::lan_service::install_gameplay(
                 platform.capture.running(),
                 config.game_config(),
@@ -1512,7 +1580,14 @@ fn acknowledge_scenario_startup(
                     &mut audio.sfx_player,
                 );
             }
-            installed.map_err(|error| error.to_string())
+            // The connection was lost while the match loaded.
+            installed.map_err(|error| {
+                if connected {
+                    error
+                } else {
+                    super::part::LoadPart::Network.failed(error)
+                }
+            })
         }
         crate::app::match_bootstrap::LoadingStartup::Replay { .. }
         | crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. } => {

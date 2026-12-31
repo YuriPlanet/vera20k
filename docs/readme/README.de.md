@@ -133,7 +133,7 @@ Einstellungen in `VERA.INI`. Die VERA-spezifischen Optionen stehen im Abschnitt 
 - **Mods:** Unter **Options → Mods** installiert **Add Mod** eine heruntergeladene Mod oder beginnt mit **Make Your Own** eine eigene. Jede Mod bekommt einen eigenen Ordner in `Mods`.
 - **Karten:** Lege `.map`-, `.mpr`- oder `.yrm`-Dateien in `Maps`, um sie im Gefecht zu spielen. Online heruntergeladene Karten landen ebenfalls dort.
 - **Musik:** Lege WAV- oder AUD-Dateien in `musics` und füge dort eine `music.ini` mit `enable=yes` unter `[Music]` hinzu. Dann laufen deine Lieder in Partien neben der Musik des Spiels; mit `ExclusiveMode=yes` nur deine.
-- **HD-Grafik:** Ein [HD-Grafikpaket](../en/hd-art.md) wird wie eine Mod installiert und ausgewählt. Schalte danach **HD art** unter **Options** ein.
+- **HD-Grafik:** Ein [HD-Grafikpaket](../en/hd-art.md) wird wie eine Mod installiert und ausgewählt. Seine Grafik ist sofort zu sehen; ausschalten kannst du **HD art** unter **Options**.
 - **Sprachen:** Eine Datei `vera20k.<language>.ini` fügt eine Sprache hinzu oder ändert die Texte des Spiels. Siehe [Übersetzen](../../src/i18n/README.md).
 
 Lobby-Einstellungen, Mods und Karten können die Regeln einer Partie ändern. Mods und Karten können

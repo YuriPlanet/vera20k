@@ -1369,6 +1369,33 @@ impl Projectile {
         self.velocity
     }
 
+    /// Predict a vertical descent without advancing the projectile.
+    /// Reuse the flight ramp and integer projection used by Bullet AI.
+    pub fn vertical_descent(&self, ground: i32) -> Option<i32> {
+        let ProjectileTrajectory::Vertical { acceleration, max_speed, .. } = self.trajectory else {
+            return None;
+        };
+        let mut v = self.velocity;
+        let mut z = self.position.z;
+        for frames in 1..=96 {
+            v = vertical_velocity_ramp(v, acceleration, max_speed);
+            let step = v.integer_projection();
+            if step.z >= 0 || step.x != 0 || step.y != 0 {
+                return None;
+            }
+            z = z.checked_add(step.z)?;
+            if z < ground {
+                return Some(frames);
+            }
+        }
+        None
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_trajectory_for_test(&mut self, value: ProjectileTrajectory) {
+        self.trajectory = value;
+    }
+
     pub const fn trajectory(&self) -> ProjectileTrajectory {
         self.trajectory
     }
@@ -1551,7 +1578,8 @@ pub enum ProjectileDetonationReason {
     /// Phobos `BulletExt::Detonate` (an AttachEffect `ExpireWeapon`,
     /// `RevengeWeapon` or `ReflectDamage` shot): the bullet is created at the
     /// shot's coordinates and exploded at once, so it takes no cluster loop
-    /// but keeps its real impact coordinate.
+    /// but keeps its real impact coordinate. With Phobos on a death weapon's
+    /// bullet does the same (`0x0070D77F`).
     AttachEffectShot,
     /// A `NUKE` impact's wait ended: its anim is gone (`0x00466771`).
     AnimEnded,
@@ -2745,6 +2773,15 @@ impl Projectile {
             return result;
         }
 
+        // A Dropping airburst releases its payload after one movement step.
+        // Waiting for contact can leave a slow carrier in flight indefinitely
+        // because Dropping suppresses the proximity fuse. Keep free-falling
+        // bombs and module-controlled flight on their own impact paths.
+        if module_motion.is_none() && projectile.collision.dropping && projectile.collision.airburst
+        {
+            impact_flag = true;
+        }
+
         // 467B9E commits the selected candidate before the shared probe.
         // Every admitted impact bypasses 468BB0, irrespective of ROT.
         let selected_candidate = snap_impact.unwrap_or(candidate);
@@ -3877,6 +3914,38 @@ mod tests {
                 .map(coord)
                 .collect();
             assert_eq!(expected, native, "row {index}");
+        }
+    }
+
+    #[test]
+    fn a_dropping_airburst_opens_once_on_its_first_step() {
+        for (dropping, airburst) in [(true, true), (true, false), (false, true)] {
+            let mut store = ProjectileStore::new();
+            let mut shot = spawn(ProjectileTarget::Cell { rx: 6, ry: 0 });
+            shot.collision.dropping = dropping;
+            shot.collision.airburst = airburst;
+            shot.speed_leptons_per_frame = 1;
+            shot.arm_frames = 300;
+            let id = store.spawn(1, shot);
+            let mut step = |frame| {
+                store.advance(
+                    frame,
+                    &BTreeMap::new(),
+                    None,
+                    &SharedCellDummy::fresh(),
+                    |_, _| None,
+                )
+            };
+            let first = step(1);
+            if dropping && airburst {
+                assert_eq!(first.detonations.len(), 1);
+                assert_eq!(first.detonations[0].projectile_id, id);
+                assert!(step(2).detonations.is_empty());
+                assert!(store.get(id).is_none());
+            } else {
+                assert!(first.detonations.is_empty());
+                assert!(store.get(id).is_some());
+            }
         }
     }
 

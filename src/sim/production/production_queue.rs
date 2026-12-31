@@ -5,7 +5,7 @@
 
 use crate::sim::world::FrameEffects;
 
-use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::object_type::{ObjectCategory, ObjectType, clamp_initial_strength};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
@@ -218,6 +218,49 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
         })
 }
 
+/// Phobos `BuildingClass_ExitObject_InitialClonedHealth` (`0x443C81`,
+/// `Ext/Building/Hooks.cpp:87..104` and `Utilities/GeneralUtils.cpp:66..72`):
+/// a `Cloning=yes` building's exiting infantry starts with a random percentage
+/// of its type `Strength`. Only Phobos games and InfantryClass targets apply
+/// it; the percentage draw precedes the exit's later RNG users.
+fn apply_phobos_cloned_initial_strength(
+    entities: &mut EntityStore,
+    scenario_rng: &mut SimRng,
+    rules: &RuleSet,
+    producer_type: &ObjectType,
+    product_type: &ObjectType,
+    stable_id: u64,
+) {
+    if !rules.phobos()
+        || producer_type.category != ObjectCategory::Building
+        || !producer_type.cloning
+        || product_type.category != ObjectCategory::Infantry
+    {
+        return;
+    }
+    let range = producer_type.initial_strength_cloning;
+    let percentage = if range.is_single() {
+        range.low
+    } else {
+        // Phobos truncates both percentages toward zero with C++ double->int,
+        // draws inclusively, then divides the integer by 100.0.
+        let min = (range.low * 100.0) as i32;
+        let max = (range.high * 100.0) as i32;
+        f64::from(scenario_rng.next_range_i32_inclusive(min, max)) / 100.0
+    };
+    let health = product_type.strength;
+    // Phobos: Math::clamp(static_cast<int>(health * percentage), 1, health).
+    // Rust's float-to-int cast truncates in range and saturates out of range
+    // instead of invoking native UB on custom values.
+    let scaled = (f64::from(health) * percentage) as i32;
+    let strength = clamp_initial_strength(scaled, health);
+    if let Some((_, health)) = entities.get_mut_with_health(stable_id) {
+        health.set(strength);
+    }
+    if let Some(estimated) = entities.estimated_health_mut(stable_id) {
+        estimated.reset(strength);
+    }
+}
 
 /// One non-cloneable, frame-local ticket from a successful original
 /// delivery. Its owner consumes it only after the paid slot settles.
@@ -237,7 +280,7 @@ pub(super) fn exit_paid_product(
     producer_id:u64, stable_id:u64, exit_cell:(i16,i16),
     overlay_registry:Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects:&mut FrameEffects<'_>,
-)->(crate::sim::ai_base_building::BuildingExit,Option<MatchCloneTicket>) {
+)->(crate::sim::ai_base_building::BuildingExit,Option<MatchCloneTicket>,Option<u64>) {
     use crate::sim::ai_base_building::BuildingExit;
     let original=match_clone_original(&sim.substrate.entities,&sim.interner,&sim.session,&sim.houses,
         &sim.production,rules,holder,producer_id,stable_id);
@@ -245,7 +288,7 @@ pub(super) fn exit_paid_product(
     if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) {
         match_clone_trace_airfield(sim,rules,producer_id,"paid-before-exit");
     }
-    let result=exit_produced_object(sim,rules,producer_id,stable_id,exit_cell,overlay_registry,effects);
+    let (result, receiver)=exit_produced_object_with_receiver(sim,rules,producer_id,stable_id,exit_cell,overlay_registry,effects);
     #[cfg(any(test, feature = "test-support"))]
     if rules.match_cheat().is_some_and(|p|p.any_mobile_clones())
         && sim.substrate.entities.get(producer_id).and_then(|b|entity_object_type(&sim.interner,b,rules))
@@ -259,7 +302,9 @@ pub(super) fn exit_paid_product(
         && match_clone_delivery_witness(&sim.substrate.entities,
                 sim.map.resolved_terrain.as_ref(),*category,producer_id,stable_id))
         .map(|(owner,type_id,category)|MatchCloneTicket{owner,type_id,category,producer:producer_id,original:stable_id});
-    (result,ticket)
+    // The receiver is an observation of the exact successful exit, not a new
+    // factory selection or gameplay change. Keep the existing clone ticket.
+    (result,ticket,receiver)
 }
 
 /// Called after the original holder's native Complete/Abandon/promote tail.
@@ -573,6 +618,41 @@ pub fn exit_produced_object(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> crate::sim::ai_base_building::BuildingExit {
+    exit_produced_object_with_receiver(sim, rules, producer_id, stable_id, exit_cell, overlay_registry, effects).0
+}
+
+/// Exact receiver of a successful physical exit. A busy land factory can
+/// delegate to another building; only that recursive receiver is the witness.
+/// Failed/TryLater exits never supply a producer. No state, RNG or order
+/// selection is added by this observation.
+pub(super) fn exit_produced_object_with_receiver(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    producer_id: u64,
+    stable_id: u64,
+    exit_cell: (i16, i16),
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> (crate::sim::ai_base_building::BuildingExit, Option<u64>) {
+    let mut redirected = None;
+    let result = exit_produced_object_inner(sim, rules, producer_id, stable_id, exit_cell,
+        overlay_registry, effects, &mut redirected);
+    let receiver = if result == crate::sim::ai_base_building::BuildingExit::Placed {
+        redirected.or(Some(producer_id))
+    } else { None };
+    (result, receiver)
+}
+
+fn exit_produced_object_inner(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    producer_id: u64,
+    stable_id: u64,
+    exit_cell: (i16, i16),
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+    redirected: &mut Option<u64>,
+) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::{self, BuildingExit};
     use crate::sim::ai_unit_choice::UnitChoiceKind;
     // NPatch item 49 (#2954): an unfinished war factory holds its finished
@@ -619,6 +699,17 @@ pub fn exit_produced_object(
     else {
         return BuildingExit::Failed;
     };
+    // Phobos `BuildingClass_ExitObject_InitialClonedHealth` (`0x443C81`,
+    // `Ext/Building/Hooks.cpp:87..104`): runs at this point of the exit,
+    // before the Factory/AI accounting that follows.
+    apply_phobos_cloned_initial_strength(
+        &mut sim.substrate.entities,
+        &mut sim.scenario_rng,
+        rules,
+        producer_type,
+        product_type,
+        stable_id,
+    );
     // NPSE 2.0 Exit_Object C33940..C33998 reads the producer's Naval,
     // unlike capped starts and abandonment, which read the product's type.
     let Some(kind) = UnitChoiceKind::of(product_type.category, producer_type.naval, rules.npatch())
@@ -744,6 +835,7 @@ pub fn exit_produced_object(
             stable_id,
             overlay_registry,
             effects,
+            redirected,
         ),
         arm @ (ExitArm::Infantry | ExitArm::Generic) => exit_at_dock(
             sim,
@@ -886,6 +978,7 @@ fn exit_land(
     stable_id: u64,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
+    redirected: &mut Option<u64>,
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::BuildingExit;
     let Some(producer) = sim.substrate.entities.get(producer_id) else {
@@ -902,14 +995,14 @@ fn exit_land(
         .get_mut(stable_id)
         .expect("held product remains live")
         .set_archive_target(archive);
-    let busy = sim
+    // Phobos hook `0x004444A0` treats a factory still being built as busy.
+    let mission = sim
         .substrate
         .entities
         .mission(producer_id)
-        .expect("the producer remains live")
-        .effective()
-        .known()
-        == Some(crate::sim::mission::MissionType::Unload);
+        .expect("the producer remains live");
+    let busy = mission.effective().known() == Some(crate::sim::mission::MissionType::Unload)
+        || rules.phobos() && mission.is_construction();
     if busy {
         //4444B3..44451F walks the selected producer's House+68 in order:
         //identical BuildingType, another receiver, effective Guard5 and
@@ -982,7 +1075,7 @@ fn exit_land(
         {
             return BuildingExit::Failed;
         }
-        let result = exit_produced_object(
+        let (result, receiver) = exit_produced_object_with_receiver(
             sim,
             rules,
             alternate_id,
@@ -1000,6 +1093,7 @@ fn exit_land(
                 "ExitObject must restore its lent factory attachment"
             );
         }
+        *redirected = receiver;
         return result;
     }
     let (producer, producer_status) = sim

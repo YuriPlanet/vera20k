@@ -407,6 +407,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
     let target = TargetKind::Entity(roles["target"]);
     let shot = AdmittedFire {
         prepared: None,
+        attacker_override: None,
         snap: build_attacker_snapshot(
             actor,
             actor_hot.body_facing(),
@@ -447,6 +448,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
             &mut out,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            true,
         ),
         None
     );

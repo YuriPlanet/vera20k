@@ -1219,17 +1219,19 @@ impl Simulation {
                 rules,
                 id,
             )
-            && let Some(receipt) = apply_radiation(
+        {
+            apply_radiation(
                 self,
                 rules,
                 id,
                 dose,
                 ctx.overlay_registry,
                 &mut ctx.effects,
-            )
-        {
-            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-            outcome.destroyed_structure |= receipt.structure_destroyed;
+                |receipt| {
+                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                    outcome.destroyed_structure |= receipt.structure_destroyed;
+                },
+            );
         }
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.

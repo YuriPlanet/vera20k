@@ -124,7 +124,7 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 - **模组：** 在 **Options → Mods** 中，**Add Mod** 可以安装你下载的模组，也可以用其中的 **Make Your Own** 开始制作你自己的模组。每个模组在 `Mods` 中都有自己的文件夹。
 - **地图：** 把 `.map`、`.mpr` 或 `.yrm` 文件放进 `Maps`，即可在遭遇战中游玩。在线下载的地图也会保存在这里。
 - **音乐：** 把 WAV 或 AUD 文件放进 `musics`，并在其中添加 `music.ini`，在 `[Music]` 下写入 `enable=yes`。你的音乐会在对局中与游戏音乐一起播放；设置 `ExclusiveMode=yes` 则只播放你的音乐。
-- **高清美术：** [高清美术包](../en/hd-art.md)的安装和选择方式与模组相同。之后在 **Options** 中开启 **HD art**。
+- **高清美术：** [高清美术包](../en/hd-art.md)的安装和选择方式与模组相同。美术包的画面会立即生效；可以在 **Options** 中关闭 **HD art**。
 - **语言：** `vera20k.<language>.ini` 文件可以添加语言或修改游戏文本。参见[翻译指南](../../src/i18n/README.md)。
 
 大厅设置、模组和地图都能改变对局规则。模组和地图可以通过 INI 文件启用 VERA20K 支持的 [Ares](../en/ares.md)、[Phobos](../en/phobos.md) 和 [Kratos](../zh-CN/kratos.md) 功能。模组也可以通过附带 `ares.mix` 来启用 Ares。部分 Phobos 功能尚未移植，游戏中暂时没有。

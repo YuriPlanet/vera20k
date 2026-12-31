@@ -20,6 +20,33 @@ impl App {
         if self.about_to_wait_service_tick(event_loop) {
             return;
         }
+        // A desktop startup error is shown in its own modal window; while it
+        // is open the hidden game window must not render or service itself.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && crate::app::startup_popup::drive(state, event_loop)
+        {
+            return;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && (state.platform.dashboard_is_open() || state.match_state.cheat_panel().gifts_enabled())
+        {
+            let in_game = matches!(state.frontend.chrome.screen(), GameScreen::InGame)
+                && !state.exit.saying_goodbye();
+            state.platform.drive_dashboard(
+                event_loop,
+                state.match_state.cheat_panel_mut(),
+                &state.renderer,
+                &mut state.audio,
+                state.settings.color_vision_matrix(),
+                in_game,
+            );
+        }
         let shell_scroll_wake = match self.about_to_wait_services(event_loop) {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,
@@ -233,6 +260,20 @@ impl App {
             || Self::close_after_graphics_loss(state, event_loop)
         {
             return ServiceWake::Return;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && !state.platform.capture.running()
+            && !Self::invisible_spawn_window(&state.platform, &state.external_launch)
+        {
+            self.discord_presence.update(
+                state.settings.discord_presence(),
+                &state.frontend,
+                &state.match_state,
+                &state.maps,
+                &state.strings,
+            );
         }
         Self::follow_window_full_screen(
             &mut state.platform,
@@ -465,12 +506,13 @@ impl App {
             .is_some_and(|state| !state.renderer.gpu.has_surface())
         {
             let state = self.state.as_mut().expect("checked initialized app");
-            let wake = if Self::match_runs_while_hidden(
+            let match_running = Self::match_runs_while_hidden(
                 &state.platform,
                 &state.frontend,
                 &state.movie_player,
                 &state.match_state,
-            ) {
+            );
+            let wake = if match_running {
                 if Self::service_match_runtime(state, event_loop, true, true, false).quit_requested
                 {
                     return true;
@@ -485,6 +527,13 @@ impl App {
             let flow = if crate::app::input::ime::keyboard_active(state) {
                 ControlFlow::Poll
             } else {
+                // No surface and no running match: the loop is sleeping even
+                // when a bounded service deadline wakes it later.
+                if !match_running {
+                    crate::util::observability::set_background_phase(
+                        crate::util::observability::Phase::Sleeping,
+                    );
+                }
                 wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
             };
             event_loop.set_control_flow(flow);
@@ -780,7 +829,11 @@ impl App {
             // window event (including the un-occlude edge). The shell's
             // services still wake it, so a lobby, a LAN room or a Quick
             // Match search keeps answering while the player is in
-            // another window.
+            // another window. A bounded service deadline is still a sleep,
+            // not a stalled frame loop.
+            crate::util::observability::set_background_phase(
+                crate::util::observability::Phase::Sleeping,
+            );
             event_loop.set_control_flow(
                 shell_scroll_wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
             );

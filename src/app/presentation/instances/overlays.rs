@@ -515,6 +515,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
         prepared_building_anims,
         particle_stats,
         false,
+        super::MatchEffectSight::new(input.sim, false),
     )
 }
 
@@ -525,6 +526,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
     prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     mut particle_stats: Option<&mut super::particles::ParticleBuildStats>,
     smooth_lighting: bool,
+    effect_sight: Option<super::MatchEffectSight<'_>>,
 ) -> Option<Vec<super::particles::ParticleDrawObservation>> {
     // The building slot anims planned ahead, each taken at its own encounter.
     let (prepared, prepared_sprites) = prepared_building_anims.into_parts();
@@ -800,6 +802,14 @@ pub(crate) fn build_display_effect_instances_with_smooth(
             }
             _ => (tint, palette_light),
         };
+        if !crate::sim::anim_class::anim_kratos_visible_to(
+            anim,
+            local_owner,
+            sim.interner(),
+            sim.house_alliances(),
+        ) {
+            continue;
+        }
         let Some(flags) = anim_instance_flags(
             config,
             anim.draw_flags(),
@@ -869,7 +879,10 @@ pub(crate) fn build_display_effect_instances_with_smooth(
             ),
             ..Default::default()
         };
-        if let Some(parent) = ground_order.object_draw(anim.stable_id(), SpriteEncoding::Plain) {
+        let surface_wake = config.is_some_and(|art| art.flat && !art.tiled)
+            && anim.owner_entity().is_none()
+            && type_name.eq_ignore_ascii_case(&input.rules.general.wake.name);
+        if let Some(parent) = ground_order.anim_draw(anim.stable_id(), surface_wake) {
             ground_objects.object_with(parent, |pieces| {
                 super::anim_draw::anim_draw_pieces(
                     atlas,
@@ -908,6 +921,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         &context,
         ground_objects,
         particle_stats.as_deref_mut(),
+        effect_sight,
     );
     #[cfg(any(test, feature = "perf"))]
     if let (Some(stats), Some(started)) = (particle_stats, ares_started) {
@@ -1004,7 +1018,7 @@ pub(super) fn anim_instance_flags(
     let result = crate::sim::anim_class::anim_translucency_selection(
         crate::sim::anim_class::AnimTranslucencyInput {
             base_flags,
-            forced_translucent: draw_runtime.forced_translucent,
+            forced_translucent: draw_runtime.forced_translucent || draw_runtime.kratos_translucent,
             double_thick: config.is_some_and(|value| value.double_thick),
             translucency_detail_level: config.map_or(0, |value| value.translucency_detail_level),
             // Draw-time detail is presentation state and does not enter simulation.
@@ -1520,7 +1534,11 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         bodies.push(super::CellBody {
             cell: (entry.rx, entry.ry),
             draw: super::CellBodyDraw {
-                atlas: super::CellBodyAtlas::Overlay,
+                atlas: if spr.page == 1 {
+                    super::CellBodyAtlas::Overlay4x
+                } else {
+                    super::CellBodyAtlas::Overlay
+                },
                 render_z: body_z.render_z,
             },
             instance,
@@ -1919,11 +1937,16 @@ pub(crate) fn build_overlay_instances(
         let pieces = [(TerrainPiece::Body, body), (TerrainPiece::Shadow, shadow)]
             .into_iter()
             .filter_map(|(piece, sprite)| {
+                let sprite = sprite?;
                 Some(ObjectPieceInstance {
-                    target: ObjectTexture::TerrainShp(piece),
+                    target: if sprite.page == 1 {
+                        ObjectTexture::TerrainShp4x(piece)
+                    } else {
+                        ObjectTexture::TerrainShp(piece)
+                    },
                     render_z,
                     instance: native_terrain_instance(
-                        sprite?,
+                        sprite,
                         piece,
                         point,
                         lift_px,
@@ -2047,11 +2070,12 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = (!sim.session().is_observer_view())
-        .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
-        .flatten()
-        .as_deref()
-        .and_then(|owner| sim.interner().get(owner));
+    let observer = (!sim.session().is_observer_view()
+        && !(sim.session().uses_match_fog() && match_state.sandbox_full_visibility()))
+    .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
+    .flatten()
+    .as_deref()
+    .and_then(|owner| sim.interner().get(owner));
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()]
         .map(|value| value.floor() as i32);
     let rules = &match_state
@@ -2295,6 +2319,7 @@ mod tests {
             [ally].into_iter(),
             true,
             sim.entities(),
+            sim.interner(),
             None,
             &rules,
             None,
@@ -2623,6 +2648,81 @@ mod tests {
         parents.into_owned()
     }
 
+    #[test]
+    fn an_old_wake_stays_under_the_hull_after_the_ship_moves_up_screen() {
+        use crate::app::presentation::render::draw_plan_lowering::{
+            NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
+            lower_object_instances,
+        };
+        use crate::render::tactical_draw_plan::SpriteEncoding;
+        use crate::sim::anim_class::AnimWorldCoord;
+        use crate::sim::components::AnimClassSpawnDescriptor;
+        use crate::sim::world::Simulation;
+        use crate::sim::world::display_layers::DisplayLayer;
+
+        let ini = IniFile::from_str(
+            "[General]\nWake=RIPPLE\n[Animations]\n0=RIPPLE\n1=BUBBLE\n2=MARK\n\
+             [VehicleTypes]\n0=BOAT\n[BOAT]\nStrength=300\nNaval=yes\nSpeed=4\n",
+        );
+        let art = IniFile::from_str(
+            "[RIPPLE]\nLayer=ground\nFlat=yes\nTranslucent=yes\nYSortAdjust=-288\n\
+             [BUBBLE]\nLayer=surface\nFlat=yes\n[MARK]\nLayer=ground\nFlat=yes\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+        let names = ["RIPPLE", "BUBBLE", "MARK"];
+        for name in names {
+            rules.bind_anim_frame_count_for_test(name, 4);
+        }
+        let mut sim = Simulation::new();
+        let hull = sim
+            .spawn_object("BOAT", "Russians", 10, 10, 0, &rules)
+            .unwrap();
+        let mut spawn = |name, y| {
+            let world = AnimWorldCoord {
+                x: 10 * 256 + 128,
+                y: y * 256 + 128,
+                z: 0,
+            };
+            let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
+            let descriptor =
+                AnimClassSpawnDescriptor::new(sim.intern(name), rx, ry, sub_x, sub_y, level);
+            sim.spawn_anim_at_world(&rules, descriptor, world).unwrap()
+        };
+        let old = spawn("RIPPLE", 12);
+        let fresh = spawn("RIPPLE", 10);
+        let bubble = spawn("BUBBLE", 10);
+        let mark = spawn("MARK", 12);
+
+        // The ship has passed the old ripple's sort adjustment. Only the
+        // picture should change, even when pieces arrive in reverse order.
+        let order = NativeDisplayOrder::from_world(&sim, Some(&rules));
+        let boat = order.object_draw(hull, SpriteEncoding::Voxel).unwrap();
+        assert!(order.position(old).unwrap() > order.position(hull).unwrap());
+        let effects =
+            draw_effects_on_presentation_copy(&mut sim, &rules, &test_anim_atlas(&names), fresh);
+        let mut plan: PlannedObjects = effects.into_iter().rev().collect();
+        plan.object(
+            boat,
+            [ObjectPieceInstance {
+                target: ObjectTexture::UnitAtlasPage(0),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: Default::default(),
+            }],
+        );
+        let layers = lower_object_instances(plan);
+        let surface = &layers[usize::from(DisplayLayer::SURFACE.index())];
+        let ground = &layers[usize::from(DisplayLayer::GROUND.index())];
+        assert_eq!(surface.owners, [bubble, fresh, old]);
+        assert_eq!(ground.owners, [hull, mark]);
+        assert!(
+            surface
+                .runs
+                .iter()
+                .all(|run| run.render_z == RenderZPolicy::ReadOnly)
+        );
+    }
+
     /// Under NPatch bug fixes, drawing a mind-control ring on a presentation
     /// copy reads the owner's cloak state from the presentation frame without
     /// touching detached entities, hiding both regular and permanent rings
@@ -2912,7 +3012,7 @@ mod tests {
 
         let mut sim = Simulation::new();
         sim.session_mut_for_test().set_binary_frame_for_test(1050);
-        let mut unit = GameEntity::test_default_of_category(
+        let unit = GameEntity::test_default_of_category(
             1,
             "MTNK",
             "Americans",
@@ -2920,14 +3020,17 @@ mod tests {
             10,
             EntityCategory::Unit,
         );
-        unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
-            CdTimer::from_raw(1050, 1000),
-            InvulnKind::IronCurtain,
-            2,
-            CdTimer::from_raw(1050, 10),
-        )));
         let unit_id = unit.stable_id();
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test().set_invulnerability_for_test(
+            unit_id,
+            Some(InvulnerabilityState::with_tint(
+                CdTimer::from_raw(1050, 1000),
+                InvulnKind::IronCurtain,
+                2,
+                CdTimer::from_raw(1050, 10),
+            )),
+        );
         sim.entities_mut_for_test().set_berserk_for_test(
             unit_id,
             crate::sim::combat::BerserkState::for_test(true, 0),
@@ -3112,6 +3215,7 @@ mod tests {
             offset_y: 0.0,
             draw_point_offset: [0, 0],
             extended: false,
+            page: 0,
         };
         let mut entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry> = Default::default();
         entries.insert(
