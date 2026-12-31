@@ -600,7 +600,18 @@ pub fn owns_or_ordered(
     unit: &ObjectType,
     type_id: InternedId,
 ) -> bool {
-    house.tracking().owned_count(unit.category.into(), type_id) > 0
+    spare_or_ordered(house, production, unit, type_id, 0)
+}
+
+/// A loaded escort and its transport need distinct hulls.
+pub fn spare_or_ordered(
+    house: &crate::sim::house_state::HouseState,
+    production: &ProductionState,
+    unit: &ObjectType,
+    type_id: InternedId,
+    reserved: i32,
+) -> bool {
+    house.tracking().owned_count(unit.category.into(), type_id) > reserved
         || production
             .factories()
             .holders_insertion_ordered()

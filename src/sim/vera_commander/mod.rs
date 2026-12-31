@@ -241,9 +241,11 @@ pub fn run_vera_commanders(
         .iter()
         .filter_map(|&owner| {
             let house = sim.houses().get(&owner)?;
+            let state = house.vera_commander()?;
             if house.is_defeated()
                 || !house.plays_commander()
-                || house.vera_commander()?.next_think > frame
+                || (state.next_think > frame
+                    && !army::insertion::just_delivered(sim, owner, &state.army))
             {
                 return None;
             }
