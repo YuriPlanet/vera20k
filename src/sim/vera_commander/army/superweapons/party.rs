@@ -81,8 +81,8 @@ fn bind(party: &mut CurtainParty, frame: u32, id: Option<u64>) {
     }
 }
 
-fn expired(ready: Option<u32>, now: u32, left: i32) -> bool {
-    ready.is_some_and(|t| left > 0 || now.saturating_sub(t) > 1350)
+fn spent(ready: Option<u32>, left: i32) -> bool {
+    ready.is_some() && left > 0
 }
 
 // Called before the ordinary task draft, including the crate and prey planners.
@@ -100,7 +100,7 @@ pub(in crate::sim::vera_commander) fn mark(
     let Some(left) = eta(sim, rules, view.owner) else {
         return;
     };
-    if expired(party.ready_since, view.frame, left)
+    if spent(party.ready_since, left)
         || view.frame.saturating_sub(party.last_target) > 360
         || !profiles.get(party.unit_type).is_some_and(eligible)
     {
@@ -141,11 +141,11 @@ pub(in crate::sim::vera_commander) fn train(
     situation: &Situation,
     money: i32,
 ) {
-    if !situation.land_reach
-        || situation.wants_mcv
+    let urgent = situation.wants_mcv
         || situation.save_for_mcv
         || situation.income_inactive
-        || situation.incoming_siege
+        || situation.incoming_siege;
+    if (urgent && state.curtain_party.is_none())
         || !sim.session().game_options().super_weapons
         || module_claims(
             sim.houses(),
@@ -213,10 +213,19 @@ pub(in crate::sim::vera_commander) fn train(
                 return None;
             }
             Some((
-                state
-                    .curtain_party
-                    .as_ref()
-                    .is_some_and(|p| p.target == e.id),
+                // Prefer an accessible edge of the column over a denser
+                // cluster far behind it. Keep a small lead for the old target.
+                -isqrt(distance_sq(e.cell, view.base_center))
+                    + if state
+                        .curtain_party
+                        .as_ref()
+                        .is_some_and(|p| p.target == e.id)
+                    {
+                        15
+                    } else {
+                        0
+                    }
+                    + 3 * count as i32,
                 count,
                 -distance_sq(e.cell, view.base_center),
                 std::cmp::Reverse(e.id),
@@ -240,7 +249,14 @@ pub(in crate::sim::vera_commander) fn train(
     party.target = goal;
     party.last_target = view.frame;
     party.wanted = wanted;
-    if party.members.len() >= usize::from(wanted)
+    if party.members.len() >= usize::from(wanted) {
+        party.requested_until = 0;
+        return;
+    }
+    // A matching object can already be in the queue behind the
+    // current one. Keep its claim alive until the factory assigns an ID.
+    party.requested_until = view.frame.saturating_add(180);
+    if urgent
         || money.saturating_sub(situation.building_reserve) < cost
         || supply::orders(sim, view.owner).any(|(t, _)| t == ty)
     {
@@ -252,11 +268,17 @@ pub(in crate::sim::vera_commander) fn train(
     plan.unit.insert(0, index);
     plan.lead[0] = 1;
     plan.near[0] = 0;
-    party.requested_until = view.frame.saturating_add(180);
+}
+
+// Leave time to turn, get through traffic and attach before protection ends.
+fn reach_budget(speed: i32, duration: i32) -> i32 {
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+    (i64::from(step) * i64::from(duration.max(0)) / (256 * 3)).min(28) as i32
 }
 
 fn center(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     orders: &Orders<'_>,
@@ -265,9 +287,26 @@ fn center(
     p: &Profile,
 ) -> Option<(u16, u16)> {
     let r = reach_at(sim, p.zone, goal.cell)?;
+    let reach = reach_budget(p.speed, rules.general.iron_curtain_duration);
+    let nearby: Vec<_> = view
+        .contacts()
+        .filter(|e| {
+            distance_sq(e.cell, goal.cell) <= (2 * reach).pow(2)
+                && host(sim, rules, e)
+                && profiles.get(e.type_id).is_some_and(|q| p.rate_vs(q) > 0)
+                && reaches(sim, r, e.cell, 1)
+        })
+        .map(|e| e.cell)
+        .collect();
     let safe = |at| {
         let d = distance_sq(at, goal.cell);
-        (6 * 6..=11 * 11).contains(&d)
+        (6 * 6..=reach * reach).contains(&d)
+            && nearby
+                .iter()
+                .filter(|&&c| distance_sq(at, c) <= reach * reach)
+                .take(MIN)
+                .count()
+                >= MIN
             && !view.contacts().any(|e| {
                 profiles.get(e.type_id).is_some_and(|gun| {
                     gun.rate_vs(p) > 0
@@ -291,8 +330,9 @@ fn center(
         .iter()
         .find_map(|&id| view.unit(id).filter(|u| !u.docked).map(|u| u.cell))
         .unwrap_or(view.base_center);
-    [10i16, 9, 8, 7, 6]
-        .into_iter()
+    (6i16..=reach as i16)
+        .rev()
+        .step_by(2)
         .flat_map(|n| {
             [
                 (n, 0),
@@ -342,7 +382,7 @@ pub(super) fn lead(
     let mut committed = false;
     if let Some(goal) = view.contact(party.target).filter(|e| host(sim, rules, e))
         && view.frame.saturating_sub(party.last_target) <= 180
-        && !party.members.is_empty()
+        && party.members.len() >= MIN
     {
         let mut group: Vec<_> = party
             .members
@@ -354,7 +394,7 @@ pub(super) fn lead(
         let wait = view
             .frame
             .saturating_sub(party.ready_since.unwrap_or(view.frame));
-        if let Some(at) = center(sim, view, profiles, orders, &party, goal, p) {
+        if let Some(at) = center(sim, rules, view, profiles, orders, &party, goal, p) {
             party.center = Some(at);
             let inside = group.iter().filter(|u| grid::inside(u.cell, at)).count();
             if left == 0
@@ -371,21 +411,15 @@ pub(super) fn lead(
                 let mut hosts: Vec<_> = view
                     .contacts()
                     .filter(|e| {
-                        distance_sq(e.cell, at) <= 15 * 15
+                        distance_sq(e.cell, at)
+                            <= reach_budget(p.speed, rules.general.iron_curtain_duration).pow(2)
                             && host(sim, rules, e)
                             && profiles.get(e.type_id).is_some_and(|q| p.rate_vs(q) > 0)
                             && reach_at(sim, p.zone, at).is_some_and(|r| reaches(sim, r, e.cell, 1))
                     })
                     .collect();
                 hosts.sort_by_key(|e| (distance_sq(e.cell, at), e.id));
-                if hosts.len() >= MIN
-                    && close_enough(
-                        p.speed,
-                        p.ground_range,
-                        distance_sq(at, hosts[0].cell),
-                        rules.general.iron_curtain_duration,
-                    )
-                {
+                if hosts.len() >= MIN {
                     orders.launch_super_weapon(power, at);
                     for (u, e) in group.iter().filter(|u| grid::inside(u.cell, at)).zip(hosts) {
                         state.orders.remove(&u.id);
@@ -430,11 +464,131 @@ fn shield_recruits_only_the_requested_product_and_releases_after_launch() {
     bind(&mut party, 102, Some(44));
     bind(&mut party, 109, Some(45));
     assert_eq!(party.members, [44]);
-    assert!(!expired(Some(110), 120, 0));
-    assert!(expired(Some(110), 120, 4500));
-    assert!(expired(Some(110), 1500, 0));
+    assert!(!spent(Some(110), 0));
+    assert!(spent(Some(110), 4500));
+    assert!(!spent(None, 4500));
+    assert!(reach_budget(10, 750) > reach_budget(5, 750));
+    assert!(reach_budget(10, 750) > reach_budget(10, 120));
     assert!(!sufficient(4, 9, 600));
     assert!(!sufficient(6, 9, 100));
     assert!(sufficient(9, 9, 1));
     assert!(sufficient(6, 9, 450));
+}
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn one_charge_frees_the_formation_and_dispatches_distinct_hosts() {
+    use crate::sim::superweapon::SuperWeaponInstance;
+    use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let enemy = sim.interner().get("Americans").unwrap();
+    let power = sim.interner().get("IronCurtainSpecial").unwrap();
+    let mut ic = SuperWeaponInstance::new(power, owner, 0);
+    ic.set_is_active_for_test(true);
+    ic.set_is_ready_for_test(true);
+    crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut sim, owner, power, ic);
+    let mut view = huts_view(120, vec![], vec![]);
+    view.owner = owner;
+    view.enemies.push(enemy);
+    let ps = Profiles::new(sim.interner(), rules);
+    let ty = sim.interner().get("DRON").unwrap();
+    // No type ID or country participates in matching a production role.
+    let mut alternate = ps.get(ty).unwrap().clone();
+    assert!(eligible(&alternate));
+    alternate.parasite = false;
+    assert!(!eligible(&alternate));
+    alternate.parasite = true;
+    alternate.naval = true;
+    assert!(!eligible(&alternate));
+    let mut party = CurtainParty {
+        unit_type: ty,
+        wanted: 9,
+        center: Some((42, 51)),
+        last_target: 120,
+        ..Default::default()
+    };
+    for at in grid::square((42, 51)) {
+        let id = sim
+            .spawn_object("DRON", "Russians", at.0, at.1, 0, rules)
+            .unwrap();
+        let mut u = engineer_at(id, at);
+        u.category = crate::map::entities::EntityCategory::Unit;
+        u.kind = Kind::Vehicle;
+        u.type_id = ty;
+        u.hp = 100;
+        view.own.push(u);
+        party.members.push(id);
+    }
+    for at in grid::square((52, 51)) {
+        let id = sim
+            .spawn_object("MTNK", "Americans", at.0, at.1, 0, rules)
+            .unwrap();
+        if at == (52, 51) {
+            party.target = id;
+        }
+        view.seen.push(Seen {
+            id,
+            owner: enemy,
+            type_id: sim.interner().get("MTNK").unwrap(),
+            kind: Kind::Vehicle,
+            cell: at,
+            hp: 300,
+            on_bridge: false,
+            cargo: vec![],
+            invulnerable: false,
+        });
+    }
+    let mut state = ArmyState {
+        curtain_party: Some(party),
+        ..Default::default()
+    };
+    let mut orders = Orders::new(owner, 120, 120);
+    mark(&sim, rules, &mut view, &ps, &mut state, &mut orders);
+    assert_eq!(view.army().count(), 0);
+    for u in &view.own {
+        assert_eq!(orders.jobs.owner(u.id), Some(jobs::Job::Curtain));
+        assert!(!orders.jobs.claim(u.id, jobs::Job::Service));
+        assert!(!orders.jobs.claim(u.id, jobs::Job::Raid));
+    }
+    assert!(lead(
+        &sim,
+        rules,
+        &view,
+        &ps,
+        &mut state,
+        &mut orders,
+        &mut vec![]
+    ));
+    assert!(state.curtain_party.is_none());
+    let mut hits = BTreeSet::new();
+    let mut casts = 0;
+    for order in orders.groups().iter().flatten() {
+        match order.payload {
+            Command::LaunchSuperWeapon { .. } => casts += 1,
+            Command::Attack { target_id, .. } => {
+                assert_eq!(casts, 1);
+                hits.insert(target_id);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((casts, hits.len()), (1, 9));
+    // The following observation rebuilds ownership without a party.
+    for u in &mut view.own {
+        u.in_team = false;
+    }
+    let mut next = Orders::new(owner, 150, 150);
+    mark(&sim, rules, &mut view, &ps, &mut state, &mut next);
+    assert_eq!(view.army().count(), 9);
+    assert!(
+        view.own
+            .iter()
+            .all(|u| next.jobs.claim(u.id, jobs::Job::Raid))
+    );
 }
