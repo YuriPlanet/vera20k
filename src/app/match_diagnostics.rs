@@ -1452,6 +1452,7 @@ mod tests {
             compress: false,
             keep_segments: 1,
             keep_plain_segments: 1,
+            share: false,
         };
         super::prune_old_segments(&current, off);
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1 + 22 + 26);
@@ -1558,6 +1559,7 @@ mod tests {
                 compress: true,
                 keep_segments: keep,
                 keep_plain_segments: 1,
+                share: false,
             });
             let current = restored.flush_to(10, &root, seconds).unwrap().unwrap();
             assert!(current.path.is_file());
@@ -1595,6 +1597,7 @@ mod tests {
                 compress: true,
                 keep_segments: keep,
                 keep_plain_segments: 1,
+                share: false,
             });
             next.flush_to(42, &root, 1234).unwrap().unwrap();
             assert!(!first.path.exists());
@@ -1625,6 +1628,7 @@ mod tests {
             compress: false,
             keep_segments: 2,
             keep_plain_segments: 1,
+            share: false,
         };
         super::prune_old_segments(&root.join("replay_tick41_700.json"), off);
         let names: Vec<_> = std::fs::read_dir(&root)
@@ -1652,6 +1656,7 @@ mod tests {
             compress: true,
             keep_segments: 5,
             keep_plain_segments: 2,
+            share: false,
         };
         super::prune_old_segments(&root.join("replay_tick41_600.json"), on);
         let count = |suffix: &str| {
