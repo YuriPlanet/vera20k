@@ -24,6 +24,8 @@ use winit::window::Window;
 
 #[path = "web_present.rs"]
 mod web_present;
+mod window_surface;
+use window_surface::{WindowSurface, configure_surface};
 
 /// Largest 2D texture edge the renderer will ask for.
 ///
@@ -170,7 +172,7 @@ impl GpuFrame {
 /// the game's main window.
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub struct ModalSurface {
-    surface: wgpu::Surface<'static>,
+    surface: WindowSurface,
     config: wgpu::SurfaceConfiguration,
     /// The winit window backing the swapchain, kept so a lost surface can be
     /// rebuilt with `Instance::create_surface`.
@@ -264,7 +266,7 @@ pub struct GpuContext {
     // Loading progress shares the GPU context with asset uploads. Only this
     // owner locks the surface, briefly, to acquire or replace a lost swapchain.
     // Android suspension drops it while retaining the device and game resources.
-    surface: Mutex<Option<wgpu::Surface<'static>>>,
+    surface: Mutex<Option<WindowSurface>>,
     instance: wgpu::Instance,
     /// The window a swapchain is made from; `None` for an offscreen context.
     window: Option<Arc<Window>>,
@@ -735,11 +737,14 @@ impl GpuContext {
             config.format,
             config.present_mode
         );
-        surface.configure(&device, &config);
-        log::info!(
-            "GPU startup phase: surface configured at {:?}",
-            phase_timer.elapsed()
-        );
+        let mut surface = WindowSurface::Ready(surface);
+        surface.reconfigure(|s| configure_surface(s, &device, &config));
+        if matches!(surface, WindowSurface::Ready(_)) {
+            log::info!(
+                "GPU startup phase: surface configured at {:?}",
+                phase_timer.elapsed()
+            );
+        }
         let web_present = present_offscreen
             .then(|| Arc::new(web_present::WebPresent::new(&device, &queue, &config)));
         let surface_format = if present_offscreen {
@@ -902,9 +907,9 @@ impl GpuContext {
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        surface.configure(&self.device, &config);
+        configure_surface(&surface, &self.device, &config)?;
         Ok(Some(ModalSurface {
-            surface,
+            surface: WindowSurface::Ready(surface),
             config,
             window,
         }))
@@ -918,39 +923,39 @@ impl GpuContext {
         self.handoff.waiter().wait();
         modal.config.width = width;
         modal.config.height = height;
-        modal.surface.configure(&self.device, &modal.config);
+        modal
+            .surface
+            .reconfigure(|s| configure_surface(s, &self.device, &modal.config));
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub fn acquire_modal_frame(&self, modal: &mut ModalSurface) -> Result<Option<GpuFrame>> {
         let _acquire = crate::util::observability::enter_acquire();
         self.handoff.waiter().wait();
-        acquire_with_recovery(|recovery| {
-            if let Some(recovery) = recovery {
-                if recovery == SurfaceRecovery::Recreate {
-                    let surface = self
-                        .instance
-                        .create_surface(modal.window.clone())
-                        .context("recreate startup dialog surface")?;
-                    let caps = surface.get_capabilities(&self.adapter);
-                    if !caps.formats.contains(&modal.config.format)
-                        || !caps.usages.contains(modal.config.usage)
-                        || !caps.alpha_modes.contains(&modal.config.alpha_mode)
-                        || !caps.present_modes.contains(&modal.config.present_mode)
-                    {
-                        bail!(
-                            "recreated startup dialog surface does not support its configuration"
-                        );
-                    }
-                    surface.configure(&self.device, &modal.config);
-                    modal.surface = surface;
-                } else {
-                    modal.surface.configure(&self.device, &modal.config);
+        let frame = modal.surface.acquire(
+            || {
+                let surface = self
+                    .instance
+                    .create_surface(modal.window.clone())
+                    .context("recreate startup dialog surface")?;
+                let caps = surface.get_capabilities(&self.adapter);
+                if !caps.formats.contains(&modal.config.format)
+                    || !caps.usages.contains(modal.config.usage)
+                    || !caps.alpha_modes.contains(&modal.config.alpha_mode)
+                    || !caps.present_modes.contains(&modal.config.present_mode)
+                {
+                    bail!("recreated startup dialog surface does not support its configuration");
                 }
-            }
-            Ok(modal.surface.get_current_texture())
-        })
-        .map(|frame| frame.map(GpuFrame::from_surface))
+                Ok(surface)
+            },
+            |s| configure_surface(s, &self.device, &modal.config),
+            wgpu::Surface::get_current_texture,
+        )?;
+        // The dialog can fall back to the main window immediately.
+        if matches!(modal.surface, WindowSurface::RetryAt(_)) {
+            bail!("startup dialog surface unavailable");
+        }
+        Ok(frame.map(GpuFrame::from_surface))
     }
 
     /// Finish and submit `encoder`, then present `frame`, on the hand-off
@@ -1131,13 +1136,16 @@ impl GpuContext {
             .instance
             .create_surface(window.clone())
             .context("recreate the wgpu surface after a resume")?;
-        surface.configure(&self.device, &self.config);
+        let mut surface = WindowSurface::Ready(surface);
+        surface.reconfigure(|s| configure_surface(s, &self.device, &self.config));
+        if matches!(surface, WindowSurface::Ready(_)) {
+            log::info!(
+                "Surface restored at {}x{}",
+                self.config.width,
+                self.config.height
+            );
+        }
         *slot = Some(surface);
-        log::info!(
-            "Surface restored at {}x{}",
-            self.config.width,
-            self.config.height
-        );
         Ok(())
     }
 
@@ -1158,7 +1166,7 @@ impl GpuContext {
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
         {
-            surface.configure(&self.device, &self.config);
+            surface.reconfigure(|s| configure_surface(s, &self.device, &self.config));
         }
         if let Some(target) = &mut self.capture_target {
             target.resize(&self.device, &self.config);
@@ -1203,7 +1211,7 @@ impl GpuContext {
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
         {
-            surface.configure(&self.device, &self.config);
+            surface.reconfigure(|s| configure_surface(s, &self.device, &self.config));
         }
         log::info!("Surface present mode: {mode:?}");
     }
@@ -1213,13 +1221,13 @@ impl GpuContext {
     ///
     /// A stale or suboptimal swapchain is reconfigured once and asked again;
     /// a lost surface is recreated first, as wgpu requires. Timeout and
-    /// occlusion skip this redraw. Validation failures remain errors.
+    /// occlusion skip this redraw. If the driver rejects configuration, a
+    /// later redraw creates a fresh surface before acquiring another frame.
     /// https://docs.rs/wgpu/31.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
         let _acquire = crate::util::observability::enter_acquire();
-        // The canvas has no context to draw into until the graphics are built
-        // again on a new device (`web::graphics_loss`).
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        // Rebuilding a window cannot repair a lost device. Leave that to
+        // the application's device-loss handler.
         if self.device_lost().is_some() {
             return Ok(None);
         }
@@ -1247,40 +1255,40 @@ impl GpuContext {
             let target = slot.get_or_insert_with(|| CaptureTarget::new(&self.device, &self.config));
             return Ok(Some(target.frame()));
         }
-        acquire_with_recovery(|recovery| {
-            if let Some(recovery) = recovery {
-                log::warn!(
-                    "Surface texture: {recovery:?}; recovering the surface at {}x{}",
-                    self.config.width,
-                    self.config.height
-                );
-                if recovery == SurfaceRecovery::Recreate {
+        surface
+            .acquire(
+                || {
                     let window = self
                         .window
                         .as_ref()
-                        .context("this context has no window to recreate a surface from")?;
-                    *surface = self
-                        .instance
+                        .context("no window to recreate a surface from")?;
+                    self.instance
                         .create_surface(window.clone())
-                        .context("recreate lost wgpu surface")?;
-                }
-                surface.configure(&self.device, &self.config);
-            }
-            Ok(surface.get_current_texture())
-        })
-        .map(|frame| {
-            frame.map(|surface| {
-                let frame = GpuFrame::from_surface(surface);
-                match &self.web_present {
-                    Some(present) => GpuFrame {
-                        texture: present.texture.clone(),
-                        web_present: Some(Arc::clone(present)),
-                        ..frame
-                    },
-                    None => frame,
-                }
+                        .context("recreate lost wgpu surface")
+                },
+                |s| {
+                    log::info!(
+                        "Recovering window surface at {}x{}",
+                        self.config.width,
+                        self.config.height
+                    );
+                    configure_surface(s, &self.device, &self.config)
+                },
+                wgpu::Surface::get_current_texture,
+            )
+            .map(|frame| {
+                frame.map(|surface| {
+                    let frame = GpuFrame::from_surface(surface);
+                    match &self.web_present {
+                        Some(present) => GpuFrame {
+                            texture: present.texture.clone(),
+                            web_present: Some(Arc::clone(present)),
+                            ..frame
+                        },
+                        None => frame,
+                    }
+                })
             })
-        })
     }
 
     /// Create a depth texture matching the current surface dimensions.
@@ -1386,13 +1394,18 @@ fn watch_device_loss(device: &wgpu::Device) {
     let logged = std::sync::atomic::AtomicBool::new(false);
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
         if lost_device().is_none() {
-            log::error!("Handling wgpu errors as fatal by default");
-            panic!("wgpu error: {error}\n");
+            fatal_gpu_error(error);
         }
         if !logged.swap(true, std::sync::atomic::Ordering::Relaxed) {
             log::warn!("Ignoring wgpu errors on the lost device, the first: {error}");
         }
     }));
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn fatal_gpu_error(error: wgpu::Error) -> ! {
+    log::error!("Handling wgpu errors as fatal by default");
+    panic!("wgpu error: {error}\n");
 }
 
 /// The device and queue `adapter` gives the renderers: the native ones', or
@@ -1550,42 +1563,6 @@ fn format_shader_refusal(error: &str, messages: &[wgpu::CompilationMessage]) -> 
         })
         .collect();
     format!("{error}; shader compilation info: {}", details.join(" | "))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SurfaceRecovery {
-    Reconfigure,
-    Recreate,
-}
-
-/// Request at most two frames, recovering before the second acquisition only.
-fn acquire_with_recovery(
-    mut acquire: impl FnMut(Option<SurfaceRecovery>) -> Result<wgpu::CurrentSurfaceTexture>,
-) -> Result<Option<wgpu::SurfaceTexture>> {
-    use wgpu::CurrentSurfaceTexture;
-
-    let recovery = match acquire(None)? {
-        CurrentSurfaceTexture::Success(frame) => return Ok(Some(frame)),
-        CurrentSurfaceTexture::Suboptimal(frame) => {
-            // Drop the acquired texture before reconfiguring its surface.
-            drop(frame);
-            SurfaceRecovery::Reconfigure
-        }
-        CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(None),
-        CurrentSurfaceTexture::Outdated => SurfaceRecovery::Reconfigure,
-        CurrentSurfaceTexture::Lost => SurfaceRecovery::Recreate,
-        CurrentSurfaceTexture::Validation => bail!("surface acquisition validation failed"),
-    };
-    match acquire(Some(recovery))? {
-        CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
-            Ok(Some(frame))
-        }
-        CurrentSurfaceTexture::Timeout
-        | CurrentSurfaceTexture::Occluded
-        | CurrentSurfaceTexture::Outdated => Ok(None),
-        CurrentSurfaceTexture::Lost => bail!("surface still lost after recovery"),
-        CurrentSurfaceTexture::Validation => bail!("surface acquisition validation failed"),
-    }
 }
 
 /// Run `future` to completion on the calling thread.
@@ -2165,12 +2142,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::Poll;
 
-    use wgpu::CurrentSurfaceTexture::{Occluded, Outdated, Timeout};
-
-    use super::{
-        CaptureTarget, SurfaceRecovery, acquire_with_recovery, block_on, present_settings,
-        requested_texture_dim,
-    };
+    use super::{CaptureTarget, block_on, present_settings, requested_texture_dim};
 
     #[test]
     fn horizon_composes_in_srgb_only_when_the_window_needs_it() {
@@ -2532,42 +2504,6 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(tried, [backends]);
         }
-    }
-
-    /// Run one acquisition over `results`, the acquire answers in call order;
-    /// returns its outcome and recovery requests. Real frame presentation is
-    /// exercised by the normal window and GPU readback tests.
-    fn acquire_over(
-        results: Vec<wgpu::CurrentSurfaceTexture>,
-    ) -> (
-        anyhow::Result<Option<wgpu::SurfaceTexture>>,
-        Vec<Option<SurfaceRecovery>>,
-    ) {
-        let mut results = results.into_iter();
-        let mut requests = Vec::new();
-        let outcome = acquire_with_recovery(|recovery| {
-            requests.push(recovery);
-            Ok(results.next().expect("acquired more often than scripted"))
-        });
-        assert!(results.next().is_none(), "scripted answers left unasked");
-        (outcome, requests)
-    }
-
-    #[test]
-    fn timeout_and_occlusion_skip_without_recovery() {
-        let (outcome, requests) = acquire_over(vec![Timeout]);
-        assert!(outcome.unwrap().is_none());
-        assert_eq!(requests, [None]);
-        let (outcome, requests) = acquire_over(vec![Occluded]);
-        assert!(outcome.unwrap().is_none());
-        assert_eq!(requests, [None]);
-    }
-
-    #[test]
-    fn stale_swapchain_reconfigures_once_and_skips_if_still_stale() {
-        let (outcome, requests) = acquire_over(vec![Outdated, Outdated]);
-        assert!(outcome.unwrap().is_none());
-        assert_eq!(requests, [None, Some(SurfaceRecovery::Reconfigure)]);
     }
 
     #[test]
