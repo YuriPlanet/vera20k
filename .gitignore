@@ -33,6 +33,7 @@ Thumbs.db
 *.pcx
 *.log
 *.txt
+!crates/wasm-ext/src/fixtures/property-ids-mid29.txt
 !tools/requirements-test.txt
 !tools/telemetry-dashboard/vendor/THREE-LICENSE.txt
 !/LICENSES/*.txt

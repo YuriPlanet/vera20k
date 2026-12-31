@@ -2,7 +2,7 @@
 //! Supplied scalar/zone fixtures are inputs, not map-loader or flood-fill goldens.
 
 pub(crate) use super::bridge_layer_fixture::{
-    assert_dummy, candidate, coord, corpus, reset_dummy, terrain, zones,
+    assert_dummy, candidate, coord, corpus, install_tube, reset_dummy, terrain, zones,
 };
 use super::ground_pose;
 use crate::map::resolved_terrain::NativeCellQuery;
@@ -31,6 +31,7 @@ fn native_bridge_fresh_drive_ship_queries_survive_snapshot() {
             let _ = loco.install_ship_state_for_test(None);
         };
         sim.substrate.entities.insert_with_hot_for_test(entity, hot);
+        install_tube(&mut sim.substrate.entities, input, 1);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 1, 0, context, 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
@@ -97,6 +98,7 @@ fn native_bridge_layers_match_all_416_original_rows() {
             sim.substrate
                 .entities
                 .insert_with_hot_for_test(entity, hot);
+            install_tube(&mut sim.substrate.entities, input, 1);
             foot_navigation_coordinate(
                 &sim.substrate.entities,
                 sim.map.resolved_terrain.as_ref(),

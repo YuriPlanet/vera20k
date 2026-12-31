@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 pub(super) mod abort_return;
 mod campaign_restart;
 pub(super) use campaign_restart::RestartTarget;
+mod get_mods;
+pub(crate) use get_mods::{GET_MODS_CHECKPOINTS, GetModsTarget};
 mod lan;
 pub(crate) use lan::{LAN_CHECKPOINTS, LanTarget};
 mod wol;
@@ -68,13 +70,37 @@ pub(super) const RETAIL_CAMPAIGN_MAPS: [&str; 14] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ModsPress {
     Nothing,
-    /// A row the run does not play, then Use This Mod.
+    /// A row the run does not play, then Play.
     Use,
-    /// A mod's row, then Check Files.
-    Check,
-    /// New Mod, which makes a folder in the run's `Mods`: run it from a
-    /// settings folder of its own.
-    New,
+    /// Mix Mods, then Add to Mix for two mods there.
+    Mix,
+    /// Then Create Mix.
+    MixName,
+    /// Then OK, which saves the mix.
+    MixMade,
+    /// That row, then Delete.
+    Delete,
+    /// A mod the run plays, then Delete.
+    DeleteInUse,
+    /// As [`Self::Delete`], then the button that agrees, which deletes the mod.
+    DeleteAgreed,
+    /// No mod's row, which asks nothing first, then Add Mod.
+    Add,
+    /// The same, then Make Your Own, which makes a folder in the run's
+    /// `Mods`: run it from a settings folder of its own.
+    MakeOwn,
+}
+
+impl ModsPress {
+    /// Whether a box is over the page once it is pressed.
+    fn opens_box(self) -> bool {
+        !matches!(self, Self::Nothing) && !self.mixes()
+    }
+
+    /// Whether it goes to Mix Mods.
+    fn mixes(self) -> bool {
+        matches!(self, Self::Mix | Self::MixName | Self::MixMade)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +133,8 @@ pub(super) enum MoviesTarget {
     Mods {
         press: ModsPress,
     },
+    /// Main Menu -> Options -> Mods -> Get Mods.
+    GetMods(GetModsTarget),
     /// A teardown slide held at `tick`: Exit Game on `0xE2` or Back on
     /// `0x129`.
     SlideOut {
@@ -244,6 +272,12 @@ enum Phase {
     OptionsSubpage,
     PlayProfiles,
     Mods,
+    GetMods,
+    MixMods,
+    /// Until the Mods page is back with the new mix.
+    MixMade,
+    /// Until the Get Mods page shows what the capture is of.
+    GetModsShown,
     Keyboard,
     Credits,
     Movie,
@@ -374,96 +408,105 @@ impl MoviesCapture {
             && frontend.chrome.slide_active_shell() == Some(kind)
     }
 
-    /// Through the page's own pointer handlers: a press on the first row in
-    /// view that the run does not play and can, then on Use This Mod, which
-    /// asks.
     /// The Mods page's row and button for `press`, through the ordinary
-    /// pointer handlers. Check Files then waits for its reading thread.
+    /// pointer handlers: `press`'s button for the first mod in view that the
+    /// run does not play and can, or Add Mod, for a new mod
+    /// where it asks, and then Make Your Own in its box.
     fn press_mod_row_and(host: &mut dyn ShellCaptureHost, press: ModsPress) -> Result<()> {
-        let (row, button) = {
+        use crate::ui::mods_shell;
+        let adds = matches!(press, ModsPress::Add | ModsPress::MakeOwn);
+        let presses = {
             let owners = host.owners();
             let layout = crate::app::frontend::shell_layout::mods_layout(
                 &owners.renderer.gpu,
                 owners.shell_layout.wide(),
             );
-            let mods = owners.frontend.mods;
-            let page = mods.page().context("the Mods page has no list")?;
-            let (geometry, view) = crate::app::frontend::movies_credits_render::family_list_view(
-                owners.dialogs,
-                crate::ui::mods_shell::DIALOG,
-            )
-            .context("the Mods page has no list")?;
-            // The list opens with the row in use in view: pick from what shows.
-            // New Mod needs no row.
-            let row = (press != ModsPress::New)
-                .then(|| {
-                    page.iter()
-                        .skip(view.top)
-                        .take(geometry.visible_rows)
-                        .position(|row| match press {
-                            ModsPress::Check => row.folder.is_some(),
-                            _ => !mods.in_use(row) && row.needs.is_none(),
-                        })
-                        .map(|visible| geometry.row(visible))
-                        .context("the Mods list shows no row to pick")
-                })
-                .transpose()?;
-            let button = layout
-                .page
-                .button_rect(match press {
-                    ModsPress::Check => crate::ui::mods_shell::CHECK,
-                    ModsPress::New => crate::ui::mods_shell::NEW,
-                    _ => crate::ui::mods_shell::USE,
-                })
-                .context("the Mods page lacks the button to press")?;
-            (row, button)
+            let button = |id| {
+                layout
+                    .page
+                    .button_rect(id)
+                    .context("the Mods page lacks the button to press")
+            };
+            if adds {
+                vec![button(mods_shell::ADD)?]
+            } else {
+                let mods = owners.frontend.mods;
+                let page = mods.page().context("the Mods page has no list")?;
+                let (geometry, view) =
+                    crate::app::frontend::movies_credits_render::family_list_view(
+                        owners.dialogs,
+                        mods_shell::DIALOG,
+                    )
+                    .context("the Mods page has no list")?;
+                let row = page
+                    .iter()
+                    .skip(view.top)
+                    .take(geometry.visible_rows)
+                    .position(|row| {
+                        let in_use = press == ModsPress::DeleteInUse;
+                        let playable = row.needs.is_none() && row.missing.is_none();
+                        !row.is_original() && playable && mods.in_use(row) == in_use
+                    })
+                    .map(|visible| geometry.row(visible))
+                    .context("the Mods list shows no row to pick")?;
+                let id = match press {
+                    ModsPress::Delete | ModsPress::DeleteInUse | ModsPress::DeleteAgreed => {
+                        mods_shell::DELETE
+                    }
+                    _ => mods_shell::USE,
+                };
+                vec![row, button(id)?]
+            }
         };
-        for rect in row.into_iter().chain([button]) {
-            host.owners_mut().match_state.input.set_cursor_position(
-                (rect.x + rect.w / 2) as f32,
-                (rect.y + rect.h / 2) as f32,
-            );
-            entry::handle_mods_mouse(host, Some(true));
-            entry::handle_mods_mouse(host, Some(false));
+        for rect in presses {
+            get_mods::press(host, rect);
         }
         ensure!(
-            host.owners().frontend.main_menu.shell_message_box().is_some(),
-            "the Mods page's button opened no box"
+            host.owners().frontend.main_menu.shell_message_box().is_some() == press.opens_box(),
+            "the Mods page's button did not do what the capture is of"
         );
-        if press == ModsPress::Check {
-            use crate::app::frontend::frontend_owners::{ModFilesBox, ShellMessageBoxPurpose};
-            let reading = |host: &dyn ShellCaptureHost| {
-                host.owners()
-                    .frontend
-                    .main_menu
-                    .shell_message_box()
-                    .is_some_and(|open| {
-                        matches!(
-                            open.purpose,
-                            ShellMessageBoxPurpose::ModFiles(ModFilesBox::Reading)
-                        )
-                    })
-            };
-            let started = std::time::Instant::now();
-            while reading(host) && started.elapsed() < std::time::Duration::from_secs(60) {
-                {
-                    let owners = host.owners_mut();
-                    crate::app::shell_mods::poll_mod_files(
-                        &owners.platform.window,
-                        owners.renderer,
-                        owners.shell_art,
-                        owners.frontend.main_menu,
-                        owners.frontend.mods,
-                        owners.dialogs,
-                        owners.process_assets,
-                        owners.strings,
-                        owners.settings,
-                    );
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            ensure!(!reading(host), "Check Files did not answer in a minute");
+        if press == ModsPress::DeleteAgreed {
+            Self::press_box_button(host, crate::ui::shell::modal::control::OK)?;
         }
+        // With a mod selected, Add Mod first asks whether to add to it.
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if adds
+            && matches!(
+                host.owners().frontend.main_menu.shell_message_box(),
+                Some(crate::app::frontend::frontend_owners::ShellMessageBox {
+                    purpose: crate::app::frontend::frontend_owners::ShellMessageBoxPurpose::ModAddChoice(_),
+                    ..
+                })
+            )
+        {
+            Self::press_box_button(host, crate::ui::shell::modal::control::OK)?;
+        }
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if press == ModsPress::MakeOwn {
+            Self::press_box_button(host, crate::app::shell_mod_import::MAKE_OWN)?;
+        }
+        Ok(())
+    }
+
+    /// Button `id` of the open message box, through its pointer handler.
+    pub(super) fn press_box_button(host: &mut dyn ShellCaptureHost, id: u16) -> Result<()> {
+        let rect = {
+            let owners = host.owners();
+            let open = (owners.frontend.main_menu.shell_message_box())
+                .context("no box is open")?;
+            crate::app::frontend::shell_layout::shell_box_parts(
+                &owners.renderer.gpu,
+                &open.shell_box,
+            )
+            .rect_of(id)
+            .context("the open box lacks the button to press")?
+        };
+        host.owners_mut()
+            .match_state
+            .input
+            .set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
+        entry::handle_shell_message_box_mouse(host, true);
+        entry::handle_shell_message_box_mouse(host, false);
         Ok(())
     }
 
@@ -929,6 +972,7 @@ impl MoviesCapture {
                     if matches!(
                         self.target,
                         MoviesTarget::Mods { .. }
+                            | MoviesTarget::GetMods(_)
                             | MoviesTarget::PlayProfiles { .. }
                             | MoviesTarget::Keyboard0xA3 { .. }
                     ) {
@@ -1037,6 +1081,7 @@ impl MoviesCapture {
                         }
                         MoviesTarget::ExitConfirm
                         | MoviesTarget::Mods { .. }
+                        | MoviesTarget::GetMods(_)
                         | MoviesTarget::PlayProfiles { .. }
                         | MoviesTarget::Keyboard0xA3 { .. }
                         | MoviesTarget::SlideOut { .. }
@@ -1735,11 +1780,94 @@ impl MoviesCapture {
                     .push(json!({"dialog": DIALOG.0, "frame": frame, "action": "profile editor"}));
                 self.phase = Phase::Settling(SETTLE_FRAMES);
             }
+            (Phase::Mods, PresentedShell::Mods)
+                if matches!(self.target, MoviesTarget::GetMods(_)) =>
+            {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
+                    get_mods::open(host, crate::ui::mods_shell::GET)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::mods_shell::DIALOG.0,
+                        "frame": frame, "action": "Get Mods through ordinary pointer handler"}));
+                    self.phase = Phase::GetMods;
+                }
+            }
+            (Phase::Mods, PresentedShell::Mods)
+                if matches!(self.target, MoviesTarget::Mods { press } if press.mixes()) =>
+            {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
+                    get_mods::open(host, crate::ui::mods_shell::MIX)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::mods_shell::DIALOG.0,
+                        "frame": frame, "action": "Mix Mods through ordinary pointer handler"}));
+                    self.phase = Phase::MixMods;
+                }
+            }
+            (Phase::MixMods, _) => {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::MixMods) {
+                    get_mods::mix_two(host)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::mix_mods_shell::DIALOG.0,
+                        "frame": frame, "action": "Add to Mix for two mods"}));
+                    let press = match self.target {
+                        MoviesTarget::Mods { press } => press,
+                        _ => ModsPress::Mix,
+                    };
+                    if press != ModsPress::Mix {
+                        get_mods::name_mix(host, press == ModsPress::MixMade)?;
+                        self.route
+                            .push(json!({"dialog": crate::ui::mix_mods_shell::DIALOG.0,
+                            "frame": frame, "action": "Create Mix"}));
+                    }
+                    if press == ModsPress::MixMade {
+                        self.phase = Phase::MixMade;
+                        return Ok(());
+                    }
+                    let owners = host.owners_mut();
+                    Self::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+                    self.phase = Phase::Settling(SETTLE_FRAMES);
+                }
+            }
+            (Phase::MixMade, _) => {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
+                    let owners = host.owners_mut();
+                    Self::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+                    self.phase = Phase::Settling(SETTLE_FRAMES);
+                }
+            }
+            (Phase::GetMods, _) => {
+                if let MoviesTarget::GetMods(target) = self.target
+                    && Self::slide_settled(&host.owners().frontend, ShellSlideKind::GetMods)
+                {
+                    target.list(host)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::get_mods_shell::DIALOG.0,
+                        "frame": frame, "action": "list the library"}));
+                    {
+                        let owners = host.owners_mut();
+                        Self::restore_neutral_pointer(
+                            &owners.renderer.gpu,
+                            owners.match_state.input,
+                        );
+                    }
+                    if target == GetModsTarget::List {
+                        entry::handle_mods_mouse(host, None);
+                    }
+                    self.phase = Phase::GetModsShown;
+                }
+            }
+            (Phase::GetModsShown, _) => {
+                if let MoviesTarget::GetMods(target) = self.target
+                    && target.reached(&host.owners().frontend)
+                {
+                    self.phase = Phase::Settling(SETTLE_FRAMES);
+                }
+            }
             (Phase::Mods, PresentedShell::Mods) => {
                 if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
                     if let MoviesTarget::Mods {
-                        press: press @ (ModsPress::Use | ModsPress::Check | ModsPress::New),
+                        press,
                     } = self.target
+                        && press != ModsPress::Nothing
                     {
                         Self::press_mod_row_and(host, press)?;
                         self.route
@@ -2369,13 +2497,11 @@ impl MoviesCapture {
         // kind-1 reveals to finish.
         let heading_settled = match self.target {
             // The box covers the page's statics.
-            MoviesTarget::Mods {
-                press: ModsPress::Use | ModsPress::Check | ModsPress::New,
-            } => true,
+            MoviesTarget::Mods { press } if press.opens_box() => true,
+            MoviesTarget::GetMods(target) if target != GetModsTarget::List => true,
             MoviesTarget::Page0x101
-            | MoviesTarget::Mods {
-                press: ModsPress::Nothing,
-            }
+            | MoviesTarget::Mods { .. }
+            | MoviesTarget::GetMods(_)
             | MoviesTarget::Keyboard0xA3 { .. }
             | MoviesTarget::PlayProfiles { .. }
             | MoviesTarget::List0x129
@@ -2440,9 +2566,16 @@ impl MoviesCapture {
                 frontend.chrome.shell_route() == ShellRoute::PlayProfiles
             }
             MoviesTarget::Mods { press } => {
-                frontend.chrome.shell_route() == ShellRoute::Mods
+                let route = match press {
+                    ModsPress::Mix | ModsPress::MixName => ShellRoute::MixMods,
+                    _ => ShellRoute::Mods,
+                };
+                frontend.chrome.shell_route() == route
                     && frontend.mods.page().is_some()
-                    && frontend.main_menu.shell_message_box().is_some() == (press != ModsPress::Nothing)
+                    && frontend.main_menu.shell_message_box().is_some() == press.opens_box()
+            }
+            MoviesTarget::GetMods(target) => {
+                frontend.chrome.shell_route() == ShellRoute::GetMods && target.reached(frontend)
             }
             MoviesTarget::List0x129
             | MoviesTarget::List0x129Selected
@@ -3341,7 +3474,7 @@ fn installed_campaign_runtime_receipt(
     };
     let rules = &runtime.resources.rules;
     let player_buildings: Vec<_> = sim.entities().iter_with_hot().filter_map(|(id, entity, hot)| {
-        (entity.owner() == current && entity.category() == crate::map::entities::EntityCategory::Structure)
+        (entity.owner() == current && entity.category().is_structure())
             .then(|| json!({
                 "id": id, "type": sim.interner().resolve(entity.type_ref()),
                 "cell": [entity.position.rx(), entity.position.ry()],

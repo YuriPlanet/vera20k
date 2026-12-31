@@ -60,6 +60,10 @@ pub(crate) struct AppState {
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.
     pub(crate) startup: crate::app::startup::Startup,
+    /// Desktop's own modal window for startup recovery/errors: drawn outside
+    /// the game window with the same GPU device; absent on mobile/browser.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) startup_popup: crate::app::startup_popup::StartupPopup,
     /// The process's exit while it waits on the network.
     pub(crate) exit: crate::app::process_exit::ProcessExit,
     /// What the process does about a lost graphics device.
@@ -130,6 +134,8 @@ pub(crate) fn reset_scenario_exit_runtime(
         &mut match_state.match_presentation,
     );
     match_state.cheat_panel_mut().reset_for_new_match();
+    // A restart or restored save must not inherit a listener or queued calls.
+    match_state.cheat_rpc = Default::default();
     if let Some(report) = crate::app::lan_service::return_transport(
         &match_state.sim_runtime,
         &mut match_state.live_network,

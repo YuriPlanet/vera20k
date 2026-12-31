@@ -26,10 +26,18 @@ fn scene_with_rules(
     rules: RuleSet,
     index: usize,
 ) -> (Simulation, RuleSet, MapFile, InternedId, InternedId) {
+    scene_with_action(rules, index, &format!("{kind},11,{index},0,0,0,0,A"))
+}
+
+fn scene_with_action(
+    rules: RuleSet,
+    index: usize,
+    action: &str,
+) -> (Simulation, RuleSet, MapFile, InternedId, InternedId) {
     let map=MapFile::from_bytes(format!(
         "[Map]\nTheater=TEMPERATE\nSize=0,0,16,16\nLocalSize=0,0,16,16\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
          [Triggers]\nGRANT=Americans,<none>,Grant,0,1,1,1,0\n[Events]\nGRANT=1,8,0,0\n\
-         [Actions]\nGRANT=1,{kind},11,{index},0,0,0,0,A\n[Tags]\nGRANTTAG=0,Grant,GRANT\n"
+         [Actions]\nGRANT=1,{action}\n[Tags]\nGRANTTAG=0,Grant,GRANT\n"
     ).as_bytes()).unwrap();
     let mut sim = Simulation::with_seed(31);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
@@ -511,4 +519,263 @@ fn super_grant_retail_one_time_nuke_reaches_wait_damage_radiation_and_cleanup() 
         !sim.super_weapons[&owner][&id].is_active(),
         "ordinary House passes must not regrant a consumed one-time instance without a provider"
     );
+}
+
+/// Phobos action 506 through a map trigger: the Lightning Storm of a House
+/// that was never granted one falls on waypoint 3, the neutral House's
+/// included.
+#[test]
+fn phobos_action_506_launches_an_ungranted_super_at_a_waypoint() {
+    // Waypoint 4 is unset and 5 lies outside the usable area.
+    for (phobos, house, waypoint, fires) in [
+        (false, 0, 3, false),
+        (true, 0, 3, true),
+        (true, 1, 3, true),
+        (true, -2, 3, true),
+        (true, 0, 4, false),
+        (true, -1, 5, false),
+    ] {
+        let mut rules = storm_rules();
+        rules.set_phobos_for_test(phobos);
+        let (mut sim, rules, _, americans, id) =
+            scene_with_action(rules, 0, &format!("506,0,0,0,{house},{waypoint},0,A"));
+        let neutral = add_neutral_house(&mut sim, &rules);
+        install_waypoints(&mut sim);
+        let owner = match house {
+            -2 => neutral,
+            1 => sim.interner.get("Russians").unwrap(),
+            _ => americans,
+        };
+        let state = |sim: &Simulation| {
+            let instance = &sim.super_weapons[&owner][&id];
+            (
+                instance.is_active(),
+                instance.is_ready(),
+                instance.ready_tick(),
+                instance.charge_start_tick(),
+                instance.charge_duration(),
+            )
+        };
+        let before = state(&sim);
+        assert!(!before.0 && !before.1, "neither granted nor charged");
+        let rng = sim.scenario_rng.logical_state();
+
+        spring(&mut sim, &rules);
+
+        let (.., cell, by) = sim.lightning_storm.globals_for_test();
+        let what = format!("Phobos {phobos}, House {house}, waypoint {waypoint}");
+        assert_eq!(
+            sim.lightning_storm.count_occupied(),
+            i32::from(fires),
+            "{what}"
+        );
+        if fires {
+            assert_eq!((cell, by), ((10, 11), Some(owner)), "{what}");
+        } else {
+            assert_eq!(sim.scenario_rng.logical_state(), rng, "{what}: no draw");
+        }
+        assert_eq!(state(&sim), before, "{what}: the Super is as it was");
+    }
+}
+
+/// A trigger's nuclear missile still comes from a silo of the House's own.
+#[test]
+fn phobos_action_506_needs_a_silo_for_the_nuclear_missile() {
+    let art = IniFile::from_str("[SILO]\nFoundation=1x1\n");
+    for silo in [false, true] {
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::sim::arena_fixture::clear_ground_ini(
+                "[Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied=Americans\nSoviet=Russians\n\
+             [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+             [BuildingTypes]\n0=SILO\n[SILO]\nStrength=100\nNukeSilo=yes\nSuperWeapon=Nuke\n\
+             [SuperWeaponTypes]\n0=Nuke\n[Nuke]\nType=MultiMissile\nRechargeTime=1\n",
+            ),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules.set_phobos_for_test(true);
+        let (mut sim, rules, _, owner, id) = scene_with_action(rules, 0, "506,0,0,0,0,3,0,A");
+        install_waypoints(&mut sim);
+        // The other House's silo is no help.
+        for (house, at) in [("Americans", (9, 14)), ("Russians", (13, 14))] {
+            if silo || house == "Russians" {
+                sim.spawn_object_at_height("SILO", house, at.0, at.1, 0, 0, &rules)
+                    .unwrap();
+            }
+        }
+
+        spring(&mut sim, &rules);
+
+        let target = if silo { (10, 11) } else { (0, 0) };
+        assert_eq!(sim.houses[&owner].nuke_target(), target, "silo {silo}");
+        assert_eq!(
+            sim.sound_events.iter().any(|event| matches!(
+                event,
+                crate::sim::world::SimSoundEvent::SuperWeaponLaunchedByTrigger { .. }
+            )),
+            silo
+        );
+        assert_eq!(sim.projectiles.iter().count(), 0, "no free missile");
+        assert!(!sim.super_weapons[&owner][&id].is_ready());
+    }
+}
+
+/// With a charge for each building the launch spends none of them.
+#[test]
+fn phobos_action_506_leaves_every_buildings_charge() {
+    let mut rules = storm_rules();
+    rules.set_phobos_for_test(true);
+    let (mut sim, rules, _, owner, id) = scene_with_action(rules, 0, "506,0,0,0,0,3,0,A");
+    install_waypoints(&mut sim);
+    let instance = sim.super_weapons.instance_mut(&owner, &id).unwrap();
+    instance.set_is_active_for_test(true);
+    instance.set_providers_for_test(&[7], 900, 1000);
+    instance.set_providers_for_test(&[7, 8], 400, 1000);
+    let charges = |sim: &Simulation| {
+        let instance = &sim.super_weapons[&owner][&id];
+        (
+            instance.charge_owner(),
+            [7, 8].map(|building| instance.building_charge_remaining(building, 1000)),
+        )
+    };
+    let before = charges(&sim);
+    assert_eq!(before.0, Some(7));
+    assert_eq!(before.1[1], Some(400));
+
+    spring(&mut sim, &rules);
+
+    assert_eq!(sim.lightning_storm.count_occupied(), 1);
+    assert_eq!(charges(&sim), before);
+}
+
+/// The House parameter of action 506.
+#[test]
+fn phobos_super_house_selectors() {
+    let rules = storm_rules();
+    let (mut sim, rules, _, americans, _) = scene_with_action(rules, 0, "0,0,0,0,0,0,0,A");
+    let russians = sim.interner.get("Russians").unwrap();
+    let neutral = add_neutral_house(&mut sim, &rules);
+    let pick = |sim: &mut Simulation, selector| {
+        super::actions::phobos_super_house(
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &mut sim.scenario_rng,
+            selector,
+            &rules,
+        )
+    };
+    let drawn: std::collections::BTreeSet<_> = (0..40).filter_map(|_| pick(&mut sim, -1)).collect();
+    assert_eq!(
+        drawn,
+        [americans, russians].into(),
+        "either player, never the neutral House"
+    );
+    let rng = sim.scenario_rng.logical_state();
+    assert_eq!(pick(&mut sim, -2), Some(neutral));
+    assert_eq!(pick(&mut sim, 1), Some(russians));
+    assert_eq!(pick(&mut sim, -4), None);
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        rng,
+        "only the random ones draw"
+    );
+    for _ in 0..10 {
+        assert_eq!(pick(&mut sim, -3), Some(americans), "the only human");
+    }
+    sim.session
+        .install_observer_houses_for_test(vec![americans]);
+    for _ in 0..10 {
+        assert_eq!(pick(&mut sim, -1), Some(russians), "not an observer");
+    }
+    assert_eq!(pick(&mut sim, -3), None, "the only human observes");
+    sim.session.install_observer_houses_for_test(Vec::new());
+    sim.houses.get_mut(&russians).unwrap().mark_defeated();
+    for _ in 0..10 {
+        assert_eq!(pick(&mut sim, -1), Some(americans), "the only player left");
+    }
+}
+
+/// Phobos action 506 calls Launch directly, so Ares' paid fee settles
+/// unconditionally after a successful Activate: an insufficient balance is
+/// spent down to zero without the ClickFire refusal cue.
+#[test]
+fn phobos_action_506_paid_ares_super_spends_whole_balance_without_full_fee_admission() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for (credits, remaining, taken) in [(700, 200, 500), (300, 0, 300)] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied=Americans\nSoviet=Russians\n\
+             [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+             [SuperWeaponTypes]\n0=PaidScan\n\
+             [PaidScan]\nType=PsychicReveal\nRechargeTime=1\nIsPowered=no\n\
+             Action=PsychicReveal\nMoney.Amount=-500\n",
+        ))
+        .unwrap();
+        rules.set_phobos_for_test(true);
+        let (mut sim, rules, _, owner, id) = scene_with_action(rules, 0, "506,0,0,0,0,3,0,A");
+        install_waypoints(&mut sim);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut_for_test()
+            .set_credits_for_test(credits);
+
+        spring(&mut sim, &rules);
+
+        let economy = sim.houses[&owner].economy();
+        assert_eq!(economy.credits(), remaining, "{credits}");
+        assert_eq!(economy.spent_credits(), taken, "{credits}");
+        assert!(
+            sim.sound_events.iter().any(|event| matches!(
+                event,
+                crate::sim::world::SimSoundEvent::SuperWeaponLaunchedByTrigger { sw_type, .. }
+                    if *sw_type == id
+            )),
+            "{credits}: launched"
+        );
+        assert!(
+            !sim.sound_events.iter().any(|event| matches!(
+                event,
+                crate::sim::world::SimSoundEvent::SuperWeaponInsufficientFunds { .. }
+            )),
+            "{credits}: no refusal cue"
+        );
+    }
+}
+
+fn storm_rules() -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied=Americans\nSoviet=Russians\n\
+         [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+         [SuperWeaponTypes]\n0=Storm\n[Storm]\nType=LightningStorm\nRechargeTime=1\n",
+    ))
+    .unwrap()
+}
+
+fn add_neutral_house(sim: &mut Simulation, rules: &RuleSet) -> InternedId {
+    let neutral = sim.interner.intern("Neutral");
+    let mut house = HouseState::new(neutral, 0, Some(neutral), false, 0, 10);
+    house.make_multiplay_passive();
+    sim.houses.register(house);
+    superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        neutral,
+        false,
+    );
+    neutral
+}
+
+/// Waypoint 3 on the map and 5 outside its usable area.
+fn install_waypoints(sim: &mut Simulation) {
+    let waypoint = |index, rx, ry| (index, crate::map::waypoints::Waypoint { index, rx, ry });
+    sim.session
+        .install_waypoints(&std::collections::HashMap::from([
+            waypoint(3, 10, 11),
+            waypoint(5, 2, 2),
+        ]));
 }

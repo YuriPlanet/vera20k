@@ -281,7 +281,12 @@ fn attack_voice_request<'a>(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            entities.mission_at(slot),
+            object,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -422,13 +427,12 @@ pub fn deploy_voice_request<'a>(
     entity_id: u64,
     voices_enabled: bool,
 ) -> Option<&'a str> {
-    use crate::map::entities::EntityCategory;
     use crate::sim::combat::TargetKind;
 
     let entity = entities.get(entity_id)?;
     let audible_owner = control_projection(session, houses).can_order(entity.owner());
     let object = interner.object_type(entity.type_ref(), rules)?;
-    if entity.category() == EntityCategory::Structure
+    if entity.category().is_structure()
         && object.resource_gatherer
         && object.resource_destination
         && let Some(TargetKind::Cell(x, y)) = entity.archive_target()
@@ -449,7 +453,7 @@ pub fn deploy_voice_request<'a>(
     let request = if entity.deploy_voice_suppressed() {
         None
     } else {
-        let sound = if entity.category() == EntityCategory::Infantry && entity.is_deployed() {
+        let sound = if entity.category().is_infantry() && entity.is_deployed() {
             object.voice_undeploy()
         } else {
             object.voice_deploy()

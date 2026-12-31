@@ -232,11 +232,15 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
                         "active" => 20,
                         other => panic!("unknown timer {other}"),
                     };
-                    target.set_invulnerability(Some(InvulnerabilityState::new(
+                    let invulnerability = Some(InvulnerabilityState::new(
                         crate::sim::timer::CdTimer::started(90, duration),
                         InvulnKind::IronCurtain,
-                    )));
+                    ));
                     sim.substrate.entities.insert(target);
+                    assert!(sim
+                        .substrate
+                        .entities
+                        .set_invulnerability_for_test(id, invulnerability));
                     sim.substrate
                         .entities
                         .mover_facts_mut_for_test(id)

@@ -269,6 +269,7 @@ fn toggle_repair_matches_the_original() {
                 &rules,
                 1,
                 control,
+                production::RepairToggleSource::Command,
             )
         });
         assert!(admitted);

@@ -460,17 +460,16 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
         let hut_hp = sim.substrate.entities.health(cabhut).unwrap().current();
         plant_c4(&mut sim, &rules, cabhut, seal);
         if invulnerable {
-            sim.substrate
-                .entities
-                .get_mut(cabhut)
-                .unwrap()
-                .set_invulnerability(Some(InvulnerabilityState::new(
+            sim.substrate.entities.set_invulnerability(
+                cabhut,
+                Some(InvulnerabilityState::new(
                     crate::sim::timer::CdTimer::started(
                         sim.session.tick() as i32,
                         rules.c4_delay_frames() + 20,
                     ),
                     InvulnKind::IronCurtain,
-                )));
+                )),
+            );
         }
 
         let mut changed = false;

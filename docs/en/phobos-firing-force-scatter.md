@@ -48,3 +48,15 @@ This switch gates only the scatter that an aircraft attack forces on its target
 cell. Scatter from damage, placement, building sell or other sources is
 unchanged, and the attack itself still fires, spends ammo and advances through
 the same mission states.
+
+## Which units of the cell scatter
+
+An aircraft's strike, an infantryman's slow shot (such as a grenade) and a
+crushing vehicle about to enter ask a cell to scatter without insisting. In
+the original one elite unit in the cell then moves everyone in it. With Phobos
+on, each unit answers for itself (`CellClass_ScatterContent_Scatter`, hook
+`0x00481778`): one with the `SCATTER` ability at its rank moves, a human
+player's other units move only with `[CombatDamage] PlayerScatter=yes`, and a
+computer's only when its IQ reaches `[IQ] Scatter=`. An elite unit without
+`SCATTER` stays too. Calls that do insist, such as clearing a factory exit,
+still move every unit.

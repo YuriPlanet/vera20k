@@ -1282,7 +1282,7 @@ impl FogState {
                     && !self.unit_sees_cell(viewer, cell, terrain)
             })
         };
-        if building.category() != crate::map::entities::EntityCategory::Structure {
+        if !building.category().is_structure() {
             return is_fogged((building.position.rx(), building.position.ry()));
         }
         building

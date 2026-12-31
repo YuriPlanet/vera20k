@@ -3,6 +3,7 @@
 //! animation construction or ChangeOwner side effects. See its meta sidecar.
 
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::house_state::HouseState;

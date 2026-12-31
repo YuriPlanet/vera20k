@@ -68,3 +68,27 @@ whose players disagree on it is refused instead of starting.
   by the same fix as in [Fix Original Gameplay Bugs](original-bug-fixes.md),
   which also plays while Phobos is on; this key only changes the damage a
   surviving neighbour takes.
+
+## Gates
+
+With Phobos on, a wall of any type also joins a gate listed in `[AI] EWGates=`
+or `NSGates=`: a wall at the west or east end of an `EWGates=` building, or at
+the north or south end of an `NSGates=` one. The original joins sandbags
+(`GASAND`) and the Allied wall to the gates named by `GDIGateOne=` and
+`GDIGateTwo=`, and the Soviet wall to those named by `NodGateOne=` and
+`NodGateTwo=`, and no other pair. A joined wall shows the connected frame. A
+damaged sandbag, Allied or Soviet wall that joins the gate also no longer falls
+just because its other neighbours are gone.
+
+Placing a listed gate refreshes the walls at its ends. Removing one refreshes
+them only if one of the four `GateOne=` and `GateTwo=` keys names it too, as in
+Phobos. Otherwise they keep their frame until something else refreshes them.
+
+Both lists name a dummy building in Yuri's Revenge, so its own maps play as
+before. Red Alert 2 lists its four gates, which those four keys also name. There
+the new pairs are an Allied wall or sandbags at a Soviet gate, a Soviet wall at an
+Allied gate, and the other wall types, such as the map fences, at any gate.
+
+The hooks are `0x00480552` (the neighbour test), `0x00441053` and `0x004410E1`
+(placement). VERA20K keeps them in `sim/cell_kernel.rs` and
+`sim/world/world_spawn/wall_unlimbo.rs`.

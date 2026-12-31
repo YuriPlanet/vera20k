@@ -17,6 +17,7 @@
 
 use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -163,7 +164,18 @@ impl CruiseHost<'_> {
 
 impl JumpjetFlightHost for CruiseHost<'_> {
     fn speed_factor(&self) -> f64 {
-        self.owner().module_speed_factor()
+        let owner = self.owner();
+        let phobos = if self.rules.phobos() {
+            crate::sim::movement::phobos_speed_factor(
+                &self.sim.houses,
+                owner,
+                self.sim.object_type(owner.type_ref(), self.rules),
+                self.rules,
+            )
+        } else {
+            1.0
+        };
+        phobos * owner.module_speed_factor()
     }
     fn binary_frame(&self) -> u32 {
         self.frame
@@ -738,7 +750,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .radio_contacts
             .slot(0)
             .and_then(|contact| self.sim.substrate.entities.get(contact))
-            .filter(|contact| contact.category() == EntityCategory::Structure)
+            .filter(|contact| contact.category().is_structure())
             .and_then(|contact| self.sim.interner.object_type(contact.type_ref(), rules))
             .is_some_and(|contact| factory_contact_notifies(rules, contact));
         if !factory_contact {
@@ -896,6 +908,20 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             owner.clear_landing_for_deploy();
         }
     }
+    fn fix_stalled_drop(&self) -> bool {
+        self.rules.fixes_original_bugs()
+            && self.crashing()
+            && self.piggyback_active()
+            && !self.locomotor_source()
+    }
+    fn owner_shut_down(&self) -> bool {
+        let entities = &self.sim.substrate.entities;
+        entities
+            .get_with_status(self.stable_id)
+            .is_some_and(|(_, status)| status.is_offline())
+            || entities.is_under_emp(self.stable_id)
+    }
+
     fn crashing(&self) -> bool {
         self.owner().crash.is_crashing()
     }
@@ -1240,6 +1266,31 @@ pub(in crate::sim::world) fn cruise_process(
     if let Some(error) = host.per_cell_error {
         return Err(error);
     }
+    // The end-of-frame check cannot distinguish arrival from a later
+    // descent. Once the first descent step has run, a lifted vehicle
+    // close enough to the ground must already be back on its cell.
+    #[cfg(debug_assertions)]
+    if entry_state == STATE_DESCEND
+        && state == STATE_DESCEND
+        // A crash can interrupt descent and land on a deck in this
+        // same step. In that case descent has yet to run there.
+        && !host.crash_latched
+        && let Some((unit, hot)) = host.sim.substrate.entities.get_with_hot(stable_id)
+        && unit.lift().swap_active()
+        && hot.status().is_live_on_map(hot.is_alive())
+        && hot.status().cell_marked()
+        && !unit.passenger_role().is_inside_transport()
+        && let Some(((x, y), _)) = crate::sim::movement::foot_mark::foot_mark_cell(
+            &host.sim.substrate.entities,
+            host.sim.map.resolved_terrain.as_ref(),
+            stable_id,
+        )
+    {
+        debug_assert!(
+            host.sim.substrate.occupancy.contains_entity(x, y, stable_id),
+            "descending vehicle {stable_id} missing from ({x}, {y})"
+        );
+    }
     let ended_cruise =
         entry_state == STATE_TRANSLATE && matches!(state, STATE_HOLD | STATE_DESCEND);
     if host.crash_latched
@@ -1258,16 +1309,32 @@ pub(in crate::sim::world) fn cruise_process(
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_wreck_tests.rs"]
+mod phobos_wreck_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_cruise_native_tests.rs"]
 mod native_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_turret_tests.rs"]
+mod phobos_turret_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_smooth_facing_tests.rs"]
 mod smooth_facing_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_takeoff_tests.rs"]
+mod phobos_takeoff_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_land_nearby_tests.rs"]
 mod land_nearby_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_bob_tests.rs"]
+mod phobos_bob_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 mod tests {
@@ -1763,6 +1830,66 @@ mod tests {
         );
     }
 
+    /// A Rocketeer shot down over a bridge is drawn with the ground objects as
+    /// soon as he hits the deck (`0x0054B17C`).
+    #[test]
+    fn a_crashed_rocketeer_changes_layer_as_he_lands() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::world::display_layers::DisplayLayer;
+        use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS as DECK;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=JUMPJETUNIT\n[JUMPJETUNIT]\nStrength=125\nCrashable=yes\n",
+        ))
+        .unwrap();
+        // He falls ten a frame.
+        for (above, impact, layer) in [
+            (7, true, DisplayLayer::GROUND),
+            (12, false, DisplayLayer::AIR),
+        ] {
+            let mut sim = hovering_jumpjet(0x40);
+            super::super::lifecycle_tests::install_common_raw_terrain(
+                &mut sim,
+                24,
+                16,
+                0,
+                Some((10, 10)),
+            );
+            let (man, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
+            man.set_category_for_test(EntityCategory::Infantry);
+            man.crash.set_crashing_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
+            man.position
+                .set_exact_z_leptons_for_test(Some(DECK + above));
+            let runtime = man
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .jumpjet_runtime_mut()
+                .unwrap();
+            let mut flight = runtime.flight();
+            flight.set_target_height_for_test(-5);
+            *runtime = runtime
+                .clone()
+                .with_phase_for_test(jumpjet_flight::STATE_CRASH)
+                .with_flight_for_test(flight);
+            sim.resubmit_entity_display_for_test(1);
+            assert_eq!(sim.substrate.display.layer_of(1), Some(DisplayLayer::AIR));
+            let mut effects = Default::default();
+            let stats = sim
+                .tick_air_movement_with_cell_lists_one(1, &rules, None, &mut effects)
+                .unwrap();
+            assert_eq!(stats.impact, impact);
+            assert_eq!(sim.substrate.display.layer_of(1), Some(layer), "{above}");
+        }
+    }
+
     /// `g_HeightFactor`, read from the native startup chain, is the multiplier
     /// the cell top height applies to a building's art `Height=`.
     #[test]
@@ -1777,3 +1904,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_speed_tests.rs"]
+mod phobos_speed_tests;

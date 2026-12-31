@@ -35,6 +35,11 @@ pub struct AnimDrawRuntime {
     pub special_hidden: bool,
     pub translucency_ramp: u8,
     pub forced_translucent: bool,
+    /// Kratos `Anim.X.TranslucentInCloak=`: force the 50/75% blitter while
+    /// the attached host is cloaked, without disturbing the temporal-erase
+    /// `forced_translucent` flag.
+    #[serde(default)]
+    pub kratos_translucent: bool,
 }
 
 /// Retained animation display inputs independent of display-layer membership.

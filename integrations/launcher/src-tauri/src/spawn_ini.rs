@@ -204,6 +204,9 @@ pub struct SpawnRelaySection<'a> {
     pub federation: Option<&'a str>,
     pub room_file: Option<&'a str>,
     pub back_to_room: bool,
+    /// The computer plays the base of a player who quits, and this launcher
+    /// offers them the way back.
+    pub leave_keeps_place: bool,
     pub cursor: Option<u64>,
     pub resume_pings: Option<&'a [u32]>,
     pub resume_cursor: Option<u64>,
@@ -229,6 +232,9 @@ pub fn write_relay_section(ini: &mut SpawnIniBuilder, relay: &SpawnRelaySection<
     }
     if relay.back_to_room {
         ini.kv("BackToRoom", "Yes");
+    }
+    if relay.leave_keeps_place {
+        ini.kv("LeaveKeepsPlace", "Yes");
     }
     if let Some(cursor) = relay.cursor {
         ini.kv("Cursor", cursor);

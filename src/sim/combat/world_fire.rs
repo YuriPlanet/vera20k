@@ -19,6 +19,7 @@ use crate::sim::combat::parasite::prepare_limbo_launch;
 use crate::sim::deploy::packed_map_cell;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -218,7 +219,7 @@ pub(super) fn admit_attacker_fire<'r>(
         );
     }
     let is_garrison = snap.garrison.is_some();
-    let infantry_fire = snap.category == EntityCategory::Infantry;
+    let infantry_fire = snap.category.is_infantry();
     // Only the infantry arms read the sequences.
     let sequences = if infantry_fire {
         world
@@ -325,7 +326,7 @@ pub(super) fn admit_attacker_fire<'r>(
     // Phobos `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E` runs
     // for this visit even when Phase 3's answer was dropped, so ask it here
     // before the OK/REARM arm fires.
-    if snap.category == EntityCategory::Unit
+    if snap.category.is_unit()
         && matches!(
             code,
             fire_error::FireError::Ok | fire_error::FireError::Rearm
@@ -538,7 +539,7 @@ pub(crate) fn unit_reaches_fire_update_entity(
     status: crate::sim::entity_store::HotStatus,
     health: super::Health,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity.is_ai_alive_with(status, health)
         && !status.is_warped_out()
 }
@@ -709,9 +710,10 @@ pub(crate) fn visit_without_target(
             infantry_fire_without_target(&mut *entity_store, id);
             true
         }
-        FireVisit::Building { .. } | FireVisit::Direct { .. } | FireVisit::AircraftStrike(_) => {
-            false
-        }
+        FireVisit::Building { .. }
+        | FireVisit::Direct { .. }
+        | FireVisit::CustomWeapon { .. }
+        | FireVisit::AircraftStrike(_) => false,
     }
 }
 
@@ -749,7 +751,7 @@ pub(crate) fn heal_weapon_drops_target(
         .map_or(0, |object| object.strength);
     // The infantry hook's IsDamagedTechno asks `ratio < 1.0`, so 0/0 drops
     // there; the unit hook's `ratio >= 1.0` keeps it, as the stock test does.
-    if rules.ares() && class == EntityCategory::Infantry {
+    if rules.ares() && class.is_infantry() {
         return core.health().compare_ratio(strength, 1.0)
             != crate::util::native_x87::MaskedX87Ordering::Less;
     }
@@ -821,6 +823,9 @@ fn uncloak_to_fire(
 pub(super) struct AdmittedFire<'a> {
     pub(super) prepared: Option<Box<PreparedShot>>,
     pub(super) snap: AttackerSnapshot,
+    /// `AttachFire::FireCustomWeapon`'s `pAttacker`: the bullet's Construct
+    /// owner when it differs from `snap.stable_id` (the firing object).
+    pub(super) attacker_override: Option<u64>,
     pub(super) obj: &'a ObjectType,
     pub(super) selected: combat_weapon::SelectedWeapon<'a>,
     pub(super) target_coords: (u16, u16, SimFixed, SimFixed),
@@ -878,7 +883,10 @@ pub(super) fn retaliation_reaches(
     source_id: u64,
 ) -> bool {
     let entities = entity_store;
-    let (Some(victim), Some(source)) = (entities.get_if_object_alive(victim_id), entities.get_if_object_alive(source_id)) else {
+    let (Some(victim), Some(source)) = (
+        entities.get_if_object_alive(victim_id),
+        entities.get_if_object_alive(source_id),
+    ) else {
         return false;
     };
     let (Some(victim_type), Some(source_type)) = (
@@ -1128,7 +1136,7 @@ pub(super) fn try_prepare_shot(
     let weapon_record =
         combat_weapon::get_weapon_record(firer, obj, selected.index, entities, rules, interner);
     let alternate_single_burst = rules.alternates_single_burst_unit_sides()
-        && snap.category == EntityCategory::Unit
+        && snap.category.is_unit()
         && weapon.burst == 1
         && weapon_record
             .as_ref()
@@ -1233,7 +1241,7 @@ pub(super) fn try_prepare_shot(
     let current_target_coord = (delivery.ballistic && !weapon.lobber)
         .then(|| tarcom.and_then(target_location))
         .flatten();
-    let pivot_z = if snap.category == EntityCategory::Infantry {
+    let pivot_z = if snap.category.is_infantry() {
         fire.coord.z
     } else {
         raw_source.z
@@ -1246,7 +1254,7 @@ pub(super) fn try_prepare_shot(
             TargetKind::Entity(id) => entities.get_if_object_alive(id),
             TargetKind::Cell(_, _) => None,
         })
-        .filter(|t| t.category() == EntityCategory::Structure)
+        .filter(|t| t.category().is_structure())
         .and_then(|t| interner.object_type(t.type_ref(), rules))
         .map(|target_type| {
             rules
@@ -1526,7 +1534,7 @@ fn firepower_stages(
         }),
         // `+0x2E4` on a non-building: a unit installed in a Tank Bunker.
         bunkered: firer
-            .filter(|firer| firer.category() != EntityCategory::Structure)
+            .filter(|firer| !firer.category().is_structure())
             .and_then(|firer| firer.bunker.link().installed_in())
             .map(|_| {
                 let multiplier = if rules.phobos() {
@@ -1625,11 +1633,11 @@ pub(crate) fn bullet_init_firepower_multiplier(
     let object = interner.object_type(firer.type_ref(), rules);
     // Phobos' helper applies the occupancy multiplier from the building
     // type's flags, not from whether an occupant is present.
-    let occupied = firer.category() == EntityCategory::Structure
+    let occupied = firer.category().is_structure()
         && object.is_some_and(|object| {
             object.can_be_occupied && object.can_occupy_fire && object.max_number_occupants > 0
         });
-    let bunker = (firer.category() != EntityCategory::Structure)
+    let bunker = (!firer.category().is_structure())
         .then(|| {
             firer
                 .bunker
@@ -1739,7 +1747,7 @@ fn reveal_on_fire(
             || (session.current_house() == Some(house)
                 && firer.seldom.discovery.discovered_by_current_house());
         if owned || discovered {
-            if owned && firer.category() == EntityCategory::Aircraft {
+            if owned && firer.category().is_aircraft() {
                 continue;
             }
             let shrouded = match resolved_terrain.as_ref() {
@@ -1924,7 +1932,7 @@ fn snapshot_get_rof_for_occupant(
 ) -> i32 {
     let firer = substrate.entities.get_if_object_alive(snap.stable_id);
     let bunker = firer
-        .filter(|entity| entity.category() != EntityCategory::Structure)
+        .filter(|entity| !entity.category().is_structure())
         .and_then(|entity| entity.bunker.link().installed_in())
         .and_then(|id| substrate.entities.get_if_object_alive(id))
         .and_then(|building| interner.object_type(building.type_ref(), rules));
@@ -1934,13 +1942,13 @@ fn snapshot_get_rof_for_occupant(
             // GetROF6FCFA9: a Building with more than one round returns1
             // before weapon queries and the ordinary ROF variation draw.
             building_ammo: firer
-                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .filter(|entity| entity.category().is_structure())
                 .and_then(|entity| entity.ammo())
                 .map(|ammo| ammo.current()),
             weapon: rof_weapon,
             live,
             burst_index,
-            unit_burst_delays: (snap.category == EntityCategory::Unit).then_some(obj.burst_delays),
+            unit_burst_delays: (snap.category.is_unit()).then_some(obj.burst_delays),
             house_rof: houses
                 .get(&snap.owner)
                 .map_or(crate::util::native_x87::NativeF64Bits::ONE, |house| {
@@ -1989,7 +1997,7 @@ fn snapshot_get_rof_for_occupant(
             // were inside. OccupyROFMultiplier= is a YR/Ares rule absent from
             // retail RA2, so keep its RA2 value at identity (1.0).
             occupants: snap.garrison.as_ref().map(|gs| gs.occupant_count),
-            bunkered: snap.category != EntityCategory::Structure
+            bunkered: !snap.category.is_structure()
                 && firer.is_some_and(|firer| {
                     matches!(
                         firer.bunker.link(),
@@ -2066,6 +2074,30 @@ fn fireat_attached_system(
     )
 }
 
+/// Kratos `AttachFire::FireCustomWeapon` reaches `BulletClass::MoveTo`
+/// directly, launching every `Burst` shot in the same frame instead of the
+/// stock burst queue. `RadialFire` gives each shot a fanned velocity around
+/// the firing facing; without it all shots share the aim direction.
+#[derive(Clone, Copy)]
+pub(super) struct KratosCustomBurst {
+    pub(super) count: i32,
+    pub(super) start: i32,
+    pub(super) end: i32,
+    pub(super) radial: bool,
+    pub(super) radial_angle: i32,
+    pub(super) radial_z: bool,
+    pub(super) facing: u16,
+}
+
+/// One-shot override for a queued `AttachFire::SimulateBurst` release: the
+/// absolute burst index for `RadialFire` and the FLH Y mirror sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KratosCustomBurstShot {
+    pub index: i32,
+    pub flip_y: i32,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_admitted_fire(
     world: &mut Simulation,
     rules: &RuleSet,
@@ -2074,25 +2106,74 @@ pub(super) fn emit_admitted_fire(
     out: &mut CombatEmit,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
+    apply_override_weapon: bool,
+) -> Option<u64> {
+    emit_admitted_fire_with_launch(
+        world,
+        rules,
+        shot,
+        binary_frame,
+        out,
+        overlay_registry,
+        effects,
+        apply_override_weapon,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_admitted_fire_with_launch(
+    world: &mut Simulation,
+    rules: &RuleSet,
+    shot: AdmittedFire<'_>,
+    binary_frame: u32,
+    out: &mut CombatEmit,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+    apply_override_weapon: bool,
+    launch_override: Option<super::fire_coord::CustomLaunchOverride>,
+    kratos_burst: Option<KratosCustomBurst>,
 ) -> Option<u64> {
     // Infantry51DF70 clears68D for every direct FireAt caller, including
     // Guard521432 and a launch subsequently refused by Techno6FDD50.
-    if shot.snap.category == EntityCategory::Infantry
-        && let Some(actor) = world.substrate.entities.get_mut_if_object_alive(shot.snap.stable_id)
+    if shot.snap.category.is_infantry()
+        && let Some(actor) = world
+            .substrate
+            .entities
+            .get_mut_if_object_alive(shot.snap.stable_id)
     {
         actor.mission_leaf.set_foot_firing_sequence(0);
     }
     let AdmittedFire {
-        prepared,
+        mut prepared,
         mut snap,
+        attacker_override,
         obj,
-        selected,
+        mut selected,
         target_coords,
         target_type_ref,
         is_garrison,
     } = shot;
     if let Some(crew) = selected.air_garrison() {
         snap.garrison = Some(crew);
+    }
+    // Kratos `TechnoClass_Fire_OverrideWeapon` (`0x6FDD61`): before the limbo
+    // gate and any launch work, the firer's active OverrideWeapon AE replaces
+    // the selected weapon pointer. AttachFire custom weapons never pass
+    // through TechnoClass::Fire, so the caller leaves this off for them.
+    if apply_override_weapon
+        && let Some(override_weapon) =
+            world.kratos_override_weapon(snap.stable_id, selected.index, false, rules)
+        && let Some(mut replacement) =
+            combat_weapon::selected_weapon_from_type(rules, selected.index, override_weapon)
+    {
+        let weapon_changed = replacement.weapon_id != selected.weapon_id;
+        replacement = replacement.with_air_garrison(selected.air_garrison());
+        selected = replacement;
+        if weapon_changed {
+            prepared = None;
+        }
     }
     let weapon = selected.weapon;
     emission_stages::pre_launch_hooks(
@@ -2111,7 +2192,7 @@ pub(super) fn emit_admitted_fire(
         let detonations = crate::sim::attach_effect::apply_weapon_attach_effects(
             target,
             weapon,
-            Some(snap.stable_id),
+            Some(attacker_override.unwrap_or(snap.stable_id)),
             Some(snap.owner),
             Some(warhead_ref),
             rules,
@@ -2185,6 +2266,22 @@ pub(super) fn emit_admitted_fire(
         // its nested DeathWeapon and class death before FireAt returns NULL;
         // ordinary launch/GetROF/rearm/last-fire work is never reached.
         // Original execution: tools/spatial_oracle/suicide_fire.json.
+        let suicide_event = match snap.target {
+            TargetKind::Entity(target_id) => ErrandEffectMeta::capture(
+                &world.substrate.entities,
+                &world.interner,
+                &world.session,
+                &world.houses,
+                &world.house_alliances,
+                &world.fog,
+                world.map.resolved_terrain.as_ref(),
+                rules,
+                snap.stable_id,
+                target_id,
+            )
+            .map(|meta| (target_id, meta)),
+            _ => None,
+        };
         let c4 = world.interner.intern(&rules.bridge_warheads.c4_name);
         let event = EntityDamageEvent::direct_receiver(
             snap.stable_id,
@@ -2202,6 +2299,16 @@ pub(super) fn emit_admitted_fire(
         world
             .commit_direct_damage_receiver(rules, overlay_registry, event, effects)
             .retain_frame_notifications(&mut out.effects);
+        if let Some((target_id, meta)) = suicide_event {
+            world.raise_errand_effect_event(
+                rules,
+                effects,
+                vera20k_wasm_ext_abi::triggers::EVENT_SUICIDE_DETONATED,
+                snap.stable_id,
+                target_id,
+                meta,
+            );
+        }
         return None;
     }
     match emission_stages::early_weapon_exits(
@@ -2272,10 +2379,24 @@ pub(super) fn emit_admitted_fire(
         burst,
         prepared,
         tarcom,
-        head,
+        mut head,
     } = setup;
     let snap = &snap;
     let (target_rx, target_ry, _, _) = target_coords;
+    if let Some(launch) = launch_override {
+        head.fire.coord = launch.coord;
+        head.fire.offset_y = launch.offset_y;
+        head.launch_source = fireat_launch_source(
+            &world.substrate.entities,
+            &world.substrate.voxel_anims,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            rules,
+            snap,
+            &head.fire,
+            weapon,
+        );
+    }
     let shot_phases::ShotHead {
         launch_source,
         prism_support_count,
@@ -2325,6 +2446,8 @@ pub(super) fn emit_admitted_fire(
         entry_target,
         tarcom,
         binary_frame,
+        attacker_override,
+        kratos_burst,
     );
     // A failed launch resumes at `0x006FF749`, past the rest of the shot
     // (`0x006FF031..0x006FF743`): the occupant advance, recoil, particle
@@ -2333,32 +2456,132 @@ pub(super) fn emit_admitted_fire(
     // `+0x3BC` 15-frame timer (`0x006FF4B0`), RevealOnFire and the `+0x120`
     // store, so the firer may try again next frame. The tail from
     // `0x006FF749` still runs.
-    let Some((weapon_id, native)) = launch else {
+    let Some(emission_stages::PreparedLaunch {
+        weapon_id,
+        native,
+        launch_speed,
+        guided,
+    }) = launch
+    else {
         fireat_tail(world, rules, snap, weapon, None, effects);
         return None;
     };
     let bullet_id = native.bullet_id;
-    let plan =
-        super::fire_plan::fire_plan_ask(&world.trigger_runtime, &world.interner, rules, &native)
-            .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
-    let planned = if let Some(plan) = plan {
-        Some(super::fire_plan::launch_fire_plan(
-            world, rules, &native, &plan,
-        ))
-    } else {
-        if !super::admit_fired_bullet(
-            world,
-            rules,
-            weapon.range_leptons,
-            bullet_id,
-            native.bullet,
-            true,
-        ) {
+    let attacker = attacker_override.unwrap_or(snap.stable_id);
+    let planned = if let Some(burst) = kratos_burst {
+        let count = burst.count.max(1);
+        let start = burst.start.clamp(0, count - 1);
+        let end = burst.end.clamp(start + 1, count);
+        let mut launched_any = false;
+        let mut planned = None;
+        for burst_index in start..end {
+            let mut shot = native;
+            if burst_index != start {
+                shot.bullet_id = world.substrate.allocate_stable_id();
+                shot.bullet.native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
+                shot.bullet.source_id = attacker;
+                if burst.radial {
+                    shot.bullet.velocity = super::fire_coord::kratos_radial_fire_velocity(
+                        burst.facing,
+                        count,
+                        burst.radial_angle,
+                        burst.radial_z,
+                        burst_index,
+                        launch_speed,
+                    );
+                    shot.bullet.speed = if guided {
+                        crate::sim::projectile::projectile_velocity_magnitude(shot.bullet.velocity)
+                            .clamp(0.0, f64::from(u16::MAX)) as u16
+                    } else {
+                        launch_speed.clamp(0, i32::from(u16::MAX)) as u16
+                    };
+                }
+            }
+            if burst_index == start {
+                let plan = super::fire_plan::fire_plan_ask(
+                    &world.trigger_runtime,
+                    &world.interner,
+                    rules,
+                    &shot,
+                )
+                .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
+                if let Some(plan) = plan {
+                    planned = Some(super::fire_plan::launch_fire_plan(
+                        world, rules, &shot, &plan,
+                    ));
+                    launched_any = true;
+                } else if super::admit_fired_bullet(
+                    world,
+                    rules,
+                    weapon.range_leptons,
+                    shot.bullet_id,
+                    shot.bullet,
+                    true,
+                ) {
+                    launched_any = true;
+                }
+            } else if super::admit_fired_bullet(
+                world,
+                rules,
+                weapon.range_leptons,
+                shot.bullet_id,
+                shot.bullet,
+                true,
+            ) {
+                launched_any = true;
+            }
+        }
+        if !launched_any {
             fireat_tail(world, rules, snap, weapon, None, effects);
             return None;
         }
-        None
+        planned
+    } else {
+        let plan = super::fire_plan::fire_plan_ask(
+            &world.trigger_runtime,
+            &world.interner,
+            rules,
+            &native,
+        )
+        .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
+        if let Some(plan) = plan {
+            Some(super::fire_plan::launch_fire_plan(
+                world, rules, &native, &plan,
+            ))
+        } else {
+            if !super::admit_fired_bullet(
+                world,
+                rules,
+                weapon.range_leptons,
+                bullet_id,
+                native.bullet,
+                true,
+            ) {
+                fireat_tail(world, rules, snap, weapon, None, effects);
+                return None;
+            }
+            None
+        }
     };
+    // Kratos `FireWeapon` (`Ext/Helper/Weapon.cpp:309..322`): after the shot's
+    // effects, the shooter's `AttachEffect::FeedbackAttach` runs the weapon's
+    // `Feedback*` groups.
+    world.kratos_ae_feedback(snap.stable_id, &weapon.id, rules);
+    // Kratos `FireSuperEffect::OnFire` and `ExtraFireEffect::OnFire`: the
+    // shot's weapon slot and target drive holder AEs after a successful launch.
+    // `AttachFire::FireCustomWeapon` bypasses TechnoClass::Fire, so custom
+    // shots do not re-enter ExtraFire.
+    world.kratos_ae_on_fire_target(
+        snap.stable_id,
+        selected.index,
+        (snap.pos_rx, snap.pos_ry),
+        (target_rx, target_ry),
+        snap.target,
+        apply_override_weapon,
+        rules,
+        overlay_registry,
+        effects,
+    );
     // The bullet the rest of FireAt reads: a plan's first, if any.
     let shot_bullet = match &planned {
         None => Some(bullet_id),
@@ -2579,6 +2802,7 @@ pub(super) fn emit_admitted_fire(
         rules,
         snap,
         weapon,
+        binary_frame,
     );
     fireat_tail(world, rules, snap, weapon, shot_bullet, effects);
     emission_stages::settle_after_shot(
@@ -2674,16 +2898,20 @@ fn fireat_tail(
     }
     if weapon.fire_once {
         // Native Abstract+0x14 bit 4 admits Foot receivers, not buildings.
-        if snap.category != EntityCategory::Structure {
+        if !snap.category.is_structure() {
             // Phobos `TechnoClass_FireAt_FireOnce`
             // (`Ext/Techno/Hooks.Firing.cpp:899-911`, hook `0x6FF905`):
             // inside the Foot + non-null team branch, before
             // `TeamClass::Assign_Mission_Target` (`0x006E9050`), an infantry
             // firer marks the next null-target assignment to skip Do_Action.
-            let mark_skip_reset = snap.category == EntityCategory::Infantry
+            let mark_skip_reset = snap.category.is_infantry()
                 && !weapon.fire_once_reset_sequence(rules.phobos())
                 && world.team_script_vm.team_of(snap.stable_id).is_some();
-            if mark_skip_reset && let Some(firer) = world.substrate.entities.get_mut_if_object_alive(snap.stable_id)
+            if mark_skip_reset
+                && let Some(firer) = world
+                    .substrate
+                    .entities
+                    .get_mut_if_object_alive(snap.stable_id)
             {
                 firer
                     .mission_leaf
@@ -3037,6 +3265,31 @@ pub enum FireVisit {
         target: TargetKind,
         weapon_index: i32,
     },
+    /// Kratos `AttachFire::FireCustomWeapon` (`AttachFire.cpp:15`): fire an
+    /// arbitrary weapon section without FireError/ROF/ammo bookkeeping, still
+    /// through the normal admitted-fire/projectile path. `check_range` mirrors
+    /// `AttachFire.CheckRange` (default false upstream).
+    CustomWeapon {
+        id: u64,
+        target: TargetKind,
+        /// Exact world point target for Kratos `AutoWeapon`'s hidden overlay
+        /// target (`TargetFLH`); `None` uses `target`'s resolved coords.
+        target_point: Option<[i32; 3]>,
+        weapon: crate::sim::intern::InternedId,
+        weapon_index: i32,
+        check_range: bool,
+        /// `AttachFire::FireCustomWeapon` takes the firing object and the
+        /// attacking object/house separately (`AutoWeapon.ReceiverOwnBullet`
+        /// and `AttackFromSpawnOwner`); `None` keeps the firing object and
+        /// its own house.
+        attacker_override: Option<u64>,
+        owner_override: Option<crate::sim::intern::InternedId>,
+        /// `AttachFire::FireCustomWeapon` source offset: `None` keeps the
+        /// standard `fire_coordinate` for the selected weapon slot.
+        launch: Option<super::fire_coord::CustomFireLaunch>,
+        /// Set for one queued `AttachFire::SimulateBurst` release.
+        kratos_shot: Option<KratosCustomBurstShot>,
+    },
     /// Aircraft Mission_Attack's strike states 4..9 (`0x00417FE0`), whose
     /// shots each commit their own receiver transaction.
     AircraftStrike(u64),
@@ -3056,6 +3309,7 @@ fn infantry_fire_tail(
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
     houses: &Houses,
+    policy: crate::rules::rule_policy::RulePolicy,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
@@ -3085,6 +3339,7 @@ fn infantry_fire_tail(
         interner,
         terrain_objects,
         houses,
+        policy,
         resolved_terrain,
         id,
         target,
@@ -3109,6 +3364,210 @@ pub(crate) fn visit_fire(
         // Each FireAt of the strike commits its own transaction, so no outer
         // boundary wraps the visit.
         aircraft_release::visit(world, run, rules, id, emit, pings);
+        return;
+    }
+    if let FireVisit::CustomWeapon {
+        id,
+        target,
+        target_point,
+        weapon: weapon_id,
+        weapon_index,
+        check_range,
+        attacker_override,
+        owner_override,
+        launch,
+        kratos_shot,
+    } = visit
+    {
+        let boundary = FireCommitBoundary::capture(emit);
+        let remove_start = emit.remove_attack.len();
+        let mut launch = launch;
+        let simulate_index = kratos_shot.map(|shot| {
+            if let Some(launch) = launch.as_mut() {
+                launch.flh[1] = launch.flh[1].wrapping_mul(shot.flip_y);
+            }
+            shot.index
+        });
+        let shot = world
+            .substrate
+            .entities
+            .get_in_hot_slot(id)
+            .and_then(|(slot, actor)| {
+                let obj = world.interner.object_type(actor.type_ref(), rules)?;
+                let weapon_name = world.interner.resolve(weapon_id);
+                let weapon = rules.weapon(weapon_name)?;
+                let selected =
+                    combat_weapon::selected_weapon_from_type(rules, weapon_index, weapon)?;
+                if check_range {
+                    let distance = match target_point {
+                        Some(point) => crate::sim::combat::object_distance_to_point(
+                            id,
+                            point,
+                            &world.substrate.entities,
+                            &world.terrain_objects,
+                            &world.projectiles,
+                            world.map.resolved_terrain.as_ref(),
+                        ),
+                        None => crate::sim::combat::object_distance_to(
+                            id,
+                            &target,
+                            &world.substrate.entities,
+                            &world.terrain_objects,
+                            &world.projectiles,
+                            world.map.resolved_terrain.as_ref(),
+                        ),
+                    }?;
+                    if distance > weapon.range_leptons || distance < weapon.minimum_range_leptons {
+                        return None;
+                    }
+                }
+                let coords = match target_point {
+                    Some(point) => {
+                        let rx = point[0].div_euclid(256);
+                        let ry = point[1].div_euclid(256);
+                        let sx = point[0].rem_euclid(256);
+                        let sy = point[1].rem_euclid(256);
+                        (
+                            rx.clamp(0, i32::from(u16::MAX)) as u16,
+                            ry.clamp(0, i32::from(u16::MAX)) as u16,
+                            SimFixed::from_num(sx),
+                            SimFixed::from_num(sy),
+                        )
+                    }
+                    None => resolve_target_coords(
+                        &target,
+                        &world.substrate.entities,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                    )?,
+                };
+                let target_z = target_point.map_or_else(
+                    || {
+                        attack_world_z_leptons(
+                            target,
+                            &world.substrate.entities,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
+                        )
+                    },
+                    |point| point[2],
+                );
+                let type_ref = match target {
+                    TargetKind::Entity(target) => world
+                        .substrate
+                        .entities
+                        .get(target)
+                        .map(|target| target.type_ref())
+                        .or_else(|| {
+                            world
+                                .terrain_objects
+                                .objects()
+                                .get(&target)
+                                .map(|target| target.type_ref())
+                        })?,
+                    TargetKind::Cell(..) => actor.type_ref(),
+                };
+                let mut snap = build_attacker_snapshot(
+                    actor,
+                    world.substrate.entities.body_facing_at(slot),
+                    world.substrate.entities.mission_at(slot),
+                    target,
+                    None,
+                );
+                if let Some(owner) = owner_override {
+                    snap.owner = owner;
+                }
+                let launch_override = launch.and_then(|launch| {
+                    let target_coord = ProjectileCoord::new(
+                        i32::from(coords.0) * 256 + coords.2.to_num::<i32>(),
+                        i32::from(coords.1) * 256 + coords.3.to_num::<i32>(),
+                        target_z,
+                    );
+                    let fire_source = super::fire_coord::FireSource::from(&snap);
+                    super::fire_coord::kratos_custom_fire_coordinate(
+                        &world.substrate.entities,
+                        &world.interner,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                        world.session.binary_frame(),
+                        rules,
+                        &fire_source,
+                        obj,
+                        launch,
+                        Some(target_coord),
+                    )
+                });
+                let attach_fire = &weapon.kratos_attach_effect.attach_fire;
+                let burst = weapon.burst.max(1);
+                let needs_burst =
+                    simulate_index.is_some() || (burst > 1 && !attach_fire.simulate_burst);
+                let kratos_burst = needs_burst.then(|| {
+                    let frame = world.session.binary_frame();
+                    let body_facing = snap.hull_facing.current(frame);
+                    let facing = if launch.is_some_and(|launch| launch.is_on_target) {
+                        let bx = i32::from(snap.pos_rx) * 256 + snap.sub_x.to_num::<i32>();
+                        let by = i32::from(snap.pos_ry) * 256 + snap.sub_y.to_num::<i32>();
+                        let tx = i32::from(coords.0) * 256 + coords.2.to_num::<i32>();
+                        let ty = i32::from(coords.1) * 256 + coords.3.to_num::<i32>();
+                        crate::util::direction_tables::facing16_between([bx, by], [tx, ty])
+                    } else if snap.category != EntityCategory::Structure && obj.has_turret {
+                        snap.barrel_facing
+                            .as_ref()
+                            .map_or(body_facing, |barrel| barrel.current(frame))
+                    } else {
+                        body_facing
+                    };
+                    let (start, end) = match simulate_index {
+                        Some(index) => (index, index + 1),
+                        None => (0, burst),
+                    };
+                    KratosCustomBurst {
+                        count: burst,
+                        start,
+                        end,
+                        radial: attach_fire.radial_fire,
+                        radial_angle: attach_fire.radial_angle,
+                        radial_z: attach_fire.radial_z,
+                        facing,
+                    }
+                });
+                Some((
+                    AdmittedFire {
+                        prepared: None,
+                        snap,
+                        attacker_override,
+                        obj,
+                        selected,
+                        target_coords: coords,
+                        target_type_ref: type_ref,
+                        is_garrison: false,
+                    },
+                    launch_override,
+                    kratos_burst,
+                ))
+            });
+        if let Some((shot, launch_override, kratos_burst)) = shot {
+            emit_admitted_fire_with_launch(
+                world,
+                rules,
+                shot,
+                world.session.binary_frame(),
+                emit,
+                overlay_registry,
+                run.effects(),
+                false,
+                launch_override,
+                kratos_burst,
+            );
+        }
+        if let Some(shot) = boundary.split(emit) {
+            commit_shot(world, run, shot, rules, overlay_registry, emit, pings);
+        }
+        for removed in emit.remove_attack.drain(remove_start..) {
+            world
+                .assign_target_represented(removed, None, rules, &mut FrameEffects::default())
+                .expect("FireAt target receiver remains retained");
+        }
         return;
     }
     let boundary = FireCommitBoundary::capture(emit);
@@ -3159,6 +3618,7 @@ pub(crate) fn visit_fire(
             emit,
             overlay_registry,
             run.effects(),
+            true,
         );
     }
     if let Some(shot) = boundary.split(emit) {
@@ -3180,6 +3640,7 @@ pub(crate) fn visit_fire(
             &world.interner,
             &world.terrain_objects,
             &world.houses,
+            world.session.rule_policy(),
             &world.map.resolved_terrain,
             id,
             rules,
@@ -3281,7 +3742,7 @@ pub(crate) fn tick_combat(
         let Some(actor) = world.substrate.entities.get_mut_if_object_alive(id) else {
             continue;
         };
-        let visit = if actor.category() == EntityCategory::Unit {
+        let visit = if actor.category().is_unit() {
             FireVisit::UnitTarget(id)
         } else {
             if actor.mission_leaf.as_infantry().is_none() {

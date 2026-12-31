@@ -76,7 +76,10 @@ fn level_pictures(shape: &Shape, shift: [f32; 2]) -> HdSource {
     for frame in 0..HEADINGS {
         let seen = raster(
             shape,
-            camera(Mat3::IDENTITY, TiltedFrames::step(frame)),
+            camera(
+                TiltOrientation::World(Mat3::IDENTITY),
+                TiltedFrames::step(frame),
+            ),
             SCALE as f32,
             shift,
             whole(),
@@ -109,7 +112,7 @@ fn level_pictures(shape: &Shape, shift: [f32; 2]) -> HdSource {
     }
 }
 
-fn tilted(slope: Mat3, shift: [f32; 2]) -> TiltedFrames {
+fn tilted(orientation: TiltOrientation, shift: [f32; 2]) -> TiltedFrames {
     let vxl = tank();
     let shape = Shape::new(&[(&vxl, None, 0)], 0);
     TiltedFrames {
@@ -117,12 +120,14 @@ fn tilted(slope: Mat3, shift: [f32; 2]) -> TiltedFrames {
         source: level_pictures(&shape, shift),
         levels: Arc::default(),
         shapes: Arc::new(vec![shape]),
-        slope,
+        orientation,
     }
 }
 
-fn slope(kind: u8) -> Mat3 {
-    Mat3::from_mat4(crate::util::voxel_pose::compute_slope_rotation(kind))
+fn slope(kind: u8) -> TiltOrientation {
+    TiltOrientation::World(Mat3::from_mat4(
+        crate::util::voxel_pose::compute_slope_rotation(kind),
+    ))
 }
 
 /// How frame `frame` compares with the tilted tank painted directly: the
@@ -139,7 +144,7 @@ fn compare(made: &TiltedFrames, frame: usize, shift: [f32; 2]) -> (f32, f32, f32
     };
     let truth = raster(
         &made.shapes[0],
-        camera(made.slope, TiltedFrames::step(frame)),
+        camera(made.orientation, TiltedFrames::step(frame)),
         SCALE as f32,
         shift,
         area,
@@ -191,6 +196,27 @@ fn a_painting_off_the_model_is_found_and_kept() {
     let (outline, error, _) = compare(&made, 9, shift);
     assert!(outline > 0.93, "{outline}");
     assert!(error < 12.0, "{error}");
+}
+
+/// A body-pitched model (as a climbing or diving Rocket) projects its level
+/// paint cleanly onto the pitched geometry across climb and dive angles,
+/// blending any level painting shift smoothly by `cos(pitch)`.
+#[test]
+fn a_body_pitched_picture_is_the_pitched_model_in_its_level_paint() {
+    for (deg, frame) in [(30.0f32, 4), (45.0, 12), (-30.0, 20), (-45.0, 28)] {
+        let made = tilted(TiltOrientation::Body(deg.to_radians()), [0.0; 2]);
+        let (outline, error, wrong) = compare(&made, frame, [0.0; 2]);
+        assert!(outline > 0.92, "pitch {deg} frame {frame}: {outline}");
+        assert!(error < 16.0, "pitch {deg} frame {frame}: colour {error}");
+        assert!(wrong < 0.08, "pitch {deg} frame {frame}: house {wrong}");
+    }
+    let shift = [3.0, -2.0];
+    let pitch = 3.0f32.to_radians();
+    let expected = [shift[0] * pitch.cos(), shift[1] * pitch.cos()];
+    let made = tilted(TiltOrientation::Body(pitch), shift);
+    let (outline, error, _) = compare(&made, 9, expected);
+    assert!(outline > 0.92, "shifted shallow pitch: {outline}");
+    assert!(error < 14.0, "shifted shallow pitch colour: {error}");
 }
 
 /// Every frame fits its rectangle: the stream uploads nothing beyond it.

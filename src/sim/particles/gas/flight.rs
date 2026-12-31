@@ -9,7 +9,7 @@ use super::{
     Particle, ResolvedTerrainGrid, RuleSet, SparkCollisionWorld, SparkSystemTickError, ground,
 };
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
-use crate::map::voxel_slope::slope_matrix;
+use crate::map::voxel_slope::{ramp_row, slope_matrix};
 use crate::rules::particle_type::ParticleBehavesLike;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
@@ -127,7 +127,8 @@ impl Velocities {
             if row == 0 {
                 Some(down)
             } else {
-                reflect_slope_vector(down, slope_matrix((row - 1) as u8)?).ok()
+                let row = ramp_row((row - 1) as u8, rules.phobos());
+                reflect_slope_vector(down, slope_matrix(row)?).ok()
             }
         });
         Some(Self { delta, rows })
@@ -362,11 +363,15 @@ mod tests {
         let terrain = ResolvedTerrainGrid::from_cells(32, 4, cells);
         let mut overlays = OverlayGrid::new(32, 4);
         overlays.cell_mut_for_test(21, 0).overlay_id = Some(2);
-        for gravity in [0, 1, 6, 12, 151] {
-            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        for (gravity, phobos) in [0, 1, 6, 12, 151]
+            .into_iter()
+            .flat_map(|gravity| [(gravity, false), (gravity, true)])
+        {
+            let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
                 "[General]\nGravity={gravity}\n"
             )))
             .unwrap();
+            rules.set_phobos_for_test(phobos);
             let world = SparkCollisionWorld::new(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
@@ -419,6 +424,41 @@ mod tests {
                 IVec3::new(1, 1, EXACT as i32 + 1),
             ] {
                 assert!(floor.step(at).is_none());
+            }
+        }
+    }
+
+    /// Gas falling at the retail speed of 8, off each straight ramp: the
+    /// velocities the original leaves, and the ones it leaves with Phobos.
+    #[test]
+    fn gas_bounces_off_a_straight_ramp_at_the_phobos_angle() {
+        let mut rules =
+            RuleSet::from_ini(&IniFile::from_str("[AudioVisual]\nGravity=6\n")).unwrap();
+        for (phobos, expected) in [
+            (
+                false,
+                [
+                    [0xc0da_9007, 0xafc8_8d72, 0x4085_4a60],
+                    [0x2fc8_8d63, 0xc0da_9007, 0x4085_4a60],
+                    [0x40da_9007, 0x2fc8_8d63, 0x4085_4a60],
+                    [0, 0x40da_9008, 0x4085_4a60],
+                ],
+            ),
+            (
+                true,
+                [
+                    [0xc0ad_a857, 0xaf4f_0c07, 0x40bc_17d8],
+                    [0x2f4f_0bf0, 0xc0ad_a857, 0x40bc_17d8],
+                    [0x40ad_a857, 0x2f4f_0bef, 0x40bc_17d8],
+                    [0, 0x40ad_a858, 0x40bc_17d8],
+                ],
+            ),
+        ] {
+            rules.set_phobos_for_test(phobos);
+            let rows = Velocities::new(&rules).unwrap().rows;
+            for (ramp, expected) in (1..).zip(expected) {
+                let bounced = rows[ramp + 1].unwrap().map(|v: NativeF32Bits| v.bits());
+                assert_eq!(bounced, expected, "phobos={phobos} ramp {ramp}");
             }
         }
     }

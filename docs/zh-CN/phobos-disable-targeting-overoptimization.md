@@ -21,6 +21,8 @@ DisableOveroptimizationInTargeting=no  ; 布尔，默认 no
 
 Phobos 指出该优化对平均性能几乎没有影响——大多数目标选择调用根本找不到有效目标——但它确实会改变战斗表现。只有原生 `Greatest_Threat` 的环形走线存在这个提前返回：平面走线（Hunt、quarry 掩码、Phobos 自己的攻击脚本动作）没有可去掉的环带。
 
+另有一项相关修正只要求开启 Phobos，不需要这个键。原版在 20 x 20 的地图分区里查找空中目标，距离较大时会漏掉搜索范围四角附近的一些分区。Phobos（钩子 `0x412B40`）会读取范围触及的每个分区，因此索敌和范围伤害不再漏掉那里的飞机。
+
 ## 原生位置
 
 - `TechnoClass::Greatest_Threat @ 0x006F8DF0`，每一环之后：`MOV EAX,ECX` / `CDQ ; AND EDX,3 ; ADD EAX,EDX` / `SAR EAX,2`（`0x006F9AEE..0x006F9AFC`）算出 `radius/4`，`CMP EDI,EAX` / `JE 0x006F9B49` 在环号等于它时返回。紧接着是 `radius/2` 的同一比较（`0x006F9B01..0x006F9B0A`，`JZ 0x006F9B49`）。`0x006F9B49` 是该函数的公共出口（`POP EDI ; POP ESI ; MOV EAX,EBX`），因此走线带着已持有的候选目标停下。

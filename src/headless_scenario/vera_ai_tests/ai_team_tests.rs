@@ -191,7 +191,6 @@ fn cells_nearest(centre: (i32, i32)) -> Vec<(i32, i32)> {
 #[test]
 #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
 fn retail_yuri_teams_attack() {
-    use crate::map::entities::EntityCategory;
 
     let (mut scenario, _) = retail_skirmish();
     for _ in 0..1500 {
@@ -260,7 +259,7 @@ fn retail_yuri_teams_attack() {
                 sim.entities().attack_target_of(id),
                 Some(crate::sim::combat::TargetKind::Entity(target))
                     if sim.entities().get(target).is_some_and(|target| {
-                        target.category() == EntityCategory::Structure
+                        target.category().is_structure()
                     })
             )
     };

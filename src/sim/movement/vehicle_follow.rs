@@ -187,7 +187,7 @@ impl PathBatch {
             || actor.unit_follower().is_some()
             || actor.is_unit_follower()
             || actor.seldom.tether.partner().is_some()
-            || actor.active_tube().is_some()
+            || entities.active_tube(actor.stable_id()).is_some()
         {
             return budget;
         }

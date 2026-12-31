@@ -207,10 +207,10 @@ fn infantry_counts_do_not_reach_the_state_hash() {
     assert_eq!(sim.state_hash(), before);
 }
 
-/// Rebuilding ground infantry counts skips falling infantry and climbing
-/// jumpjets, counts a landing-latched jumpjet at its destination even at
-/// cruise height, and counts a teleporting infantryman at his resolved
-/// destination.
+/// Rebuilding ground infantry counts skips falling infantry but for a step
+/// Scatter started in the air, skips climbing jumpjets, counts a
+/// landing-latched jumpjet at its destination even at cruise height, and
+/// counts a teleporting infantryman at his resolved destination.
 #[test]
 fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
     use crate::rules::locomotor_type::LocomotorKind;
@@ -228,7 +228,18 @@ fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
     )))
     .unwrap();
     let (mut sim, _grid) = arena(&rules);
-    for cell in [(8, 8), (9, 8), (11, 10), (13, 10), (14, 10), (15, 10)] {
+    for cell in [
+        (8, 8),
+        (5, 8),
+        (5, 9),
+        (6, 8),
+        (6, 9),
+        (9, 8),
+        (11, 10),
+        (13, 10),
+        (14, 10),
+        (15, 10),
+    ] {
         sim.raw_cell_occupation_mut_for_test()
             .mark_ground(cell.0, cell.1, TREE_BIT);
     }
@@ -243,6 +254,25 @@ fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
         .get_mut(falling)
         .unwrap()
         .set_falling_down_for_test(true);
+
+    // A step Scatter started in the air is held at its head; the step of a man
+    // whose bridge fell, at the deck's height, is not.
+    for (y, head_z) in [(8, 0), (9, crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)] {
+        let man = sim
+            .spawn_object("E1", "Americans", 5, y, 0, &rules)
+            .unwrap();
+        let man = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut(man)
+            .unwrap();
+        man.set_falling_down_for_test(true);
+        man.locomotor
+            .as_mut()
+            .unwrap()
+            .set_step_head_for_test(Some(DriveCoord::cell(6, y, head_z)));
+    }
 
     // 2. Climbing low-altitude Jumpjet (phase != 0, !landing_latched) holds no ground mark.
     let climbing = sim
@@ -308,6 +338,22 @@ fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
     sim.rebuild_raw_infantry_counts();
     let raw = sim.raw_cell_occupation();
     assert_eq!(raw.ground_infantry_count(8, 8), Some(0), "falling infantry");
+    assert_eq!(
+        raw.ground_infantry_count(5, 8),
+        Some(0),
+        "scattered in the air"
+    );
+    assert_eq!(raw.ground_infantry_count(6, 8), Some(1), "his step's cell");
+    assert_eq!(
+        raw.ground_infantry_count(5, 9),
+        Some(0),
+        "fell with a bridge"
+    );
+    assert_eq!(
+        raw.ground_infantry_count(6, 9),
+        Some(0),
+        "his deck step's cell"
+    );
     assert_eq!(raw.ground_infantry_count(9, 8), Some(0), "climbing jumpjet");
     assert_eq!(
         raw.ground_infantry_count(11, 10),

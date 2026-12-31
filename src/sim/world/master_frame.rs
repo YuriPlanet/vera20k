@@ -383,8 +383,11 @@ impl Simulation {
         let frame_clock = self
             .frame_profiling
             .then(crate::sim::frame_profile::FrameClock::start);
+        if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+            terrain.bind_deck_edge_rule(rules.phobos());
+        }
         self.apply_debug_tools(rules);
-        self.apply_debug_tools_tick(rules);
+        self.apply_debug_tools_tick(rules, effects);
         self.begin_dropship_phase();
         if self.deliver_dropship_loadouts(rules, overlay_registry, effects) {
             self.mission_spawned_entities = true;
@@ -473,6 +476,7 @@ impl Simulation {
             {
                 self.apply_world_follow_ups(inputs.rules, &mut inputs.effects);
             }
+            crate::util::observability::sim_progress();
             if self.trigger_movie_waiting() {
                 let resume = TriggerMovieResume::Logic {
                     step: logic_step,
@@ -490,6 +494,7 @@ impl Simulation {
             }
         }
         let tail_result = self.run_late_region(inputs, &mut frame, None)?;
+        crate::util::observability::sim_progress();
         if let Some(clock) = frame_clock.as_mut() {
             clock.stamp(crate::sim::frame_profile::phase::LATE_AI);
         }
@@ -683,7 +688,7 @@ impl Simulation {
             }
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
-                &self.substrate.entities,
+                &self.substrate,
                 &self.interner,
                 &self.session,
                 &mut self.scenario_rng,
@@ -708,6 +713,10 @@ impl Simulation {
                 // object pass; a limboed Ares initial payload is absent from
                 // the live walk, so this sweep is its only AutoDeath visit.
                 self.update_auto_death_objects_in_limbo(rules, effects);
+                if !self.map.ice_charges.is_empty() {
+                    frame.bridge_state_changed |=
+                        self.tick_ice_charges(rules, overlay_registry, effects);
+                }
                 Self::bomb_list_update(
                     &self.interner,
                     &mut self.substrate,
@@ -1336,6 +1345,8 @@ impl Simulation {
             && pass != Some(NetworkQueuePass::SkipDispatch)
             && !self.dropship_phase_active()
         {
+            // VERA's Computer Takeover (docs/en/computer-takeover.md).
+            self.play_on_for_absent_players(rules, effects);
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, effects);

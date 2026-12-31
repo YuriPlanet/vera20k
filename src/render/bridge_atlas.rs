@@ -9,7 +9,7 @@ use crate::render::atlas_growth;
 #[cfg(all(test, tests_render_a_r))]
 use crate::render::atlas_mips::MAX_MIP_LEVELS;
 use crate::render::atlas_mips::{self, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables};
-use crate::render::batch::{BatchRenderer, BatchTexture};
+use crate::render::batch::BatchRenderer;
 use crate::render::cell_window::ArtExtent;
 use crate::render::overlay_atlas::{OverlaySpriteEntry, stored_frame_offset};
 use crate::rules::effect_asset_catalog::load_overlay_shape;
@@ -31,7 +31,7 @@ pub struct BridgeAtlasKey {
 }
 
 pub struct BridgeAtlas {
-    pub texture: BatchTexture,
+    pub texture: crate::render::batch::MapTexture,
     mip_levels: u32,
     entries: HashMap<String, HashMap<(BridgeFrameKind, u16), OverlaySpriteEntry>>,
     /// Union of every shadow entry's rectangle, fixed with `entries` at
@@ -59,11 +59,12 @@ impl BridgeAtlas {
             return;
         };
         let (on, own_cover) = (twin.draws(on, far), twin.own_cover());
-        let indices = &self.texture.source_indices;
-        let bound = twin.bind(device, queue, &mut self.texture.bind_group, on, |hd| {
+        let texture = self.texture.for_twin();
+        let indices = &texture.source_indices;
+        let bound = twin.bind(device, queue, &mut texture.bind_group, on, |hd| {
             batch.create_twin_binding(device, hd, indices, own_cover)
         });
-        self.texture.own_cover = bound && own_cover;
+        texture.own_cover = bound && own_cover;
     }
 
     /// `OverlayAtlas::hd_generation` for the bridges.
@@ -816,26 +817,16 @@ fn pack_bridge_sprites(
         sprites.len(),
     );
 
-    let texture = if mip_levels > 1 {
-        batch.create_mip_texture_on_device(
-            device,
-            queue,
-            &rgba,
-            &mip_chain_rgba,
-            [atlas_width, atlas_height],
-            mip_levels,
-            Some(&source_indices),
-        )
-    } else {
-        batch.create_texture_on_device(
-            device,
-            queue,
-            &rgba,
-            atlas_width,
-            atlas_height,
-            Some(&source_indices),
-        )
-    };
+    let texture = crate::render::batch::MapTexture::new(
+        device,
+        queue,
+        batch,
+        &rgba,
+        &mip_chain_rgba,
+        &source_indices,
+        [atlas_width, atlas_height],
+        mip_levels,
+    );
     drop((mip_chain_rgba, source_indices));
     dump_sprites(sprites);
     let page = [atlas_width, atlas_height];
@@ -1128,7 +1119,7 @@ fn pack_bridge_sprites(
             .map(|(_, entry)| entry)
     }));
     BridgeAtlas {
-        texture,
+        texture: texture.into(),
         mip_levels,
         entries,
         shadow_extent,
@@ -1462,6 +1453,8 @@ mod tests {
             &batch,
             &[body_spr, neighbor_spr, shadow_spr],
         );
+        let shadow_indices = atlas.texture.for_shadow().source_indices.clone();
+        assert_eq!(atlas.texture.for_draw().source_indices, shadow_indices);
         assert_eq!(atlas.mip_level_count(), MAX_MIP_LEVELS);
         let body_entry = atlas.body_entry("BRIDGE1", 0).expect("bridge body entry");
         assert!(atlas.shadow_entry("BRIDGE1", 0).is_some());
@@ -1557,7 +1550,7 @@ mod tests {
                     });
                     batch.draw_zsprite_range(
                         &mut pass,
-                        &atlas.texture,
+                        atlas.texture.for_draw(),
                         batch.default_zshape_bind_group(),
                         &buffer,
                         0,
