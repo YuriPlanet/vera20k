@@ -727,6 +727,14 @@ impl App {
             match_state.cheat_panel_mut().cancel_gesture();
         }
         if next == InGameMenuState::Menu {
+            let cheat_menu = (crate::app::cheat_panel::USE_PAUSE_MENU
+                && crate::app::cheat_panel_runtime::admitted(
+                    frontend.chrome.screen(),
+                    match_state.cheat_admission_facts(),
+                    settings,
+                ))
+            .then(|| match_state.cheat_panel().is_open());
+            match_state.menus.set_pause_cheat_menu(cheat_menu);
             match_state
                 .menus
                 .set_pause_menu_has_saves(persistence.repository.has_browser_entry());

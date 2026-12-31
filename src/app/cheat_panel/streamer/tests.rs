@@ -1,7 +1,5 @@
-use super::super::{HitTarget, PanelRect};
 use super::feed::{Event, Feed, Gift};
 use super::*;
-use winit::event::MouseButton;
 
 fn example() -> Streamer {
     Streamer {
@@ -119,34 +117,20 @@ fn viewer_gifts_saved_rules_round_trip_without_names_or_session_data() {
 }
 
 #[test]
-fn viewer_gifts_window_owns_all_gift_controls_and_leaves_the_wrench_independent() {
+fn viewer_gifts_window_owns_all_gift_controls_and_leaves_cheats_independent() {
     let mut panel = CheatPanelState::new();
     panel.set_admitted(true);
     panel.allow_streamer(true);
     assert!(panel.take_dashboard_request());
     panel.allow_streamer(true);
     assert!(!panel.take_dashboard_request());
-    let viewport = PanelRect::new(0., 0., 856., 736.);
-    for strip in [Some(PanelRect::new(340., 736., 50., 32.)), None] {
-        panel.set_console_strip(strip, viewport, 1.);
-        let tools = panel.layout().dock.unwrap().tools;
-        let (x, y) = (tools.x + tools.w * 0.5, tools.y + tools.h * 0.5);
-        assert_eq!(panel.data.hit_test(x, y), Some(HitTarget::Tools));
-        assert!(panel.pointer_button(x, y, MouseButton::Left, true).0);
-        assert!(panel.pointer_button(x, y, MouseButton::Left, false).0);
-        assert!(panel.is_open());
-        assert!(panel.key_escape());
-        panel.enable_cheats(false);
-        panel.set_console_strip(strip, viewport, 1.);
-        assert_eq!(panel.layout().dock.unwrap().tools, PanelRect::default());
-        assert_eq!(panel.data.hit_test(x, y), None);
-        assert!(!panel.pointer_button(x, y, MouseButton::Left, true).0);
-        assert!(!panel.toggle_open());
-        panel.set_open(true);
-        assert!(!panel.is_open());
-        panel.enable_cheats(true);
-    }
+    assert!(panel.toggle_open());
+    assert!(panel.is_open());
     panel.enable_cheats(false);
+    assert!(!panel.is_open());
+    assert!(!panel.toggle_open());
+    panel.set_open(true);
+    assert!(!panel.is_open());
     let mut clip = OsClipboard::default();
     let dir = tempfile::tempdir().unwrap();
     panel.prepare_streamer(

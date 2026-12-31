@@ -345,7 +345,6 @@ pub fn service(
     settings_dir: Option<&std::path::Path>,
     game_paused: bool,
     fresh_skirmish: bool,
-    console_strip: Option<[i32; 4]>,
 ) {
     if panel.gifts_enabled()
         && !sim_runtime.is_lent()
@@ -460,19 +459,6 @@ pub fn service(
     let scale = zoom_scale
         .max(platform.window.scale_factor() as f32)
         .clamp(1.0, 2.0);
-
-    panel.set_console_strip(
-        console_strip.map(|[x, y, w, h]| {
-            PanelRect::new(
-                origin.0 as f32 + x as f32 * zoom_scale,
-                origin.1 as f32 + y as f32 * zoom_scale,
-                w as f32 * zoom_scale,
-                h as f32 * zoom_scale,
-            )
-        }),
-        viewport,
-        scale,
-    );
 
     let active_spawn_prompt = input
         .skirmish_spawn()
@@ -837,7 +823,7 @@ pub fn mouse_wheel(
 }
 
 pub fn key_escape(panel: &mut CheatPanelState, menu_open: bool) -> bool {
-    if menu_open {
+    if menu_open || (crate::app::cheat_panel::USE_PAUSE_MENU && !panel.is_typing()) {
         return false;
     }
     panel.key_escape()
@@ -868,7 +854,7 @@ pub fn toggle_open(
     panel: &mut CheatPanelState,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    if !admitted(screen, facts, settings) || !panel.admitted() {
+    if !admitted(screen, facts, settings) || !panel.cheats_enabled() {
         return false;
     }
     panel.toggle_open();
@@ -2007,6 +1993,33 @@ mod tests {
                 DebugSessionContext::Network
             );
         }
+    }
+
+    #[test]
+    fn pause_menu_toggle_preserves_panel_on_escape_and_rechecks_cheat_permission() {
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            true,
+        );
+        let screen = GameScreen::InGame;
+        let mut panel = CheatPanelState::new();
+        let facts = base_facts();
+        assert!(!toggle_open(&screen, facts, &mut panel, &profile));
+        panel.set_admitted(true);
+        assert!(toggle_open(&screen, facts, &mut panel, &profile));
+        assert!(panel.is_open());
+        if crate::app::cheat_panel::USE_PAUSE_MENU {
+            assert!(!key_escape(&mut panel, false));
+            assert!(panel.is_open());
+        }
+        assert!(toggle_open(&screen, facts, &mut panel, &profile));
+        assert!(!panel.is_open());
+        let network = AdmissionFacts { live_network_active: true, ..facts };
+        assert!(!toggle_open(&screen, network, &mut panel, &profile));
+        panel.enable_cheats(false);
+        assert!(!toggle_open(&screen, facts, &mut panel, &profile));
+        assert!(!panel.is_open());
     }
 
     #[test]

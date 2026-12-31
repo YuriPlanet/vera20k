@@ -6,7 +6,13 @@
 //! references and returns typed [`CheatPanelAction`] values for
 //! `app::cheat_panel_runtime` to validate and apply against the simulation.
 
-mod dock;
+/// Desktop uses the Esc menu. Touch players keep the draggable shortcut.
+pub const USE_PAUSE_MENU: bool = cfg!(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+));
+
 pub mod streamer;
 pub mod view;
 
@@ -308,7 +314,6 @@ pub enum PanelButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitTarget {
     CollapsedChip,
-    Tools,
     TitleBar,
     CloseButton,
     Tab(CheatTab),
@@ -467,7 +472,6 @@ pub struct PanelLayout {
     pub credits_meter: PanelRect,
     pub close_btn: PanelRect,
     pub tabs: [(CheatTab, PanelRect); 5],
-    dock: Option<dock::Dock>,
     // General tab
     pub money_group: PanelRect,
     pub money_group_header: PanelRect,
@@ -559,7 +563,7 @@ pub struct CheatPanelState {
 pub(super) struct CheatPanelData {
     streamer: streamer::Streamer,
     cheats: bool,
-    dock: Option<dock::Dock>,
+    use_pause_menu: bool,
     pub(super) admitted: bool,
     pub(super) open: bool,
     pub(super) tab: CheatTab,
@@ -617,6 +621,25 @@ fn button_bit(button: MouseButton) -> u8 {
 }
 
 impl CheatPanelState {
+    pub fn cheats_enabled(&self) -> bool {
+        self.data.admitted && self.data.cheats
+    }
+
+    pub fn enable_cheats(&mut self, enabled: bool) {
+        if self.data.cheats == enabled {
+            return;
+        }
+        self.data.cheats = enabled;
+        if !enabled {
+            self.data.set_open(false);
+            self.data.cancel_gesture();
+            self.data
+                .pending_actions
+                .retain(|a| matches!(a, CheatPanelAction::StreamSpawn(_)));
+        }
+        self.data.touch();
+    }
+
     pub fn new() -> Self {
         Self {
             data: CheatPanelData::new(),
@@ -807,7 +830,7 @@ impl CheatPanelData {
         Self {
             streamer: streamer::Streamer::default(),
             cheats: true,
-            dock: None,
+            use_pause_menu: USE_PAUSE_MENU,
             admitted: false,
             open: false,
             tab: CheatTab::General,
@@ -901,7 +924,6 @@ impl CheatPanelData {
     fn reset_for_new_match(&mut self) {
         self.streamer = streamer::Streamer::default();
         self.cheats = true;
-        self.dock = None;
         self.admitted = false;
         self.open = false;
         self.tab = CheatTab::General;
@@ -947,7 +969,6 @@ impl CheatPanelData {
         let cleared = !admitted;
         if cleared {
             self.streamer = streamer::Streamer::default();
-            self.dock = None;
             self.open = false;
             self.dragging = None;
             self.chip_drag_pending = None;
@@ -1851,7 +1872,6 @@ impl CheatPanelData {
             credits_meter,
             close_btn,
             tabs,
-            dock: self.dock,
             money_group,
             money_group_header,
             money_field,
@@ -1933,9 +1953,10 @@ impl CheatPanelData {
             return false;
         }
         let layout = self.layout();
-        (self.open && layout.panel.contains(px, py)) || match layout.dock {
-            Some(dock) => dock.hit(self, px, py).is_some(),
-            None => !self.open && self.cheats && layout.collapsed_chip.contains(px, py),
+        if self.open {
+            layout.panel.contains(px, py)
+        } else {
+            !self.use_pause_menu && self.cheats && layout.collapsed_chip.contains(px, py)
         }
     }
 
@@ -2001,13 +2022,8 @@ impl CheatPanelData {
             return None;
         }
         let layout = self.layout();
-        if (!self.open || !layout.panel.contains(px, py))
-            && let Some(dock) = layout.dock
-        {
-            return dock.hit(self, px, py);
-        }
         if !self.open {
-            if !self.cheats {
+            if self.use_pause_menu || !self.cheats {
                 return None;
             }
             return layout
@@ -2612,7 +2628,7 @@ impl CheatPanelData {
 
     fn activate(&mut self, target: HitTarget) -> Option<CheatPanelAction> {
         match target {
-            HitTarget::CollapsedChip | HitTarget::Tools => {
+            HitTarget::CollapsedChip => {
                 self.toggle_open();
                 None
             }
@@ -3109,9 +3125,24 @@ RechargeTime=1
     }
 
     #[test]
+    fn desktop_closed_panel_leaves_the_command_bar_and_battlefield_clickable() {
+        let mut state = CheatPanelState::new();
+        state.set_admitted(true);
+        state.data.use_pause_menu = true;
+        let chip = state.layout().collapsed_chip;
+        for (x, y) in [(365., 752.), (835., 718.), (chip.x + 5., chip.y + 5.)] {
+            assert!(!state.contains_point(x, y));
+            assert!(!state.pointer_button(x, y, MouseButton::Left, true).0);
+            assert!(!state.pointer_button(x, y, MouseButton::Left, false).0);
+            assert!(!state.is_open());
+        }
+    }
+
+    #[test]
     fn collapsed_chip_click_opens_panel_and_close_button_closes_it() {
         let mut state = CheatPanelState::new();
         state.set_admitted(true);
+        state.data.use_pause_menu = false;
         let chip = state.layout().collapsed_chip;
         let cx = chip.x + chip.w * 0.5;
         let cy = chip.y + chip.h * 0.5;
@@ -3661,6 +3692,7 @@ RechargeTime=1
         assert!(!state.is_dragging());
 
         // Collapsed [CHEATS] chip can also be dragged freely without opening it.
+        state.data.use_pause_menu = false;
         state.set_open(false);
         let chip = state.layout().collapsed_chip;
         assert_eq!(
@@ -3911,6 +3943,7 @@ RechargeTime=1
         );
 
         // Collapsed chip dragged to bottom edge flips the armed spawn banner above the chip.
+        state.data.use_pause_menu = false;
         state.set_open(false);
         let mut snap = state.snapshot().clone();
         snap.active_spawn_prompt = Some("CLICK MAP: 10x MTNK".to_owned());

@@ -1707,8 +1707,7 @@ pub(crate) fn in_game_key_edge(
     }
     let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
     let locked = state.match_state.is_input_locked();
-    // Esc dismisses the floating offline Cheat Panel before module nodes or
-    // the game's Pause menu.
+    // Desktop keeps the panel open behind the Esc menu so its toggle stays accessible.
     if is_escape
         && edge.state.is_pressed()
         && !edge.repeat
