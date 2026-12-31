@@ -275,6 +275,20 @@ pub(crate) fn try_fire(
         {
             continue;
         }
+        // Leave a charged converter to the commander only during a bounded
+        // gathering order. Ordinary offensive targeting resumes on expiry.
+        if sw.kind == SuperWeaponKind::GeneticConverter
+            && sim.houses.get(&owner).is_some_and(|h|h.plays_commander())
+        {
+            let gathering = sim.houses.get(&owner).and_then(|h| h.vera_commander()).is_some_and(|c| {
+                use crate::sim::commander_state::{STAGE_MUTATION, MUTATION_TIMEOUT};
+                c.army.orders.values().any(|o| o.kind == STAGE_MUTATION
+                    && sim.session.battle_frame().saturating_sub(o.frame) < MUTATION_TIMEOUT)
+            });
+            if sim.computer_inputs.hold_converter(owner,sw_type_id,gathering) {
+                continue;
+            }
+        }
         // VERA AI drops its paratroopers itself, where it sees fit, before
         // any target search draws on the RNG (`ParaDrops=`,
         // `vera_commander::paradrop`).
