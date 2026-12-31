@@ -918,10 +918,28 @@ pub(crate) fn plan_with_roster(
         && (!situation.gunner_seats.is_empty() || !situation.rider_seats.is_empty());
     // Terror drones on land and the most it keeps (`DronePercent=`): a drone
     // catches one vehicle at a time.
+    // Count actual control weapons, not the owner's faction. Keep
+    // ordinary scoring for isolated controllers or disconnected fronts.
+    let control = |p: &Profile| p.vs_ground.iter().zip(&p.vs_plain).any(|(all,ordinary)| all>ordinary);
+    let controllers = if tuning.next_gen && situation.land_reach {
+        view.contacts().filter_map(|e| profiles.get(e.type_id)).filter(|p| control(p))
+            .collect::<Vec<_>>()
+    } else { Vec::new() };
+    let pressure = controllers.len()>=3;
+    let aa = |p:&Profile| p.hits_air() && p.air_range>0;
+    let air_gap = pressure && view.contacts().any(|e| e.kind.building()
+        && !e.invulnerable && profiles.get(e.type_id).is_some_and(|p| p.cost>=600 && !p.is_wall)
+        && !view.contacts().any(|gun| profiles.get(gun.type_id).is_some_and(|q| aa(q)
+            && distance_sq(gun.cell,e.cell)<=(q.air_range.clamp(0,100)+2).pow(2))));
+    let mobile_screen = pressure && view.contacts().filter(|e| profiles.get(e.type_id)
+        .is_some_and(|p| aa(p) && p.speed>0)).take(4).count() >= 4;
     let drones_most = if tuning.drone_percent < 0 {
         i64::MAX
     } else {
-        (i64::from(situation.enemy_vehicles) * i64::from(tuning.drone_percent) / 100).max(2)
+        let usual = (i64::from(situation.enemy_vehicles) * i64::from(tuning.drone_percent) / 100).max(2);
+        if pressure && tuning.drone_percent > 0 {
+            usual.max(i64::from(situation.enemy_vehicles)/2)
+        } else { usual }
     };
     // A test opponent's own units (`FavorUnits=`).
     let favored: Vec<InternedId> = tuning
@@ -1330,6 +1348,22 @@ pub(crate) fn plan_with_roster(
                 _ => 0,
             };
             entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
+            if pressure && entry.0>0 && (profile.hits_ground() || drone(profile)) {
+                let immune = profile.immune_psionics;
+                let favorable = controllers.iter().any(|q| profile.rate_vs(q)>0
+                    && (immune || profile.ground_range>q.ground_range));
+                let fast_wing = airborne_infantry(profile) && profile.speed > 6
+                    && profile.ground_range > 3;
+                let factor = if profile.flies && !profile.airport_bound && profile.speed<=6
+                    && profile.ground_range<=3 && mobile_screen { 20 }
+                    else if fast_wing && air_gap && mobile_air_count < 24 { 190 }
+                    else if drone(profile) && immune && drones < drones_most { 240 }
+                    else if !profile.flies && favorable && !profile.naval { 165 }
+                    else if !immune && !profile.flies && profile.kind==Kind::Vehicle
+                        && !profile.hits_air() && !profile.repairs() { 70 }
+                    else { 100 };
+                entry.0 = entry.0.saturating_mul(factor) / 100;
+            }
             if tuning.next_gen && crate::sim::commander_bridge::lab_infantry(rules, object)
                 && let Some(h) = house
             {
