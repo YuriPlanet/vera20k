@@ -1259,6 +1259,110 @@ mod bridge {
     }
 
     #[test]
+    fn a_driver_passes_a_parked_friend_on_the_deck_and_follows_a_moving_one() {
+        use MovementLayer::{Bridge, Ground};
+        struct Deck {
+            vertical: bool,
+            allied: bool,
+            /// Each vehicle's cell, layer and destination.
+            vehicles: Vec<(Point, MovementLayer, Point)>,
+        }
+        impl SearchFootEntry for Deck {
+            fn corridor_driver(&self) -> bool {
+                true
+            }
+            fn corridor_peer(&self, pos: Point, layer: MovementLayer) -> Option<Point> {
+                self.corridor_traffic(pos, layer).filter(|_| !self.allied)
+            }
+            fn corridor_traffic(&self, pos: Point, layer: MovementLayer) -> Option<Point> {
+                self.vehicles
+                    .iter()
+                    .find_map(|&(at, plane, dest)| (at == pos && plane == layer).then_some(dest))
+            }
+            fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+                let SearchEntryCandidate::CopiedCoord(pos) = query.candidate else {
+                    return Err("the search asks about coordinates".into());
+                };
+                let (along, side) = if self.vertical { (pos.1, pos.0) } else { pos };
+                if (5..=12).contains(&along) && !(8..=10).contains(&side) {
+                    return Ok(7);
+                }
+                Ok(match self.corridor_traffic(pos, Bridge) {
+                    None => 0,
+                    Some(dest) if dest == pos => 6,
+                    Some(_) => 2,
+                })
+            }
+        }
+        for vertical in [false, true] {
+            let (grid, terrain) = crossing(vertical);
+            let p = |x, y| if vertical { (y, x) } else { (x, y) };
+            let deck = |allied, vehicles: &[_]| Deck {
+                vertical,
+                allied,
+                vehicles: vehicles.to_vec(),
+            };
+            let passes = |entry: &Deck, start: Point, goal: Point| {
+                let on_deck = grid.cell(start.0, start.1).unwrap().bridge_walkable;
+                let route = astar_search_along_route_in::<_, true>(
+                    &grid,
+                    start,
+                    if on_deck { Bridge } else { Ground },
+                    goal,
+                    entry,
+                    None,
+                    0,
+                    None,
+                    Some(&terrain),
+                    None,
+                )
+                .unwrap();
+                assert_eq!(route.last().map(|step| (step.rx, step.ry)), Some(goal));
+                let at = entry.vehicles[0].0;
+                route.iter().all(|step| (step.rx, step.ry) != at)
+            };
+            let at = p(9, 9);
+            for allied in [false, true] {
+                let ahead = |layer, dest| deck(allied, &[(at, layer, dest)]);
+                assert!(passes(&ahead(Bridge, at), p(6, 9), p(15, 9)));
+                assert!(!passes(&ahead(Bridge, p(16, 9)), p(6, 9), p(15, 9)));
+                // Parked on the ground below.
+                assert!(!passes(&ahead(Ground, at), p(6, 9), p(15, 9)));
+            }
+
+            // Parked in the entrance of the one lane that oncoming traffic
+            // leaves this driver. Low sides keep left on one axis, high
+            // sides on the other.
+            let lane = if vertical { 10 } else { 8 };
+            let entrance = deck(
+                false,
+                &[
+                    (p(5, lane), Bridge, p(5, lane)),
+                    (p(11, 18 - lane), Bridge, p(2, 18 - lane)),
+                ],
+            );
+            assert!(passes(&entrance, p(4, lane), p(15, lane)));
+
+            // Without a lane clear through two rows, the price stays as usual.
+            let park = |along, side| (p(along, side), Bridge, p(along, side));
+            let row = [8, 9, 10].map(|side| park(9, side));
+            let scattered = [park(9, 8), park(9, 9), park(10, 9), park(10, 10)];
+            let price = |parked: &[_]| {
+                let entry = deck(false, parked);
+                bridge_route::Guide::new(&grid, &terrain, &entry, p(15, 9)).cost(
+                    p(8, 8),
+                    p(9, 8),
+                    true,
+                    true,
+                )
+            };
+            assert_eq!(price(&row), 0.0);
+            assert_eq!(price(&scattered), 0.0);
+            assert!(price(&row[..2]) > 0.0);
+        }
+    }
+
+    #[test]
     fn a_landing_queue_does_not_make_retreat_across_the_bridge_cheap() {
         for vertical in [true, false] {
             let (grid, terrain) = crossing(vertical);

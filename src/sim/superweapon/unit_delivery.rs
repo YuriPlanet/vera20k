@@ -60,7 +60,7 @@ impl UnitDeliveryState {
 
     /// Saved pending deliveries load only into a game Ares plays in (`ares`,
     /// [`RuleSet::ares`]), like the entity's delivery base override
-    /// (`GameEntity::validate_ares_compatibility`).
+    /// (`EntityStore::validate_ares_compatibility`).
     pub(crate) fn validate_ares_compatibility(&self, ares: bool) -> Result<(), &'static str> {
         if !ares && !self.pending.is_empty() {
             return Err("pending deliveries require a game Ares plays in");

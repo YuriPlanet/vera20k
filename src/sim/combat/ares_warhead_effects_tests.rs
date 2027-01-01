@@ -48,7 +48,11 @@ fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
 #[test]
 fn an_attach_effect_armor_multiplier_softens_the_same_detonation() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules("AttachEffect.Duration=100\nAttachEffect.ArmorMultiplier=0.1\n", "", "");
+    let rules = rules(
+        "AttachEffect.Duration=100\nAttachEffect.ArmorMultiplier=0.1\n",
+        "",
+        "",
+    );
     let (mut sim, firer, target) = scene(&rules);
     let coord = crate::sim::movement::ground_pose::position_world_coord(
         &sim.entities().get(target).unwrap().position,
@@ -102,7 +106,10 @@ fn area_damage_grants_the_warheads_iron_curtain_once() {
     let frame = sim.session.binary_frame();
     let (victim, victim_core) = sim.entities().get_with_core(target).unwrap();
     assert!(
-        crate::sim::superweapon::invulnerability::is_invulnerable(victim.invulnerability(), frame),
+        crate::sim::superweapon::invulnerability::is_invulnerable(
+            sim.substrate.entities.invulnerability(victim.stable_id()).as_ref(),
+            frame,
+        ),
         "the area detonation granted the warhead's Iron Curtain"
     );
     assert_eq!(

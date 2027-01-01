@@ -2,6 +2,7 @@
 //! cannot reconstruct these counters: airborne Unlimbo and owner changes have
 //! deliberately asymmetric native writes. The live byte plane stays on OverlayGrid.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
@@ -17,7 +18,7 @@ pub use vera20k_sim_world::sim::cell_neighbors_state::FootNeighborState;
 impl Simulation {
     fn foot_neighbor_position(substrate: &ObjectSubstrate, id: u64) -> Option<(i16, i16)> {
         let entity = substrate.entities.get(id)?;
-        (entity.category() != EntityCategory::Structure)
+        (!entity.category().is_structure())
             .then_some((entity.position.rx() as i16, entity.position.ry() as i16))
     }
 
@@ -95,7 +96,7 @@ pub(crate) struct CellStep {
 impl CellStep {
     pub(crate) fn of(actor: &crate::sim::game_entity::GameEntity) -> Option<Self> {
         let from = actor.navigation.neighbor_state().cell();
-        (actor.category() != EntityCategory::Structure && from != (0, 0)).then_some(Self {
+        (!actor.category().is_structure() && from != (0, 0)).then_some(Self {
             from,
             to: (actor.position.rx() as i16, actor.position.ry() as i16),
         })

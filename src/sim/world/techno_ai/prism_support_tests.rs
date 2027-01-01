@@ -68,8 +68,14 @@ fn rows<'a>(golden: &'a Value, set: &str) -> &'a [Value] {
 /// (EliteWeapon[1] of `elite_range` when given), the SpecialAnim `GAPRIS_A`
 /// and its Damaged `GAPRIS_AD`, `DelayedFireDelay=28` and MissionControl as
 /// building_guard_attack's cadence (AARate .016). `tower_keys` extends
-/// `[TWR]`.
-fn rules(support_range: i32, elite_range: Option<i32>, tower_keys: &str) -> RuleSet {
+/// `[TWR]`. `extra_rules` adds sections (support weapons) after the base
+/// rules.
+fn rules(
+    support_range: i32,
+    elite_range: Option<i32>,
+    tower_keys: &str,
+    extra_rules: &str,
+) -> RuleSet {
     let cells = |leptons: i32| f64::from(leptons) / 256.0;
     let elite = elite_range.map_or(String::new(), |range| {
         format!(
@@ -101,7 +107,8 @@ fn rules(support_range: i32, elite_range: Option<i32>, tower_keys: &str) -> Rule
          [PrismSupport]\nDamage=200\nROF=45\nRange={}\nProjectile=Beam\nWarhead=Prism\n\
          {elite}\
          [Beam]\nAG=yes\nInviso=yes\n\
-         [Prism]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+         [Prism]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         {extra_rules}",
         cells(support_range)
     ));
     let art_ini = IniFile::from_str(
@@ -164,6 +171,7 @@ impl Fixture {
                 .as_i64()
                 .map(|range| range as i32),
             input["tower_keys"].as_str().unwrap_or(""),
+            input["extra_rules"].as_str().unwrap_or(""),
         );
         let mut sim = Simulation::new();
         install_resolved_terrain_for_new_map(
@@ -1017,6 +1025,237 @@ fn ares_prism_master_recruits_its_whole_network_in_one_visit() {
             .take_support_bonus(master, &fixture.rules),
         1408
     );
+}
+
+/// Ares: a tower with `weapon` as its support weapon whose support beam is
+/// already fired and pending, ready for the delay visits.
+fn ares_support_beam_fixture(
+    weapon: &str,
+    extra_rules: &str,
+) -> (Fixture, ProjectileCoord, ProjectileCoord) {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let mut fixture = Fixture::new(
+        &serde_json::json!({
+            "towers": [{"name": "supporter", "offset": [512, 0, 0]}],
+            "tower_keys": format!("PrismForwarding.SupportWeapon={weapon}\n"),
+            "extra_rules": extra_rules,
+        }),
+        "master",
+    );
+    assert!(fixture.rules.ares());
+    fixture.rules.set_phobos_for_test(false);
+    let master = fixture.id("master");
+    let supporter = fixture.id("supporter");
+    fixture.apply(
+        master,
+        &serde_json::json!({"mission": "attack", "target": true}),
+    );
+    ares_attack(&mut fixture, master);
+    let entity = fixture.sim.substrate.entities.get(supporter).unwrap();
+    let expected_to = match entity.building.pending_building_fire.pending() {
+        Some(pending) => match pending.fire() {
+            DelayedFire::SupportBeam { to } => to,
+            other => panic!("unexpected supporter fire {other:?}"),
+        },
+        None => panic!("supporter has no pending beam"),
+    };
+    let expected_from = crate::sim::combat::laser::support_source(
+        &fixture.sim.substrate.entities,
+        &fixture.sim.interner,
+        &fixture.sim.terrain_objects,
+        fixture.sim.map.resolved_terrain.as_ref(),
+        FRAME as u32,
+        &fixture.rules,
+        supporter,
+    )
+    .unwrap();
+    fixture.sim.lifecycle_outputs.clear_for_test();
+    (fixture, expected_from, expected_to)
+}
+
+/// Ares `BuildingClass_FireLaser` (`10016490`): an `IsRadBeam=` support weapon
+/// directly allocates a RadBeam with its `Beam.Color`/`Beam.IsHouseColor`
+/// (`Owner->LaserColor`), `Beam.Duration` and `Beam.Amplitude`, without a laser
+/// beam or any Scenario draw.
+#[test]
+fn ares_prism_rad_beam_support_weapon_draws_like_ares() {
+    let (mut fixture, expected_from, expected_to) = ares_support_beam_fixture(
+        "SupportRad",
+        "[SupportRad]\nDamage=0\nROF=17\nRange=8\n\
+            IsRadBeam=yes\nBeam.Color=10,20,30\nBeam.Duration=32\n\
+            Beam.Amplitude=88\nBeam.IsHouseColor=yes\n",
+    );
+    let supporter = fixture.id("supporter");
+    let draws = fixture.scenario_state();
+    for _ in 0..DELAY {
+        ares_visit(&mut fixture, &[supporter]);
+    }
+    assert_eq!(fixture.scenario_state(), draws, "no Scenario draw");
+    let outputs: Vec<_> = fixture.sim.lifecycle_outputs.iter().collect();
+    assert!(outputs.iter().all(|output| !matches!(
+        output,
+        LifecycleOutput::LaserCreated(_) | LifecycleOutput::ElectricBoltCreated(_)
+    )));
+    let beams: Vec<_> = outputs
+        .into_iter()
+        .filter_map(|output| match output {
+            LifecycleOutput::RadiationBeamCreated(birth) => Some(birth.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(beams.len(), 1);
+    let birth = &beams[0];
+    assert_eq!(birth.frame, FRAME);
+    assert_eq!(birth.from, expected_from);
+    assert_eq!(birth.to, expected_to);
+    assert_eq!(birth.z_adjust, 0);
+    assert_eq!(birth.color, [10, 20, 30]);
+    assert_eq!(birth.house, Some(fixture.owner));
+    assert_eq!(
+        birth.house_color,
+        crate::sim::combat::radiation_beam::BeamHouseColor::Laser
+    );
+    assert_eq!(birth.duration, 32);
+    assert_eq!(birth.amplitude.bits(), 88.0_f64.to_bits());
+    assert!(!birth.eruption);
+    let entity = fixture.sim.substrate.entities.get(supporter).unwrap();
+    assert!(entity.building.pending_building_fire.pending().is_none());
+    assert_eq!(network(&fixture, supporter).support_target(), None);
+    let reload = entity.ammo_reload_timer();
+    assert_eq!([reload.start_frame(), reload.duration()], [FRAME, 17]);
+}
+
+/// `Beam.IsHouseColor=no` leaves `GetBeamColor` in charge: `Beam.Color` when
+/// set, otherwise `Radiation/RadColor` or, for a Temporal warhead,
+/// `AudioVisual/ChronoBeamColor`.
+#[test]
+fn ares_prism_rad_beam_support_weapon_keeps_get_beam_color_without_house_color() {
+    let cases = [
+        (
+            "[SupportRad]\nDamage=0\nROF=17\nRange=8\nIsRadBeam=yes\n\
+                Beam.IsHouseColor=no\n[Radiation]\nRadColor=7,8,9\n",
+            [7, 8, 9],
+        ),
+        (
+            "[SupportRad]\nDamage=0\nROF=17\nRange=8\nIsRadBeam=yes\n\
+                Beam.IsHouseColor=no\nWarhead=ChronoWH\n\
+                [ChronoWH]\nTemporal=yes\n[AudioVisual]\nChronoBeamColor=21,22,23\n",
+            [21, 22, 23],
+        ),
+    ];
+    for (rules, expected_color) in cases {
+        let (mut fixture, _, _) = ares_support_beam_fixture("SupportRad", rules);
+        let supporter = fixture.id("supporter");
+        for _ in 0..DELAY {
+            ares_visit(&mut fixture, &[supporter]);
+        }
+        let beams: Vec<_> = fixture
+            .sim
+            .lifecycle_outputs
+            .iter()
+            .filter_map(|output| match output {
+                LifecycleOutput::RadiationBeamCreated(birth) => Some(birth.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(beams.len(), 1, "{expected_color:?}");
+        let birth = &beams[0];
+        assert_eq!(birth.color, expected_color);
+        assert_eq!(birth.house, Some(fixture.owner));
+        assert_eq!(
+            birth.house_color,
+            crate::sim::combat::radiation_beam::BeamHouseColor::None
+        );
+    }
+}
+
+/// Ares `BuildingClass_FireLaser` (`10016490`): an `IsElectricBolt=` support
+/// weapon creates a bolt with its Ares extension (`Bolt.Color1..3`,
+/// `IsAlternateColor`) and fires it from the support endpoints with
+/// `z_adjust = 0`, taking one Main draw and leaving no owner.
+#[test]
+fn ares_prism_electric_bolt_support_weapon_draws_like_ares() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let mut fixture = Fixture::new(
+        &serde_json::json!({
+            "towers": [{"name": "supporter", "offset": [512, 0, 0]}],
+            "tower_keys": "PrismForwarding.SupportWeapon=SupportBolt\n",
+            "extra_rules": "[SupportBolt]\nDamage=0\nROF=23\nRange=8\n\
+                IsElectricBolt=yes\nIsAlternateColor=yes\n\
+                Bolt.Color1=1,2,3\nBolt.Color2=4,5,6\nBolt.Color3=7,8,9\n",
+        }),
+        "master",
+    );
+    assert!(fixture.rules.ares());
+    fixture.rules.set_phobos_for_test(false);
+    let master = fixture.id("master");
+    let supporter = fixture.id("supporter");
+    fixture.apply(
+        master,
+        &serde_json::json!({"mission": "attack", "target": true}),
+    );
+    ares_attack(&mut fixture, master);
+    let entity = fixture.sim.substrate.entities.get(supporter).unwrap();
+    let expected_to = match entity.building.pending_building_fire.pending() {
+        Some(pending) => match pending.fire() {
+            DelayedFire::SupportBeam { to } => to,
+            other => panic!("unexpected supporter fire {other:?}"),
+        },
+        None => panic!("supporter has no pending beam"),
+    };
+    let expected_from = crate::sim::combat::laser::support_source(
+        &fixture.sim.substrate.entities,
+        &fixture.sim.interner,
+        &fixture.sim.terrain_objects,
+        fixture.sim.map.resolved_terrain.as_ref(),
+        FRAME as u32,
+        &fixture.rules,
+        supporter,
+    )
+    .unwrap();
+    let mut expected_rng = fixture.sim.main_rng.clone();
+    let expected_phase = expected_rng.next_range_i32_inclusive(0, 256);
+    fixture.sim.lifecycle_outputs.clear_for_test();
+    let draws = fixture.scenario_state();
+    for _ in 0..DELAY {
+        ares_visit(&mut fixture, &[supporter]);
+    }
+    assert_eq!(fixture.scenario_state(), draws, "no Scenario draw");
+    assert_eq!(fixture.sim.main_rng.state(), expected_rng.state());
+    let outputs: Vec<_> = fixture.sim.lifecycle_outputs.iter().collect();
+    assert!(outputs.iter().all(|output| !matches!(
+        output,
+        LifecycleOutput::LaserCreated(_) | LifecycleOutput::RadiationBeamCreated(_)
+    )));
+    let bolts: Vec<_> = outputs
+        .into_iter()
+        .filter_map(|output| match output {
+            LifecycleOutput::ElectricBoltCreated(birth) => Some(birth.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bolts.len(), 1);
+    let birth = &bolts[0];
+    assert_eq!(birth.frame, FRAME);
+    assert_eq!(birth.from, expected_from);
+    assert_eq!(birth.to, expected_to);
+    assert_eq!(birth.z_adjust, 0);
+    assert_eq!(birth.phase, expected_phase);
+    assert!(birth.alternate_color);
+    assert_eq!(
+        birth.colors,
+        [Some([1, 2, 3]), Some([4, 5, 6]), Some([7, 8, 9])]
+    );
+    assert_eq!(birth.disable, [false; 3]);
+    assert_eq!(birth.arcs, 8);
+    assert_eq!(birth.lifetime, 0x10000);
+    assert!(birth.one_owner_per_techno);
+    assert_eq!(birth.owner, None);
+    let entity = fixture.sim.substrate.entities.get(supporter).unwrap();
+    assert!(entity.building.pending_building_fire.pending().is_none());
+    assert_eq!(network(&fixture, supporter).support_target(), None);
+    let reload = entity.ammo_reload_timer();
+    assert_eq!([reload.start_frame(), reload.duration()], [FRAME, 23]);
 }
 
 /// NPatch (NPExt changelog item 18, issue #2978): a tower in body state 0

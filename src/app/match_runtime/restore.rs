@@ -11,6 +11,19 @@ use crate::app::{AppState, PlatformState};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
+/// Install saved LaserTrail history after `install_world_presentation` clears
+/// the loaded match's effects. Shared with the GPU-free app load regression.
+pub(crate) fn restore_saved_laser_trail_effects(
+    effects: &mut crate::app::presentation::state_owners::MatchEffectsPresentation,
+    saved: Option<&crate::sim::snapshot::SavedLaserTrails>,
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    if let Some(saved) = saved {
+        effects.restore_saved_laser_trails(saved, sim, rules);
+    }
+}
+
 /// A seek restores the verified simulation and keeps the camera, zoom,
 /// immutable assets and the match's original replay controller.
 #[expect(
@@ -282,6 +295,7 @@ pub(crate) fn commit_prepared_load(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
     );
+    let saved_laser_trails = committed.saved_laser_trails;
     crate::app::loading::transitions::install_world_presentation(
         &state.platform,
         &state.config,
@@ -297,6 +311,17 @@ pub(crate) fn commit_prepared_load(
         map,
         committed.presentation,
     );
+    // Phobos `TechnoExt`/`BulletExt`/`VoxelAnimExt` saves restore their
+    // `LaserTrailClass` vectors (including `LastLocation`) beside the loaded
+    // objects; install that history after the load reset cleared effects.
+    if let Some(runtime) = state.match_state.sim_runtime.runtime() {
+        restore_saved_laser_trail_effects(
+            state.match_state.match_presentation.effects_mut(),
+            saved_laser_trails.as_ref(),
+            &runtime.simulation,
+            &runtime.resources.rules,
+        );
+    }
     // MouseLoad5BE092 restores the radar as saved, TacticalMapAvailable
     // included, so the rebuilt radar starts from the loaded House's radar.
     let rules = crate::app::shell_rules::active_rules(

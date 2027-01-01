@@ -20,6 +20,11 @@ fn landed(jet: &Own, contact: bool) -> bool {
     contact && !jet.airborne && matches!(jet.mission, Some(MissionType::Sleep | MissionType::Guard))
 }
 
+// A busy bay is still a recovery option. Never reserve it for a waiting jet.
+fn wait_for_bay(hp: i32, strength: i32, busy: bool) -> bool {
+    busy && hp.saturating_mul(2) <= strength
+}
+
 pub(super) fn route(
     sim: &Simulation,
     rules: &RuleSet,
@@ -45,7 +50,7 @@ pub(super) fn route(
         let Some(ty) = sim.interner().object_type(jet.type_id, rules) else {
             return true;
         };
-        let last = state
+        let mut last = state
             .orders
             .get(&jet.id)
             .copied()
@@ -94,6 +99,37 @@ pub(super) fn route(
         if last.is_none() && !contact(pad.id) {
             return true;
         }
+        // A failed repair may also have sent a badly damaged jet back to its
+        // pad. Recheck the queue before releasing it to the strike planner. A
+        // lightly damaged one flies on, so an unpaid bay can't ground it.
+        if last.is_some_and(|o| o.kind == ENTER && o.target == pad.id)
+            && landed(jet, contact(pad.id))
+            && wait_for_bay(jet.hp, ty.strength, true)
+        {
+            state.orders.remove(&jet.id);
+            last = None;
+        }
+        // Queue on the pad, without claiming a slot or issuing a move.
+        // Re-evaluate actual availability every think, including when no
+        // safe takeoff point exists or the previous bay has been lost.
+        let mut busy = false;
+        let bay = last.is_none().then(|| view.own.iter().filter(|b| {
+            if !b.kind.building() || distance_sq(pad.cell, b.cell) > 32 * 32
+                || !facility(b).is_some_and(|t| t.unit_repair && !t.helipad)
+                || !sim.entities().get(b.id).is_some_and(|e|
+                    e.building_online() && !e.in_construction_bstate())
+            {
+                return false;
+            }
+            if claimed.contains(&b.id) || !available(b) {
+                busy = true;
+                return false;
+            }
+            true
+        }).min_by_key(near)).flatten();
+        if last.is_none() && bay.is_none() {
+            return !wait_for_bay(jet.hp, ty.strength, busy);
+        }
         // Leave room for takeoff and the transition to auto-return. Never divert
         // a sortie that is still coming home from its target.
         let staging = if last.is_none() {
@@ -120,6 +156,7 @@ pub(super) fn route(
                     && !view.own.iter().any(|u| distance_sq(u.cell, c) <= 4)
                     && !view.contacts().any(|e| distance_sq(e.cell, c) <= 100)
             }) else {
+                // A permanently blocked takeoff must not ground the jet forever.
                 return true;
             };
             point
@@ -189,20 +226,7 @@ pub(super) fn route(
             }
             return false;
         }
-        let Some(bay) = view
-            .own
-            .iter()
-            .filter(|b| {
-                b.kind.building()
-                    && facility(b).is_some_and(|t| t.unit_repair && !t.helipad)
-                    && !claimed.contains(&b.id)
-                    && available(b)
-                    && distance_sq(pad.cell, b.cell) <= 32 * 32
-            })
-            .min_by_key(near)
-        else {
-            return true;
-        };
+        let Some(bay) = bay else { return false };
         claimed.insert(bay.id);
         send(bay, APPROACH, staging);
         false
@@ -214,6 +238,69 @@ mod tests {
     use super::super::tests::{engineer_at, huts_view};
     use super::*;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    #[test]
+    fn only_badly_damaged_jets_wait_for_busy_repairs() {
+        assert!(wait_for_bay(75, 150, true));
+        assert!(!wait_for_bay(76, 150, true));
+        assert!(!wait_for_bay(25, 150, false));
+    }
+
+    #[test]
+    fn a_loaded_jet_waits_for_a_vehicle_then_uses_the_free_bay() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=PAD\n1=BAY\n[AircraftTypes]\n0=JET\n[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\n\
+             [PAD]\nStrength=1000\nHelipad=yes\nNumberOfDocks=4\nUnitReload=yes\n\
+             [BAY]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
+             [JET]\nAirportBound=yes\nStrength=150\nDock=PAD\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena_with_size(&rules, 17, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let pad = sim
+            .spawn_object("PAD", "Russians", 20, 20, 0, &rules)
+            .unwrap();
+        let bay = sim
+            .spawn_object("BAY", "Russians", 24, 24, 0, &rules)
+            .unwrap();
+        let jet = sim.spawn_object("JET", "Russians", 20, 20, 0, &rules).unwrap();
+        sim.entity_mut_for_test(jet).unwrap().seldom.radio_contacts.insert(pad);
+        let own = |id, name, kind, cell| Own {
+            kind, type_id: sim.interner().get(name).unwrap(), ..engineer_at(id, cell)
+        };
+        let mut view = huts_view(60, vec![
+            own(pad, "PAD", Kind::Building, (20, 20)),
+            own(bay, "BAY", Kind::Building, (24, 24)),
+            own(jet, "JET", Kind::Air, (20, 20)),
+            own(99, "TANK", Kind::Vehicle, (25, 24)),
+        ], vec![]);
+        view.own[2].mission = Some(MissionType::Sleep);
+        view.own[2].ammo_full = true;
+        view.own[2].hp = 45;
+        let mut state = ArmyState::default();
+        state.orders.insert(99, LastOrder {kind: ENTER, frame: 30, target: bay});
+        state.orders.insert(jet, LastOrder {kind: ENTER, frame: 30, target: pad});
+        for busy in [true, false] {
+            if !busy { state.orders.remove(&99); }
+            let mut strike = vec![&view.own[2]];
+            let mut orders = Orders::new(view.owner, 1, view.frame);
+            route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
+            assert!(strike.is_empty());
+            assert_eq!(orders.into_groups().is_empty(), busy);
+            assert_eq!(state.orders.get(&jet).map(|o| o.target), (!busy).then_some(bay));
+            view.frame += 30;
+        }
+        // With the facility gone the jet must be released, even if
+        // it was badly damaged when it joined the queue.
+        view.own.remove(1);
+        state.orders.clear();
+        let mut strike = vec![&view.own[1]];
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
+        assert_eq!(strike.len(), 1);
+        assert!(orders.into_groups().is_empty());
+    }
 
     #[test]
     fn service_only_on_return_then_back_to_pad_even_when_loaded() {

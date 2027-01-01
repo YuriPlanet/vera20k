@@ -292,6 +292,261 @@ fn an_airfield_guard_first_puts_a_guarding_aircraft_with_a_target_to_sleep() {
     }
 }
 
+/// [`RULES`] with the Phobos switch set either way.
+fn phobos_rules(phobos: bool) -> RuleSet {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        &RULES.replace("[General]\n", &format!("[General]\nPhobos={phobos}\n")),
+    ))
+    .expect("rules");
+    assert_eq!(rules.phobos(), phobos);
+    rules
+}
+
+/// Gives the airfield's house money: a repair step costs at least one credit.
+fn fund(sim: &mut Simulation) {
+    let parts = sim.test_parts_mut();
+    let owner = parts.interner.intern("Americans");
+    let house = parts.houses.get_mut(&owner).unwrap();
+    house.economy_mut_for_test().set_credits_for_test(100_000);
+}
+
+fn set_health(sim: &mut Simulation, id: u64, health: i32) {
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(health);
+}
+
+/// An airfield repairs a parked aircraft that lost Health on its pad with
+/// full Ammo (`0x44985B`). Without Phobos its Guard asks only the first
+/// contact, and only about Ammo and Target (`0x00449970..0x004499B5`).
+#[test]
+fn an_airfield_repairs_a_damaged_aircraft_on_its_pad_with_phobos() {
+    for phobos in [false, true] {
+        let rules = phobos_rules(phobos);
+        let (mut sim, orca, airfield) = spent_orca(&rules, true);
+        fund(&mut sim);
+        let seen = run_cycle(&mut sim, &rules, orca, airfield);
+        assert!(seen.reloaded, "Phobos={phobos}: {seen:?}");
+        set_health(&mut sim, orca, 100);
+        let repaired = (0..3000).any(|_| {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+            let health = sim.test_parts().substrate.entities.health(orca).unwrap();
+            health.current() == 150
+        });
+        assert_eq!(repaired, phobos, "Phobos={phobos}");
+    }
+}
+
+fn height(sim: &Simulation, id: u64) -> i32 {
+    air_movement::current_fly_height(
+        sim.test_parts().substrate.entities.get(id).unwrap(),
+        false,
+        sim.test_parts().map.resolved_terrain.as_ref(),
+    )
+}
+
+/// Two reloaded Orcas on their pads, a far enemy, and the airfield: its first
+/// contact, its second, the enemy, the airfield.
+fn two_parked_orcas(rules: &RuleSet, human: bool) -> (Simulation, [u64; 2], u64, u64) {
+    let (mut sim, orca, airfield) = spent_orca(rules, human);
+    fund(&mut sim);
+    let mate = sim
+        .spawn_object_at_height("ORCA", "Americans", 24, 16, 0, 0, rules)
+        .expect("second aircraft");
+    let entity = sim.test_parts_mut().substrate.entities.get_mut(mate);
+    entity.unwrap().ammo_mut().unwrap().set_current_for_test(0);
+    for id in [orca, mate] {
+        assert!(run_cycle(&mut sim, rules, id, airfield).reloaded);
+    }
+    let field = sim.test_parts().substrate.entities.get(airfield).unwrap();
+    let contacts = &field.seldom.radio_contacts;
+    let parked = [contacts.slot(0).unwrap(), contacts.slot(1).unwrap()];
+    assert!(parked.contains(&orca) && parked.contains(&mate));
+    let victim = sim
+        .spawn_object("VICTIM", "Russians", 40, 30, 0, rules)
+        .expect("target");
+    (sim, parked, victim, airfield)
+}
+
+/// An aircraft ordered to attack leaves its pad while the airfield repairs
+/// another one, on whichever frame of the airfield's visits the order comes.
+#[test]
+fn an_attack_order_reaches_a_parked_aircraft_with_phobos() {
+    use crate::sim::command::Command;
+    for (phobos, ares, human) in [
+        (false, false, true),
+        (true, false, true),
+        (true, false, false),
+        (true, true, true),
+        (true, true, false),
+    ] {
+        let mut rules = phobos_rules(phobos);
+        rules.set_ares_form_for_test(ares);
+        for (flyer, lead) in (0..2).flat_map(|flyer| (0..5).map(move |lead| (flyer, lead))) {
+            let (mut sim, parked, victim, airfield) = two_parked_orcas(&rules, human);
+            set_health(&mut sim, parked[1 - flyer], 1);
+            let due = |sim: &Simulation| {
+                (!phobos || mission(sim, airfield) == Some(MissionType::Repair))
+                    && frames_to_dispatch(sim, airfield) <= lead
+            };
+            let waited = (0..1000).any(|_| {
+                let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+                due(&sim)
+            });
+            let case = format!(
+                "Phobos={phobos} Ares={ares} human={human} contact {flyer}, {lead} frames ahead"
+            );
+            assert!(waited, "{case}: the airfield never visits");
+            let order = Command::Attack {
+                attacker_id: parked[flyer],
+                target_id: victim,
+            };
+            assert!(sim.apply_command("Americans", &order, Some(&rules)));
+            let left = (0..60).any(|_| {
+                let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+                height(&sim, parked[flyer]) > 0
+            });
+            assert!(left, "{case}: {:?}", mission(&sim, parked[flyer]));
+        }
+    }
+}
+
+/// Undamaged, reloaded aircraft stay on their pads and in contact through the
+/// airfield's repeated Repair visits. `ExtendedAircraftMissions.UnlandDamage=`
+/// changes nothing: it replaces only the crash of an aircraft without a dock.
+#[test]
+fn parked_aircraft_stay_on_their_pads_with_phobos() {
+    for extended in ["", "ExtendedAircraftMissions.UnlandDamage=1\n"] {
+        for (phobos, ares) in [(false, false), (true, false), (true, true)] {
+            for human in [true, false] {
+                let rules = |extended: &str| {
+                    let text = RULES.replace(
+                        "[General]\n",
+                        &format!("[General]\nPhobos={phobos}\n{extended}"),
+                    );
+                    let mut rules = RuleSet::from_ini(&IniFile::from_str(&text)).expect("rules");
+                    rules.set_phobos_for_test(phobos);
+                    rules.set_ares_form_for_test(ares);
+                    rules
+                };
+                // Parked under the plain rules, so only the Repair visits
+                // that follow can meet `extended`.
+                let (mut sim, parked, _, airfield) = two_parked_orcas(&rules(""), human);
+                let rules = rules(extended);
+                for frame in 0..1500 {
+                    let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+                    for id in parked {
+                        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
+                        assert!(
+                            height(&sim, id) == 0
+                                && !air_movement::fly_moving(entity)
+                                && entity.seldom.radio_contacts.contains(airfield),
+                            "Phobos={phobos} Ares={ares} human={human} {extended:?} frame {frame}: \
+                             {:?}",
+                            mission(&sim, id)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `ExtendedAircraftMissions.UnlandDamage=` 0 or more: an airborne aircraft
+/// whose airfield is gone circles instead of crashing (`0x4179F7`, `0x417B82`).
+/// With Phobos off the key has no effect.
+#[test]
+fn an_aircraft_without_a_dock_circles_only_with_unland_damage() {
+    for (phobos, extended, crashes) in [
+        (true, "", true),
+        (true, "ExtendedAircraftMissions.UnlandDamage=0\n", false),
+        (false, "ExtendedAircraftMissions.UnlandDamage=0\n", true),
+    ] {
+        let text = RULES.replace("[General]\n", &format!("[General]\n{extended}"));
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&text)).expect("rules");
+        rules.set_phobos_for_test(phobos);
+        let mut sim = Simulation::new();
+        let owner = sim.test_parts_mut().interner.intern("Americans");
+        sim.test_parts_mut()
+            .houses
+            .register(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+        let orca = sim
+            .spawn_object_at_height("ORCA", "Americans", 24, 12, 0, 0, &rules)
+            .expect("aircraft");
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(orca);
+        let entity = entity.unwrap();
+        entity.ammo_mut().unwrap().set_current_for_test(0);
+        entity.position.set_exact_z_leptons_for_test(Some(1500));
+        let gone = (0..600).any(|_| {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+            sim.test_parts()
+                .substrate
+                .entities
+                .get(orca)
+                .is_none_or(|_| {
+                    sim.test_parts()
+                        .substrate
+                        .entities
+                        .health(orca)
+                        .unwrap()
+                        .current()
+                        <= 0
+                })
+        });
+        assert_eq!(gone, crashes, "Phobos={phobos} {extended:?}");
+        if !crashes {
+            assert!(height(&sim, orca) > 0);
+            assert_eq!(mission(&sim, orca), Some(MissionType::AreaGuard));
+        }
+    }
+}
+
+/// An aircraft that holds a Target without an order, outside a team: when the
+/// airfield's visit comes before its own Guard visit, it stays asleep on its
+/// pad. The original does so to its first contact only
+/// ([`an_airfield_guard_first_puts_a_guarding_aircraft_with_a_target_to_sleep`]).
+#[test]
+fn an_unordered_target_can_leave_any_parked_aircraft_asleep_with_phobos() {
+    for (phobos, contact, sleeps) in [(false, 0, true), (false, 1, false), (true, 1, true)] {
+        let rules = phobos_rules(phobos);
+        let (mut sim, parked, victim, airfield) = two_parked_orcas(&rules, true);
+        let id = parked[contact];
+        for _ in 0..3000 {
+            if mission(&sim, airfield) == Some(MissionType::Guard)
+                && frames_to_dispatch(&sim, airfield) <= 0
+                && frames_to_dispatch(&sim, id) >= 3
+            {
+                break;
+            }
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+        }
+        set_target(&mut sim, id, victim);
+        let left = (0..900).any(|_| {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+            height(&sim, id) > 0
+        });
+        assert_eq!(!left, sleeps, "Phobos={phobos} contact {contact}");
+        if sleeps {
+            assert_eq!(mission(&sim, id), Some(MissionType::Sleep));
+            let order = crate::sim::command::Command::Attack {
+                attacker_id: id,
+                target_id: victim,
+            };
+            assert!(sim.apply_command("Americans", &order, Some(&rules)));
+            let left = (0..60).any(|_| {
+                let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+                height(&sim, id) > 0
+            });
+            assert!(left, "Phobos={phobos} contact {contact}: an order wakes it");
+        }
+    }
+}
+
 /// Building4422F9 saves all four contacts before Destroy/Stun clears the
 /// live radio links. Its NowDead4425B6 continuation must still enter every
 /// aircraft's receiver, including the normal death effects and UnInit.
@@ -913,6 +1168,100 @@ fn stop_on_a_landing_aircraft_with(fix: bool) -> Vec<(i32, (u16, u16), Option<Mi
     trace
 }
 
+/// Stop on a spent aircraft on its way home. Natively it breaks the contact
+/// with the pad and takes the destination, and the aircraft has to ask again
+/// before it flies on. With Phobos (hook `0x4C75DA`) it flies on as if no
+/// order had come.
+#[test]
+fn phobos_stop_lets_a_returning_aircraft_fly_on() {
+    use crate::sim::command::Command;
+    let fly = |phobos: bool, stop: bool| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("rules");
+        rules.set_phobos_for_test(phobos);
+        let (mut sim, orca, airfield) = spent_orca(&rules, true);
+        let linked = |sim: &Simulation| {
+            let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+            entity.seldom.radio_contacts.slot(0) == Some(airfield)
+        };
+        for _ in 0..50 {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+        }
+        assert!(linked(&sim) && mission(&sim, orca) == Some(MissionType::Enter));
+        if stop {
+            let stop = Command::Stop { entity_id: orca };
+            assert!(sim.apply_command("Americans", &stop, Some(&rules)));
+            assert_eq!(linked(&sim), phobos);
+        }
+        (0..200)
+            .map(|_| {
+                let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+                let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+                (
+                    format!("{:?}", entity.position),
+                    entity.navigation.nav_com(),
+                    linked(&sim),
+                    mission(&sim, orca),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fly(true, true), fly(true, false));
+    assert_ne!(fly(false, true), fly(false, false));
+}
+
+/// Stop on an airfield's aircraft with ammo on its way to a target. With
+/// Phobos it is on its way home in the same frame; natively it hangs without
+/// a destination until its next mission dispatch.
+#[test]
+fn phobos_stop_sends_an_attacking_aircraft_home_at_once() {
+    use crate::sim::command::Command;
+    for phobos in [false, true] {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("rules");
+        rules.set_phobos_for_test(phobos);
+        let (mut sim, orca, airfield) = spent_orca(&rules, true);
+        let _ = run_cycle(&mut sim, &rules, orca, airfield);
+        let victim = sim
+            .spawn_object("VICTIM", "Russians", 60, 40, 0, &rules)
+            .expect("target");
+        advance_until_dispatch_leads(&mut sim, &rules, orca, airfield, 4);
+        set_target(&mut sim, orca, victim);
+        assert!((0..200).any(|_| {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+            sim.test_parts()
+                .substrate
+                .entities
+                .get(orca)
+                .unwrap()
+                .position
+                .rx()
+                > 18
+        }));
+        assert_eq!(mission(&sim, orca), Some(MissionType::Attack));
+        let stop = Command::Stop { entity_id: orca };
+        assert!(sim.apply_command("Americans", &stop, Some(&rules)));
+        let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+        assert!(
+            sim.test_parts()
+                .substrate
+                .entities
+                .attack_target_of(orca)
+                .is_none()
+        );
+        if phobos {
+            assert_eq!(mission(&sim, orca), Some(MissionType::Enter));
+            assert_eq!(entity.seldom.radio_contacts.slot(0), Some(airfield));
+        } else {
+            assert_eq!(mission(&sim, orca), Some(MissionType::Attack));
+            assert_eq!(entity.navigation.nav_com(), None);
+        }
+        for _ in 0..200 {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+        }
+        let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+        assert_eq!((entity.position.rx(), entity.position.ry()), (10, 10));
+    }
+}
+
 #[test]
 #[ignore = "physical retail map, rules and art (RA2_DIR)"]
 fn attack_loop_on_an_airfield_cannot_hurry_reload_or_free_a_pad_with_the_fix() {
@@ -1072,4 +1421,63 @@ fn attack_loop_on_an_airfield_cannot_hurry_reload_or_free_a_pad_with_the_fix() {
         assert_eq!(lost_pad, !fix);
         assert_eq!(stacked, !fix);
     }
+}
+
+/// With Phobos on, a veteran of a `FASTER` type flies its sortie at the bonus
+/// speed and still stops on its pad, in contact and reloaded, where a rookie
+/// does.
+#[test]
+fn a_faster_veteran_flies_its_sortie_and_lands_on_its_pad_with_phobos() {
+    use crate::sim::command::Command;
+    let text = RULES
+        .replace("[General]\n", "[General]\nPhobos=yes\nVeteranSpeed=1.2\n")
+        .replace("[ORCA]\n", "[ORCA]\nVeteranAbilities=FASTER\n");
+    let rules = RuleSet::from_ini(&IniFile::from_str(&text)).expect("rules");
+    assert!(rules.phobos());
+    let mut sorties = Vec::new();
+    for rank in [0, 100] {
+        let (mut sim, orca, airfield) = spent_orca(&rules, true);
+        let victim = sim
+            .spawn_object("VICTIM", "Russians", 40, 30, 0, &rules)
+            .expect("target");
+        assert!(run_cycle(&mut sim, &rules, orca, airfield).reloaded);
+        let plane = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut(orca)
+            .unwrap();
+        plane.veterancy.set_rank_for_test(rank);
+        let order = Command::Attack {
+            attacker_id: orca,
+            target_id: victim,
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        let mut spent = false;
+        let frames = (0..4000).find(|_| {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+            let plane = sim.test_parts().substrate.entities.get(orca).unwrap();
+            let height = air_movement::current_fly_height(
+                plane,
+                false,
+                sim.test_parts().map.resolved_terrain.as_ref(),
+            );
+            let rounds = plane.ammo().unwrap().current();
+            spent |= rounds == 0;
+            spent && rounds == 1 && height == 0 && !air_movement::fly_moving(plane)
+        });
+        let plane = sim.test_parts().substrate.entities.get(orca).unwrap();
+        assert!(plane.seldom.radio_contacts.contains(airfield));
+        let pad = (
+            plane.position.rx(),
+            plane.position.ry(),
+            plane.position.exact_z_leptons(),
+        );
+        sorties.push((frames.expect("it reloads on its pad"), pad));
+    }
+    assert!(
+        sorties[1].0 < sorties[0].0,
+        "the veteran is back sooner: {sorties:?}"
+    );
+    assert_eq!(sorties[1].1, sorties[0].1, "on the same pad");
 }

@@ -28,6 +28,7 @@ pub enum MenuPick {
     Profile(usize),
     CustomizeProfiles,
     CopilotOff,
+    ToggleAutomation,
     Copilot(usize),
 }
 

@@ -285,6 +285,10 @@ pub struct LauncherConfig {
     pub ui_lang: Option<String>,
     pub translate_lang: String,
     pub active_mod: Option<String>,
+    /// An explicit Original YR choice must survive a restart, even if the
+    /// game has a different mod saved in its own profile.
+    #[serde(default)]
+    pub original_game: bool,
     #[serde(default)]
     pub custom_maps_dir: Option<String>,
     #[serde(default)]
@@ -323,7 +327,7 @@ pub struct LauncherConfig {
     pub skipped_engine_version: Option<String>,
     #[serde(default)]
     pub skipped_launcher_version: Option<String>,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub discord_rpc_enabled: bool,
     #[serde(default)]
     pub discord_app_id: Option<String>,
@@ -406,6 +410,7 @@ impl Default for LauncherConfig {
             ui_lang: None,
             translate_lang: "EN".to_string(),
             active_mod: None,
+            original_game: false,
             custom_maps_dir: None,
             hide_on_launch: false,
             lobby_url: default_lobby_url(),
@@ -425,7 +430,7 @@ impl Default for LauncherConfig {
             share_launcher_counts: false,
             skipped_engine_version: None,
             skipped_launcher_version: None,
-            discord_rpc_enabled: false,
+            discord_rpc_enabled: true,
             discord_app_id: None,
             audio_cues_enabled: true,
             audio_cues_volume: default_audio_cues_volume(),
@@ -726,6 +731,32 @@ fn installed_profile(vera_bin: Option<&str>) -> (PathBuf, Option<PathBuf>) {
 /// logs and replays still belong to the normal working directory.
 pub fn vera_profile_dir(vera_bin: Option<&str>) -> PathBuf {
     installed_profile(vera_bin).0
+}
+
+// Slash cannot be a mod folder. A saved stack must be resolved as a unit
+// by the engine, never as only its first layer.
+pub const PROFILE_MODS: &str = "/profile";
+
+pub fn game_mods(vera_bin: Option<&str>) -> Vec<String> {
+    let platform = platform_profile();
+    let root = program_folder(vera_bin).unwrap_or(&platform);
+    vera20k_util::util::config::GameConfig::for_installation(root, &platform)
+        .map(|cfg| cfg.paths.mod_order().to_vec())
+        .unwrap_or_default()
+}
+
+impl LauncherConfig {
+    pub fn restore_mod_choice(&mut self) {
+        if self.original_game {
+            self.active_mod = None;
+        } else if self.active_mod.is_none() || self.active_mod.as_deref() == Some(PROFILE_MODS) {
+            self.active_mod = match game_mods(self.vera_bin.as_deref()).as_slice() {
+                [] => None,
+                [folder] => Some(folder.clone()),
+                _ => Some(PROFILE_MODS.into()),
+            };
+        }
+    }
 }
 
 fn find_in_path(exe_name: &str) -> Option<PathBuf> {
@@ -1227,6 +1258,43 @@ mod tests {
     }
 
     #[test]
+    fn launcher_mod_choice_preserves_stock_and_saved_game_stacks() {
+        let root = std::env::temp_dir().join(format!("vera-mod-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("VERA.INI"), "[Paths]\nMod=Winter Ops\n").unwrap();
+        let mut cfg = LauncherConfig {
+            vera_bin: Some(root.join("vera20k").to_string_lossy().into_owned()),
+            ..LauncherConfig::default()
+        };
+        cfg.restore_mod_choice();
+        assert_eq!(cfg.active_mod.as_deref(), Some("Winter Ops"));
+        cfg.original_game = true;
+        cfg.restore_mod_choice();
+        assert!(cfg.active_mod.is_none());
+        cfg.original_game = false;
+        fs::write(
+            root.join("VERA.INI"),
+            "[Paths]\nMod=Winter Ops\n[MultiMod]\nFollowsMod=yes\n0=Winter Ops\n1=Extra\n",
+        )
+        .unwrap();
+        cfg.restore_mod_choice();
+        assert_eq!(cfg.active_mod.as_deref(), Some(PROFILE_MODS));
+        cfg.active_mod = Some("Another".into());
+        cfg.restore_mod_choice();
+        assert_eq!(cfg.active_mod.as_deref(), Some("Another"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discord_is_on_by_default_and_saved_off_stays_off() {
+        let mut cfg = LauncherConfig::default();
+        assert!(cfg.discord_rpc_enabled);
+        cfg.discord_rpc_enabled = false;
+        let saved = serde_json::to_vec(&cfg).unwrap();
+        assert!(!serde_json::from_slice::<LauncherConfig>(&saved).unwrap().discord_rpc_enabled);
+    }
+
+    #[test]
     fn older_config_json_defaults_hide_on_launch_to_false() {
         let raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Halvor","uiLang":"en","translateLang":"EN","activeMod":null}"#;
         let cfg: LauncherConfig = serde_json::from_str(raw).unwrap();
@@ -1289,7 +1357,7 @@ mod tests {
         assert!(!cfg.share_launcher_counts);
         assert!(cfg.skipped_engine_version.is_none());
         assert!(cfg.skipped_launcher_version.is_none());
-        assert!(!cfg.discord_rpc_enabled);
+        assert!(cfg.discord_rpc_enabled);
         assert!(cfg.discord_app_id.is_none());
         assert!(cfg.audio_cues_enabled);
         assert_eq!(cfg.audio_cues_volume, 70);

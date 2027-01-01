@@ -104,7 +104,7 @@ fn building_aim_directions_match_the_original() {
                 _ => ("TGT", EntityCategory::Structure),
             };
             place(&mut sim, 2, kind, category, &target["location"]);
-            if category == EntityCategory::Structure {
+            if category.is_structure() {
                 sim.substrate
                     .entities
                     .get_mut(2)
@@ -464,7 +464,8 @@ fn building_voxel_barrel_shot_origin_matches_the_original_flh() {
         let heading = input["heading"].as_u64().unwrap() as u16;
         let elevation = input["elevation"].as_u64().unwrap() as u16;
         let body_facing = FacingClass::new(heading, 0);
-        let (building, building_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
+        let (building, building_facing) =
+            sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
         *building_facing = body_facing;
         building.set_barrel_elevation_for_test(FacingClass::new(elevation, 0));
         for _ in 0..input["burst"].as_u64().unwrap() {

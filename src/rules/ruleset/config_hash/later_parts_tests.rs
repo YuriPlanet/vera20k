@@ -38,6 +38,20 @@ fn the_digest_folds_every_later_part_after_the_inline_ones() {
 }
 
 #[test]
+fn phobos_build_limit_group_part_is_droppable_for_saves_of_its_layout() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=A\n[A]\nStrength=100\n\
+         BuildLimitGroup.Types=A\nBuildLimitGroup.Nums=1\n",
+    ))
+    .unwrap();
+    let part = LATER_PARTS.last().expect("later parts");
+    assert_eq!(part.tag, "phobos-build-limit-group-v1");
+    let without = rules.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
+    assert_ne!(rules.simulation_config_hash(), without);
+    assert!(rules.matches_save_without_newest_parts(part.under, without));
+}
+
+#[test]
 fn a_part_that_folds_nothing_keeps_the_digest_and_its_tag_goes_in_with_a_value() {
     let rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
     let none = rules.digest_with(&[]);
@@ -79,6 +93,39 @@ fn a_save_check_drops_only_the_newest_parts_of_the_save_layout() {
 }
 
 #[test]
+fn multiweapon_keeps_default_rules_and_accepts_pre_extension_saves() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n",
+    ))
+    .unwrap();
+    let index = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-multiweapon-warp-v1")
+        .unwrap();
+    let through = &LATER_PARTS[..=index];
+    let previous = &LATER_PARTS[..index];
+    assert!(rules.phobos());
+    rules.object_list[0].set_phobos_voice_weapon_states(vec![None; 2], vec![None; 2]);
+    assert_eq!(rules.digest_with(through), rules.digest_with(previous));
+    rules.object_list[0].warp_in_weapon = Some("W0".to_string());
+    let before = rules.digest_with(previous);
+    assert_ne!(rules.digest_with(through), before);
+    assert!(rules.matches_without_newest(through, 0x8FD1_415D, before));
+    assert!(!rules.matches_without_newest(through, 0x9105_1694, before));
+
+    // A save from the merged MultiWeapon part still matches the full digest:
+    // later main parts fold nothing on these defaults.
+    let end = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-multiweapon-selection-range-v1")
+        .unwrap();
+    let merged = &LATER_PARTS[..=end];
+    let main_only = rules.digest_with(&LATER_PARTS[..index]);
+    assert_eq!(rules.digest_with(LATER_PARTS), rules.digest_with(merged));
+    assert!(rules.matches_without_newest(merged, 0x8FD1_415D, main_only));
+}
+
+#[test]
 fn later_part_tags_are_unique_and_versioned() {
     let mut tags = BTreeSet::new();
     for part in LATER_PARTS {
@@ -110,6 +157,9 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     "NoCursor.HotSpot",
     // Phobos's unit description, which only a tooltip shows.
     "UIDescription",
+    // Phobos LaserTrail ART attachments and VoxelAnim trails: visual effects only.
+    "LaserTrail.Types",
+    "LaserTrail0.Type",
 ];
 
 #[test]

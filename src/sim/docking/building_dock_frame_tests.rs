@@ -426,3 +426,216 @@ fn a_computer_tank_waits_for_service_before_returning_to_its_post() {
     }
     panic!("tank did not finish service");
 }
+
+fn robot_tank_rules() -> RuleSet {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nRepairPercent=15%\nRepairStep=8\nURepairRate=.016\n\
+         HoverHeight=120\nHoverDampen=40%\nHoverBob=.04\nHoverBoost=150%\n\
+         HoverAcceleration=.02\nHoverBrake=.03\n\
+         [AudioVisual]\nGravity=6\n[Enter]\nRate=.016\n[Repair]\nRate=.016\n[Guard]\nRate=.03\n\
+         [VehicleTypes]\n0=ROBO\n[BuildingTypes]\n0=GADEPT\n1=GAPOWR\n[Warheads]\n0=AP\n\
+         [ROBO]\nCost=600\nStrength=300\nArmor=none\nSpeed=10\nROT=10\nSight=6\n\
+         Owner=Americans\nSpeedType=Hover\nMovementZone=AmphibiousDestroyer\n\
+         Locomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n\
+         [GADEPT]\nUnitRepair=yes\nNumberImpassableRows=1\nStrength=1000\nPower=-25\n\
+         Powered=yes\nOwner=Americans\n\
+         [GAPOWR]\nStrength=750\nPower=200\nOwner=Americans\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &crate::rules::ini_parser::IniFile::from_str(
+            "[GADEPT]\nFoundation=3x3\n[GAPOWR]\nFoundation=2x2\n",
+        ),
+    )
+    .unwrap()
+}
+
+/// A Robot Tank with 100 of 300 health, ordered onto the depot and already
+/// switched off over the pad, still at cruise height.
+fn robot_tank_over_the_pad(rules: &RuleSet, odd_id: bool) -> (Simulation, u64, u64) {
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 31);
+    sim.set_input_delay_ticks(0);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut_for_test()
+        .add_credits(20_000);
+    sim.spawn_object("GAPOWR", "Russians", 27, 27, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 20, 20, 0, rules)
+        .unwrap();
+    let depot = sim
+        .spawn_object("GADEPT", "Americans", 10, 10, 0, rules)
+        .unwrap();
+    let place = |sim: &mut Simulation, x| sim.spawn_object("ROBO", "Americans", x, 11, 0, rules);
+    let mut tank = place(&mut sim, 15).unwrap();
+    if (native_id(&sim, tank) & 1 == 1) != odd_id {
+        tank = place(&mut sim, 18).unwrap();
+    }
+    assert_eq!(native_id(&sim, tank) & 1 == 1, odd_id);
+    for _ in 0..60 {
+        advance(&mut sim, rules);
+    }
+    assert!(
+        height(&sim, tank) > 60,
+        "the Robot Tank rides on its cushion"
+    );
+    let ap = sim.interner.intern("AP");
+    sim.commit_direct_damage_receiver(
+        rules,
+        None,
+        EntityDamageEvent::direct_receiver(
+            tank,
+            200,
+            0,
+            0,
+            None,
+            ap,
+            ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        ),
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(health(&sim, tank), 100);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::clicked_mission(
+            tank,
+            MissionType::Enter,
+            crate::sim::combat::TargetKind::Entity(depot),
+        ),
+        Some(rules)
+    ));
+    for _ in 0..600 {
+        advance(&mut sim, rules);
+        if !powered(&sim, tank) {
+            assert!(linked(&sim, depot, tank));
+            assert!(height(&sim, tank) > 60, "power goes off at cruise height");
+            return (sim, depot, tank);
+        }
+    }
+    panic!("the depot never switched the Robot Tank off");
+}
+
+fn height(sim: &Simulation, id: u64) -> i32 {
+    let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
+    let cells = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    crate::sim::movement::air_movement::queried_flight_height(
+        entity,
+        status.on_bridge(),
+        cells.as_ref(),
+    )
+}
+
+fn native_id(sim: &Simulation, id: u64) -> i32 {
+    sim.substrate.entities.get(id).unwrap().native_unique_id()
+}
+
+fn health(sim: &Simulation, id: u64) -> i32 {
+    sim.substrate.entities.health(id).unwrap().current()
+}
+
+fn powered(sim: &Simulation, id: u64) -> bool {
+    let entity = sim.substrate.entities.get(id).unwrap();
+    entity.locomotor.as_ref().unwrap().is_powered()
+}
+
+/// A Robot Tank sinks onto the pad before the first paid repair step, is
+/// repaired to full strength on the ground, then rises and drives off.
+/// An object ID's parity selects one of two bob periods, so both are flown.
+#[test]
+fn a_robot_tank_is_repaired_only_after_it_lands() {
+    let rules = robot_tank_rules();
+    for odd_id in [false, true] {
+        let (mut sim, depot, tank) = robot_tank_over_the_pad(&rules, odd_id);
+        let owner = sim.interner.intern("Americans");
+        let credits = sim.houses[&owner].economy().credits();
+        let mut descent = 0;
+        while height(&sim, tank) > 0 {
+            assert_eq!(health(&sim, tank), 100, "no repair above the ground");
+            assert_eq!(sim.houses[&owner].economy().credits(), credits);
+            assert!(!powered(&sim, tank) && linked(&sim, depot, tank));
+            advance(&mut sim, &rules);
+            descent += 1;
+            assert!(descent < 60, "the Robot Tank never lands");
+        }
+        assert!(descent > 1);
+        let mut wait = 0;
+        while health(&sim, tank) == 100 {
+            advance(&mut sim, &rules);
+            wait += 1;
+            assert!(wait <= 5, "service starts once the tank is down");
+        }
+        assert!(sim.houses[&owner].economy().credits() < credits);
+        let mut frames = 0;
+        while linked(&sim, depot, tank) {
+            assert!(!powered(&sim, tank) && height(&sim, tank) == 0);
+            advance(&mut sim, &rules);
+            frames += 1;
+            assert!(frames < 2000, "service never ends");
+        }
+        assert_eq!(health(&sim, tank), 300);
+        for _ in 0..300 {
+            advance(&mut sim, &rules);
+        }
+        let position = &sim.substrate.entities.get(tank).unwrap().position;
+        assert!(!((10..13).contains(&position.rx()) && (10..13).contains(&position.ry())));
+        assert!(powered(&sim, tank) && height(&sim, tank) > 60);
+    }
+}
+
+/// A Move order given while the Robot Tank is still sinking ends the visit
+/// without trapping it: it gets away, and a later visit repairs it. When its
+/// power returns is left open: `0x00742F65` asks ILocomotion+60 there too, and
+/// `unit_destination_power_on` still reads the powered byte.
+#[test]
+fn a_robot_tank_ordered_away_while_landing_can_return_for_repair() {
+    let rules = robot_tank_rules();
+    let (mut sim, depot, tank) = robot_tank_over_the_pad(&rules, false);
+    for _ in 0..3 {
+        advance(&mut sim, &rules);
+    }
+    assert!(height(&sim, tank) > 0);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: tank,
+            target_rx: 5,
+            target_ry: 15
+        },
+        Some(&rules)
+    ));
+    for _ in 0..300 {
+        advance(&mut sim, &rules);
+    }
+    let position = &sim.substrate.entities.get(tank).unwrap().position;
+    assert_eq!((position.rx(), position.ry()), (5, 15));
+    assert!(!linked(&sim, depot, tank));
+    assert!(health(&sim, tank) < 300, "still damaged for the next visit");
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::clicked_mission(
+            tank,
+            MissionType::Enter,
+            crate::sim::combat::TargetKind::Entity(depot),
+        ),
+        Some(&rules)
+    ));
+    for _ in 0..3000 {
+        advance(&mut sim, &rules);
+        if health(&sim, tank) == 300 && !linked(&sim, depot, tank) {
+            return;
+        }
+    }
+    panic!("the depot never served the returning Robot Tank");
+}

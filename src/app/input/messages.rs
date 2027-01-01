@@ -1622,6 +1622,9 @@ pub fn show_status_notices(
     };
     let replay = match_diagnostics.playback_status();
     ctx.sync_view();
+    if crate::render::gpu_memory::take_picture_hd_oom_notice() {
+        post_silent_grey_notice(ctx, &crate::i18n::tr("VERA:HdPictureMemoryFallback"));
+    }
     let now = ctx.now_ms;
     let font = ctx.bit_font;
     let list = &mut ctx.messages.list;

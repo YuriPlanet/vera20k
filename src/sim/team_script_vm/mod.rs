@@ -1179,6 +1179,13 @@ impl TeamScriptVm {
             .map(|metadata| metadata.loadable())
     }
 
+    /// Whether the member's team has `target` as its focus.
+    pub(crate) fn member_team_focuses(&self, entity_id: u64, target: TeamTarget) -> bool {
+        self.teams
+            .of_member(entity_id)
+            .is_some_and(|team| team.focus == Some(target))
+    }
+
     /// The TeamType's `TransportsReturnOnUnload=` (`+0xF4`), false for a
     /// team without one.
     fn transports_return_on_unload(&self, team: &TeamScriptState) -> bool {

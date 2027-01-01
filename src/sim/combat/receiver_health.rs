@@ -301,10 +301,14 @@ fn commit_psychedelic(
         duration: value,
         activates: true,
     });
-    let target = entities.get_mut(event.target_id)?;
-    target
-        .berserk_mut()
-        .apply_psychedelic(transition.duration, transition.activates);
+    if !entities.apply_psychedelic(
+        event.target_id,
+        transition.duration,
+        transition.activates,
+    ) {
+        return None;
+    }
+    let target = entities.get(event.target_id)?;
     let hostile = hostile_source(alliances, interner, event, target.owner(), source_owner);
     Some(ReceiverHealthCommit {
         positive_postlude: Some((value, true, hostile)),
@@ -508,7 +512,7 @@ pub(super) fn commit_receiver_health(
         let (target, hot) = world.substrate.entities.get_with_hot(target_id)?;
         let ty = world.interner.object_type(target.type_ref(), rules)?;
         let category = target.category();
-        let entry_frame = (category == EntityCategory::Structure).then(|| {
+        let entry_frame = (category.is_structure()).then(|| {
             crate::sim::building_art::receiver_body_frame(
                 target,
                 hot.health(),
@@ -525,7 +529,7 @@ pub(super) fn commit_receiver_health(
         };
         (facts, entry_frame)
     };
-    let building_no_c4 = target.category == EntityCategory::Structure && !target.ty.can_c4;
+    let building_no_c4 = target.category.is_structure() && !target.ty.can_c4;
     let calls_possible = execute_world_callbacks
         && (world.trigger_runtime.has_any_module_listener()
             || world.trigger_runtime.module_decides(EVENT_TAKE_DAMAGE)
@@ -546,8 +550,17 @@ pub(super) fn commit_receiver_health(
     let mut state = damage::DamageState::Unaffected;
     #[cfg(any(test, feature = "test-support"))]
     let mut reached_exact_zero = false;
-    if let Some(mut hit) = ObjectHit::admit(
-        world.substrate.entities.health(target_id),
+    let health = world.substrate.entities.health(target_id);
+    // Phobos `ObjectClass_ReceiveDamage_DyingFix` (`0x005F53AA`): an object
+    // with no Health left answers PostMortem. Natively it answers Unaffected,
+    // and Techno's exact-zero test (`0x0070202E`) runs the whole death again.
+    if rules.phobos()
+        && receive_outcome.reached_survivor_postlude
+        && health.is_some_and(|health| health.current() <= 0)
+    {
+        state = damage::DamageState::AlreadyDead;
+    } else if let Some(mut hit) = ObjectHit::admit(
+        health,
         packet,
         receive_outcome.apply_object_damage,
         building_no_c4,
@@ -750,11 +763,3 @@ pub(super) fn commit_receiver_health(
     )?;
     Some(commit)
 }
-
-/// Accepted Psychedelic-warhead state owned by TechnoClass: the berserk byte
-/// (`Techno+0x298`) and its time, the signed dword at `+0x29C`. The receiver's
-/// Psychedelic arm starts it ([`Self::start`]) and `TechnoClass::AI_Update`
-/// counts it down ([`Self::count_down`]).
-///
-#[cfg(test)]
-pub use vera20k_sim_world::sim::combat::BerserkState;

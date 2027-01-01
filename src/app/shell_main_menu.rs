@@ -147,7 +147,7 @@ pub fn shell_error_card(
             let advice = match files.copy_game_to() {
                 Some(folder) => tr_fill(
                     "VERA:GameFilesAdviceCopy",
-                    &[("own_folder", &folder.display()), ("config", &config)],
+                    &[("own_folder", &folder.display())],
                 ),
                 None => tr_fill(
                     match windows {
@@ -729,11 +729,24 @@ pub fn open_launcher_options_dialog(
         options_profile,
         &copilots_dirs,
     );
-    let plan = crate::app::persistence::play_profiles::menu_plan(
+    let mut plan = crate::app::persistence::play_profiles::menu_plan(
         config.game_config().map(|cfg| cfg.paths.settings_dir()),
         config.active_mod_profile(),
         options_profile,
     );
+    // A profile that hides Extensions must not hide an installed co-pilot or
+    // a permission to give orders: this page is where both are changed.
+    dialog.set_other_automation(
+        main_menu.options_have_map_module()
+            || crate::app::input::hotkeys::offline_controller_configured()
+            || process_assets.manager().and_then(|assets| assets.mod_dir())
+                .is_some_and(crate::app::mods::has_client_module),
+    );
+    if dialog.shows_automation() {
+        plan.surface_element(crate::util::play_profiles::UiElement::Options(
+            crate::util::play_profiles::OptionsControlKey::ExtensionsPage,
+        ));
+    }
     let has_mods = crate::ui::main_menu_dialogs::options::HAS_MODS
         && (config.active_mod_profile().is_some()
             || config
@@ -1368,7 +1381,8 @@ mod status_error_tests {
         assert!(text.contains("VERA20k/logs/ra2.log"), "{text}");
 
         let (_, text) = shell_error_card(true, &files, false, None, Some(log), "missing");
-        assert!(text.contains("Copy vera20k.exe"), "{text}");
+        assert!(text.contains("Change Game Folder"), "{text}");
+        assert!(text.contains("Or copy vera20k.exe"), "{text}");
 
         files.own_game_folder = Some("~/.local/share/VERA20k/ra2".into());
         let (title, text) = shell_error_card(false, &files, false, None, Some(log), "missing");
@@ -1377,7 +1391,7 @@ mod status_error_tests {
             text.contains("press Try Again:\n~/.local/share/VERA20k/ra2"),
             "{text}"
         );
-        assert!(text.contains("VERA20k/VERA.INI"), "{text}");
+        assert!(text.contains("Change Game Folder"), "{text}");
     }
 
     #[test]

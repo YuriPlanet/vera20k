@@ -160,6 +160,7 @@ pub(super) fn foot_scatter_neighbor(
     start: i32,
     rules: &RuleSet,
 ) -> Result<Option<(u16, u16)>, String> {
+    let active_tube = entities.active_tube(id);
     let Some((foot, status)) = entities.get_with_status(id) else {
         return Ok(None);
     };
@@ -170,7 +171,7 @@ pub(super) fn foot_scatter_neighbor(
     let Some(bounds) = playfield_bounds else {
         return Ok(None);
     };
-    let navigation = super::foot_coordinate::navigation_coordinate(foot, Some(terrain))?;
+    let navigation = super::foot_coordinate::navigation_coordinate(foot, active_tube, Some(terrain))?;
     let seed = ((navigation.x / 256) as i16, (navigation.y / 256) as i16);
     let on_bridge = status.on_bridge();
     let destination = select_neighbor(seed, start, |candidate, direction| {

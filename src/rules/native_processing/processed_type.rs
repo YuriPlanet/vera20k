@@ -654,6 +654,11 @@ pub struct ProcessedType {
     /// TechnoType and read after the stock body.
     #[serde(default)]
     pub(super) phobos_drop_pod: crate::rules::object_type::PhobosDropPod,
+    /// Phobos `TechnoTypeExt::InitialStrength` retained per reached Rules pass,
+    /// including its per-pass clamp against that pass's `Strength`.
+    #[serde(default)]
+    pub(super) phobos_initial_strength:
+        crate::rules::phobos_initial_strength::PhobosInitialStrengthState,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -777,6 +782,18 @@ pub struct TechnoTypeReferences {
     /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: `LandType` bits.
     #[serde(default)]
     pub(super) is_simple_deployer_disallowed_land_types: Option<u16>,
+    /// Phobos `WarpInWeapon=` / `WarpOutWeapon=` (`Valueable`) and
+    /// `WarpInMinRangeWeapon=` (`Nullable`): an explicit `none` clears the
+    /// retained ID.
+    #[serde(default)]
+    pub(super) warp_in_weapon: Option<String>,
+    #[serde(default)]
+    pub(super) warp_in_min_range_weapon: Option<String>,
+    #[serde(default)]
+    pub(super) warp_out_weapon: Option<String>,
+    /// Phobos `WarpInWeapon.UseDistanceAsDamage=`; default no.
+    #[serde(default)]
+    pub(super) warp_in_weapon_use_distance_as_damage: bool,
 }
 
 impl TechnoTypeReferences {
@@ -818,6 +835,10 @@ impl TechnoTypeReferences {
             convert_script: None,
             convert_water: None,
             convert_land: None,
+            warp_in_weapon: None,
+            warp_in_min_range_weapon: None,
+            warp_out_weapon: None,
+            warp_in_weapon_use_distance_as_damage: false,
         }
     }
 
@@ -872,6 +893,12 @@ impl TechnoTypeReferences {
         // Ares' Convert.* targets; only a read the Ares way sets them.
         object.bind_script_conversion(self.convert_script.as_ref());
         object.bind_surface_conversions(self.convert_water.as_ref(), self.convert_land.as_ref());
+        object.warp_in_weapon.clone_from(&self.warp_in_weapon);
+        object
+            .warp_in_min_range_weapon
+            .clone_from(&self.warp_in_min_range_weapon);
+        object.warp_out_weapon.clone_from(&self.warp_out_weapon);
+        object.warp_in_weapon_use_distance_as_damage = self.warp_in_weapon_use_distance_as_damage;
     }
 }
 
@@ -1032,7 +1059,7 @@ impl VoxelAnimTypeReferences {
 /// ClearAllWeapons (`0x0071137B`) and both 18-entry arrays
 /// (`0x007116E6..0x0071173A`); see `ObjectType::weapon_count` for
 /// WeaponCount's.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WeaponSlots {
     pub(super) turret_count: i32,
     pub(super) weapon_count: i32,
@@ -1051,6 +1078,20 @@ pub struct WeaponSlots {
     /// weapon slot indices treated as secondary weapons during selection.
     #[serde(default)]
     pub(super) multi_weapon_is_secondary: Vec<i32>,
+    /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
+    /// `NoSecondaryWeaponFallback*` retained across Rules passes.
+    #[serde(default)]
+    pub(super) phobos_weapon_selection: crate::rules::object_type::PhobosWeaponSelection,
+    /// Phobos `ReadMultiWeapon`: the last pass's `HasMultipleTurrets() ||
+    /// MultiWeapon`, whose changes clear Weapon[0/1].
+    #[serde(default)]
+    pub(super) read_multi_weapon: bool,
+    /// Phobos `ParseVoiceWeaponAttacks` retained voice state across passes
+    /// (`VoiceWeaponNAttack` / `VoiceEliteWeaponNAttack`).
+    #[serde(default)]
+    pub(super) phobos_voice_weapon_attacks: Vec<Option<String>>,
+    #[serde(default)]
+    pub(super) phobos_voice_elite_weapon_attacks: Vec<Option<String>>,
     /// Whether a successful selection puts this actor first. A missing value
     /// means the type has never been read or the save predates this flag.
     #[serde(default)]
@@ -1073,7 +1114,43 @@ pub struct WeaponSlots {
     pub(super) offsets: crate::rules::weapon_offsets::WeaponOffsets,
 }
 
+impl Default for WeaponSlots {
+    fn default() -> Self {
+        Self {
+            turret_count: 0,
+            weapon_count: 0,
+            clear_all_weapons: false,
+            multi_weapon: false,
+            multi_weapon_select_count: None,
+            multi_weapon_is_secondary: Vec::new(),
+            phobos_weapon_selection: Default::default(),
+            read_multi_weapon: false,
+            phobos_voice_weapon_attacks: Vec::new(),
+            phobos_voice_elite_weapon_attacks: Vec::new(),
+            select_at_front: None,
+            primary_index: None,
+            base: [const { None }; WEAPON_SLOT_COUNT],
+            elite: [const { None }; WEAPON_SLOT_COUNT],
+            extra_base: Vec::new(),
+            extra_elite: Vec::new(),
+            offsets: Default::default(),
+        }
+    }
+}
+
 impl WeaponSlots {
+    pub fn phobos_weapon_selection(&self) -> &crate::rules::object_type::PhobosWeaponSelection {
+        &self.phobos_weapon_selection
+    }
+
+    pub fn phobos_voice_weapon_attacks(&self) -> &[Option<String>] {
+        &self.phobos_voice_weapon_attacks
+    }
+
+    pub fn phobos_voice_elite_weapon_attacks(&self) -> &[Option<String>] {
+        &self.phobos_voice_elite_weapon_attacks
+    }
+
     pub(crate) fn select_at_front(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         // An old save has only the final damage. Preserve its original order
         // policy once on load. A type never read has no primary.
@@ -1276,6 +1353,7 @@ impl ProcessedType {
             tiberium_image: Default::default(),
             tiberium_ext: Default::default(),
             phobos_drop_pod: Default::default(),
+            phobos_initial_strength: Default::default(),
             country_side_index: -1,
             country_parent: String::new(),
             country_veterancy: CountryVeterancyState::default(),

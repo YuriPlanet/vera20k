@@ -96,7 +96,8 @@ MAX_RECEIPT_BYTES = 128 * 1024 * 1024
 ORDER_VARIANTS = frozenset(('Select', 'Move', 'Stop', 'Attack', 'Guard',
                             'DeployMcv', 'ForceAttackCell', 'CaptureBuilding', 'ToggleRepair',
                             'MegaMission', 'UnloadPassengers', 'SellBuilding', 'SetRally', 'PlantC4',
-                            'LaunchSuperWeapon', 'TogglePrimaryFactory'))
+                            'LaunchSuperWeapon', 'TogglePrimaryFactory',
+                            'HandOver'))
 PRODUCTION_VARIANTS = frozenset(('QueueProduction', 'PlaceReadyBuilding'))
 EXTENSION_FIELDS = frozenset(('commands', 'gestures', 'observe_owners', 'observe_types',
                               'observe_projectiles', 'observe_waves', 'observe_anim_types', 'observe_action_line_inputs',
@@ -574,8 +575,8 @@ def _profile_extensions(profile: Mapping[str, Any], *, production_commands: bool
                                     for pick in picks):
             raise ValidationError('profile.dropship_loadout.picks requires at most 45 nonempty type IDs')
     if 'presentation' in profile:
-        # The `[VERA]` Zoom/Sidebar/HdRadar/SmoothSidebar values and the wheel's
-        # view distance; Rust owns their effect on the frame.
+        # Captures choose sidebar smoothing separately to keep native references.
+        # Rust applies the presentation choices and the wheel's view distance.
         presentation = require_object(profile['presentation'], 'profile.presentation')
         optional = tuple(key for key in ('hd_radar', 'smooth_sidebar', 'wheel_zoom')
                          if key in presentation)

@@ -71,7 +71,13 @@ fn position(sim: &Simulation, id: u64) -> [i32; 3] {
 fn order_move(sim: &mut Simulation, id: u64) {
     let terrain = sim.map.resolved_terrain.as_ref().expect("arena terrain");
     let entity = sim.substrate.entities.get_mut(id).expect("entity");
-    crate::sim::movement::navcom::set_destination_internal_cell(entity, (16, 10), Some(terrain), 0);
+    crate::sim::movement::navcom::set_destination_internal_cell(
+        entity,
+        (16, 10),
+        Some(terrain),
+        0,
+        crate::sim::entity_store::ParasiteFacts::default(),
+    );
     crate::sim::movement::movement_commands::accept_destination_timing(
         crate::sim::movement::DestinationTiming::new(0, 60),
         entity,
@@ -166,5 +172,45 @@ fn a_wreck_does_not_spin_its_turret() {
             expected,
             "wreck_ini = {wreck_ini:?}"
         );
+    }
+}
+
+/// Kratos stops the spin. Phobos still excludes a spinning type from
+/// the idle Jumpjet rule, even with its turret temporarily at rest.
+#[test]
+fn frozen_spinning_jumpjet_keeps_its_destination_aim() {
+    const WEST: u16 = 0xc000;
+    for spins in [false, true] {
+        let (mut sim, mut rules, id) =
+            scene(&format!("Wreck=yes\nTurret=yes\nTurretSpins={spins}\n"));
+        assert!(rules.kratos());
+        order_move(&mut sim, id);
+        let entities = &mut sim.substrate.entities;
+        *entities.body_facing_mut_for_test(id).unwrap() = FacingClass::new(WEST, 5);
+        let unit = entities.get_mut(id).unwrap();
+        unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
+        unit.barrel_facing = Some(FacingClass::new(0, 5));
+        for phobos in [false, true] {
+            rules.set_phobos_for_test(phobos);
+            let update = facing_update(
+                entities.get(id).unwrap(),
+                entities,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                &rules,
+                &sim.interner,
+                1_000,
+            );
+            assert!(!update.turret_spins);
+            let aim = update.turret_destination.expect("idle aim");
+            if phobos && !spins {
+                assert_eq!(aim, WEST, "rest on the hull");
+            } else {
+                assert!(
+                    aim.abs_diff(0x4000) <= 1,
+                    "face the eastern destination, got {aim:#x}"
+                );
+            }
+        }
     }
 }

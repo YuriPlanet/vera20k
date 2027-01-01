@@ -2753,7 +2753,7 @@ impl BattleOpening {
                     "alive":core.is_alive(),"in_limbo":core.status().in_limbo(),"position":entity.position,
                     "health":core.health().current()})).collect::<Vec<_>>(),
             "buildings":sim.entities().iter_with_core().filter(|&(_, entity, core)|
-                core.is_alive() && !core.status().in_limbo() && entity.category() == crate::map::entities::EntityCategory::Structure
+                core.is_alive() && !core.status().in_limbo() && entity.category().is_structure()
             ).map(|(id, entity, _)| json!({"id":id,"owner":sim.house_display_name(entity.owner()),
                 "type":sim.interner().resolve(entity.type_ref()),"position":entity.position})).collect::<Vec<_>>(),
             "houses":sim.houses().order().iter().filter_map(|owner| sim.houses().get(owner).map(|house|
@@ -3376,7 +3376,7 @@ pub(super) fn prepare_latency_view(
                 entity.owner() == owner
                     && core.is_alive()
                     && !core.status().in_limbo()
-                    && entity.category() == crate::map::entities::EntityCategory::Unit
+                    && entity.category().is_unit()
                     && entity.locomotor.is_some()
             })
             .max_by_key(|&(id, _, core)| (core.health().current(), id))

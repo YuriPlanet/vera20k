@@ -8,7 +8,6 @@
 //! Executed signed indices and wrapped nine-slot arithmetic:
 //! tools/spatial_oracle/astar_threat_inputs.json, spatial controls.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
@@ -422,7 +421,7 @@ pub(crate) fn spatial_threat_before_limbo(
     {
         return;
     }
-    let cell = if actor.category() == EntityCategory::Structure {
+    let cell = if actor.category().is_structure() {
         spatial_threat_current_cell(&substrate.entities, terrain, id)
     } else {
         terrain.map(|terrain| {
@@ -459,7 +458,7 @@ pub(crate) fn spatial_threat_before_owner_change(
     if status.in_limbo() {
         return None;
     }
-    let cell = if actor.category() == EntityCategory::Structure {
+    let cell = if actor.category().is_structure() {
         spatial_threat_current_cell(&substrate.entities, resolved_terrain, id)
     } else {
         resolved_terrain.map(|terrain| {
@@ -623,7 +622,7 @@ fn spatial_threat_contributions(
         }
         let value =
             live_spatial_threat(entities, interner, id, rules).filter(|value| *value > 0)?;
-        let cell = if actor.category() == EntityCategory::Structure {
+        let cell = if actor.category().is_structure() {
             // Native non-Foot arm intentionally has no house/ally filter.
             spatial_threat_current_cell(entities, resolved_terrain, id)?
         } else {

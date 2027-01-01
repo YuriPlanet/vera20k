@@ -8,6 +8,7 @@ use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfFile;
 use crate::map::houses::HouseColorMap;
 use crate::rules::color_scheme::ColorSchemeEntry;
+use crate::sim::house_state::HouseUiName;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 
@@ -47,13 +48,25 @@ impl<'a> HouseUiSources<'a> {
         country: Option<InternedId>,
         country_name: impl Fn(InternedId) -> Option<String>,
     ) -> String {
-        use crate::sim::house_state::HouseUiName;
+        let name = sim.houses().get(&owner).map(|house| house.ui_name());
+        self.text_of(name, sim, owner, country, country_name)
+    }
+
+    /// The text of `name`, one of `owner`'s.
+    fn text_of(
+        &self,
+        name: Option<&HouseUiName>,
+        sim: &Simulation,
+        owner: InternedId,
+        country: Option<InternedId>,
+        country_name: impl Fn(InternedId) -> Option<String>,
+    ) -> String {
         let type_name = || {
             country
                 .and_then(&country_name)
                 .unwrap_or_else(|| sim.house_display_name(owner).to_string())
         };
-        match sim.houses().get(&owner).map(|house| house.ui_name()) {
+        match name {
             Some(HouseUiName::Handle(handle)) => handle.clone(),
             Some(HouseUiName::Computer) => self.computer.to_string(),
             // Read_Scenario_INI 500CD7..500CEC: LoadString, then 20 chars.
@@ -106,11 +119,40 @@ pub fn house_ui_name_from_sim(
     strings: &Strings,
     owner: InternedId,
 ) -> Option<String> {
+    let name = sim.houses().get(&owner)?.ui_name();
+    house_name_text(name, sim, rules, strings, owner)
+}
+
+/// VERA: the UI name of `owner`'s player, whose House shows as the
+/// computer's while it stands in for them ([`crate::sim::stand_in`]).
+pub fn player_ui_name(
+    sim_runtime: &SimHost,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    owner: InternedId,
+) -> Option<String> {
+    let sim = &sim_runtime.presentation()?.simulation;
+    let house = sim.houses().get(&owner)?;
+    let name = house
+        .stand_in()
+        .map_or(house.ui_name(), |stand_in| stand_in.player_name());
+    house_name_text(name, sim, rules, strings, owner)
+}
+
+/// The text of `name`, one of `owner`'s.
+fn house_name_text(
+    name: &HouseUiName,
+    sim: &Simulation,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    owner: InternedId,
+) -> Option<String> {
     let country = sim.houses().get(&owner)?.country();
     let computer = strings.text("TXT_COMPUTER");
     let empty_colors = HouseColorMap::new();
     Some(
-        HouseUiSources::new(&empty_colors, rules, strings.table(), &computer).ui_name(
+        HouseUiSources::new(&empty_colors, rules, strings.table(), &computer).text_of(
+            Some(name),
             sim,
             owner,
             country,

@@ -189,7 +189,11 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
             row.input.name
         );
         assert_eq!(
-            subject.entities.status(subject.firer.stable_id()).unwrap().cell_marked(),
+            subject
+                .entities
+                .status(subject.firer.stable_id())
+                .unwrap()
+                .cell_marked(),
             row.input.marked != 0
         );
     }

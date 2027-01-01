@@ -470,8 +470,8 @@ When you only need stock actions and functions the module already has, declare t
 in the mod's `rulesmd.ini`, without changing the code.
 
 **Prepare the mod's `rulesmd.ini` first**: a mod's `rulesmd.ini` replaces the game's
-entirely, so start from a full copy. **Options → Mods → New Mod** in the game makes a mod
-with the original files; see [modding](../modding.md).
+entirely, so start from a full copy. **Options → Mods → Add Mod → Make Your Own** in the game
+makes a mod with the original files; see [modding](../modding.md).
 
 Example: when a GI drops below 30% health it heals 50, once per GI.
 

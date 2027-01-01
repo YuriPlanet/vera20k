@@ -562,6 +562,21 @@ mod tests {
     }
 
     #[test]
+    fn large_sidebar_picks_the_centre_of_the_hd_radar_pixel_pair() {
+        let surface = NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 300, 180).unwrap();
+        let rect = [100.0, 50.0, 140.0, 108.0];
+        let content = NativeRadarScreenGeometry::new(surface, rect).content_rect();
+        // At 150%, each window pixel covers two texels along each axis
+        // of the 3x radar. Pick at the centre of display pixel (16, 31).
+        let corner = (content[0] + 16.0 / 1.5, content[1] + 31.0 / 1.5);
+        let centre = (content[0] + 16.5 / 1.5, content[1] + 31.5 / 1.5);
+        let pick = RadarPick::at(surface, rect, Some(3), corner, centre).unwrap();
+        assert_eq!(pick.cell_pixel, (33, 63));
+        assert_eq!(pick.object_pixel, (11, 21));
+        assert_eq!(pick.inverse, surface.subdivided(3));
+    }
+
+    #[test]
     fn native_scaled_screen_adapter_keeps_signed_inverse_until_map_clamp() {
         let surface = NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 300, 180).unwrap();
         let screen = NativeRadarScreenGeometry::new(surface, [100.0, 50.0, 280.0, 216.0]);

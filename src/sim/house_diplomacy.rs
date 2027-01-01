@@ -321,8 +321,12 @@ pub(crate) fn computer_paranoid(
     while index < houses.order().len() {
         let owner = houses.order()[index];
         index += 1;
+        // VERA: a player's House the computer plays for them sides with the
+        // player: no computer's ally here, and turned on like a human's.
         if !houses.get(&owner).is_some_and(|house| {
-            !house.is_defeated() && !house.is_controlled_by_human(session.rule_policy())
+            !house.is_defeated()
+                && !house.is_controlled_by_human(session.rule_policy())
+                && house.stand_in().is_none()
         }) {
             continue;
         }
@@ -335,7 +339,7 @@ pub(crate) fn computer_paranoid(
             };
             // Itself too: CanAlly refuses it.
             let maps = Some(&mut maps);
-            if peer.is_controlled_by_human(session.rule_policy()) {
+            if peer.is_controlled_by_human(session.rule_policy()) || peer.stand_in().is_some() {
                 make_enemy_with(
                     playfield_bounds,
                     playfield_size_height,

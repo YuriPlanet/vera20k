@@ -48,10 +48,12 @@ nicht. Phobos hält den typbezogenen Schlüssel auf `UnitTypeExt`, daher trägt 
 ein `[VehicleTypes]`-Abschnitt; ein auf einer anderen Familie wiederholter
 Schlüssel wird ignoriert und schaltet Phobos nicht ein.
 
-Der Multiplikator ist die letzte Operation im Geschwindigkeitspräfix. Danach
-folgt keine gemeinsame `1.0`-Begrenzung: Eine Gefällestrecke kann einen
-beschädigten Mover weiterhin über seine Grundgeschwindigkeit heben, genau wie
-das ursprüngliche `fmul`.
+Der Multiplikator ist die letzte Operation auf der angeforderten
+Geschwindigkeit. Danach folgt keine gemeinsame `1.0`-Begrenzung, daher kann eine
+Anforderung bergab über `1.0` bleiben, genau wie beim ursprünglichen `fmul`.
+Schneller als mit voller Geschwindigkeit auf ebenem Boden fährt das Fahrzeug
+dadurch aber nie: Der ursprüngliche Setter begrenzt den angewendeten Anteil auf
+`1.0`, bevor der jeweilige Schritt berechnet wird.
 
 ## Native Hooks
 

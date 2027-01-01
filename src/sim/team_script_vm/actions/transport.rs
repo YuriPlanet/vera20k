@@ -234,12 +234,12 @@ impl SimTeamTransport for Simulation {
             let Some(object) = self.object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            let unit = entity.category() == EntityCategory::Unit;
+            let unit = entity.category().is_unit();
             let building = unit
                 .then(|| crate::sim::world::deploys_into(self.interner(), entity, rules))
                 .flatten();
             let deployer = (unit && object.is_simple_deployer)
-                || (entity.category() == EntityCategory::Infantry && object.deployer);
+                || (entity.category().is_infantry() && object.deployer);
             let unloading = hot.mission().effective() == MissionId::from_known(MissionType::Unload);
             let cell = (entity.position.rx() as i16, entity.position.ry() as i16);
             let owner = entity.owner();

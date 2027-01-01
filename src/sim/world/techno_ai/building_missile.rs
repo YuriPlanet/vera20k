@@ -331,7 +331,7 @@ fn emp_cannon(
         .map_or(-1, |leaf| leaf.firing_super_weapon());
     if firing != -1 {
         if rules.ares() {
-            let super_target = entity.ares_super_target();
+            let super_target = sim.substrate.entities.rare_links(id).ares_super_target;
             if cannon {
                 if let Some(cell) = super_target
                     && let Some(house) = sim.houses.get_mut(&owner)
@@ -443,8 +443,11 @@ fn emp_cannon(
         }
         1 => {
             let (ball, delay) = if rules.ares() {
-                match entity
-                    .ares_super_weapon()
+                match sim
+                    .substrate
+                    .entities
+                    .rare_links(id)
+                    .ares_super_weapon
                     .and_then(|attached| {
                         rules.super_weapon_metadata(sim.interner.resolve(attached.sw_type))
                     })
@@ -1055,14 +1058,16 @@ fn emp_shot_report(
     id: u64,
     report: EmpShotReport<'_>,
 ) -> i32 {
-    if let Some(entity) = entities.get_mut(id) {
-        // This direct arm (`0x0044D48C..0x0044D4BB`) is not the FireAt tail
-        // Phobos hooks, so Phobos itself leaves it alone; VERA still applies
-        // `TurretRecoil.Suppress` here so a suppressing EMP weapon stays at
-        // rest, matching the key's documented per-weapon meaning.
-        if !report.weapon.turret_recoil_suppressed(rules.phobos()) {
-            entity.fire_voxel_recoil(report.has_turret);
-        }
+    // This direct arm (`0x0044D48C..0x0044D4BB`) is not the FireAt tail
+    // Phobos hooks, so Phobos itself leaves it alone; VERA still applies
+    // `TurretRecoil.Suppress` here so a suppressing EMP weapon stays at
+    // rest, matching the key's documented per-weapon meaning. The store
+    // arm wakes unconditionally, then gates on `has_turret` and presence.
+    if !report.weapon.turret_recoil_suppressed(rules.phobos()) {
+        entities.fire_voxel_recoil(id, report.has_turret);
+    } else {
+        // The old `get_mut` woke before the Suppress check; keep that.
+        entities.wake_voxel_recoil(id);
     }
     // Native divides by a zero Report count; Ares hook 44D4CA (10014130)
     // skips the sound then.

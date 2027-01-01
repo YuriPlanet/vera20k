@@ -404,6 +404,7 @@ fn built(row: &Value) -> (Vec<SurfaceStroke>, TacticalViewport) {
         0,
         view,
         None,
+        None,
     );
     (strokes, view)
 }
@@ -688,6 +689,7 @@ fn move_line_query_leaves_the_simulation_dummy_unchanged() {
         &HouseColorMap::new(),
         0,
         view,
+        None,
         None,
     );
     assert_eq!(query.dummy().snapshot().coord, before);

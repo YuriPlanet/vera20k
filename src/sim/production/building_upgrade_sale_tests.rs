@@ -35,9 +35,8 @@ fn sale_world() -> (Simulation, RuleSet, InternedId) {
     // upgrade visits retain it; the ordinary host-sale tail clears it.
     sim.substrate
         .entities
-        .get_mut(1)
+        .damage_fires_mut(1)
         .unwrap()
-        .damage_fires_mut()
         .set_slot_for_test(0, Some(99));
     *sim.power_states.house_mut(owner) = PowerState::settled_for_test();
     (sim, rules, owner)
@@ -83,7 +82,7 @@ fn selling_visits_refund_one_upgrade_each_before_the_host_sale_tail() {
         assert_eq!(host_mission.current().known(), Some(MissionType::Selling));
         assert_eq!(host_mission.queued(), MissionId::NONE);
         assert_eq!(host_mission.handler_state(), 0, "Guard Queue is refused");
-        assert_eq!(host.damage_fires().anim_ids()[0], Some(99));
+        assert_eq!(sim.entities().damage_fires(1).anim_ids()[0], Some(99));
         assert_eq!(sim.houses[&owner].economy().credits(), credits);
         assert_eq!(
             sim.sound_events
@@ -127,13 +126,13 @@ fn selling_visits_refund_one_upgrade_each_before_the_host_sale_tail() {
     *sim.power_states.house_mut(owner) = PowerState::settled_for_test();
     sim.session.set_binary_frame_for_test(3);
     sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
-    let (host, host_hot) = sim.entities().get_with_hot(1).unwrap();
+    let (_, host_hot) = sim.entities().get_with_hot(1).unwrap();
     assert_eq!(
         host_hot.mission().handler_state(),
         1,
         "empty stack reaches the ordinary tail"
     );
-    assert_eq!(host.damage_fires().anim_ids()[0], None);
+    assert_eq!(sim.entities().damage_fires(1).anim_ids()[0], None);
     assert_eq!(sim.houses[&owner].economy().credits(), 1300);
     assert_eq!(sim.next_stable_object_id(), next_id + 2);
     assert!(!sim.power_states[&owner].power_recheck_for_test());
@@ -171,7 +170,7 @@ fn selling_a_sparse_top_slot_stays_safe_without_compacting_or_refunding() {
     assert_eq!(host.building_upgrades().count(), 3);
     assert_eq!(*host.building_upgrades().types(), [Some(a), None, None]);
     assert_eq!(host_hot.mission().handler_state(), 0);
-    assert_eq!(host.damage_fires().anim_ids()[0], Some(99));
+    assert_eq!(sim.entities().damage_fires(1).anim_ids()[0], Some(99));
     assert_eq!(sim.houses[&owner].economy().credits(), 1000);
     assert_eq!(sim.next_stable_object_id(), next_id);
     assert_eq!(

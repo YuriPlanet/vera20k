@@ -1,5 +1,5 @@
 {
-  "schema_version": "vera20k.map-observation-profile.v2",
+  "schema_version": "vera20k.map-observation-profile.v3",
   "launch": {
     "mode": {
       "class": "Battle",
@@ -148,7 +148,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "DeployMcv": {
-          "entity_id": 1371
+          "entity_id": {
+            "type_id": "AMCV",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     },
@@ -157,7 +160,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 273
+          "type_id": "GAPOWR"
         }
       }
     },
@@ -166,7 +169,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 273,
+          "type_id": "GAPOWR",
           "rx": 31,
           "ry": 89
         }
@@ -177,7 +180,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 274
+          "type_id": "GAREFN"
         }
       }
     },
@@ -186,7 +189,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 274,
+          "type_id": "GAREFN",
           "rx": 31,
           "ry": 85
         }
@@ -197,7 +200,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 371
+          "type_id": "GAAIRC"
         }
       }
     },
@@ -206,7 +209,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 371,
+          "type_id": "GAAIRC",
           "rx": 35,
           "ry": 89
         }
@@ -217,7 +220,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 262
+          "type_id": "ORCA"
         }
       }
     }
@@ -228,5 +231,9 @@
   "camera_cell": [
     36,
     90
+  ],
+  "cursor_position": [
+    720,
+    556
   ]
 }

@@ -126,7 +126,7 @@ fn navigating_to_factory(runtime: &crate::sim::runtime::SimRuntime, entity: &Obj
     entity.has_destination
         && entity
             .first_contact()
-            .filter(|contact| contact.category == EntityCategory::Structure)
+            .filter(|contact| contact.category.is_structure())
             .and_then(|contact| {
                 runtime
                     .resources
@@ -144,7 +144,7 @@ pub(super) fn shp_unit_bridge_fudge(
     entity: &ObjectRecord,
     draw_coord: Option<[i32; 3]>,
 ) -> bool {
-    if entity.category() != EntityCategory::Unit {
+    if !entity.category().is_unit() {
         return false;
     }
     let Some(runtime) = world.runtime else {
@@ -194,7 +194,7 @@ pub(super) fn shp_z_adjust(
     entity: &ObjectRecord,
     draw_coord: Option<[i32; 3]>,
 ) -> f32 {
-    let caller_z_adjust: i32 = if entity.category() == EntityCategory::Infantry {
+    let caller_z_adjust: i32 = if entity.category().is_infantry() {
         -10
     } else {
         0
@@ -253,6 +253,42 @@ pub(super) fn shp_z_adjust(
     }
 }
 
+/// Kratos `FootClass_GetZAdjustment` hook (`0x4DB091`): a non-train Stand
+/// returns its master's `GetZAdjustment` instead of its own Foot value. With a
+/// building master, `ZOffset < 0` adds 3; otherwise it adds
+/// `-AdjustForZ(stand.GetZ())`, the building's minimum `BuildingAnim[0..0x15].ZAdjust`
+/// (including slot 9), and -14.
+fn kratos_stand_z_adjust_in(world: DepthWorld<'_>, entity: &ObjectRecord) -> Option<i32> {
+    let stand = entity.details().stand?;
+    if stand.is_train {
+        return None;
+    }
+    let master = world.frame?.object(stand.master)?;
+    let mut z = unit_z_adjust(world, master, false, None);
+    if master.category() == EntityCategory::Structure {
+        if stand.z_offset < 0 {
+            z = z.wrapping_add(3);
+        } else {
+            z = z.wrapping_sub(adjust_for_z_standard(entity.place.world_z_leptons_off_map));
+            let mut min_z_adjust = 0i32;
+            if let Some(runtime) = world.runtime {
+                let view = runtime.view();
+                let rules = &runtime.resources.rules;
+                let type_name = view.interner().resolve(master.type_ref());
+                if let Some(object) = rules.object(type_name) {
+                    (_, min_z_adjust) = crate::rules::art_data::building_anim_sort_and_z_extremes(
+                        rules.art(),
+                        type_name,
+                        object,
+                    );
+                }
+            }
+            z = z.wrapping_add(min_z_adjust).wrapping_sub(14);
+        }
+    }
+    Some(z)
+}
+
 /// Draw the unloading body with its own depth coefficients. Camouflage
 /// and alternative art keep the actor's coefficients. Aircraft shadows
 /// supply their projected height through the draw coordinate.
@@ -273,7 +309,11 @@ pub(super) fn unit_depth(
     unloading_body: bool,
     draw_coord: Option<[i32; 3]>,
 ) -> UnitDepth {
-    resolve_depth(world, entity, unloading_body, draw_coord, None, None)
+    let mut depth = resolve_depth(world, entity, unloading_body, draw_coord, None, None);
+    if let Some(z) = kratos_stand_z_adjust_in(world, entity) {
+        depth.z_adjust = z;
+    }
+    depth
 }
 
 /// Keep the tile cache inside the visitor that borrows this picture.
@@ -326,7 +366,7 @@ fn resolve_depth(
     };
     let view = runtime.view();
     let object = draw_type(runtime, entity, unloading_body);
-    let too_big = entity.category() == EntityCategory::Unit
+    let too_big = entity.category().is_unit()
         && object.is_some_and(|o| o.too_big_to_fit_under_bridge);
     let factory = too_big && navigating_to_factory(runtime, entity);
     let Some(terrain) = view.resolved_terrain() else {
@@ -336,10 +376,10 @@ fn resolve_depth(
     let xy = [x, y];
     // ObjectClass cell getter 0x41BEA0 truncates signed coordinates toward zero.
     let coord = [(xy[0] / 256) as i16, (xy[1] / 256) as i16];
-    let special = if entity.category() == EntityCategory::Unit {
+    let special = if entity.category().is_unit() {
         let contact = entity.first_contact().filter(|_| entity.tethered);
         if contact.is_some_and(|other| {
-            other.category == EntityCategory::Structure && other.mission.effective().raw() == 16
+            other.category.is_structure() && other.mission.effective().raw() == 16
         }) {
             Some(-3)
         } else if object.is_some_and(|o| o.harvester) {
@@ -375,14 +415,13 @@ fn resolve_depth(
         // by Walk/Hover/Fly/Jumpjet/Teleport all return zero at loco slot +0x38.
         // Tunnel overrides it with Z_Adjust 0x00729E50, which also adds how
         // far the owner's Z projects below the floor Map 0x00578080 reads.
-        locomotor_z: entity.tunnel()
-            .map_or(0, |tunnel| {
-                let floor_rows = floor_probe(terrain, xy[0], xy[1]).map_or(0, |(floor, _)| {
-                    adjust_for_z_standard(floor).wrapping_sub(adjust_for_z_standard(world_z))
-                });
-                let frame = view.session().binary_frame();
-                tunnel.draw_z_adjust(frame, body_facing_now, floor_rows)
-            }),
+        locomotor_z: entity.tunnel().map_or(0, |tunnel| {
+            let floor_rows = floor_probe(terrain, xy[0], xy[1]).map_or(0, |(floor, _)| {
+                adjust_for_z_standard(floor).wrapping_sub(adjust_for_z_standard(world_z))
+            });
+            let frame = view.session().binary_frame();
+            tunnel.draw_z_adjust(frame, body_facing_now, floor_rows)
+        }),
         bridge_set_base: terrain.concrete_bridge_set_base(),
         unit_special_adjustment: special,
     };
@@ -393,7 +432,7 @@ fn resolve_depth(
     // Ordinary units can send one terrain address for the body and its
     // shadows. The page rejects bridges, tunnels, map edges and aliases.
     if let Some(pages) = pages
-        && entity.category() == EntityCategory::Unit
+        && entity.category().is_unit()
         && !factory
         && !context.on_bridge
         && context.locomotor_z == 0

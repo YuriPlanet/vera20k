@@ -282,7 +282,7 @@ pub(crate) fn install_world_presentation(
         settings.superweapon_building_timers(),
         settings.convenience_help(),
     );
-    strings.install_world(assets.csf);
+    strings.install_world(assets.csf, match_state.map_meta.source());
 
     let live = match_state.sim_runtime.runtime().and_then(|runtime| {
         runtime
@@ -381,6 +381,54 @@ pub(crate) fn build_minimap(
                 playfield_revision,
             )
         })
+}
+
+/// Read the pointers, and in a match its pips and markers, again: VERA's HD art
+/// went on or off, and with it their pictures (`render::interface_picture`).
+pub(crate) fn reload_interface_pictures(
+    renderer: &crate::app::renderer_state::RendererState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+) {
+    use crate::render::cursor_atlas as cursors;
+    use crate::render::interface_picture::PictureSizes;
+    let Some(assets) = process_assets.manager() else {
+        return;
+    };
+    let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
+    let rules = match_state.sim_runtime.rules();
+    let sizes = rules.map_or_else(
+        || process_assets.shell_cursor_picture_sizes(),
+        |rules| PictureSizes::Art(rules.art()),
+    );
+    let atlases = match_state.match_presentation.atlases();
+    let match_cursor = atlases.software_cursor().is_some().then(|| {
+        let ares = rules.filter(|rules| crate::app::input::ares_cursor::draws_through_list(rules));
+        match ares {
+            Some(rules) => cursors::build_ares_software_cursor(
+                gpu,
+                batch,
+                assets,
+                rules.ares_mouse_cursors(),
+                sizes,
+            ),
+            None => cursors::build_software_cursor(gpu, batch, assets, sizes),
+        }
+    });
+    let menu_cursor = atlases
+        .has_ra2_shell_cursor()
+        .then(|| cursors::build_ra2_shell_cursor(gpu, batch, assets, sizes));
+    let markers = atlases
+        .selection_overlay()
+        .is_some()
+        .then(|| build_selection_overlay(renderer, match_state, process_assets));
+    let presentation = &mut match_state.match_presentation;
+    presentation.install_shell_cursors(match_cursor.flatten(), menu_cursor.flatten());
+    if let Some(markers) = markers {
+        presentation
+            .atlases_mut()
+            .replace_selection_overlay(markers);
+    }
 }
 
 /// The selection overlay with the match's interface pictures; see [`build_minimap`].
@@ -512,7 +560,7 @@ pub(crate) fn build_beacon_art(
         &match_state.sim_runtime,
         rules,
     );
-    let beacon_ares = rules.is_some_and(|rules| rules.ares());
+    let sidebar = match_state.match_presentation.atlases().sidebar_chrome();
     process_assets.manager().and_then(|assets| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;
@@ -540,7 +588,7 @@ pub(crate) fn build_beacon_art(
             &renderer.batch_renderer,
             assets,
             beacon_side,
-            beacon_ares,
+            sidebar,
             unit_palette.as_ref(),
             &ramps,
             crate::render::interface_picture::PictureSizes::Art(runtime.resources.rules.art()),
@@ -768,12 +816,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     let startup = result.scenario.startup;
     let returns_scenario_rng_to_multiplayer_shell =
         !state.frontend.replays.playing() && startup.launch_session().is_some();
-    // A loaded world is not timed until the launch handoff reaches InGame.
-    state.match_state.scenario_elapsed_clock.reset();
-    #[cfg(feature = "telemetry-dashboard")]
-    crate::app::telemetry_capture::reset_observation(&mut state.diag, &mut state.match_state);
-    crate::app::loading::pump::clear_loading_state(
+    reset_loaded_scenario_timeline(
+        &mut state.diag,
         &mut state.renderer,
+        &mut state.match_state,
         &mut state.loading,
         &mut state.process_assets,
     );
@@ -798,23 +844,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         result.scenario.resolved_terrain,
         result.asset_manager,
     );
-    let lighting_events = state
-        .match_state
-        .sim_runtime
-        .write_sim(SimWrite::Presentation)
-        .map(|runtime| runtime.simulation.take_lighting_events());
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
-    install_world_presentation(
+    install_loaded_world_presentation(
         &state.platform,
         &state.config,
         &mut state.renderer,
         &mut state.shell_art,
         &mut state.frontend,
         &mut state.match_state,
-        rules_source,
         &mut state.shell_rules,
         &state.process_assets,
         &mut state.strings,
@@ -830,7 +866,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             terrain_objects: result.scenario.terrain_objects,
             house_roster: result.scenario.house_roster,
             lighting_config: result.scenario.map_lighting_config,
-            lighting_events,
+            lighting_events: None,
             theater_name: result.scenario.theater_name,
             theater_ext: result.scenario.theater_ext,
         },
@@ -873,6 +909,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         startup,
         crate::app::match_bootstrap::LoadingStartup::Replay { .. }
     );
+    let is_network_startup = matches!(
+        startup,
+        crate::app::match_bootstrap::LoadingStartup::Network(_)
+    );
     let (installation, initial_replay_effects) = acknowledge_scenario_startup(
         &state.platform,
         &state.config,
@@ -886,89 +926,23 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
     match installation {
         Ok(()) => {
-            let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-            state.match_state.scenario_elapsed_clock.start(now_ms);
-            // Main_Game 0x0048CE7E: State_Machine's admission latch.
-            state.match_state.menus.set_modal_latch(true);
-            state.frontend.chrome.set_screen(GameScreen::InGame);
-            let cli_skirmish_replay = !state.platform.capture.running()
-                && is_replay_startup
-                && state.match_state.match_diagnostics.is_replay_playback();
-            if state.frontend.replays.playing() || cli_skirmish_replay {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                crate::app::input_driver::begin_replay_observer_view(
-                    &state.platform,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &mut state.audio.sfx_player,
-                );
-            }
-            // The skirmish shell's chrome atlas draws nothing in a match until
-            // the in-game menu or a network dialog opens: the menu's opening
-            // (`App::enter_in_game_menu_state`) and the frame loop build it
-            // again then, and the shell's return to its page builds it as
-            // every entry does (`App::ensure_skirmish_shell_chrome`). The main
-            // menu's chrome atlas likewise: the first shell screen after the
-            // match builds it again (`App::ensure_main_menu_shell_chrome`).
-            state.shell_art.release_chrome();
-            // VERA: the picture behind the match's menus, which the match
-            // keeps until it retires (`App::retire_finished_scenario`).
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
+            enter_installed_scenario(
+                &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
                 &state.shell_layout,
-                &state.match_state.sim_runtime,
-                &state.match_state.match_presentation,
-                rules,
-                (state.config.game_config()).map(|config| config.paths.settings_dir()),
-            );
-            // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
-            // simulation frame. The picks enter the synchronized command path.
-            open_dropship_screen(
-                &state.platform,
-                &state.frontend.replays,
-                &state.renderer,
-                &state.process_assets,
-                &mut state.audio,
                 &mut state.match_state,
-                false,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.persistence,
+                &mut state.settings,
+                is_replay_startup,
             );
-            if let Some(page) = dropship_screen_page(&state.match_state) {
-                let source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                crate::app::App::enter_in_game_menu_state(
-                    &mut state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.match_state,
-                    source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.persistence,
-                    &mut state.settings,
-                    page,
-                );
-            }
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
@@ -976,42 +950,34 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     false,
                 );
             }
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            crate::web::match_started();
-            if returns_scenario_rng_to_multiplayer_shell {
-                state
-                    .frontend
-                    .multiplayer_shell_runtime
-                    .mark_gameplay_scenario_return_pending();
-            }
-            log::info!("Transitioned to InGame after scenario installation");
+            finish_installed_scenario_startup(
+                &mut state.frontend,
+                returns_scenario_rng_to_multiplayer_shell,
+            );
             // A dashboard launch waits here, at the match's first frame, until
             // the dashboard asks it to start (`app::match_hold`).
             crate::app::match_hold::arm(state);
         }
         Err(err) => {
-            state.match_state.startup.clear();
-            state.frontend.chrome.set_screen(GameScreen::MissionResult {
-                title: crate::i18n::tr("VERA:StartupRejected"),
-                detail: err.clone(),
-            });
-            log::error!("Scenario installation rejected startup: {err}");
+            if is_network_startup {
+                super::pump::give_up_start(
+                    state.renderer.gpu.device_lost().is_some(),
+                    state.match_state.lan_service.as_mut(),
+                    &state.match_state.session,
+                    state.frontend.wol.as_mut(),
+                    &err,
+                );
+            }
+            let err = err.to_string();
+            reject_scenario_startup(&mut state.frontend, &mut state.match_state, err);
         }
     }
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
-    let frontend_view = state
-        .frontend
-        .presentation_view(state.match_state.session_mode());
-    crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+    refresh_loaded_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
-        frontend_view,
-        &mut state.match_state.presentation_mut(),
-        rules_source,
+        &state.frontend,
+        &mut state.match_state,
         &state.shell_rules,
         &state.process_assets,
         &state.strings,
@@ -1070,6 +1036,24 @@ fn retire_outgoing_presentation(
     // mode at 00683DF3. VERA keeps the window the player gave it: the match
     // takes the zoom pass's source size, already current for this window.
     crate::app::loading::pump::present_game_mode_blank(platform, renderer, match_state);
+}
+
+/// Resets the incoming scenario's elapsed clock, telemetry and loading screen
+/// state before the outgoing diagnostic replay timeline is closed.
+fn reset_loaded_scenario_timeline(
+    diag: &mut crate::app::diagnostics::state::DiagnosticsState,
+    renderer: &mut crate::app::renderer_state::RendererState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    loading: &mut crate::app::loading::pump::LoadingScreen,
+    process_assets: &mut crate::app::process_assets::ProcessAssets,
+) {
+    // A loaded world is not timed until the launch handoff reaches InGame.
+    match_state.scenario_elapsed_clock.reset();
+    #[cfg(feature = "telemetry-dashboard")]
+    crate::app::telemetry_capture::reset_observation(diag, match_state);
+    #[cfg(not(feature = "telemetry-dashboard"))]
+    let _ = diag;
+    crate::app::loading::pump::clear_loading_state(renderer, loading, process_assets);
 }
 
 /// Resets scenario-exit runtime state (including screen shake) and stops
@@ -1172,6 +1156,48 @@ fn install_loaded_simulation(
     if let Some(manager) = asset_manager {
         process_assets.return_from_loading(manager);
     }
+}
+
+/// Installs the loaded world's map presentation after its runtime is installed;
+/// the incoming world's pending lighting events are attached to `map` here.
+#[allow(clippy::too_many_arguments)]
+fn install_loaded_world_presentation(
+    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &mut crate::app::strings::Strings,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    mut map: MapPresentationInputs,
+    assets: init::PresentationLoadAssets,
+) {
+    map.lighting_events = match_state
+        .sim_runtime
+        .write_sim(SimWrite::Presentation)
+        .map(|runtime| runtime.simulation.take_lighting_events());
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    install_world_presentation(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        settings,
+        map,
+        assets,
+    );
 }
 
 /// Initializes scenario unit-frame caches, sidebar/power/credits projection,
@@ -1378,6 +1404,7 @@ fn configure_loaded_view_and_chrome(
     // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
     // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
     match_state.match_presentation.reset_beacons();
+    match_state.match_presentation.reset_teammate_cursors();
     match_state
         .match_presentation
         .sidebar_mut()
@@ -1484,7 +1511,7 @@ fn acknowledge_scenario_startup(
     external_launch: &mut crate::app::external_launch::ExternalLaunch,
     startup: crate::app::match_bootstrap::LoadingStartup,
 ) -> (
-    Result<(), String>,
+    anyhow::Result<()>,
     Vec<crate::sim::trigger_runtime::TriggerEffect>,
 ) {
     let mut initial_replay_effects = Vec::new();
@@ -1506,15 +1533,16 @@ fn acknowledge_scenario_startup(
                     .simulation
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
-            installed
+            installed.map_err(anyhow::Error::msg)
         }
-        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => {
-            match_state.startup.acknowledge(
+        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => match_state
+            .startup
+            .acknowledge(
                 prepared,
                 match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
                 matches!(frontend.chrome.screen(), GameScreen::Loading),
             )
-        }
+            .map_err(anyhow::Error::msg),
         crate::app::match_bootstrap::LoadingStartup::Network(prepared) => {
             match_state.session.assert_network_start(&prepared);
             match_state.startup.clear();
@@ -1527,6 +1555,8 @@ fn acknowledge_scenario_startup(
                     .simulation
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
+            let connected =
+                crate::app::lan_service::relay_holds_place(match_state.lan_service.as_ref());
             let installed = crate::app::lan_service::install_gameplay(
                 platform.capture.running(),
                 config.game_config(),
@@ -1549,8 +1579,16 @@ fn acknowledge_scenario_startup(
                     shell_rules,
                     &mut audio.sfx_player,
                 );
+                match_state.refresh_network_controller_keys();
             }
-            installed.map_err(|error| error.to_string())
+            // The connection was lost while the match loaded.
+            installed.map_err(|error| {
+                if connected {
+                    error
+                } else {
+                    super::part::LoadPart::Network.failed(error)
+                }
+            })
         }
         crate::app::match_bootstrap::LoadingStartup::Replay { .. }
         | crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. } => {
@@ -1598,6 +1636,178 @@ fn acknowledge_scenario_startup(
         }
     };
     (installation, initial_replay_effects)
+}
+
+/// Starts the installed scenario's runtime presentation: elapsed clock, modal
+/// latch, InGame screen, replay observer view, in-game shell pictures, and the
+/// dropship loadout menu when present.
+#[allow(clippy::too_many_arguments)]
+fn enter_installed_scenario(
+    platform: &mut crate::app::PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    persistence: &crate::app::persistence::PersistenceState,
+    settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+    is_replay_startup: bool,
+) {
+    let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    match_state.scenario_elapsed_clock.start(now_ms);
+    // Main_Game 0x0048CE7E: State_Machine's admission latch.
+    match_state.menus.set_modal_latch(true);
+    frontend.chrome.set_screen(GameScreen::InGame);
+    let cli_skirmish_replay = !platform.capture.running()
+        && is_replay_startup
+        && match_state.match_diagnostics.is_replay_playback();
+    if frontend.replays.playing() || cli_skirmish_replay {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            frontend.chrome.shell_route(),
+            frontend.chrome.screen(),
+        );
+        crate::app::input_driver::begin_replay_observer_view(
+            platform,
+            match_state,
+            rules_source,
+            shell_rules,
+            &mut audio.sfx_player,
+        );
+    }
+    // The skirmish shell's chrome atlas draws nothing in a match until
+    // the in-game menu or a network dialog opens: the menu's opening
+    // (`App::enter_in_game_menu_state`) and the frame loop build it
+    // again then, and the shell's return to its page builds it as
+    // every entry does (`App::ensure_skirmish_shell_chrome`). The main
+    // menu's chrome atlas likewise: the first shell screen after the
+    // match builds it again (`App::ensure_main_menu_shell_chrome`).
+    shell_art.release_chrome();
+    // VERA: the picture behind the match's menus, which the match
+    // keeps until it retires (`App::retire_finished_scenario`).
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            frontend.chrome.shell_route(),
+            frontend.chrome.screen(),
+        ),
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
+        renderer,
+        shell_art,
+        shell_layout,
+        &match_state.sim_runtime,
+        &match_state.match_presentation,
+        rules,
+        (config.game_config()).map(|config| config.paths.settings_dir()),
+    );
+    // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
+    // simulation frame. The picks enter the synchronized command path.
+    open_dropship_screen(
+        platform,
+        &frontend.replays,
+        renderer,
+        process_assets,
+        audio,
+        match_state,
+        false,
+    );
+    if let Some(page) = dropship_screen_page(match_state) {
+        let source = crate::app::shell_rules::RulesSource::of(
+            frontend.chrome.shell_route(),
+            frontend.chrome.screen(),
+        );
+        crate::app::App::enter_in_game_menu_state(
+            platform,
+            config,
+            renderer,
+            shell_art,
+            frontend,
+            dialogs,
+            shell_layout,
+            match_state,
+            source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            persistence,
+            settings,
+            page,
+        );
+    }
+}
+
+/// Announces the installed scenario and marks the multiplayer shell's RNG
+/// handoff pending after the startup acknowledgement succeeded.
+fn finish_installed_scenario_startup(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    returns_scenario_rng_to_multiplayer_shell: bool,
+) {
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    crate::web::match_started();
+    if returns_scenario_rng_to_multiplayer_shell {
+        frontend
+            .multiplayer_shell_runtime
+            .mark_gameplay_scenario_return_pending();
+    }
+    log::info!("Transitioned to InGame after scenario installation");
+}
+
+/// Clears the rejected startup state and presents the startup-rejected result
+/// screen.
+fn reject_scenario_startup(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    err: String,
+) {
+    match_state.startup.clear();
+    frontend.chrome.set_screen(GameScreen::MissionResult {
+        title: crate::i18n::tr("VERA:StartupRejected"),
+        detail: err.clone(),
+    });
+    log::error!("Scenario installation rejected startup: {err}");
+}
+
+/// Refreshes the sidebar projection from the loaded scenario's frontend view
+/// and active rules.
+#[allow(clippy::too_many_arguments)]
+fn refresh_loaded_sidebar_projection(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
+    crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+        platform,
+        renderer,
+        diag,
+        frontend_view,
+        &mut match_state.presentation_mut(),
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        settings,
+    );
 }
 
 /// VERA watching (docs/en/Networking.md "Watching"): the live session that
@@ -1725,7 +1935,7 @@ mod game_speed_tests {
     /// through each active human player and back to Observer Mode.
     #[test]
     fn install_watcher_starts_in_observer_mode_and_tab_cycles_players_and_back() {
-        use std::net::{Ipv4Addr, SocketAddrV4};
+        use std::net::{Ipv4Addr, SocketAddr};
         use std::num::NonZeroU32;
         use winit::dpi::PhysicalSize;
         use winit::keyboard::KeyCode;
@@ -1771,10 +1981,10 @@ mod game_speed_tests {
             .accept_network_setup(launch, false, Some(7), false)
             .unwrap();
         session
-            .admit_local_network_watcher(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30_011))
+            .admit_local_network_watcher(SocketAddr::from((Ipv4Addr::LOCALHOST, 30_011)))
             .unwrap();
 
-        let bind = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
                 primary: bind,
@@ -1828,6 +2038,7 @@ mod game_speed_tests {
                 show_power_plant_enhancer_range: false,
                 show_weeds_counter: false,
                 type_select_use_ifv_mode: false,
+                hide_laser_trail_effects: false,
                 superweapon_sidebar_required_significance: 0,
                 software_cursor: None,
                 ra2_shell_cursor: None,
@@ -1852,6 +2063,7 @@ mod game_speed_tests {
             scenario_elapsed_clock: Default::default(),
             ui_modules: None,
             cheat_panel: Default::default(),
+            cheat_rpc: Default::default(),
         };
         let shell_rules = ShellRules::new(None);
         let mut sfx_player = None;

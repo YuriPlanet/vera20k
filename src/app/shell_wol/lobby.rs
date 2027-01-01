@@ -1577,8 +1577,9 @@ fn room_not_returned(
 
 /// VERA: the lobby gave back the room this player stayed in, owner first.
 /// Its owner opens the host's setup again from the settings it started
-/// with, or on the campaign's next stage after BC6's Continue; the others
-/// enter it as after a join.
+/// with (Dropships too, if they hosted the match with it), or on the
+/// campaign's next stage after BC6's Continue, or on the campaign mission the
+/// players voted for or could not start; the others enter it as after a join.
 fn room_reopened(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
@@ -1590,10 +1591,13 @@ fn room_reopened(
         log::debug!("WOL room reopened after the wait ended");
         return;
     }
-    let (resume, campaign) = match rt.session.take_network_room_return() {
+    let room_return = rt.session.take_network_room_return();
+    let dropships = room_return.dropships();
+    let (resume, campaign) = match room_return {
         crate::app::match_runtime::session::NetworkRoomReturn::Wol {
             cooperative,
             campaign,
+            ..
         } => (cooperative, campaign),
         _ => (None, None),
     };
@@ -1615,11 +1619,14 @@ fn room_reopened(
     if !open_game_room(owners, rt, effects, &listed, observe, resume) {
         return;
     }
+    if dropships {
+        rt.session.keep_network_dropships();
+    }
     let Some(campaign) = campaign else {
         return;
     };
     let route = owners.chrome.shell_route();
-    if let Err(error) = setup::campaign_room::resume_after_wol_result(
+    if let Err(error) = setup::campaign_room::resume_in_wol_room(
         rt.config.game_config(),
         rt.renderer,
         rt.shell_art,

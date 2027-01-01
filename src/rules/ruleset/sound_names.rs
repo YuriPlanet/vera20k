@@ -14,7 +14,8 @@
 //! emission. No retail terrain type sets one.
 
 use super::RuleSet;
-use crate::util::lookup_hash::LookupMap;
+use crate::util::lookup_hash::{LookupMap, LookupSet};
+use crate::util::native_string::with_ascii_uppercase;
 
 /// One name of one [`SoundNames`] table. Copy; it reads only against the
 /// table that made it ([`SoundName::resolve`]).
@@ -81,10 +82,16 @@ pub struct SoundNames {
     /// Exact-case name to its index in `names`: a name differing only in
     /// case is another name, as the String it replaces was.
     index: LookupMap<Box<str>, u32>,
+    /// The sounds of explosions, wrecks and crashes ([`Self::is_blast`]), in
+    /// capitals: rules and art may spell the same one differently.
+    blasts: LookupSet<String>,
 }
 
 impl SoundNames {
-    fn build<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+    fn build<'a>(
+        names: impl IntoIterator<Item = &'a str>,
+        blasts: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
         let mut table = Self {
             table: super::next_rule_set_serial(),
             ..Self::default()
@@ -101,6 +108,7 @@ impl SoundNames {
             table.names.push(name.into());
             table.index.insert(name.into(), index);
         }
+        table.blasts = blasts.into_iter().map(str::to_ascii_uppercase).collect();
         table
     }
 
@@ -131,6 +139,12 @@ impl SoundNames {
     pub fn holds(&self, name: &str) -> bool {
         self.index.contains_key(name)
     }
+
+    /// Whether `name` is a sound the rules play where something is hit, blows
+    /// up or crashes, in whatever case it is spelled.
+    pub fn is_blast(&self, name: &str) -> bool {
+        with_ascii_uppercase(name, |name| self.blasts.contains(name))
+    }
 }
 
 impl RuleSet {
@@ -142,6 +156,59 @@ impl RuleSet {
     /// `name` as a sound event of this set carries it ([`SoundNames::name`]).
     pub fn sound_name(&self, name: &str) -> SoundName {
         self.sound_names.name(name)
+    }
+
+    /// The animations the rules play where something is hit or blows up: a
+    /// warhead's `AnimList=`, critical hits and splashes, an object's
+    /// `Explosion=` and `DestroyAnim=`, and the bridges', barrels' and
+    /// lightning bolts'.
+    fn explosion_anims(&self) -> impl Iterator<Item = &str> {
+        let general = &self.general;
+        self.warheads_iter()
+            .flat_map(|warhead| {
+                let splashes = warhead.phobos_anim.splash_list.iter().flatten();
+                let hits = warhead.anim_list.iter().chain(&warhead.crit.anim_list);
+                hits.chain(splashes)
+            })
+            .chain(
+                self.object_list
+                    .iter()
+                    .flat_map(|object| object.explosion_anims.iter().chain(&object.destroy_anims)),
+            )
+            .chain(&self.combat_damage.splash_list)
+            .chain(&self.bridge_rules.explosions)
+            .chain(&general.barrel_explode)
+            .chain([&general.weather_con_bolt_explosion])
+            .map(String::as_str)
+    }
+
+    /// The sounds of a vehicle, a ship, an aircraft or a building destroyed:
+    /// its `DieSound=` and the ones of its sinking or crash. Whatever is
+    /// `Organic=`, all infantry with it, dies with a voice instead.
+    fn wreck_sounds(&self) -> impl Iterator<Item = &str> {
+        let general = &self.general;
+        self.object_list
+            .iter()
+            .filter(|object| !object.organic)
+            .flat_map(|object| {
+                let ends = [
+                    &object.sinking_sound,
+                    &object.impact_land_sound,
+                    &object.impact_water_sound,
+                ];
+                object.die_sounds.iter().chain(ends.into_iter().flatten())
+            })
+            .chain(
+                [
+                    &general.building_die_sound,
+                    &general.sinking_sound,
+                    &general.impact_land_sound,
+                    &general.impact_water_sound,
+                ]
+                .into_iter()
+                .flatten(),
+            )
+            .map(String::as_str)
     }
 
     /// Build the table again from the set's fields, after the set is built
@@ -215,6 +282,11 @@ impl RuleSet {
         let overlays = (0..u16::MAX)
             .filter_map(|id| self.overlay_registry.flags(id))
             .filter_map(|overlay| overlay.crush_sound.as_deref());
+        let explosions = self.explosion_anims().filter_map(|anim| {
+            let config = self.art_registry.anim_runtime_config(anim)?;
+            config.start_sound.as_deref()
+        });
+        let blasts = explosions.chain(self.wreck_sounds());
         self.sound_names = SoundNames::build(
             general
                 .chain(objects)
@@ -224,6 +296,7 @@ impl RuleSet {
                 .chain(super_weapons)
                 .chain(others)
                 .chain(overlays),
+            blasts,
         );
     }
 }

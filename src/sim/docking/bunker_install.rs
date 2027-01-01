@@ -12,6 +12,7 @@
 //! Original entry and state3 waiting controls: `tools/spatial_oracle/bunker_entry.md`.
 //!
 //! sim/ only — never render/ui/audio/net.
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -282,7 +283,7 @@ fn bunker_partner(entities: &EntityStore, building_id: u64) -> Option<u64> {
         .or(building.seldom.radio_contacts.slot(0))?;
     entities
         .get(partner)
-        .is_some_and(|unit| unit.category() == EntityCategory::Unit)
+        .is_some_and(|unit| unit.category().is_unit())
         .then_some(partner)
 }
 

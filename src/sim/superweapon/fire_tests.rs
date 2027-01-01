@@ -655,3 +655,69 @@ fn default_build_refuses_forged_paid_commands_and_saved_selection_state() {
     assert_eq!(before, sim.state_hash());
     assert!(sim.sound_events.is_empty());
 }
+
+/// One trigger's launch can spring another's (Phobos action 506): the outer
+/// one goes on as a trigger's afterwards, and a click after both is a click.
+#[test]
+fn a_nested_trigger_launch_hands_back_to_the_outer_one() {
+    use crate::sim::world::FrameEffects;
+    let mut rules = rules();
+    rules.set_phobos_for_test(true);
+    let mut sim = sim(&rules, true, &[]);
+    let owner = sim.interner.get("Americans").unwrap();
+    let name = rules.super_weapon_order[1].clone();
+    let outer = (
+        owner,
+        sim.interner.get(&rules.super_weapon_order[0]).unwrap(),
+    );
+    let id = sim.interner.get(&name).unwrap();
+    sim.super_weapons.ensure_house_instance(owner, id, 0);
+    for before in [None, Some(outer)] {
+        sim.super_weapons.trigger_launch = before;
+        super::launch_from_trigger(
+            &mut sim,
+            &rules,
+            owner,
+            1,
+            (8, 9),
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert!(
+            sim.sound_events
+                .take_for_test()
+                .iter()
+                .any(|event| matches!(
+                    event,
+                    SimSoundEvent::SuperWeaponLaunchedByTrigger { sw_type, .. } if *sw_type == id
+                )),
+            "{name} launched"
+        );
+        assert_eq!(sim.super_weapons.trigger_launch, before);
+        assert!(!sim.super_weapons.trigger_launches(owner, id));
+    }
+}
+
+/// Projection used by the native launch raiser before trigger filters.
+/// This is a source-level regression fixture, not a Guest delivery test.
+#[test]
+fn module_super_weapon_launch_target_preserves_script_and_bot_boundaries() {
+    use crate::sim::ext_state::{
+        ModuleSource, claims::DomainClaims, event_types::module_super_weapon_launch_cell,
+    };
+
+    let mut claims = DomainClaims::default();
+    assert!(claims.seat_bot_for_test(0, 0));
+    assert!(claims.seat_bot_for_test(1, 1));
+    let cell = (7, 8);
+    let project = |source, owner| module_super_weapon_launch_cell(&claims, source, owner, cell);
+    for source in [ModuleSource::Map, ModuleSource::Mod, ModuleSource::ModLayer(1)] {
+        assert_eq!(project(source, Some(0)), Some(cell));
+        assert_eq!(project(source, Some(1)), Some(cell));
+    }
+    assert_eq!(project(ModuleSource::Bot(0), Some(0)), Some(cell));
+    assert_eq!(project(ModuleSource::Bot(1), Some(0)), None);
+    assert_eq!(project(ModuleSource::Bot(0), Some(1)), None);
+    assert_eq!(project(ModuleSource::Bot(2), Some(0)), None);
+    assert_eq!(project(ModuleSource::Bot(0), None), None);
+}

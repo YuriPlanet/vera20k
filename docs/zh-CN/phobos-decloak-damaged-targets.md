@@ -39,3 +39,11 @@ DecloakDamagedTargets=        ; 布尔，默认取 [General]
 - `rules/ruleset/country_side.rs`：`RuleSet::decloak_damaged_targets_for`，负责从弹头回落到全局。
 - `sim/shield.rs`：`ShieldReceipt::shield_damage_positive`。
 - `sim/combat/world_receiver.rs`：两处解除隐形调用，均经由 `start_uncloaking_for_damage`；开关关闭时保留原生路径。
+
+## 离场舰艇的感应范围
+
+驱逐舰、潜艇、海豚和巨型乌贼会登记自己 `SensorsSight=` 覆盖的格子，其中的隐形敌人对所属玩家可见。这类舰艇在两格之间被击沉或易主时，原版按它刚进入的格子撤销感应圈，于是旧感应圈远端的一圈格子会一直保留感应到对局结束，附近却没有舰艇。
+
+开启 Phobos 时，感应圈在当初登记的位置撤销（离场为钩子 `0x004DB36C`，易主为 `0x004DBEE7`，登记位置在 `0x004DE839` 记下）。舰艇进入新格时也从该位置移动感应圈（`0x004D8606`）；感应圈已经在这一格时则不变。没有对应的键。未开启 Phobos 时仍按原版。VERA20K 的实现位于 `sim/sensor_lifecycle.rs`。
+
+舰艇被磁电坦克吊起时，Phobos 还会让感应圈在空中跟着移动（`0x0054C036`、`0x0054DAC4`）。VERA20K 尚未实现：感应圈留在舰艇被吊起的位置，直到落地。

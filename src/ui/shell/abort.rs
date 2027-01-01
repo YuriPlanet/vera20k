@@ -8,7 +8,7 @@
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
 use super::descriptor::DialogResourceId;
-use super::geom::{self, RectPx};
+use super::geom::{self, RectPx, ShellAlign};
 use super::in_game_shell::{self, InGameShellLayout};
 
 pub const DIALOG: DialogResourceId = DialogResourceId(0xB6);
@@ -18,6 +18,28 @@ pub const QUESTION: u16 = 0xFFFF;
 
 /// The question's caption.
 pub const QUESTION_LABEL: (&str, &str) = ("GUI:AskAbortMission", "What would you like to do?");
+
+/// VERA: the node below the question that says that Quit leaves the match
+/// only for now.
+pub const NOTE: u16 = 0xFF09;
+
+/// VERA: who plays the base of a player who leaves only for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftTo {
+    Computer,
+    /// The others who share it.
+    Others,
+}
+
+impl LeftTo {
+    /// What the note says.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Computer => "VERA:QuitForNow",
+            Self::Others => "VERA:QuitForNowShared",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbortButton {
@@ -117,6 +139,8 @@ pub struct AbortLayout {
     pub secondary: Option<RectPx>,
     pub resume: RectPx,
     pub question: RectPx,
+    /// VERA: the note, when Quit leaves the match only for now.
+    pub note: Option<RectPx>,
     pub footer: RectPx,
 }
 
@@ -136,10 +160,11 @@ impl AbortLayout {
             .filter_map(move |button| Some((button, self.button(button)?)))
     }
 
-    /// Control `id`'s rect, `None` for the hidden 712.
+    /// Control `id`'s rect, `None` for the hidden 712 and the hidden note.
     pub fn rect(self, id: u16) -> Option<RectPx> {
         match id {
             QUESTION => return Some(self.question),
+            NOTE => return self.note,
             in_game_shell::FOOTER => return Some(self.footer),
             _ => {}
         }
@@ -150,21 +175,23 @@ impl AbortLayout {
 /// B6's buttons in resource order, each with the help its stored result
 /// keys (`0x006040B0`), then the question. Plain static `0x00615A81`
 /// takes its style's horizontal centring but not `SS_CENTERIMAGE`'s
-/// vertical one; it has no help, so the pointer passes it by. Then the
-/// status line (B6 has no title).
+/// vertical one; it has no help, so the pointer passes it by. VERA's note
+/// follows it. Then the status line (B6 has no title).
 pub fn spec(secondary: AbortSecondary) -> NodeSpec {
     let buttons = AbortButton::ALL.map(|button| {
         NodeSpec::new(NodeKind::Button)
             .id(button.id().into())
             .tooltip(button.help(secondary).0)
     });
-    let align = crate::ui::shell::geom::ShellAlign::H_CENTER;
-    let question = NodeSpec::new(NodeKind::Text)
-        .id(QUESTION.into())
-        .with(Prop::Align, Value::Int(i32::from(align.0)));
+    let text = |id: u16, align: ShellAlign| {
+        NodeSpec::new(NodeKind::Text)
+            .id(id.into())
+            .with(Prop::Align, Value::Int(i32::from(align.0)))
+    };
     NodeSpec::new(NodeKind::Dialog)
         .children(buttons)
-        .child(question)
+        .child(text(QUESTION, ShellAlign::H_CENTER))
+        .child(text(NOTE, ShellAlign::H_CENTER | ShellAlign::NATURAL_WRAP))
         .children(in_game_shell::panel_statics())
 }
 
@@ -174,6 +201,7 @@ pub fn abort_layout(
     shell: InGameShellLayout,
     button_size: [i32; 2],
     secondary: AbortSecondary,
+    for_now: bool,
 ) -> AbortLayout {
     AbortLayout {
         secondary_kind: secondary,
@@ -185,12 +213,18 @@ pub fn abort_layout(
         resume: shell.lower_button_rect(width, button_size),
         // 60C3D1 selects complete60B7A0. Signed halves truncate toward zero.
         question: question_rect(width, height),
+        note: for_now.then(|| note_rect(width, height)),
         footer: in_game_shell::status_line_rect(height),
     }
 }
 
 fn question_rect(width: i32, height: i32) -> RectPx {
     in_game_shell::ordinary_child_rect(geom::dlu_rect(99, 165, 230, 19), width, height)
+}
+
+/// Four lines below the question, on the same centre and wider than it.
+fn note_rect(width: i32, height: i32) -> RectPx {
+    in_game_shell::ordinary_child_rect(geom::dlu_rect(64, 187, 300, 44), width, height)
 }
 
 #[cfg(all(test, tests_ui))]
@@ -245,6 +279,21 @@ mod tests {
                 ),
                 RectPx::new(native[0], native[1], native[2], native[3])
             );
+        }
+    }
+
+    #[test]
+    fn the_note_stands_below_the_question_with_room_for_a_long_translation() {
+        for (width, height) in [(640, 480), (800, 600), (1024, 768), (1920, 1080)] {
+            let (question, note) = (question_rect(width, height), note_rect(width, height));
+            let line = 17;
+            assert!(note.y >= question.y + 2 * line && note.h >= 4 * line);
+            assert!(note.y + note.h < height - 32);
+            assert!(note.x >= 0 && note.x + note.w <= width - 168);
+            if width >= 800 {
+                let centre = |rect: RectPx| rect.x + rect.w / 2;
+                assert!((centre(note) - centre(question)).abs() <= 1);
+            }
         }
     }
 
@@ -320,8 +369,9 @@ mod tests {
         )
         .unwrap();
         let size = [125, 25];
-        let campaign = abort_layout(800, 600, shell, size, AbortSecondary::Restart);
-        let skirmish = abort_layout(800, 600, shell, size, AbortSecondary::Hidden);
+        let layout = |secondary| abort_layout(800, 600, shell, size, secondary, false);
+        let campaign = layout(AbortSecondary::Restart);
+        let skirmish = layout(AbortSecondary::Hidden);
 
         let leave = shell.button_rect(resource_rect(&fixture, 0x6C9), size);
         let restart = shell.button_rect(resource_rect(&fixture, 0x712), size);
@@ -330,7 +380,7 @@ mod tests {
         assert_eq!(restart.x, leave.x);
         assert_eq!(restart.y, leave.y + size[1]);
         assert_eq!(skirmish.secondary, None);
-        let network = abort_layout(800, 600, shell, size, AbortSecondary::Observe);
+        let network = layout(AbortSecondary::Observe);
         assert_eq!(network.secondary, campaign.secondary);
 
         let center = (restart.x + restart.w / 2, restart.y + restart.h / 2);

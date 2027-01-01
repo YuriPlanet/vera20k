@@ -807,6 +807,19 @@ impl<V: Copy> CategoryIndex<V> {
     }
 }
 
+/// How TypeSelect's native ID match admits a building type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildingTypeSelectAdmission {
+    /// The ID match refuses the building type.
+    Refused,
+    /// RA2's ID-only match or YR's independent `UndeploysInto=` arm admits it
+    /// without `CanBeSelectedNow`'s TechnoClass checks.
+    Unconditional,
+    /// `BuildingClass::CanBeSelectedNow`'s type query admits the type; each
+    /// building must still pass its TechnoClass checks (`0x006FC030`).
+    CanBeSelectedNow,
+}
+
 /// Master container for all game data parsed from rules.ini.
 ///
 /// Name lookups are case-insensitive (matching the engine's find-or-allocate),
@@ -1200,6 +1213,8 @@ pub struct RuleSet {
     pub attach_effect_types: crate::rules::attach_effect::AttachEffectTypeCatalog,
     /// Phobos AttachEffect globals (`[General]`).
     pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
+    /// Kratos `AttachEffectTypes` definitions, retained across Rules passes.
+    pub kratos_attach_effect_types: crate::rules::kratos_attach_effect::KratosAeCatalog,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
     /// Read in every build as Phobos keys; they act only while
     /// [`Self::phobos`] is on.
@@ -1314,6 +1329,17 @@ pub struct RuleSet {
     /// gate diagnostic-log/snapshot playback against a mismatched rules set. Lives on
     /// `RuleSet` (in `rules/`) so `sim/` can read it without an app-layer dep.
     pub source_ini_hash: u64,
+    /// Only installed by the trusted scenario Rules owner after processing,
+    /// or by the saved resource projection. Not an INI gameplay key.
+    pub(crate) match_cheat: Option<crate::rules::personal_rules::MatchCheatProfile>,
+}
+impl RuleSet {
+    pub fn match_cheat(&self)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
+        self.match_cheat.as_ref()
+    }
+    pub fn match_cheat_for_owner(&self,owner:&str)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
+        self.match_cheat.as_ref().filter(|profile|profile.owner()==owner)
+    }
 }
 
 /// Source for the shared sound binder. Production uses the retained process
