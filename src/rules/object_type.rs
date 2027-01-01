@@ -932,6 +932,12 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt::SuppressKillWeapons` / `SuppressKillWeapons.Types`.
     pub suppress_kill_weapons: bool,
     pub suppress_kill_weapon_types: Vec<String>,
+    /// Phobos `TechnoTypeExt::PenetratesTransport` group (`Body.cpp:1238..1241`).
+    /// `level` inherits `[CombatDamage] PenetratesTransport.Level` when unset.
+    pub penetrates_transport_level: Option<i32>,
+    pub penetrates_transport_pass_through_multiplier: f64,
+    pub penetrates_transport_fatal_rate_multiplier: f64,
+    pub penetrates_transport_damage_multiplier: f64,
     /// Hit points (health). 0 = invincible or not applicable.
     pub strength: i32,
     /// Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`): the

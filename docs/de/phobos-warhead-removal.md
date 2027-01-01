@@ -131,7 +131,40 @@ DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType-Liste
 ```
 
 - `ReturnWarhead` detoniert nach einem Treffer den genannten Warhead am ursprünglichen Schützen; `Chance` entscheidet pro Ziel bei `[CombatDamage] ReturnWarhead.ApplyChancePerTarget=yes`, sonst mit einem gemeinsamen Wurf je Detonation. `FullDetonation=yes` führt eine volle Detonation aus, `no` sendet ein Flächenschadenereignis; `AffectsTarget` und `AffectsHouse` filtern die Opferseite.
-- `DetonateOnAllMapObjects=yes` lässt ein echtes Geschoss seinen Warhead an jedem geeigneten Objekt der Karte detonieren und überspringt den normalen Cluster-Rumpf. Es verlangt nicht-`None`-Werte für `AffectsTarget` und `AffectsHouse`; `AffectTypes` läuft die Typenliste ab (kategoriegefiltert in der Reihenfolge Aircraft, Building, Infantry, Unit), `IgnoreTypes` und `RequireVerses` filtern Ziele. `Full` wird gelesen, aber beide Formen nutzen derzeit den verschachtelten Empfänger-Detonationspfad; ein nicht-vollständiger Treffer durchläuft daher weiterhin den vollen Empfänger- und Pro-Ziel-Durchgang. Verschachtelte Detonationen sind gegen Rekursion markiert.
+- `DetonateOnAllMapObjects=yes` lässt ein echtes Geschoss seinen Warhead an jedem geeigneten Objekt der Karte detonieren und überspringt den normalen Cluster-Rumpf. Es verlangt nicht-`None`-Werte für `AffectsTarget` und `AffectsHouse`; `AffectTypes` läuft die Typenliste ab (kategoriegefiltert in der Reihenfolge Aircraft, Building, Infantry, Unit), `IgnoreTypes` und `RequireVerses` filtern Ziele. `Full=yes` führt an jedem Ziel eine verschachtelte Empfänger-Detonation aus; `Full=no` wendet an den Zielkoordinaten `DamageAreaWithTarget`-Flächenschaden mit dem skalierten Geschossschaden an. Verschachtelte Detonationen sind gegen Rekursion markiert.
+
+## Transport-Durchdringung, Gaps, Unlimbo und Empfänger-Seiteneffekte
+
+```ini
+[SOMEWARHEAD]
+CreateGap=0                         ; Ganzzahl, Standard 0
+UnlimboDetonate=no                  ; boolesch, Standard no
+UnlimboDetonate.ForceLocation=no    ; boolesch, Standard no
+UnlimboDetonate.KeepTarget=yes      ; boolesch, Standard yes
+UnlimboDetonate.KeepSelected=yes    ; boolesch, Standard yes
+PenetratesTransport.Level=0         ; Ganzzahl, Standard 0
+PenetratesTransport.PassThrough=1.0 ; Gleitkomma, Standard 1.0
+PenetratesTransport.FatalRate=0.0   ; Gleitkomma, Standard 0.0
+PenetratesTransport.DamageMultiplier=1.0 ; Gleitkomma, Standard 1.0
+PenetratesTransport.DamageAll=no    ; boolesch, Standard no
+PenetratesTransport.CleanSound=     ; Soundname, Standard keiner
+ApplyPerTargetEffectsOnDetonate=    ; Nullable-Boolean, erbt [CombatDamage]
+
+[TRNS]
+PenetratesTransport.Level=          ; Nullable-Ganzzahl, erbt global
+PenetratesTransport.PassThroughMultiplier=1.0 ; Gleitkomma
+PenetratesTransport.FatalRateMultiplier=1.0   ; Gleitkomma
+PenetratesTransport.DamageMultiplier=1.0      ; Gleitkomma
+
+[CombatDamage]
+PenetratesTransport.Level=10        ; Ganzzahl, Standard 10
+ApplyPerTargetEffectsOnDetonate=yes ; boolesch, Standard yes
+```
+
+- `PenetratesTransport` schädigt Passagiere eines Transportziels, wenn die Warhead-Stufe die des Transports (oder den globalen Standard) übersteigt. `PassThrough` und `FatalRate` werden je Ziel mit den Typmultiplikatoren des Transports gewürfelt; `DamageAll=yes` läuft alle geeigneten Passagiere in Fracht-Reihenfolge ab, sonst wird ein Passagier gleichmäßig gewählt. Ein tödlicher Treffer nutzt die Stärke des Passagiers ohne Verteidigung; ein nichttödlicher Treffer `ceil(Schaden * Warhead-Multiplikator * Transport-Multiplikator)`. Das Töten des vorderen Gunners eines `Gunner=yes`-Bodentransports übergibt den Gunner-Platz an den neuen Frachtkopf; ein geleerter Frachtraum spielt `CleanSound`.
+- `CreateGap > 0` löscht die Aufdeckungs- und Bodenklar-Bits des aktuellen Spielers und schreibt Schattenzähler 1 / Gap-Zähler 0 im Radius `CreateGap + 0.5`, wenn die Schussfraktion feindlich ist und kein aktiver SpySat besteht. Ein negativer Wert maskiert jede nicht verbündete, nicht besiegte Fraktion ohne SpySat neu.
+- `UnlimboDetonate=yes` hängt bei einer `LimboLaunch`-Waffe den im Limbo befindlichen Schützen wieder an das Geschoss. Bei der Detonation wird der Besitzer am Einschlag oder an einem nahen passierbaren 1x1-Feld (ohne `ForceLocation=yes`) entlimboed; `KeepTarget` behält das ursprüngliche Ziel, ein Luftziel lässt die Einheit mit Phobos-Fallschirmmarker fallen, und eine abgelehnte Platzierung versetzt den Besitzer an die Zielkoordinate und fügt C4-Selbstschaden zu. `KeepSelected` wird gelesen, aber der verborgene Limbo-Launcher-Auswahlstatus wird nicht über den Flug erhalten.
+- `ApplyPerTargetEffectsOnDetonate=no` überspringt nach dem Detonationspräfix den Detonations-Pro-Ziel-Durchgang und führt ihn im Schadensempfänger für jedes Ziel mit Nicht-Null-Schaden aus, mit frischen Crit- und ReturnWarhead-Würfen.
 
 ## Native Stellen
 
@@ -159,5 +192,7 @@ DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType-Liste
 - `sim/world/infantry_death.rs`: `NotHuman.DeathSequence`.
 - `sim/world/shroud_refresh.rs`: `Reveal` für Gebiet und ganze Karte.
 - `sim/combat/world_receiver.rs`, `sim/combat/combat_aoe.rs`: `KillWeapon`, `AffectsUnderground` und `MergeBuildingDamage`; `sim/game_entity/type_conversion.rs`: `ConvertN` nutzt die Typkonvertierung wieder.
-- `sim/combat/crit.rs`: `BuildingUndeploy.Leave`-Rückzugssuche und `ReturnWarhead`.
-- `sim/combat/world_receiver.rs`: `DetonateOnAllMapObjects`-Kartendetonation.
+- `sim/combat/crit.rs`: `BuildingUndeploy.Leave`-Rückzugssuche, `ReturnWarhead`, `PenetratesTransport` und der Empfänger-Hook-Pfad für `ApplyPerTargetEffectsOnDetonate=no`.
+- `sim/combat/world_receiver.rs`: `DetonateOnAllMapObjects`-Kartendetonation und `UnlimboDetonate`.
+- `sim/world/shroud_refresh.rs`, `sim/vision/mod.rs`: `CreateGap`-Schatten-Schreibvorgänge.
+- `sim/combat/world_fire.rs`, `sim/combat/parasite.rs`: Limbo-Launcher-Besitzeranhängung für `UnlimboDetonate`.

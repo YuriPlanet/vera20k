@@ -625,6 +625,20 @@ pub struct WarheadType {
     pub detonate_on_all_map_objects_affects_house: crate::rules::phobos_shields::AffectedHouse,
     pub detonate_on_all_map_objects_affect_types: Vec<String>,
     pub detonate_on_all_map_objects_ignore_types: Vec<String>,
+    /// Phobos `CreateGap` (`Body.cpp:180`, default 0).
+    pub create_gap: i32,
+    /// Phobos `UnlimboDetonate` group (`Body.cpp:448..451`).
+    pub unlimbo_detonate: bool,
+    pub unlimbo_detonate_force_location: bool,
+    pub unlimbo_detonate_keep_target: bool,
+    pub unlimbo_detonate_keep_selected: bool,
+    /// Phobos `PenetratesTransport` group (`Body.cpp:465..470`).
+    pub penetrates_transport_level: i32,
+    pub penetrates_transport_pass_through: f64,
+    pub penetrates_transport_fatal_rate: f64,
+    pub penetrates_transport_damage_multiplier: f64,
+    pub penetrates_transport_damage_all: bool,
+    pub penetrates_transport_clean_sound: Option<String>,
     /// Phobos `EffectsRequireVerses` (`Body.cpp:522`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
     pub effects_require_verses: bool,
@@ -1640,6 +1654,41 @@ impl WarheadType {
                         .unwrap_or_default()
                 },
             ),
+            create_gap: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("CreateGap", 0)
+            }),
+            unlimbo_detonate: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("UnlimboDetonate", false)
+            }),
+            unlimbo_detonate_force_location: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("UnlimboDetonate.ForceLocation", false)
+            }),
+            unlimbo_detonate_keep_target: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("UnlimboDetonate.KeepTarget", true)
+            }),
+            unlimbo_detonate_keep_selected: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("UnlimboDetonate.KeepSelected", true)
+            }),
+            penetrates_transport_level: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("PenetratesTransport.Level", 0)
+            }),
+            penetrates_transport_pass_through: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.PassThrough", 1.0)
+            }),
+            penetrates_transport_fatal_rate: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.FatalRate", 0.0)
+            }),
+            penetrates_transport_damage_multiplier: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_double("PenetratesTransport.DamageMultiplier", 1.0),
+            ),
+            penetrates_transport_damage_all: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("PenetratesTransport.DamageAll", false)
+            }),
+            penetrates_transport_clean_sound: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_name("PenetratesTransport.CleanSound", 2048)
+                    .map(str::to_owned)
+            }),
             effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("EffectsRequireVerses", true)
             }),

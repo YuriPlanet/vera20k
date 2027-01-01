@@ -197,10 +197,64 @@ DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType list
   requires non-`None` `AffectsTarget` and `AffectsHouse`; `AffectTypes` walks
   the listed types (category-gated in native Aircraft, Building, Infantry,
   Unit order), while `IgnoreTypes` and `RequireVerses` filter targets.
-  `Full` is read, but both forms currently use the nested receiver
-  detonation path, so a non-full hit still evaluates the full receiver and
-  per-target pass. Nested detonations are marked so they never recurse into
-  this path.
+  `Full=yes` runs a nested receiver detonation on each target; `Full=no`
+  applies `DamageAreaWithTarget` area damage at each target's coordinates
+  with the bullet's scaled damage. Nested detonations are marked so they
+  never recurse into this path.
+
+## Transport penetration, gaps, unlimbo and receiver-side effects
+
+```ini
+[SOMEWARHEAD]
+CreateGap=0                         ; integer, default 0
+UnlimboDetonate=no                  ; boolean, default no
+UnlimboDetonate.ForceLocation=no    ; boolean, default no
+UnlimboDetonate.KeepTarget=yes      ; boolean, default yes
+UnlimboDetonate.KeepSelected=yes    ; boolean, default yes
+PenetratesTransport.Level=0         ; integer, default 0
+PenetratesTransport.PassThrough=1.0 ; double, default 1.0
+PenetratesTransport.FatalRate=0.0   ; double, default 0.0
+PenetratesTransport.DamageMultiplier=1.0 ; double, default 1.0
+PenetratesTransport.DamageAll=no    ; boolean, default no
+PenetratesTransport.CleanSound=     ; sound name, default none
+ApplyPerTargetEffectsOnDetonate=    ; nullable boolean, inherits [CombatDamage]
+
+[TRNS]
+PenetratesTransport.Level=          ; nullable integer, inherits global
+PenetratesTransport.PassThroughMultiplier=1.0 ; double
+PenetratesTransport.FatalRateMultiplier=1.0   ; double
+PenetratesTransport.DamageMultiplier=1.0      ; double
+
+[CombatDamage]
+PenetratesTransport.Level=10        ; integer, default 10
+ApplyPerTargetEffectsOnDetonate=yes ; boolean, default yes
+```
+
+- `PenetratesTransport` damages passengers of a transport target when the
+  warhead level exceeds the transport's own level (or the global default).
+  `PassThrough` and `FatalRate` are rolled once per target with their
+  transport-type multipliers; `DamageAll=yes` walks every eligible passenger
+  in cargo order, otherwise one passenger is chosen uniformly. A fatal hit
+  uses the passenger's Strength with defenses ignored; a non-fatal hit uses
+  `ceil(damage * warhead multiplier * transport multiplier)`. Killing the
+  head gunner of a `Gunner=yes` foot transport hands the gunner slot to the
+  remaining head passenger, and an emptied hold plays `CleanSound`.
+- `CreateGap > 0` clears the current player's revealed and ground-clear bits
+  and writes shroud counter 1 / gap counter 0 within `CreateGap + 0.5` cells
+  when the firing house is hostile to the current player and the player has
+  no active SpySat. A negative value reshrouds every non-allied, non-defeated
+  house without SpySat.
+- `UnlimboDetonate=yes` lets a `LimboLaunch` weapon attach its limboed firer
+  back to the bullet. On detonation the owner is unlimboed at the impact or
+  at a nearby passable 1x1 cell unless `ForceLocation=yes`; `KeepTarget`
+  keeps the original bullet target, an airborne target makes the unit fall
+  with the Phobos parachute marker, and a refused placement moves the owner to
+  the target coordinate and applies C4 self-damage. `KeepSelected` is read
+  but the hidden limbo-launcher selection is not retained across flight.
+- `ApplyPerTargetEffectsOnDetonate=no` skips the detonation-time per-target
+  pass after the detonation prefix and runs it from the damage receiver for
+  each target that receives non-zero damage, with fresh crit and return
+  chance draws.
 
 ## Native sites
 
@@ -242,6 +296,12 @@ DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType list
 - `sim/combat/world_receiver.rs`, `sim/combat/combat_aoe.rs`: `KillWeapon`,
   `AffectsUnderground` and `MergeBuildingDamage`; `sim/game_entity/type_conversion.rs`:
   `ConvertN` reuses type conversion.
-- `sim/combat/crit.rs`: `BuildingUndeploy.Leave` retreat search and
-  `ReturnWarhead`.
-- `sim/combat/world_receiver.rs`: `DetonateOnAllMapObjects` map-wide detonation.
+- `sim/combat/crit.rs`: `BuildingUndeploy.Leave` retreat search,
+  `ReturnWarhead`, `PenetratesTransport` and the receiver-hook
+  `ApplyPerTargetEffectsOnDetonate=no` path.
+- `sim/combat/world_receiver.rs`: `DetonateOnAllMapObjects` map-wide
+  detonation and `UnlimboDetonate`.
+- `sim/world/shroud_refresh.rs`, `sim/vision/mod.rs`:
+  `CreateGap` positive/negative shroud writes.
+- `sim/combat/world_fire.rs` and `sim/combat/parasite.rs`: the limbo-launch
+  owner attach for `UnlimboDetonate`.

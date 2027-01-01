@@ -1699,6 +1699,65 @@ impl Simulation {
         }
     }
 
+    /// Phobos `Detonate`'s `CreateGap` arm (`Detonate.cpp:51..80`):
+    /// - positive: when the current player is not the firing house or its
+    ///   ally, is not defeated and has no SpySat active, clear that player's
+    ///   mapped/ground cells within `CreateGap + 0.5` cells of the impact
+    ///   and set their shroud counters to one;
+    /// - negative: `MapClass::Reshroud` every non-allied, non-defeated house
+    ///   without SpySat active.
+    pub(crate) fn apply_warhead_create_gap(
+        &mut self,
+        firing_house: crate::sim::intern::InternedId,
+        impact: crate::sim::projectile::ProjectileCoord,
+        create_gap: i32,
+        rules: &RuleSet,
+    ) {
+        if create_gap > 0 {
+            let Some(current) = self.session.current_house() else {
+                return;
+            };
+            let Some(current_house) = self.houses.get(&current) else {
+                return;
+            };
+            if current_house.is_defeated() || current_house.spy_sat_active() {
+                return;
+            }
+            if current == firing_house
+                || self
+                    .house_alliances
+                    .is_allied(&self.interner, firing_house, current)
+            {
+                return;
+            }
+            let center = (
+                crate::util::lepton::lepton_to_cell(impact.x),
+                crate::util::lepton::lepton_to_cell(impact.y),
+            );
+            let radius = f64::from(create_gap) + 0.5;
+            self.fog.apply_create_gap_circle(current, center, radius);
+        } else if create_gap < 0 {
+            let targets: Vec<_> =
+                self.houses
+                    .order()
+                    .iter()
+                    .copied()
+                    .filter(|&other| {
+                        other != firing_house
+                            && !self
+                                .house_alliances
+                                .is_allied(&self.interner, firing_house, other)
+                            && self.houses.get(&other).is_some_and(|house| {
+                                !house.is_defeated() && !house.spy_sat_active()
+                            })
+                    })
+                    .collect();
+            for other in targets {
+                self.house_maps().reshroud(Some(other), rules);
+            }
+        }
+    }
+
     /// `MapClass::RevealEntireMap @ 0x00577F30` for `house`. `None` is the
     /// native NULL that `Read_Scenario` passes for `Shroud=no`
     /// (`0x006849E7`); `MPlayer_Defeated` passes the defeated local house

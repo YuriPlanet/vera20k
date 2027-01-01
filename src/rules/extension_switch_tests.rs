@@ -1288,11 +1288,23 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
     );
     assert!(wh.detonate_on_all_map_objects_affect_types.is_empty());
     assert!(wh.detonate_on_all_map_objects_ignore_types.is_empty());
+    assert_eq!(wh.create_gap, 0);
+    assert!(!wh.unlimbo_detonate);
+    assert!(!wh.unlimbo_detonate_force_location);
+    assert!(wh.unlimbo_detonate_keep_target);
+    assert!(wh.unlimbo_detonate_keep_selected);
+    assert_eq!(wh.penetrates_transport_level, 0);
+    assert_eq!(wh.penetrates_transport_pass_through, 1.0);
+    assert_eq!(wh.penetrates_transport_fatal_rate, 0.0);
+    assert_eq!(wh.penetrates_transport_damage_multiplier, 1.0);
+    assert!(!wh.penetrates_transport_damage_all);
+    assert_eq!(wh.penetrates_transport_clean_sound, None);
     assert!(!stock.mind_control.remove_mind_control_silent);
     assert!(!stock.mind_control.mind_control_permanent_replace_silent);
 
     let configured = rules_with(
-        "[AudioVisual]\nRemoveMindControl.Silent=yes\n\
+        "[VehicleTypes]\n0=SHIP\n\
+         [AudioVisual]\nRemoveMindControl.Silent=yes\n\
          MindControl.Permanent.ReplaceSilent=yes\n\
          [Warheads]\n0=WH\n[WH]\n\
          RemoveDisguise=yes\nRemoveMindControl=yes\nCanKill=no\n\
@@ -1328,7 +1340,17 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
          DetonateOnAllMapObjects.AffectHouses=enemies\n\
          DetonateOnAllMapObjects.AffectsHouse=allies\n\
          DetonateOnAllMapObjects.AffectTypes=E1,HTNK\n\
-         DetonateOnAllMapObjects.IgnoreTypes=DOG\n",
+         DetonateOnAllMapObjects.IgnoreTypes=DOG\n\
+         CreateGap=4\nUnlimboDetonate=yes\nUnlimboDetonate.ForceLocation=yes\n\
+         UnlimboDetonate.KeepTarget=no\nUnlimboDetonate.KeepSelected=no\n\
+         PenetratesTransport.Level=3\nPenetratesTransport.PassThrough=0.5\n\
+         PenetratesTransport.FatalRate=0.25\nPenetratesTransport.DamageMultiplier=2.5\n\
+         PenetratesTransport.DamageAll=yes\n\
+         PenetratesTransport.CleanSound=CleanCue\n\
+         [SHIP]\nStrength=500\nPenetratesTransport.Level=7\n\
+         PenetratesTransport.PassThroughMultiplier=0.5\n\
+         PenetratesTransport.FatalRateMultiplier=2.0\n\
+         PenetratesTransport.DamageMultiplier=3.0\n",
     );
     assert!(configured.phobos());
     let wh = configured.warhead("WH").expect("phobos warhead");
@@ -1420,6 +1442,26 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
         vec!["E1", "HTNK"]
     );
     assert_eq!(wh.detonate_on_all_map_objects_ignore_types, vec!["DOG"]);
+    assert_eq!(wh.create_gap, 4);
+    assert!(wh.unlimbo_detonate);
+    assert!(wh.unlimbo_detonate_force_location);
+    assert!(!wh.unlimbo_detonate_keep_target);
+    assert!(!wh.unlimbo_detonate_keep_selected);
+    assert_eq!(wh.penetrates_transport_level, 3);
+    assert_eq!(wh.penetrates_transport_pass_through, 0.5);
+    assert_eq!(wh.penetrates_transport_fatal_rate, 0.25);
+    assert_eq!(wh.penetrates_transport_damage_multiplier, 2.5);
+    assert!(wh.penetrates_transport_damage_all);
+    assert_eq!(
+        wh.penetrates_transport_clean_sound.as_deref(),
+        Some("CleanCue")
+    );
+    let ship = configured.object("SHIP").expect("ship");
+    assert_eq!(ship.penetrates_transport_level, Some(7));
+    assert_eq!(ship.penetrates_transport_pass_through_multiplier, 0.5);
+    assert_eq!(ship.penetrates_transport_fatal_rate_multiplier, 2.0);
+    assert_eq!(ship.penetrates_transport_damage_multiplier, 3.0);
+    assert_eq!(configured.crit_globals().penetrates_transport_level, 10);
     assert_eq!(wh.remove_mind_control_silent, None);
     assert!(configured.mind_control.remove_mind_control_silent);
     assert!(

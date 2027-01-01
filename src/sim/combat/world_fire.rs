@@ -3000,6 +3000,24 @@ fn fireat_tail(
             rules,
         )
     {
+        // Phobos `TechnoClass_Fire_UnlimboDetonate` (`Ext/WarheadType/Hooks.cpp:644..671`):
+        // capture whether the firer can attach its owner to the bullet for
+        // `UnlimboDetonate` before the Limbo clears its on-map state.
+        let unlimbo_owner_bullet = bullet.filter(|_| {
+            rules
+                .weapon_warhead(weapon)
+                .is_some_and(|warhead| warhead.unlimbo_detonate && !warhead.parasite)
+                && world
+                    .substrate
+                    .entities
+                    .get_with_core(snap.stable_id)
+                    .is_some_and(|(_, core)| {
+                        let status = core.status();
+                        !status.in_limbo()
+                            && status.is_object_alive()
+                            && core.health().current() > 0
+                    })
+        });
         world.techno_limbo_with_context(
             snap.stable_id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
@@ -3019,6 +3037,9 @@ fn fireat_tail(
             bullet,
             rules,
         );
+        if let Some(bullet_id) = unlimbo_owner_bullet {
+            world.projectiles.set_owner(bullet_id, snap.stable_id);
+        }
     }
     // FireAt6FF872..6FF8EB uses its explicit argument, on both successful
     // and failed-launch tails. Unit mission Attack(1) bypasses this arm;

@@ -14,15 +14,18 @@
 //!   lists, shield modifiers, `RemoveMindControl`, `RemoveDisguise`,
 //!   `CanKill`, `RemoveParasite`, `CellSpread.Cylinder`, `ChangeOwner`,
 //!   building sell/undeploy (including `BuildingUndeploy.Leave`'s threat
-//!   search), `Taunt`, `ReverseEngineer`, `ReturnWarhead` and `ConvertN`;
-//!   `PenetratesTransport` is not ported, so a warhead that sets only that
-//!   member does not run its passenger damage chain.
+//!   search), `Taunt`, `ReverseEngineer`, `ReturnWarhead`,
+//!   `PenetratesTransport` and `ConvertN`.
 //! - `DetonateOnAllMapObjects` is implemented in
-//!   `world_receiver::apply_detonate_on_all_map_objects`, with both `Full`
-//!   values using the nested receiver path; `UnlimboDetonate` and
-//!   `Detonate`'s earlier per-house `CreateGap` and `InterceptBullets` arms are
-//!   not ported. `Reveal`, `TransactMoney`, `SpawnsCrate`, `LaunchSW` and
-//!   their display keys are.
+//!   `world_receiver::apply_detonate_on_all_map_objects`; `UnlimboDetonate`
+//!   is implemented in `world_receiver::apply_unlimbo_detonate` with the
+//!   limbo-launch owner attach in `world_fire`. `Detonate`'s earlier
+//!   `CreateGap` arm is implemented in `shroud_refresh`; `InterceptBullets`
+//!   is still not ported. `Reveal`, `TransactMoney`, `SpawnsCrate`, `LaunchSW`
+//!   and their display keys are.
+//! - `UnlimboDetonate.KeepSelected` is parsed but VERA does not retain the
+//!   hidden `LimboLaunchers` selection state across flight, so a selected
+//!   limbo launcher is not reselected on unlimbo.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -31,11 +34,12 @@
 //!   invoker on this branch).
 //! - `Crit.SuppressWhenIntercepted` is read but VERA tracks no intercepted
 //!   bullet, so the bullet's `false` value never suppresses.
-//! - `ApplyPerTargetEffectsOnDetonate=no`: native skips this prefix and runs
-//!   `DetonateOnOneUnit` from `TechnoClass::ReceiveDamage` for every target
-//!   that receives non-zero damage, with the attacker's house. VERA keeps the
-//!   pass here on the same targets with per-target dice and no prefix draws,
-//!   so the targets and the order against the receivers differ.
+//! - `ApplyPerTargetEffectsOnDetonate=no`: native skips the detonation-time
+//!   pass after the prefix and runs `DetonateOnOneUnit` from
+//!   `TechnoClass::ReceiveDamage` for every target that receives non-zero
+//!   damage. VERA now skips the detonation-time pass and invokes that path
+//!   from `commit_entity`; the receiver hook runs before VERA's defense math
+//!   and uses the event's raw damage.
 
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
@@ -381,7 +385,7 @@ fn building_undeploy_leave_cell(
         .then(|| (seed.0 as u16, seed.1 as u16))
     })
 }
-/// (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
+/// Phobos `WarheadTypeExt::Detonate` (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
 /// when the warhead has a per-target effect or a chance, the crit and
 /// `ReturnWarhead` buffers and `Crit.ActiveChanceAnims`; then
 /// `DetonateOnOneUnit` on every Techno in the CellSpread (collected in native
@@ -390,6 +394,7 @@ fn building_undeploy_leave_cell(
 /// is the hook's house; a direct `DamageArea` without one takes the owner's
 /// (`0x489286`). Returns `Crit_Active`, which the damage-animation selection
 /// reads.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn detonate(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -401,7 +406,76 @@ pub(crate) fn detonate(
     source_house: Option<InternedId>,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
+    source_damage: i32,
     effects: &mut DeathEffects,
+) -> bool {
+    detonate_impl(
+        world,
+        run,
+        rules,
+        overlay_registry,
+        warhead,
+        warhead_ref,
+        source_id,
+        source_house,
+        impact,
+        intended_target,
+        source_damage,
+        effects,
+        false,
+    )
+}
+
+/// Phobos `TechnoClass_ReceiveDamage_Shield` hook (`Ext/Techno/Hooks.ReceiveDamage.cpp:40..46`):
+/// with `ApplyPerTargetEffectsOnDetonate=no`, the per-target pass runs from
+/// `ReceiveDamage` for the damaged target alone, with `coords = {0,0,0}`,
+/// fresh crit/return dice, and no detonation-level prefix.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detonate_from_receiver(
+    world: &mut Simulation,
+    run: &mut ReceiverRun<'_>,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    warhead: &WarheadType,
+    warhead_ref: InternedId,
+    target_id: u64,
+    source_id: u64,
+    source_house: Option<InternedId>,
+    damage: i32,
+    effects: &mut DeathEffects,
+) -> bool {
+    detonate_impl(
+        world,
+        run,
+        rules,
+        overlay_registry,
+        warhead,
+        warhead_ref,
+        source_id,
+        source_house,
+        ProjectileCoord::new(0, 0, 0),
+        Some(target_id),
+        damage,
+        effects,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn detonate_impl(
+    world: &mut Simulation,
+    run: &mut ReceiverRun<'_>,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    warhead: &WarheadType,
+    warhead_ref: InternedId,
+    source_id: u64,
+    source_house: Option<InternedId>,
+    impact: ProjectileCoord,
+    intended_target: Option<u64>,
+    source_damage: i32,
+    effects: &mut DeathEffects,
+    receiver_hook: bool,
 ) -> bool {
     if !rules.phobos() {
         return false;
@@ -413,120 +487,133 @@ pub(crate) fn detonate(
             .get(source_id)
             .map(|source| source.owner())
     });
-    if let Some(firing_house) = house
-        && warhead.reveal != 0
-    {
-        if warhead.reveal < 0 {
-            let context = crate::sim::world::UninitContext::new(rules).with_effects(run.effects());
-            world.reveal_entire_map(Some(firing_house), context);
-        } else {
+    if !receiver_hook {
+        if let Some(firing_house) = house
+            && warhead.create_gap != 0
+        {
+            world.apply_warhead_create_gap(firing_house, impact, warhead.create_gap, rules);
+        }
+        if let Some(firing_house) = house
+            && warhead.reveal != 0
+        {
+            if warhead.reveal < 0 {
+                let context =
+                    crate::sim::world::UninitContext::new(rules).with_effects(run.effects());
+                world.reveal_entire_map(Some(firing_house), context);
+            } else {
+                let cell = (
+                    crate::util::lepton::lepton_to_cell(impact.x).clamp(0, i32::from(u16::MAX))
+                        as u16,
+                    crate::util::lepton::lepton_to_cell(impact.y).clamp(0, i32::from(u16::MAX))
+                        as u16,
+                );
+                let radius = warhead.reveal.clamp(0, i32::from(u16::MAX)) as u16;
+                world.reveal_warhead_around(firing_house, cell, radius, rules, run.effects());
+            }
+        }
+        // Phobos `WarheadTypeExt::Detonate`'s per-house prefix (`Detonate.cpp:49..154`):
+        // these run once per detonation, independent of
+        // `ApplyPerTargetEffectsOnDetonate`.
+        if let Some(firing_house) = house
+            && warhead.transact_money != 0
+        {
+            world.add_credits(firing_house, warhead.transact_money);
+            if warhead.transact_money_display {
+                let (anchor_id, coord) = if warhead.transact_money_display_at_firer
+                    && let Some(source) = world.substrate.entities.get(source_id)
+                {
+                    let coord =
+                        crate::sim::movement::ground_pose::position_world_coord(&source.position);
+                    (
+                        source_id,
+                        ProjectileCoord {
+                            x: coord.x,
+                            y: coord.y,
+                            z: coord.z,
+                        },
+                    )
+                } else {
+                    (intended_target.unwrap_or(source_id), impact)
+                };
+                if world.substrate.entities.get(anchor_id).is_some() {
+                    let text = crate::sim::bounty::BountyText {
+                        entity_id: anchor_id,
+                        amount: warhead.transact_money,
+                        coord,
+                        z_offset: 0,
+                        display_to: Some(warhead.transact_money_display_houses),
+                        display_owner: Some(firing_house),
+                        pixel_offset: warhead.transact_money_display_offset,
+                    };
+                    run.effects().emit_bounty_text(
+                        crate::sim::world::client_world(
+                            &world.session,
+                            &world.interner,
+                            &world.houses,
+                            &world.house_alliances,
+                            &world.fog,
+                            world.map.resolved_terrain.as_ref(),
+                            &world.substrate.entities,
+                            &world.sound_events,
+                            &world.super_weapons,
+                        ),
+                        rules,
+                        text,
+                    );
+                }
+            }
+        }
+        if let Some(firing_house) = house
+            && !warhead.launch_sw.is_empty()
+        {
             let cell = (
                 crate::util::lepton::lepton_to_cell(impact.x).clamp(0, i32::from(u16::MAX)) as u16,
                 crate::util::lepton::lepton_to_cell(impact.y).clamp(0, i32::from(u16::MAX)) as u16,
             );
-            let radius = warhead.reveal.clamp(0, i32::from(u16::MAX)) as u16;
-            world.reveal_warhead_around(firing_house, cell, radius, rules, run.effects());
-        }
-    }
-    // Phobos `WarheadTypeExt::Detonate`'s per-house prefix (`Detonate.cpp:49..154`):
-    // these run once per detonation, independent of
-    // `ApplyPerTargetEffectsOnDetonate`.
-    if let Some(firing_house) = house
-        && warhead.transact_money != 0
-    {
-        world.add_credits(firing_house, warhead.transact_money);
-        if warhead.transact_money_display {
-            let (anchor_id, coord) = if warhead.transact_money_display_at_firer
-                && let Some(source) = world.substrate.entities.get(source_id)
-            {
-                let coord =
-                    crate::sim::movement::ground_pose::position_world_coord(&source.position);
-                (
-                    source_id,
-                    ProjectileCoord {
-                        x: coord.x,
-                        y: coord.y,
-                        z: coord.z,
-                    },
-                )
-            } else {
-                (intended_target.unwrap_or(source_id), impact)
-            };
-            if world.substrate.entities.get(anchor_id).is_some() {
-                let text = crate::sim::bounty::BountyText {
-                    entity_id: anchor_id,
-                    amount: warhead.transact_money,
-                    coord,
-                    z_offset: 0,
-                    display_to: Some(warhead.transact_money_display_houses),
-                    display_owner: Some(firing_house),
-                    pixel_offset: warhead.transact_money_display_offset,
-                };
-                run.effects().emit_bounty_text(
-                    crate::sim::world::client_world(
-                        &world.session,
-                        &world.interner,
-                        &world.houses,
-                        &world.house_alliances,
-                        &world.fog,
-                        world.map.resolved_terrain.as_ref(),
-                        &world.substrate.entities,
-                        &world.sound_events,
-                        &world.super_weapons,
-                    ),
-                    rules,
-                    text,
-                );
-            }
-        }
-    }
-    if let Some(firing_house) = house
-        && !warhead.launch_sw.is_empty()
-    {
-        let cell = (
-            crate::util::lepton::lepton_to_cell(impact.x).clamp(0, i32::from(u16::MAX)) as u16,
-            crate::util::lepton::lepton_to_cell(impact.y).clamp(0, i32::from(u16::MAX)) as u16,
-        );
-        crate::sim::superweapon::phobos_launch::apply_warhead_launch_sw(
-            world,
-            rules,
-            firing_house,
-            warhead,
-            cell,
-            intended_target.unwrap_or(source_id),
-            impact,
-            overlay_registry,
-            run.effects(),
-        );
-    }
-    if !warhead.spawns_crate_types.is_empty()
-        && let Some(registry) = overlay_registry
-    {
-        let dice = world.scenario_rng.random_double();
-        let mut sum = 0.0_f32;
-        for weight in &warhead.spawns_crate_weights {
-            sum += *weight as f32;
-        }
-        let mut sum2 = 0.0_f32;
-        let mut chosen = None;
-        for (index, weight) in warhead.spawns_crate_weights.iter().enumerate() {
-            sum2 += *weight as f32;
-            if dice < f64::from(sum2 / sum) {
-                chosen = Some(index);
-                break;
-            }
-        }
-        if let Some(index) = chosen
-            && let Some(&powerup) = warhead.spawns_crate_types.get(index)
-        {
-            let cell = (
-                crate::util::lepton::lepton_to_cell(impact.x)
-                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-                crate::util::lepton::lepton_to_cell(impact.y)
-                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            crate::sim::superweapon::phobos_launch::apply_warhead_launch_sw(
+                world,
+                rules,
+                firing_house,
+                warhead,
+                cell,
+                intended_target.unwrap_or(source_id),
+                impact,
+                overlay_registry,
+                run.effects(),
             );
-            world.place_warhead_spawn_crate(rules, registry, cell, powerup);
         }
+        if !warhead.spawns_crate_types.is_empty()
+            && let Some(registry) = overlay_registry
+        {
+            let dice = world.scenario_rng.random_double();
+            let mut sum = 0.0_f32;
+            for weight in &warhead.spawns_crate_weights {
+                sum += *weight as f32;
+            }
+            let mut sum2 = 0.0_f32;
+            let mut chosen = None;
+            for (index, weight) in warhead.spawns_crate_weights.iter().enumerate() {
+                sum2 += *weight as f32;
+                if dice < f64::from(sum2 / sum) {
+                    chosen = Some(index);
+                    break;
+                }
+            }
+            if let Some(index) = chosen
+                && let Some(&powerup) = warhead.spawns_crate_types.get(index)
+            {
+                let cell = (
+                    crate::util::lepton::lepton_to_cell(impact.x)
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                    crate::util::lepton::lepton_to_cell(impact.y)
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                );
+                world.place_warhead_spawn_crate(rules, registry, cell, powerup);
+            }
+        }
+    }
+    if !receiver_hook && !at_impact(rules, warhead) {
+        return false;
     }
     let chance = get_crit_chance(
         &world.substrate.entities,
@@ -547,6 +634,7 @@ pub(crate) fn detonate(
     let taunt = warhead.taunt;
     let reverse_engineer = warhead.reverse_engineer;
     let return_warhead_enabled = warhead.return_warhead.is_some();
+    let penetrates_transport = warhead.penetrates_transport_level > 0;
     let converts = !warhead.convert_pairs.is_empty();
     if !(attach
         || chance > 0.0
@@ -558,7 +646,8 @@ pub(crate) fn detonate(
         || taunt
         || reverse_engineer
         || converts
-        || return_warhead_enabled)
+        || return_warhead_enabled
+        || penetrates_transport)
     {
         return false;
     }
@@ -598,7 +687,9 @@ pub(crate) fn detonate(
     // Phobos `WarheadTypeExt::Detonate` collects its own CellSpread set in
     // `getCellSpreadItemsExt` order, independent of the native damage
     // receivers (which exclude the firer when `AllowDamageOnSelf=no`).
-    let targets = if warhead.cell_spread_f64 > 0.0 {
+    let targets = if receiver_hook {
+        intended_target.into_iter().collect::<Vec<_>>()
+    } else if warhead.cell_spread_f64 > 0.0 {
         super::phobos_airburst::cell_spread_technos(
             &world.substrate.occupancy,
             &world.substrate.entities,
@@ -797,6 +888,24 @@ pub(crate) fn detonate(
                 effects,
             );
         }
+        // Phobos `ApplyPenetratesTransport` (`Detonate.cpp:237..238`,
+        // `792..933`): after ReturnWarhead and before Taunt.
+        if penetrates_transport && source_damage != 0 {
+            apply_penetrates_transport(
+                world,
+                run,
+                rules,
+                overlay_registry,
+                warhead,
+                warhead_ref,
+                target_id,
+                source_id,
+                target_house,
+                impact,
+                source_damage,
+                effects,
+            );
+        }
         // Phobos `Taunt` (`Detonate.cpp:240`): override the surviving target's
         // mission to Attack its attacker, except for an Ares driver-killed
         // vehicle.
@@ -937,6 +1046,199 @@ pub(crate) fn detonate(
         }
     }
     active
+}
+
+/// Phobos `WarheadTypeExt::ApplyPenetratesTransport` (`Detonate.cpp:792..933`):
+/// damage the passengers of a transport target. The transport's own type
+/// level (or `[CombatDamage] PenetratesTransport.Level`) and the passenger
+/// type level gate each hit; `PassThrough` and `FatalRate` are rolled once
+/// per target, `DamageAll` hits every eligible passenger in cargo order, and
+/// otherwise one passenger is chosen uniformly. A fatal hit removes a first-
+/// position gunner from a `Gunner=yes` foot transport and hands the gunner
+/// slot to the remaining head passenger; an emptied hold plays `CleanSound`.
+#[allow(clippy::too_many_arguments)]
+fn apply_penetrates_transport(
+    world: &mut Simulation,
+    run: &mut ReceiverRun<'_>,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    warhead: &WarheadType,
+    warhead_ref: InternedId,
+    target_id: u64,
+    source_id: u64,
+    source_house: Option<InternedId>,
+    impact: ProjectileCoord,
+    source_damage: i32,
+    effects: &mut DeathEffects,
+) {
+    let global_level = rules.crit_globals().penetrates_transport_level;
+    let Some((target, target_status)) = world.substrate.entities.get_with_status(target_id) else {
+        return;
+    };
+    let Some(target_object) = world.interner.object_type(target.type_ref(), rules) else {
+        return;
+    };
+    let passengers: Vec<u64> = target
+        .passenger_role()
+        .cargo()
+        .map(|cargo| cargo.passengers().to_vec())
+        .unwrap_or_default();
+    if passengers.is_empty() {
+        return;
+    }
+    let target_level = target_object
+        .penetrates_transport_level
+        .unwrap_or(global_level);
+    if warhead.penetrates_transport_level <= target_level {
+        return;
+    }
+    let target_is_foot = !target.category().is_structure();
+    let target_is_gunner = target_object.gunner;
+    let target_coord = crate::sim::movement::ground_pose::object_get_coords(
+        target,
+        target_status.on_bridge(),
+        world.map.resolved_terrain.as_ref(),
+    );
+    let pass_through_multiplier = target_object.penetrates_transport_pass_through_multiplier;
+    let fatal_rate_multiplier = target_object.penetrates_transport_fatal_rate_multiplier;
+    let damage_multiplier = target_object.penetrates_transport_damage_multiplier;
+    let pass_through = warhead.penetrates_transport_pass_through * pass_through_multiplier;
+    if pass_through < 1.0 && world.scenario_rng.random_double() > pass_through {
+        return;
+    }
+    let fatal_rate = warhead.penetrates_transport_fatal_rate * fatal_rate_multiplier;
+    let fatal = fatal_rate > 0.0 && world.scenario_rng.random_double() <= fatal_rate;
+    let distance = crate::util::native_x87::distance_3d_leptons(
+        [impact.x, impact.y, impact.z],
+        [target_coord.x, target_coord.y, target_coord.z],
+    );
+    let adjusted_damage = (f64::from(source_damage)
+        * warhead.penetrates_transport_damage_multiplier
+        * damage_multiplier)
+        .ceil() as i32;
+    let mut gunner_removed = false;
+    let apply_to = |world: &mut Simulation,
+                    run: &mut ReceiverRun<'_>,
+                    effects: &mut DeathEffects,
+                    pax_id: u64,
+                    raw_damage: i32|
+     -> bool {
+        crate::sim::movement::ground_pose::foot_set_location(
+            &mut world.substrate.entities,
+            pax_id,
+            target_coord,
+            rules,
+            &world.interner,
+        );
+        let event = EntityDamageEvent::direct_receiver(
+            pax_id,
+            raw_damage,
+            distance,
+            source_id,
+            source_house,
+            warhead_ref,
+            super::receiver_call::ReceiverCallFlags {
+                ignore_defenses: fatal,
+                arg6: true,
+            },
+        );
+        let mut pings = Vec::new();
+        let nested = commit_receiver(
+            world,
+            run,
+            event.into(),
+            rules,
+            overlay_registry,
+            &mut pings,
+        )
+        .0;
+        effects.append(nested);
+        world
+            .substrate
+            .entities
+            .health(pax_id)
+            .is_none_or(|health| health.current() <= 0)
+    };
+    if warhead.penetrates_transport_damage_all {
+        for (index, &pax_id) in passengers.iter().enumerate() {
+            let Some(pax) = world.substrate.entities.get(pax_id) else {
+                continue;
+            };
+            let Some(pax_object) = world.interner.object_type(pax.type_ref(), rules) else {
+                continue;
+            };
+            let pax_level = pax_object
+                .penetrates_transport_level
+                .unwrap_or(global_level);
+            if warhead.penetrates_transport_level <= pax_level {
+                continue;
+            }
+            let raw_damage = if fatal {
+                pax_object.strength
+            } else {
+                adjusted_damage
+            };
+            let dead = apply_to(world, run, effects, pax_id, raw_damage);
+            if dead && index == 0 && target_is_gunner && target_is_foot {
+                gunner_removed = true;
+            }
+        }
+    } else {
+        let index = world
+            .scenario_rng
+            .next_range_i32_inclusive(0, passengers.len() as i32 - 1) as usize;
+        let pax_id = passengers[index];
+        let (pax_strength, pax_level) = {
+            let Some(pax) = world.substrate.entities.get(pax_id) else {
+                return;
+            };
+            let Some(pax_object) = world.interner.object_type(pax.type_ref(), rules) else {
+                return;
+            };
+            (
+                pax_object.strength,
+                pax_object
+                    .penetrates_transport_level
+                    .unwrap_or(global_level),
+            )
+        };
+        if warhead.penetrates_transport_level <= pax_level {
+            return;
+        }
+        let raw_damage = if fatal { pax_strength } else { adjusted_damage };
+        let dead = apply_to(world, run, effects, pax_id, raw_damage);
+        if dead && index == 0 && target_is_gunner && target_is_foot {
+            gunner_removed = true;
+        }
+    }
+    let remaining_head = world
+        .substrate
+        .entities
+        .get(target_id)
+        .and_then(|target| target.passenger_role().cargo())
+        .and_then(|cargo| cargo.passengers().first().copied());
+    if let Some(first_passenger) = remaining_head {
+        if gunner_removed && target_is_gunner && target_is_foot {
+            crate::sim::passenger::receive_gunner(
+                &world.interner,
+                &world.session,
+                &mut world.scenario_rng,
+                &mut world.substrate,
+                &world.houses,
+                rules,
+                target_id,
+                first_passenger,
+            );
+        }
+    } else if let Some(sound) = warhead.penetrates_transport_clean_sound.as_deref() {
+        world
+            .sound_events
+            .emit(crate::sim::world::SimSoundEvent::VocAtCoord {
+                sound_id: rules.sound_name(sound),
+                coordinate: target_coord,
+                flags: 0,
+            });
+    }
 }
 
 /// Phobos `WarheadTypeExt::ApplyReturnWarhead` (`Ext/WarheadType/Detonate.cpp:620..654`).

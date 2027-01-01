@@ -195,6 +195,7 @@ fn detonate_once(
         source_house,
         impact,
         intended,
+        0,
         &mut effects,
     );
     run.finish();
@@ -638,6 +639,7 @@ fn crit_anim_on_affected_targets_keeps_the_phobos_invoker_and_house() {
         Some(house),
         impact,
         Some(target),
+        0,
         &mut effects,
     );
     run.finish();
@@ -741,6 +743,7 @@ fn crit_active_chance_anims_keep_the_phobos_invoker_and_house() {
         Some(house),
         impact,
         Some(target),
+        0,
         &mut effects,
     );
     run.finish();
@@ -1674,6 +1677,112 @@ fn phobos_return_warhead_hits_the_firer() {
     assert!(
         health(&sim, firer) < before,
         "the return warhead damages the original firer"
+    );
+}
+
+#[test]
+fn phobos_apply_per_target_off_runs_effects_in_receive_damage() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         ApplyPerTargetEffectsOnDetonate=no\nChangeOwner=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    let firer_owner = sim.entities().get(firer).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    assert_eq!(
+        sim.entities().get(target).unwrap().owner(),
+        firer_owner,
+        "per-target effects run from the receiver when ApplyPerTargetEffectsOnDetonate=no"
+    );
+}
+
+#[test]
+fn phobos_unlimbo_detonate_returns_a_limboed_owner_to_the_map() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    assert!(sim.entities().get_with_status(firer).unwrap().1.in_limbo());
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let (_, status) = sim.entities().get_with_status(firer).expect("firer");
+    assert!(
+        !status.in_limbo(),
+        "UnlimboDetonate places its limboed bullet owner back on the map"
+    );
+}
+
+#[test]
+fn phobos_create_gap_clears_the_current_players_revealed_cells() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nCreateGap=2\n",
+        "",
+        "",
+        "Russians",
+    );
+    let russian = sim.entities().get(target).unwrap().owner();
+    sim.session.set_current_house_for_test(Some(russian));
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    sim.fog.ensure_viewer(russian);
+    {
+        let mut planes = sim.fog.by_owner_mut_for_test();
+        let plane = planes.get_mut(&russian).expect("russian plane");
+        plane.mark_visible(22, 20);
+    }
+    assert!(sim.fog.is_cell_revealed(russian, 22, 20));
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert!(
+        !sim.fog.is_cell_revealed(russian, 22, 20),
+        "CreateGap clears the current player's revealed bit around the impact"
+    );
+    assert!(!sim.fog.has_ground_bits(russian, 22, 20));
+    let knowledge = sim
+        .fog
+        .by_owner_mut_for_test()
+        .get_mut(&russian)
+        .unwrap()
+        .shroud_knowledge_at_for_test(22, 20)
+        .unwrap();
+    assert_eq!(knowledge.counter(), 1);
+}
+
+#[test]
+fn phobos_penetrates_transport_damages_eligible_passenger() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         PenetratesTransport.Level=1\nPenetratesTransport.DamageAll=yes\n\
+         PenetratesTransport.PassThrough=1.0\n",
+        "Passengers=1\nPenetratesTransport.Level=0\n",
+        "[InfantryTypes]\n0=PAX\n[PAX]\nStrength=100\nArmor=none\n\
+         PenetratesTransport.Level=0\n\
+         [CombatDamage]\nPenetratesTransport.Level=0\n",
+        "Russians",
+    );
+    let passenger = sim
+        .spawn_object("PAX", "Russians", 21, 20, 0, &rules)
+        .expect("passenger");
+    let mut cargo = crate::sim::passenger::PassengerCargo::new(1, 0.0);
+    cargo.set_passengers_for_test(vec![passenger]);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    let before = health(&sim, passenger);
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    assert!(
+        health(&sim, passenger) < before,
+        "PenetratesTransport damages an eligible passenger inside a transport"
     );
 }
 

@@ -131,7 +131,40 @@ DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType 列表
 ```
 
 - `ReturnWarhead` 在命中后对原开火者引爆指定弹头，`Chance` 决定是否触发（`[CombatDamage] ReturnWarhead.ApplyChancePerTarget=yes` 时每个目标单独掷骰，否则单次爆炸共享一次掷骰）；`FullDetonation=yes` 执行完整爆炸，`no` 施加范围伤害事件；`AffectsTarget` 与 `AffectsHouse` 过滤受害者侧。
-- `DetonateOnAllMapObjects=yes` 让真实子弹跳过普通集束流程，对整个地图上所有符合条件的目标逐个引爆其弹头。必须同时提供非 `None` 的 `AffectsTarget` 与 `AffectsHouse`；`AffectTypes` 按列表遍历类型（并按原版 Aircraft、Building、Infantry、Unit 类别开关过滤），`IgnoreTypes` 与 `RequireVerses` 过滤目标。`Full` 已读取，但两种形式目前都走嵌套接收方爆炸路径，因此非完整爆炸仍会执行完整接收方与每目标流程。嵌套爆炸带防递归标记。
+- `DetonateOnAllMapObjects=yes` 让真实子弹跳过普通集束流程，对整个地图上所有符合条件的目标逐个引爆其弹头。必须同时提供非 `None` 的 `AffectsTarget` 与 `AffectsHouse`；`AffectTypes` 按列表遍历类型（并按原版 Aircraft、Building、Infantry、Unit 类别开关过滤），`IgnoreTypes` 与 `RequireVerses` 过滤目标。`Full=yes` 对每个目标执行嵌套接收方爆炸；`Full=no` 在每个目标坐标以子弹缩放后的伤害执行 `DamageAreaWithTarget` 范围伤害。嵌套爆炸带防递归标记。
+
+## 穿透运输、视野缺口、解除待命与接收方效果
+
+```ini
+[SOMEWARHEAD]
+CreateGap=0                         ; 整数，默认 0
+UnlimboDetonate=no                  ; 布尔，默认 no
+UnlimboDetonate.ForceLocation=no    ; 布尔，默认 no
+UnlimboDetonate.KeepTarget=yes      ; 布尔，默认 yes
+UnlimboDetonate.KeepSelected=yes    ; 布尔，默认 yes
+PenetratesTransport.Level=0         ; 整数，默认 0
+PenetratesTransport.PassThrough=1.0 ; 浮点，默认 1.0
+PenetratesTransport.FatalRate=0.0   ; 浮点，默认 0.0
+PenetratesTransport.DamageMultiplier=1.0 ; 浮点，默认 1.0
+PenetratesTransport.DamageAll=no    ; 布尔，默认 no
+PenetratesTransport.CleanSound=     ; 音效名，默认无
+ApplyPerTargetEffectsOnDetonate=    ; 可空布尔，继承 [CombatDamage]
+
+[TRNS]
+PenetratesTransport.Level=          ; 可空整数，继承全局
+PenetratesTransport.PassThroughMultiplier=1.0 ; 浮点
+PenetratesTransport.FatalRateMultiplier=1.0   ; 浮点
+PenetratesTransport.DamageMultiplier=1.0      ; 浮点
+
+[CombatDamage]
+PenetratesTransport.Level=10        ; 整数，默认 10
+ApplyPerTargetEffectsOnDetonate=yes ; 布尔，默认 yes
+```
+
+- `PenetratesTransport` 在弹头等级高于目标运输工具等级（未设置时取全局默认值）时伤害其乘客。`PassThrough` 与 `FatalRate` 每个目标各掷一次并乘以运输类型倍率；`DamageAll=yes` 按货舱顺序处理所有合格乘客，否则随机选一名乘客。致命命中按乘客 `Strength` 并无视防御造成伤害；非致命命中为 `ceil(伤害 * 弹头倍率 * 运输倍率)`。击倒 `Gunner=yes` 地面运输工具的第一名炮手会把炮手位交给剩余乘客队首；清空货舱后播放 `CleanSound`。
+- `CreateGap > 0` 在开火方与当前玩家敌对且当前玩家未开启间谍卫星时，清空当前玩家在 `CreateGap + 0.5` 格范围内的已探明与地面清晰位，并写入遮蔽计数 1、敌方缺口计数 0。负值会对所有非盟友、未被击败且未开间谍卫星的所属方重新遮蔽地图。
+- `UnlimboDetonate=yes` 让 `LimboLaunch` 武器把处于 limbo 的开火者重新挂到子弹上。爆炸时在命中点或（未设置 `ForceLocation=yes` 时）附近可通行的 1x1 格解除 limbo；`KeepTarget` 保留原子弹目标，空中目标会让单位带 Phobos 降落伞标记下落，放置被拒绝时把开火者移到目标坐标并施加 C4 自伤。`KeepSelected` 会被读取，但 VERA 不跨飞行保存隐藏的 limbo 发射器选择状态。
+- `ApplyPerTargetEffectsOnDetonate=no` 在爆炸前缀之后跳过爆炸时的每目标流程，改由受伤目标的接收方在非零伤害时逐个执行，并重新掷暴击与反击弹头概率。
 
 ## 原生位置
 
@@ -159,5 +192,7 @@ DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType 列表
 - `sim/world/infantry_death.rs`：`NotHuman.DeathSequence`。
 - `sim/world/shroud_refresh.rs`：`Reveal` 区域与全图揭示。
 - `sim/combat/world_receiver.rs`、`sim/combat/combat_aoe.rs`：`KillWeapon`、`AffectsUnderground`、`MergeBuildingDamage`；`sim/game_entity/type_conversion.rs`：`ConvertN` 复用类型转换。
-- `sim/combat/crit.rs`：`BuildingUndeploy.Leave` 撤退搜索与 `ReturnWarhead`。
-- `sim/combat/world_receiver.rs`：`DetonateOnAllMapObjects` 全图爆炸。
+- `sim/combat/crit.rs`：`BuildingUndeploy.Leave` 撤退搜索、`ReturnWarhead`、`PenetratesTransport` 以及 `ApplyPerTargetEffectsOnDetonate=no` 的接收方钩子路径。
+- `sim/combat/world_receiver.rs`：`DetonateOnAllMapObjects` 全图爆炸与 `UnlimboDetonate`。
+- `sim/world/shroud_refresh.rs`、`sim/vision/mod.rs`：`CreateGap` 正负向遮蔽写入。
+- `sim/combat/world_fire.rs`、`sim/combat/parasite.rs`：`UnlimboDetonate` 的 limbo 发射器所有者挂接。
