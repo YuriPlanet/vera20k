@@ -53,6 +53,29 @@ pub(in super::super) fn site_reach(
     site: Cell,
 ) -> Option<Reach> {
     let map = sim.zone_grid()?.map_for(zone)?;
+    // An occupied foundation may have a valid but isolated zone of its
+    // own. Count the accessible perimeter on each bank, never the center.
+    if let Some(id)=sim.occupancy().first_building_on_layer(site.0,site.1,MovementLayer::Ground)
+        && let Some(building)=sim.entities().get(id)
+    {
+        let mut adjacent=BTreeSet::new();
+        for (x,y) in crate::sim::occupancy::entity_occupancy_cells(building) {
+            for (dx,dy) in [(-1,0),(1,0),(0,-1),(0,1)] {
+                let (Some(a),Some(b))=(x.checked_add_signed(dx),y.checked_add_signed(dy)) else {continue};
+                if sim.occupancy().first_building_on_layer(a,b,MovementLayer::Ground).is_none() {
+                    adjacent.insert((a,b));
+                }
+            }
+        }
+        let mut banks=BTreeMap::new();
+        for (a,b) in adjacent {
+            let id=map.zone_at(a,b,MovementLayer::Ground);
+            if id!=ZONE_INVALID {*banks.entry(id).or_insert(0usize)+=1;}
+        }
+        if let Some((bank,_))=banks.into_iter().max_by_key(|&(_,n)|n) {
+            return Some(Reach::new(zone,bank));
+        }
+    }
     let component = crate::sim::commander_bridge::income_post_access(map, site)?;
     Some(Reach::new(zone, component))
 }
@@ -1046,7 +1069,7 @@ pub(super) fn secure_power(
     for u in view.army() {
         if !matches!(u.kind,Kind::Vehicle|Kind::Infantry) || busy.contains(&u.id)
             || orders.held(u.id) || !oil_post::available(view,state,u) || u.deployed || u.passengers>0
-            || !can_walk_to_site(sim,profiles,u,site) {continue;}
+            || !unit_reaches(sim,profiles,u,site,5) {continue;}
         let Some(p)=profiles.get(u.type_id) else {continue};
         if p.flies || p.naval || p.spy || p.c4 || p.parasite || p.passengers>0 || !p.hits_ground()
             || !p.hits_land || p.only_submerged
