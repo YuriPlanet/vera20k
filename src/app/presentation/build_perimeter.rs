@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::rules::foundation::Foundation;
 use crate::rules::object_type::ObjectType;
+use crate::sim::production::BuildAreaProviderSnapshot;
 
 #[derive(Debug, Default)]
 pub(super) struct BuildPerimeterCache {
@@ -26,7 +27,7 @@ struct PerimeterKey {
     foundation: Foundation,
     map_width: u16,
     map_height: u16,
-    provider_cells: Vec<(u16, u16)>,
+    providers: Vec<BuildAreaProviderSnapshot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,10 +43,26 @@ pub(super) struct PerimeterGeometry<'a> {
 }
 
 impl BuildPerimeterCache {
+    #[allow(dead_code)]
     pub(super) fn geometry<'a>(
         &'a mut self,
         obj: &ObjectType,
         provider_cells: &[(u16, u16)],
+        map_width: u16,
+        map_height: u16,
+    ) -> PerimeterGeometry<'a> {
+        let providers = [BuildAreaProviderSnapshot {
+            cells: provider_cells.to_vec(),
+            type_id: None,
+            own: false,
+        }];
+        self.geometry_with_providers(obj, &providers, map_width, map_height)
+    }
+
+    pub(super) fn geometry_with_providers<'a>(
+        &'a mut self,
+        obj: &ObjectType,
+        providers: &[BuildAreaProviderSnapshot],
         map_width: u16,
         map_height: u16,
     ) -> PerimeterGeometry<'a> {
@@ -54,14 +71,11 @@ impl BuildPerimeterCache {
                 && key.foundation == obj.foundation
                 && key.map_width == map_width
                 && key.map_height == map_height
-                && key.provider_cells.as_slice() == provider_cells
+                && key.providers.as_slice() == providers
         });
         if !reusable {
-            let origins = crate::sim::production::build_area_origin_cells_from_providers(
-                obj,
-                provider_cells,
-                map_width,
-                map_height,
+            let origins = crate::sim::production::build_area_origin_cells_from_snapshots(
+                obj, providers, map_width, map_height,
             );
             let area = crate::sim::production::build_area_foundation_cells(
                 obj, &origins, map_width, map_height,
@@ -74,7 +88,7 @@ impl BuildPerimeterCache {
                 foundation: obj.foundation.clone(),
                 map_width,
                 map_height,
-                provider_cells: provider_cells.to_vec(),
+                providers: providers.to_vec(),
             });
             #[cfg(test)]
             {

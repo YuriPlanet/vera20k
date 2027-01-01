@@ -1113,7 +1113,23 @@ fn planned_upgrade_site(
     if node.packed_cell != 0 {
         return ready(host_at(node.packed_cell)?, ty, index).then_some(node.packed_cell);
     }
-    house.base_projection().buildings().iter().find_map(|&id| {
+    let include_foreign =
+        ty.building_upgrade().owner() != crate::rules::phobos_shields::AffectedHouse::OWNER;
+    let mut candidates = house.base_projection().buildings().to_vec();
+    if include_foreign {
+        for slot in substrate.entities.live_slots() {
+            if !slot.category().is_structure() {
+                continue;
+            }
+            let Some(id) = slot.entity().map(|building| building.stable_id()) else {
+                continue;
+            };
+            if !candidates.contains(&id) {
+                candidates.push(id);
+            }
+        }
+    }
+    candidates.into_iter().find_map(|id| {
         let building = substrate.entities.get(id)?;
         if !ready(id, ty, index) {
             return None;
@@ -1483,6 +1499,71 @@ pub(crate) fn choose_building(
         owner,
         registry,
         None,
+    );
+}
+
+/// Provider-cache reach for a candidate: the normal `Adjacent=` ring plus the
+/// Phobos prohibited ring when it reaches farther.
+fn build_area_provider_expansion(ty: &ObjectType) -> i32 {
+    let prohibit = if ty.adjacent_disallowed_prohibit() {
+        ty.adjacent_disallowed_prohibit_distance().max(0)
+    } else {
+        0
+    };
+    ty.adjacent.max(0).max(prohibit).saturating_add(1)
+}
+
+/// `HouseClass::AI_Choose_Building @ 0x004FE3E0` with the house relations
+/// needed by Phobos `PowersUp.Owner=`.
+pub(crate) fn choose_building_with_alliances(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    registry: Option<&OverlayTypeRegistry>,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+) {
+    choose_building_inner(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        type_tech_levels,
+        production,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        power_states,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        registry,
+        Some(alliances),
     );
 }
 
@@ -3237,7 +3318,7 @@ fn open_site(
             .is_none()
         && !crate::sim::ai_tech_sites::is_tech_building(ty);
     let provider_bounds = (!ty.naval && !remote && center != (0, 0)).then(|| {
-        let expansion = ty.adjacent.max(0).saturating_add(1);
+        let expansion = build_area_provider_expansion(ty);
         let cx = i32::from(center.0);
         let cy = i32::from(center.1);
         let min_x = cx
@@ -4054,7 +4135,7 @@ pub(crate) fn refinery_ore_site_and_value(
         return None;
     }
     let (fw, fh) = ty.foundation.dimensions();
-    let expansion = ty.adjacent.max(0).saturating_add(1);
+    let expansion = build_area_provider_expansion(ty);
     let mut min_cx = i32::MAX;
     let mut min_cy = i32::MAX;
     let mut max_cx = i32::MIN;
@@ -4231,7 +4312,7 @@ fn safe_factory_site(
         owner,
         ty,
     };
-    let expansion = ty.adjacent.max(0).saturating_add(1);
+    let expansion = build_area_provider_expansion(ty);
     let cx = i32::from(center.0);
     let cy = i32::from(center.1);
     let provider_bounds = (

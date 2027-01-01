@@ -666,11 +666,13 @@ fn missing_construction_yard_emits_building_placement_refused() {
         .collect();
     assert_eq!(
         refused,
-        vec![crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
-            owner: americans,
-            category: ProductionCategory::Building,
-            cell: (12, 10),
-        }]
+        vec![
+            crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                owner: americans,
+                category: ProductionCategory::Building,
+                cell: (12, 10),
+            }
+        ]
     );
     assert!(
         sim.production
@@ -879,7 +881,10 @@ fn refinery_refund_warning_names_a_repeated_house_by_its_stored_name() {
         .expect("refused free unit must log its refund");
     assert!(warning.contains("refunded"), "{warning}");
     assert!(warning.contains("to RefundOwner"), "{warning}");
-    assert!(!warning.contains("HOUSE:") && !warning.contains('\0'), "{warning}");
+    assert!(
+        !warning.contains("HOUSE:") && !warning.contains('\0'),
+        "{warning}"
+    );
     assert_eq!(sim.house_display_name(duplicate), "RefundOwner");
 }
 
@@ -939,7 +944,10 @@ fn build_area_origin_cells_match_the_placement_proximity_query() {
         .into_iter()
         .collect();
     assert!(origins.contains(&(12, 10)), "overlapping areas merge");
-    assert!(!origins.contains(&(10, 10)), "the provider footprint is excluded");
+    assert!(
+        !origins.contains(&(10, 10)),
+        "the provider footprint is excluded"
+    );
     assert!(!origins.contains(&(20, 10)));
     for ry in 4..=22 {
         for rx in 4..=24 {
@@ -1187,7 +1195,10 @@ fn base_normal_false_structures_do_not_extend_build_area() {
         .into_iter()
         .collect();
     assert!(!origins.contains(&(12, 10)), "BaseNormal=no lends no area");
-    assert!(origins.contains(&(52, 50)), "the real yard still lends area");
+    assert!(
+        origins.contains(&(52, 50)),
+        "the real yard still lends area"
+    );
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
     let preview = preview_at(&sim, &rules, "Americans", "GAPOWR", (12, 10), None);
@@ -1374,7 +1385,10 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
                 0x0200
             };
             assert_eq!(
-                sim.substrate.entities.body_facing_current(plane.stable_id(), sim.session.binary_frame()).unwrap(),
+                sim.substrate
+                    .entities
+                    .body_facing_current(plane.stable_id(), sim.session.binary_frame())
+                    .unwrap(),
                 expected_body,
                 "slot {slot}: dock direction precedes Primary production default"
             );
@@ -1407,7 +1421,15 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
                 Some(airfield),
                 "+0x6CC"
             );
-            assert_eq!(sim.substrate.entities.mission(plane.stable_id()).unwrap().current().known(), Some(MissionType::Guard));
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .mission(plane.stable_id())
+                    .unwrap()
+                    .current()
+                    .known(),
+                Some(MissionType::Guard)
+            );
             let pad = sim.substrate.entities.get(airfield).unwrap();
             assert_eq!(pad.seldom.radio_contacts.slot(slot), Some(built));
         }
@@ -1544,7 +1566,10 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         .expect("one PadAircraft");
     assert_eq!(sim.interner.resolve(plane.type_ref()), "ORCA");
     assert_eq!(
-        sim.substrate.entities.body_facing_current(plane.stable_id(), sim.session.binary_frame()).unwrap(),
+        sim.substrate
+            .entities
+            .body_facing_current(plane.stable_id(), sim.session.binary_frame())
+            .unwrap(),
         0x2000,
         "AircraftDockingDir reaches PrimaryFacing before PoseDir.Production"
     );
@@ -1557,7 +1582,15 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         0x2000,
         "AircraftDockingDir reaches SecondaryFacing before PoseDir.Production"
     );
-    assert_eq!(sim.substrate.entities.mission(plane.stable_id()).unwrap().current().known(), Some(MissionType::Guard));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .mission(plane.stable_id())
+            .unwrap()
+            .current()
+            .known(),
+        Some(MissionType::Guard)
+    );
     assert_eq!(
         sim.substrate
             .entities
@@ -1898,5 +1931,43 @@ fn kratos_mobile_provider_joins_batched_build_area_and_respects_bounds() {
     assert!(
         !excluded.admits(obj, 13, 10),
         "a mobile provider outside provider_bounds is not collected"
+    );
+}
+
+#[test]
+fn phobos_adjacent_prohibit_is_not_short_circuited_by_an_allowed_provider() {
+    use crate::sim::production::{
+        BuildAreaProviderSnapshot, build_area_origin_cells_from_snapshots,
+    };
+
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=CAND\n2=OTHER\n\
+         [HOST]\nStrength=100\n[CAND]\nStrength=100\nAdjacent=1\n\
+         Adjacent.Disallowed=HOST\nAdjacent.Disallowed.Prohibit=yes\n\
+         [OTHER]\nStrength=100\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[CAND]\nFoundation=1x1\n"),
+    )
+    .unwrap();
+    let candidate = rules.object("CAND").unwrap();
+    let allowed = BuildAreaProviderSnapshot {
+        cells: vec![(8, 8)],
+        type_id: Some("OTHER".to_owned()),
+        own: true,
+    };
+    let prohibited = BuildAreaProviderSnapshot {
+        cells: vec![(8, 8)],
+        type_id: Some("HOST".to_owned()),
+        own: true,
+    };
+    assert!(
+        !build_area_origin_cells_from_snapshots(candidate, &[allowed.clone()], 16, 16).is_empty()
+    );
+    assert!(
+        build_area_origin_cells_from_snapshots(candidate, &[allowed, prohibited], 16, 16)
+            .is_empty(),
+        "a prohibited provider must reject every origin even when an allowed provider comes first"
     );
 }

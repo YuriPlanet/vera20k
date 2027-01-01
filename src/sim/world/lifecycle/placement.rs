@@ -305,15 +305,16 @@ impl Simulation {
         put: BuildingPut,
         context: UninitContext<'_>,
     ) -> bool {
-        set_destroyable_obstacle_cells_on_put(
+        let cells = put.cells.clone();
+        let obstacle = set_destroyable_obstacle_cells_on_put(
             &self.substrate.entities,
             &self.interner,
             context.rules(),
             &mut self.map.resolved_terrain,
             stable_id,
-            &put.cells,
+            &cells,
         );
-        finish_building_put(
+        let finished = finish_building_put(
             self.playfield_bounds(),
             &mut self.substrate.raw_cell_occupation,
             &mut self.substrate.hidden_occupation,
@@ -334,7 +335,18 @@ impl Simulation {
             stable_id,
             put,
             context,
-        )
+        );
+        if finished && obstacle {
+            repair_destroyable_obstacle_zones(
+                self.playfield_bounds(),
+                &mut self.map.zone_grid,
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.bridge_state.as_ref(),
+                &cells,
+            );
+        }
+        finished
     }
 }
 
@@ -348,24 +360,49 @@ fn set_destroyable_obstacle_cells_on_put(
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     stable_id: u64,
     cells: &[(u16, u16)],
-) {
+) -> bool {
     if !rules.phobos() {
-        return;
+        return false;
     }
     let Some(object) = entities
         .get(stable_id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
     else {
-        return;
+        return false;
     };
     if !object.is_destroyable_obstacle() {
-        return;
+        return false;
     }
     let Some(terrain) = resolved_terrain.as_mut() else {
-        return;
+        return false;
     };
     for &cell in cells {
         terrain.recalc_destroyable_obstacle_at(cell, true);
+    }
+    true
+}
+
+fn repair_destroyable_obstacle_zones(
+    playfield_bounds: Option<PlayfieldBounds>,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    cells: &[(u16, u16)],
+) {
+    let (Some(terrain), Some(path)) = (resolved_terrain, path_grid) else {
+        return;
+    };
+    for &cell in cells {
+        crate::sim::world::repair_zone_after_recalc(
+            zone_grid_slot,
+            path,
+            terrain,
+            bridge_state,
+            playfield_bounds,
+            cell,
+            crate::sim::pathfinding::zone_incremental::ZoneRepairKind::AssignOrphaned,
+        );
     }
 }
 
@@ -506,7 +543,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
             );
         }
     }
-    set_destroyable_obstacle_cells_on_put(
+    let obstacle = set_destroyable_obstacle_cells_on_put(
         &substrate.entities,
         interner,
         context.rules(),
@@ -514,7 +551,8 @@ pub(crate) fn mark_entity_put_leaving_discovery(
         stable_id,
         &put.cells,
     );
-    finish_building_put(
+    let cells = put.cells.clone();
+    let finished = finish_building_put(
         playfield_bounds,
         &mut substrate.raw_cell_occupation,
         &mut substrate.hidden_occupation,
@@ -535,7 +573,18 @@ pub(crate) fn mark_entity_put_leaving_discovery(
         stable_id,
         put,
         context,
-    )
+    );
+    if finished && obstacle {
+        repair_destroyable_obstacle_zones(
+            playfield_bounds,
+            zone_grid_slot,
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+            bridge_state,
+            &cells,
+        );
+    }
+    finished
 }
 
 /// The building transaction's rest after its cells link
@@ -1181,6 +1230,16 @@ pub(crate) fn unmark_entity_remove(
         context.rules(),
         &cells,
     );
+    if was_destroyable_obstacle {
+        repair_destroyable_obstacle_zones(
+            playfield_bounds,
+            zone_grid_slot,
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+            bridge_state,
+            &cells,
+        );
+    }
     true
 }
 

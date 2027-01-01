@@ -1238,6 +1238,45 @@ fn building_spy_effect_custom_is_read_for_phobos_without_ares() {
 }
 
 #[test]
+fn phobos_building_extensions_are_dormant_when_phobos_is_off() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=no\n[BuildingTypes]\n0=HOST\n1=UP\n2=REPAIR\n\
+         [HOST]\nStrength=100\nAdjacent.Allowed=HOST\nAdjacent.Disallowed=UP\n\
+         Adjacent.Disallowed.Prohibit=yes\nAdjacent.Disallowed.ProhibitDistance=5\n\
+         NoBuildAreaOnBuildup=yes\nIsDestroyableObstacle=yes\nEngineerRepairAmount=75\n\
+         BuildingRepairedSound=RepairCue\nSpyEffect.Custom=yes\n\
+         SpyEffect.VictimSuperWeapon=NUKE\nSpyEffect.InfiltratorSuperWeapon=NUKE\n\
+         [UP]\nStrength=100\nPowersUp.Buildings=HOST\nPowersUp.Owner=all\n\
+         [REPAIR]\nStrength=100\nEngineerRepairAmount=25\n",
+    ))
+    .unwrap();
+    assert!(!rules.phobos());
+    let host = rules.object("HOST").unwrap();
+    assert_eq!(host.engineer_repair_amount(), 0);
+    assert_eq!(host.building_repaired_sound(), None);
+    assert!(host.adjacent_allowed().is_empty());
+    assert!(host.adjacent_disallowed().is_empty());
+    assert!(!host.adjacent_disallowed_prohibit());
+    assert_eq!(host.adjacent_disallowed_prohibit_distance(), 0);
+    assert!(!host.no_build_area_on_buildup());
+    assert!(!host.is_destroyable_obstacle());
+    assert!(!host.phobos_spy_effect_custom());
+    assert_eq!(host.spy_effect_victim_super_weapon(), None);
+    assert_eq!(host.spy_effect_infiltrator_super_weapon(), None);
+    let upgrade = rules.object("UP").unwrap().building_upgrade();
+    assert_eq!(upgrade.host(), None);
+    assert!(upgrade.hosts().is_empty());
+    assert_eq!(
+        upgrade.owner(),
+        crate::rules::phobos_shields::AffectedHouse::OWNER
+    );
+    assert_eq!(rules.object("REPAIR").unwrap().engineer_repair_amount(), 0);
+}
+
+#[test]
 fn building_repaired_sound_keeps_explicit_silence_after_sound_binding() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::RulesLayerStack;

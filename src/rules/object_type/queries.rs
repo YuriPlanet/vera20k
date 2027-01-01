@@ -1856,6 +1856,23 @@ impl ObjectType {
         self.phobos_spy_effect_custom
     }
 
+    /// Restore the stock answers for the Phobos building-extension keys when
+    /// the decided rule switch leaves Phobos off.
+    pub(crate) fn clear_phobos_building_extensions(&mut self) {
+        self.engineer_repair_amount = 0;
+        self.building_repaired_sound = None;
+        self.adjacent_allowed.clear();
+        self.adjacent_disallowed.clear();
+        self.adjacent_disallowed_prohibit = false;
+        self.adjacent_disallowed_prohibit_distance = 0;
+        self.no_build_area_on_buildup = false;
+        self.is_destroyable_obstacle = false;
+        self.spy_effect_victim_super_weapon = None;
+        self.spy_effect_infiltrator_super_weapon = None;
+        self.phobos_spy_effect_custom = false;
+        self.building_upgrade.clear_phobos_extensions();
+    }
+
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
     /// GetCurrentWeapon70E1A0's resolved range; Option already represents the
     /// null WeaponStruct/WeaponType test70E240. No General.GapRadius fallback.

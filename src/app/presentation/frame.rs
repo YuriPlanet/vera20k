@@ -982,11 +982,7 @@ impl ObjectRecord {
             unit_death_counter: hot.unit_death_counter(),
             foot_occupation_enabled: hot.foot_occupation_enabled_flag(),
             on_carryall: entity.is_on_carryall(),
-            parasite_infested: at
-                .sim
-                .entities()
-                .parasite(entity.stable_id())
-                .is_infested(),
+            parasite_infested: at.sim.entities().parasite(entity.stable_id()).is_infested(),
             turret_anim_frame: hot.turret_anim_frame(),
             health: hot.health(),
             veterancy: entity.veterancy,
@@ -1475,7 +1471,9 @@ pub(super) struct FrameStorage {
 #[derive(Debug)]
 struct BuildArea {
     owner: InternedId,
+    #[allow(dead_code)]
     cells: Vec<(u16, u16)>,
+    providers: Vec<crate::sim::production::BuildAreaProviderSnapshot>,
 }
 
 impl BuildArea {
@@ -1489,9 +1487,15 @@ impl BuildArea {
             .control_projection()
             .local_command_house()
             .or_else(|| at.sim.session().current_house())?;
+        let providers = at.sim.build_area_provider_snapshot(at.rules, owner);
+        let mut cells = std::collections::BTreeSet::new();
+        for provider in &providers {
+            cells.extend(provider.cells.iter().copied());
+        }
         Some(Self {
             owner,
-            cells: at.sim.build_area_provider_cells(at.rules, owner),
+            cells: cells.into_iter().collect(),
+            providers,
         })
     }
 }
@@ -1647,11 +1651,22 @@ impl PresentationFrame {
 
     /// Build-area provider cells captured for `owner`, or an empty slice when
     /// this frame was captured for another local player.
+    #[allow(dead_code)]
     pub(crate) fn build_area_provider_cells(&self, owner: InternedId) -> &[(u16, u16)] {
         self.build_area
             .as_ref()
             .filter(|area| area.owner == owner)
             .map_or(&[], |area| area.cells.as_slice())
+    }
+
+    pub(crate) fn build_area_providers(
+        &self,
+        owner: InternedId,
+    ) -> &[crate::sim::production::BuildAreaProviderSnapshot] {
+        self.build_area
+            .as_ref()
+            .filter(|area| area.owner == owner)
+            .map_or(&[], |area| area.providers.as_slice())
     }
 
     /// Whether `object` stands for its own sound handles

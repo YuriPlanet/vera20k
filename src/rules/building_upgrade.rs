@@ -61,6 +61,11 @@ impl BuildingPowerUpArt {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BuildingUpgradeRules {
     host: String,
+    /// The stock `PowersUpBuilding=` text before Phobos folds
+    /// `PowersUp.Buildings` into `host`, retained so disabling Phobos can
+    /// restore the stock host answer.
+    #[serde(default)]
+    legacy_host: String,
     /// All host BuildingType IDs (`PowersUp.Buildings`, with the legacy
     /// `PowersUpBuilding` host folded in as Phobos does).
     #[serde(default)]
@@ -82,6 +87,7 @@ impl Default for BuildingUpgradeRules {
     fn default() -> Self {
         Self {
             host: String::new(),
+            legacy_host: String::new(),
             hosts: Vec::new(),
             hosts_explicit: false,
             owner: AffectedHouse::OWNER,
@@ -113,7 +119,12 @@ impl BuildingUpgradeRules {
     /// Phobos `ValueableVector<BuildingTypeClass*>` does, then re-derive the
     /// legacy host from the first valid listed host when it is empty/invalid.
     pub(crate) fn retain_valid_hosts(&mut self, exists: impl Fn(&str) -> bool) {
-        let legacy = (!self.host.is_empty() && exists(&self.host)).then(|| self.host.clone());
+        // Saves from before `legacy_host` stored only the stock `host`.
+        if self.legacy_host.is_empty() && !self.host.is_empty() && self.hosts.is_empty() {
+            self.legacy_host = self.host.clone();
+        }
+        let legacy = (!self.legacy_host.is_empty() && exists(&self.legacy_host))
+            .then(|| self.legacy_host.clone());
         self.hosts.retain(|host| exists(host));
         if let Some(legacy) = &legacy
             && !self
@@ -137,6 +148,19 @@ impl BuildingUpgradeRules {
         self.hosts
             .iter()
             .any(|host| host.eq_ignore_ascii_case(name))
+    }
+
+    /// Undo the Phobos-only `PowersUp.Owner` / `PowersUp.Buildings` state
+    /// when the rule switch leaves Phobos off: the stock `PowersUpBuilding`
+    /// host and own-house rule remain.
+    pub(crate) fn clear_phobos_extensions(&mut self) {
+        self.hosts_explicit = false;
+        self.owner = AffectedHouse::OWNER;
+        self.host = self.legacy_host.clone();
+        self.hosts.clear();
+        if !self.host.is_empty() {
+            self.hosts.push(self.host.clone());
+        }
     }
 
     /// Signed PowersUpToLevel, without a reader-side clamp.
@@ -170,7 +194,8 @@ impl BuildingUpgradeRules {
         // retains the previous field; `none` is literal text, not a factory.
         let host = section.read_string("PowersUpBuilding", "", 0x18);
         if !host.is_empty() {
-            self.host = host;
+            self.host = host.clone();
+            self.legacy_host = host;
         }
         crate::rules::phobos_switch::phobos_read(|| {
             self.owner = read_affected_house(section, "PowersUp.Owner", self.owner);

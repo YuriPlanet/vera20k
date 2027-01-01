@@ -142,6 +142,7 @@ impl RuleSet {
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
                 object.build_limit_group = Default::default();
+                object.clear_phobos_building_extensions();
             }
             // `Jumpjet*=` warhead overrides only apply while Phobos is on;
             // with the switch off the target's own Jumpjet block stands.

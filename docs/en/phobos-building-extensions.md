@@ -10,7 +10,7 @@ support:
 
 # Phobos building extensions
 
-Every build, including release builds, carries these Phobos building rules. Reading any of these keys enables Phobos for the match. Retail data contains none of them, so retail matches still run as stock.
+Every build, including release builds, carries these Phobos building rules. Finding any Phobos-owned key among them enables Phobos for the match; `SpyEffect.Custom` is shared with Ares and only takes effect when Phobos is already active. Retail data contains none of them, so retail matches still run as stock.
 
 ```ini
 [RULES]                            ; BuildingType
@@ -36,11 +36,11 @@ EngineerRepairAmount=0             ; 0 = full repair, >0 hit points, <0 percent
 
 `IsDestroyableObstacle=yes` makes the building a wall-class obstacle for every unit that cannot cross walls (the reduced ZoneType becomes Wall). Movement zones that can cross walls, such as `AmphibiousDestroyer` and `InfantryDestroyer`, may path through it; if the unit has no weapon able to damage the obstacle it will get stuck instead of pathing around, as with stock wall obstacles.
 
-Engineer repair uses the smaller result of the building and engineer `EngineerRepairAmount` values. A positive value repairs at most that many hit points, a negative value repairs at most that percentage of the building's maximum strength, and 0 restores full health. `BuildingRepairedSound` overrides the global repaired sound for that building.
+Engineer repair uses the smaller result of the building and engineer `EngineerRepairAmount` values. A positive value repairs at most that many hit points, a negative value repairs at most that percentage of the building's maximum strength, and 0 restores full health. `BuildingRepairedSound` overrides the global repaired sound for that building; `<none>` silences that building's repair cue explicitly.
 
-`PowersUp.Buildings` accepts a list of host building types (the legacy `PowersUpBuilding` remains supported); `PowersUp.Owner` controls which owners' hosts the upgrade building may attach to. Installation converts the upgrade to the host's ownership and consumes it.
+`PowersUp.Buildings` accepts a list of host building types (the legacy `PowersUpBuilding` remains supported); `PowersUp.Owner` controls which owners' hosts the upgrade building may attach to. Installation consumes the limbo upgrade building and attaches its type to the host; host-owner effects use the host's owner. As in Phobos, a prerequisite that relies only on `PowersUp.Buildings` is not reliably provided to Ares' build-prerequisite check; use a limbo-delivered virtual building instead.
 
-When `SpyEffect.Custom=yes`, infiltration immediately launches `SpyEffect.VictimSuperWeapon` for the building owner and `SpyEffect.InfiltratorSuperWeapon` for the spy owner at the building center, preserving both superweapons' recharge timers. Phobos reads `SpyEffect.Custom` itself, so the launch works with or without Ares active.
+When Phobos is active and `SpyEffect.Custom=yes`, infiltration immediately launches `SpyEffect.VictimSuperWeapon` for the building owner and `SpyEffect.InfiltratorSuperWeapon` for the spy owner at the building center, preserving both superweapons' recharge timers. Phobos reads `SpyEffect.Custom` itself, so the launch works with or without Ares active.
 
 ## VERA20K ownership
 
@@ -49,6 +49,7 @@ When `SpyEffect.Custom=yes`, infiltration immediately launches `SpyEffect.Victim
 - `sim/production/production_placement.rs`: adjacency, prohibition distance and buildup provider filtering.
 - `sim/production/production_repair.rs`: capped engineer repair and per-building repair sound.
 - `sim/building_upgrades.rs`: multi-host and owner-relation upgrade installation.
-- `sim/world/object_entry.rs` and `sim/world/navigation.rs`: destroyable obstacle entry/path behavior.
-- `sim/superweapon/fire.rs` and `sim/world/world_orders.rs`: spy infiltration superweapon launches.
-- `rules/ruleset/config_hash/later_parts.rs`: `phobos-building-extensions-v1` digest part.
+- `map/resolved_terrain.rs`, `map/resolved_terrain/mutation.rs`, `sim/world/lifecycle/placement.rs`: destroyable obstacle zone classification, path publication and zone repair.
+- `sim/superweapon/fire.rs`, `sim/world/world_orders.rs`: spy infiltration superweapon launches.
+- `app/presentation/build_perimeter.rs`, `sim/production/production_placement.rs`: filtered build-area perimeter.
+- `rules/ruleset/loading.rs`, `rules/ruleset/config_hash/later_parts.rs`: switch-off cleanup and the `phobos-building-extensions-v1` digest part.

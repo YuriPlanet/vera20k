@@ -1406,12 +1406,8 @@ impl Simulation {
         let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return Vec::new();
         };
-        build_area_origin_cells_from_providers(
-            obj,
-            &self.build_area_provider_cells(rules, owner),
-            terrain.width(),
-            terrain.height(),
-        )
+        let providers = self.build_area_provider_snapshot(rules, owner);
+        build_area_origin_cells_from_snapshots(obj, &providers, terrain.width(), terrain.height())
     }
 
     /// Ground cells (structure occupancy or Kratos mobile provider positions)
@@ -1419,11 +1415,26 @@ impl Simulation {
     /// before its detached world copy drops entities, so placement visuals can
     /// read the same provider set while a tick runs elsewhere.
     pub fn build_area_provider_cells(&self, rules: &RuleSet, owner: InternedId) -> Vec<(u16, u16)> {
+        let snapshots = self.build_area_provider_snapshot(rules, owner);
+        let mut cells = std::collections::BTreeSet::new();
+        for snapshot in snapshots {
+            cells.extend(snapshot.cells);
+        }
+        cells.into_iter().collect()
+    }
+
+    /// Provider cells with the structure metadata needed to apply the selected
+    /// building's Phobos `Adjacent.Allowed` / `Disallowed` filters later.
+    pub fn build_area_provider_snapshot(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+    ) -> Vec<BuildAreaProviderSnapshot> {
         if debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).build_anywhere {
             return Vec::new();
         }
         let has_mobile = rules.has_mobile_base_normal();
-        let mut cells = std::collections::BTreeSet::new();
+        let mut providers = Vec::new();
         for category in [
             EntityCategory::Structure,
             EntityCategory::Unit,
@@ -1468,9 +1479,14 @@ impl Simulation {
                     continue;
                 }
                 if !category.is_structure() {
-                    cells.insert((entity.position.rx(), entity.position.ry()));
+                    providers.push(BuildAreaProviderSnapshot {
+                        cells: vec![(entity.position.rx(), entity.position.ry())],
+                        type_id: None,
+                        own: entity.owner() == owner,
+                    });
                     continue;
                 }
+                let mut cells = Vec::new();
                 for cell in crate::sim::occupancy::entity_occupancy_cells(entity) {
                     if self.substrate.occupancy.first_building_on_layer(
                         cell.0,
@@ -1478,12 +1494,19 @@ impl Simulation {
                         MovementLayer::Ground,
                     ) == Some(entity.stable_id())
                     {
-                        cells.insert(cell);
+                        cells.push(cell);
                     }
+                }
+                if !cells.is_empty() {
+                    providers.push(BuildAreaProviderSnapshot {
+                        cells,
+                        type_id: rules.phobos().then(|| obj.id.clone()),
+                        own: entity.owner() == owner,
+                    });
                 }
             }
         }
-        cells.into_iter().collect()
+        providers
     }
 }
 
@@ -1506,6 +1529,33 @@ pub fn build_area_origin_cells_from_providers(
         add_build_area_origins(&mut origins, dimensions, cell, obj.adjacent, map_max);
     }
     origins.into_iter().collect()
+}
+
+/// Candidate-filtered legal origins from a captured provider snapshot,
+/// applying `Adjacent.Allowed` / `Adjacent.Disallowed` / `Prohibit` and
+/// `ProhibitDistance` exactly as placement does.
+pub fn build_area_origin_cells_from_snapshots(
+    obj: &ObjectType,
+    snapshots: &[BuildAreaProviderSnapshot],
+    map_width: u16,
+    map_height: u16,
+) -> Vec<(u16, u16)> {
+    if obj.adjacent < 0 || map_width == 0 || map_height == 0 {
+        return Vec::new();
+    }
+    let providers = BuildAreaProviders::from_snapshots(snapshots);
+    let allowed_cells: Vec<(u16, u16)> = providers
+        .providers
+        .iter()
+        .filter(|provider| {
+            providers.provider_admission(obj, provider, false) == BuildAreaProviderAdmission::Allow
+        })
+        .flat_map(|provider| provider.cells.iter().copied())
+        .collect();
+    let mut origins =
+        build_area_origin_cells_from_providers(obj, &allowed_cells, map_width, map_height);
+    origins.retain(|&(rx, ry)| providers.admits(obj, rx, ry));
+    origins
 }
 
 /// The union of every legal origin's actual foundation cells. Base proximity
@@ -1754,7 +1804,31 @@ pub struct BuildAreaProviders {
     providers: Vec<BuildAreaProvider>,
 }
 
+/// Candidate-independent provider snapshot captured for presentation frames
+/// that outlive the live entity store; the selected building's `Adjacent.*`
+/// filters are applied when its perimeter is built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildAreaProviderSnapshot {
+    pub cells: Vec<(u16, u16)>,
+    pub type_id: Option<String>,
+    pub own: bool,
+}
+
 impl BuildAreaProviders {
+    fn from_snapshots(snapshots: &[BuildAreaProviderSnapshot]) -> Self {
+        Self {
+            build_anywhere: false,
+            providers: snapshots
+                .iter()
+                .map(|snapshot| BuildAreaProvider {
+                    cells: snapshot.cells.clone(),
+                    type_id: snapshot.type_id.clone(),
+                    own: snapshot.own,
+                    hides_area_on_buildup: false,
+                })
+                .collect(),
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn of(
         occupancy: &OccupancyGrid,
@@ -1990,19 +2064,20 @@ impl BuildAreaProviders {
                 })
             });
         }
+        let mut valid = false;
         for provider in &self.providers {
             for &cell in &provider.cells {
                 if !ring(cell, placed_adjacent) {
                     continue;
                 }
                 match self.provider_admission(obj, provider, false) {
-                    BuildAreaProviderAdmission::Allow => return true,
+                    BuildAreaProviderAdmission::Allow => valid = true,
                     BuildAreaProviderAdmission::Prohibit => return false,
                     BuildAreaProviderAdmission::Skip => {}
                 }
             }
         }
-        false
+        valid
     }
 }
 

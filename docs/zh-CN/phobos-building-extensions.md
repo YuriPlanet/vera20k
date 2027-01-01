@@ -10,7 +10,7 @@ support:
 
 # Phobos 建筑扩展
 
-每份构建（包括发布构建）都带这些 Phobos 建筑规则；读取任一配置项会为本局开启 Phobos。零售数据不含这些键，因此零售对局仍按原版运行。
+每份构建（包括发布构建）都带这些 Phobos 建筑规则；出现其中任一 Phobos 专属键会为本局开启 Phobos，`SpyEffect.Custom` 为 Ares 共享键，仅在 Phobos 已启用时生效。零售数据不含这些键，因此零售对局仍按原版运行。
 
 ```ini
 [RULES]                            ; BuildingType
@@ -36,11 +36,11 @@ EngineerRepairAmount=0             ; 0 为修满，正数为生命值，负数�
 
 `IsDestroyableObstacle=yes` 使该建筑成为墙体类寻路障碍：无法通过墙体的单位不能通过，`AmphibiousDestroyer`、`InfantryDestroyer` 等可通过墙体的移动区可以规划穿过；若单位没有能对障碍造成伤害的武器，会像原版墙体障碍一样卡住而不是绕开。
 
-工程师维修取建筑与工程师 `EngineerRepairAmount` 计算结果中的较小值。正数最多修复对应生命值，负数最多修复建筑最大生命值的对应百分比，0 修复至满血。`BuildingRepairedSound` 单独覆盖该建筑的维修音效。
+工程师维修取建筑与工程师 `EngineerRepairAmount` 计算结果中的较小值。正数最多修复对应生命值，负数最多修复建筑最大生命值的对应百分比，0 修复至满血。`BuildingRepairedSound` 单独覆盖该建筑的维修音效；`<none>` 显式静音该建筑的维修音效。
 
-`PowersUp.Buildings` 接受可放置的建筑类型列表（同时兼容旧键 `PowersUpBuilding`）；`PowersUp.Owner` 控制加载物可放置到哪些所属方的建筑上。安装后加载物转换为建筑所属方并被消耗。
+`PowersUp.Buildings` 接受可放置的建筑类型列表（同时兼容旧键 `PowersUpBuilding`）；`PowersUp.Owner` 控制加载物可放置到哪些所属方的建筑上。安装会消耗处于 limbo 的加载物建筑并把其类型挂到宿主上，宿主侧效果按宿主所属方结算。与 Phobos 相同，仅通过 `PowersUp.Buildings` 提供的建造前提无法可靠提供给 Ares 的建造前提检查，建议改用 LimboDelivery 投放虚拟建筑。
 
-当 `SpyEffect.Custom=yes` 时，渗透会立即让被渗透方在建筑中心发射 `SpyEffect.VictimSuperWeapon`，并让渗透方发射 `SpyEffect.InfiltratorSuperWeapon`，同时保留两座超级武器的充能计时器。Phobos 自行读取 `SpyEffect.Custom`，因此无论 Ares 是否启用，该发射都会生效。
+Phobos 已启用且 `SpyEffect.Custom=yes` 时，渗透会立即让被渗透方在建筑中心发射 `SpyEffect.VictimSuperWeapon`，并让渗透方发射 `SpyEffect.InfiltratorSuperWeapon`，同时保留两座超级武器的充能计时器。Phobos 自行读取 `SpyEffect.Custom`，因此无论 Ares 是否启用，该发射都会生效。
 
 ## VERA20K 归属
 
@@ -49,6 +49,7 @@ EngineerRepairAmount=0             ; 0 为修满，正数为生命值，负数�
 - `sim/production/production_placement.rs`：相邻范围、禁止距离与建造中提供者过滤。
 - `sim/production/production_repair.rs`：工程师维修上限与按建筑维修音效。
 - `sim/building_upgrades.rs`：多宿主与所属方关系的加载物安装。
-- `sim/world/object_entry.rs`、`sim/world/navigation.rs`：可摧毁障碍的入口与寻路行为。
+- `map/resolved_terrain.rs`、`map/resolved_terrain/mutation.rs`、`sim/world/lifecycle/placement.rs`：可摧毁障碍的区域分类、路径发布与区域修复。
 - `sim/superweapon/fire.rs`、`sim/world/world_orders.rs`：间谍渗透超武发射。
-- `rules/ruleset/config_hash/later_parts.rs`：`phobos-building-extensions-v1` 规则摘要分段。
+- `app/presentation/build_perimeter.rs`、`sim/production/production_placement.rs`：过滤后的建造范围预览轮廓。
+- `rules/ruleset/loading.rs`、`rules/ruleset/config_hash/later_parts.rs`：关闭 Phobos 时的字段清理与 `phobos-building-extensions-v1` 规则摘要分段。

@@ -10,7 +10,7 @@ support:
 
 # Phobos-Gebäudeerweiterungen
 
-Jeder Build, auch der Release-Build, enthält diese Phobos-Gebäuderegeln. Das Lesen eines dieser Schlüssel aktiviert Phobos für das Spiel. Retail-Daten enthalten keinen davon; Retail-Partien laufen daher wie im Original.
+Jeder Build, auch der Release-Build, enthält diese Phobos-Gebäuderegeln. Findet die Regelverarbeitung einen Phobos-eigenen Schlüssel darunter, aktiviert sie Phobos für das Spiel; `SpyEffect.Custom` ist ein gemeinsamer Ares-Schlüssel und wirkt nur, wenn Phobos bereits aktiv ist. Retail-Daten enthalten keinen davon; Retail-Partien laufen daher wie im Original.
 
 ```ini
 [RULES]                            ; BuildingType
@@ -36,11 +36,11 @@ EngineerRepairAmount=0             ; 0 = vollständig, >0 Trefferpunkte, <0 Proz
 
 `IsDestroyableObstacle=yes` macht das Gebäude zu einem mauerartigen Hindernis: Einheiten, die keine Mauern überqueren können, kommen nicht hindurch; Bewegungszonen wie `AmphibiousDestroyer` und `InfantryDestroyer` dürfen durchplanen. Hat die Einheit keine Waffe, die dem Hindernis Schaden zufügen kann, bleibt sie wie bei einer Originalmauer stecken, statt herumzuplanen.
 
-Die Ingenieursreparatur verwendet das kleinere Ergebnis aus Gebäude- und Ingenieur-`EngineerRepairAmount`. Ein positiver Wert repariert höchstens diese Trefferpunkte, ein negativer höchstens diesen Prozentsatz der maximalen Stärke, 0 stellt volle Gesundheit her. `BuildingRepairedSound` überschreibt den globalen Reparatursound für dieses Gebäude.
+Die Ingenieursreparatur verwendet das kleinere Ergebnis aus Gebäude- und Ingenieur-`EngineerRepairAmount`. Ein positiver Wert repariert höchstens diese Trefferpunkte, ein negativer höchstens diesen Prozentsatz der maximalen Stärke, 0 stellt volle Gesundheit her. `BuildingRepairedSound` überschreibt den globalen Reparatursound für dieses Gebäude; `<none>` schaltet den Reparatursound dieses Gebäudes ausdrücklich stumm.
 
-`PowersUp.Buildings` nimmt eine Liste von Trägergebäudetypen an (das alte `PowersUpBuilding` bleibt gültig); `PowersUp.Owner` steuert, auf welchen Besitzern der Aufsatz installiert werden darf. Bei der Installation wechselt der Aufsatz in den Besitz des Trägers und wird verbraucht.
+`PowersUp.Buildings` nimmt eine Liste von Trägergebäudetypen an (das alte `PowersUpBuilding` bleibt gültig); `PowersUp.Owner` steuert, auf welchen Besitzern der Aufsatz installiert werden darf. Bei der Installation wird das Limbo-Aufsatzgebäude verbraucht und sein Typ am Träger hinterlegt; Effekte auf der Trägerseite rechnen mit dem Besitzer des Trägers. Wie in Phobos wird eine Voraussetzung, die nur auf `PowersUp.Buildings` beruht, der Ares-Voraussetzungsprüfung nicht zuverlässig angeboten; verwende stattdessen ein per LimboDelivery geliefertes virtuelles Gebäude.
 
-Bei `SpyEffect.Custom=yes` löst eine Infiltration sofort `SpyEffect.VictimSuperWeapon` für den Gebäudebesitzer und `SpyEffect.InfiltratorSuperWeapon` für den Spionbesitzer in der Gebäudemitte aus; die Aufladezeiten beider Superwaffen bleiben erhalten. Phobos liest `SpyEffect.Custom` selbst, daher funktioniert die Auslösung mit und ohne aktives Ares.
+Wenn Phobos aktiv ist und `SpyEffect.Custom=yes` gilt, löst eine Infiltration sofort `SpyEffect.VictimSuperWeapon` für den Gebäudebesitzer und `SpyEffect.InfiltratorSuperWeapon` für den Spionbesitzer in der Gebäudemitte aus; die Aufladezeiten beider Superwaffen bleiben erhalten. Phobos liest `SpyEffect.Custom` selbst, daher funktioniert die Auslösung mit und ohne aktives Ares.
 
 ## VERA20K-Zuständigkeiten
 
@@ -49,6 +49,7 @@ Bei `SpyEffect.Custom=yes` löst eine Infiltration sofort `SpyEffect.VictimSuper
 - `sim/production/production_placement.rs`: Nachbarschaft, Verbotsdistanz und Bauphasen-Filter.
 - `sim/production/production_repair.rs`: begrenzte Ingenieursreparatur und Gebäudereparatursound.
 - `sim/building_upgrades.rs`: Mehrfachträger und Besitzerbeziehungen bei der Installation.
-- `sim/world/object_entry.rs`, `sim/world/navigation.rs`: Hindernis-Eintritt und Pfadverhalten.
+- `map/resolved_terrain.rs`, `map/resolved_terrain/mutation.rs`, `sim/world/lifecycle/placement.rs`: Zonenklassifikation, Pfadveröffentlichung und Zonenreparatur für zerstörbare Hindernisse.
 - `sim/superweapon/fire.rs`, `sim/world/world_orders.rs`: Superwaffenstart bei Spionageinfiltration.
-- `rules/ruleset/config_hash/later_parts.rs`: Digest-Teil `phobos-building-extensions-v1`.
+- `app/presentation/build_perimeter.rs`, `sim/production/production_placement.rs`: gefilterter Baubereichsumriss.
+- `rules/ruleset/loading.rs`, `rules/ruleset/config_hash/later_parts.rs`: Aufräumen bei deaktiviertem Phobos und Digest-Teil `phobos-building-extensions-v1`.

@@ -4397,9 +4397,6 @@ impl Simulation {
                         });
                     if let Some((victim_owner, cell, victim_sw, infiltrator_sw)) = launch
                         && victim_owner != owner
-                        && !self
-                            .house_alliances
-                            .is_allied(&self.interner, victim_owner, owner)
                     {
                         if let Some(name) = victim_sw {
                             crate::sim::superweapon::launch_named_from_trigger(
