@@ -878,10 +878,12 @@ impl RuleSet {
         &self.projectile_types[handle.0 as usize]
     }
 
-    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the rules' `NONE`
-    /// projectile or the constructor-default projectile.
+    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the rules' registered
+    /// `<none>` projectile or the constructor-default projectile.
     pub fn default_projectile_type(&self) -> &ProjectileType {
-        &self.default_projectile
+        self.default_projectile
+            .map(|handle| self.projectile_by_handle(handle))
+            .unwrap_or(&self.default_projectile_fallback)
     }
 
     /// The projectile [`Self::projectile`] answers for `id`, to rewrite. Its

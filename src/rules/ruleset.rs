@@ -880,9 +880,10 @@ pub struct RuleSet {
     projectiles: LookupMap<String, ProjectileHandle>,
     /// The projectiles `projectiles` indexes, one per key.
     projectile_types: Vec<ProjectileType>,
-    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the `NONE` projectile
-    /// section when present, else a constructor-default projectile.
-    default_projectile: ProjectileType,
+    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the registered `<none>`
+    /// projectile when present, else a constructor-default one.
+    default_projectile: Option<ProjectileHandle>,
+    default_projectile_fallback: ProjectileType,
     /// Country-level rules indexed by country/house type ID.
     countries: HashMap<String, CountryRules>,
     /// Country identities in native `[Countries]` registration order.

@@ -4191,14 +4191,17 @@ pub(crate) fn commit_projectiles(
             );
             continue;
         };
-        let projectile_type = detonation
-            .payload
-            .projectile_type()
+        let payload_projectile = detonation.payload.projectile_type();
+        let projectile_type = payload_projectile
             .and_then(|projectile| world.interner.projectile_type(projectile, rules))
             .or_else(|| {
-                (detonation.reason
-                    == crate::sim::projectile::ProjectileDetonationReason::CritWarhead)
-                    .then(|| rules.default_projectile_type())
+                (payload_projectile.is_none()
+                    && matches!(
+                        detonation.reason,
+                        crate::sim::projectile::ProjectileDetonationReason::CritWarhead
+                            | crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot
+                    ))
+                .then(|| rules.default_projectile_type())
             });
         let (clusters, cluster_draws) = detonation_phases::detonation_clusters(
             projectile_type,
@@ -4343,11 +4346,7 @@ pub(crate) fn commit_projectiles(
             let mut anim_requests = outer_anim_requests;
             if !bullet_gone {
                 let anim_start = emit.effects.smudge_spawn_requests.len();
-                let inviso = live_tail
-                    .payload
-                    .projectile_type()
-                    .and_then(|id| world.interner.projectile_type(id, rules))
-                    .is_some_and(|kind| kind.inviso);
+                let inviso = projectile_type.is_some_and(|kind| kind.inviso);
                 emit_detonation_anim(
                     world.playfield_bounds(),
                     world.playfield_size_height(),

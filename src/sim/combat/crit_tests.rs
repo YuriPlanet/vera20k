@@ -1854,7 +1854,7 @@ fn phobos_crit_extra_damage_uses_the_bullet_firepower_multiplier() {
 }
 
 #[test]
-fn phobos_crit_warhead_full_detonation_reads_the_default_bullet_cluster() {
+fn phobos_crit_warhead_full_detonation_ignores_unregistered_default_bullet_sections() {
     let (mut sim, rules, firer, target) = scene(
         "",
         "CellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
@@ -1863,15 +1863,16 @@ fn phobos_crit_warhead_full_detonation_reads_the_default_bullet_cluster() {
         "",
         "[Warheads]\n1=CWH\n[CWH]\nCellSpread=0\n\
          Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-         [NONE]\nCluster=2\nClusterScatter.Min=0\nClusterScatter.Max=0\n",
+         [NONE]\nCluster=2\nClusterScatter.Min=0\nClusterScatter.Max=0\n\
+         [<none>]\nCluster=3\nClusterScatter.Min=0\nClusterScatter.Max=0\n",
         "Russians",
     );
     let before = health(&sim, target);
     shoot(&mut sim, &rules, "WH", firer, target, 0);
     assert_eq!(
         health(&sim, target),
-        before - 20,
-        "Crit.Warhead full detonation uses the default NONE bullet type's Cluster"
+        before - 10,
+        "unregistered NONE and <none> sections use the constructor-default bullet type"
     );
 }
 
