@@ -1508,6 +1508,7 @@ fn commit_entity(
             source_house,
             event.damage,
             death,
+            event.distance_leptons,
         );
     }
     let ReceiverFrame {
@@ -3808,7 +3809,12 @@ fn emit_detonation_receivers<'r>(
             // per-target pass (AttachEffect lists, crit) runs before the
             // native area damage, so a target it kills is skipped by the
             // dispatch gates below.
-            let crit_active = super::crit::detonate(
+            let bullet_firepower = world
+                .projectiles
+                .get(detonation.projectile_id)
+                .is_some()
+                .then_some(detonation.payload.firepower_multiplier());
+            let crit_active = super::crit::detonate_with_details(
                 world,
                 run,
                 rules,
@@ -3824,6 +3830,8 @@ fn emit_detonation_receivers<'r>(
                 },
                 detonation.payload.base_damage,
                 &mut out.effects,
+                bullet_firepower,
+                None,
             );
             out.damage_events.extend(aoe.receivers);
 
@@ -3854,7 +3862,12 @@ fn emit_detonation_receivers<'r>(
                     &current,
                     rules,
                 );
-                crit_active = super::crit::detonate(
+                let bullet_firepower = world
+                    .projectiles
+                    .get(current.projectile_id)
+                    .is_some()
+                    .then_some(current.payload.firepower_multiplier());
+                crit_active = super::crit::detonate_with_details(
                     world,
                     run,
                     rules,
@@ -3870,6 +3883,8 @@ fn emit_detonation_receivers<'r>(
                     },
                     current.payload.base_damage,
                     &mut out.effects,
+                    bullet_firepower,
+                    None,
                 );
                 if let Some(references) = immediate {
                     references.clear_retired(&world.substrate.entities, &mut current);
@@ -4176,7 +4191,12 @@ pub(crate) fn commit_projectiles(
         let projectile_type = detonation
             .payload
             .projectile_type()
-            .and_then(|projectile| world.interner.projectile_type(projectile, rules));
+            .and_then(|projectile| world.interner.projectile_type(projectile, rules))
+            .or_else(|| {
+                (detonation.reason
+                    == crate::sim::projectile::ProjectileDetonationReason::CritWarhead)
+                    .then(|| rules.default_projectile_type())
+            });
         let (clusters, cluster_draws) = detonation_phases::detonation_clusters(
             projectile_type,
             detonation.reason,
@@ -4893,50 +4913,65 @@ fn apply_kill_weapons(
         filter_names,
         source_owner,
         source_coord,
-    )) = world.substrate.entities.get(target_id).map(|target| {
-        let target_type = world.interner.object_type(target.type_ref(), rules);
-        let target_category = target.category();
-        let target_is_strange = target_category.is_structure()
-            && target_type.is_some_and(|object| object.is_1x1_with_undeploy());
-        let target_coord =
-            crate::sim::movement::ground_pose::position_world_coord(&target.position);
-        let suppress = target_type.is_some_and(|object| object.suppress_kill_weapons);
-        let filter_names = target_type
-            .map(|object| object.suppress_kill_weapon_types.clone())
-            .unwrap_or_default();
-        let has_filters = !filter_names.is_empty();
-        let source_owner = source_id.and_then(|id| {
-            world
-                .substrate
-                .entities
-                .get(id)
-                .map(|source| source.owner())
-        });
-        let source_coord = source_id.and_then(|id| {
-            world.substrate.entities.get(id).map(|source| {
-                crate::sim::movement::ground_pose::position_world_coord(&source.position)
-            })
-        });
-        (
-            target.owner(),
-            target_category,
-            target_is_strange,
-            target_coord,
-            suppress,
-            has_filters,
-            filter_names,
-            source_owner,
-            source_coord,
-        )
-    })
+    )) = world
+        .substrate
+        .entities
+        .get_with_status(target_id)
+        .map(|(target, target_status)| {
+            let target_type = world.interner.object_type(target.type_ref(), rules);
+            let target_category = target.category();
+            let target_is_strange = target_category.is_structure()
+                && target_type.is_some_and(|object| object.is_1x1_with_undeploy());
+            let target_coord = crate::sim::movement::ground_pose::object_get_coords(
+                target,
+                target_status.on_bridge(),
+                world.map.resolved_terrain.as_ref(),
+            );
+            let suppress = target_type.is_some_and(|object| object.suppress_kill_weapons);
+            let filter_names = target_type
+                .map(|object| object.suppress_kill_weapon_types.clone())
+                .unwrap_or_default();
+            let has_filters = !filter_names.is_empty();
+            let source_owner = source_id.and_then(|id| {
+                world
+                    .substrate
+                    .entities
+                    .get(id)
+                    .map(|source| source.owner())
+            });
+            let source_coord = source_id.and_then(|id| {
+                world
+                    .substrate
+                    .entities
+                    .get_with_status(id)
+                    .map(|(source, source_status)| {
+                        crate::sim::movement::ground_pose::object_get_coords(
+                            source,
+                            source_status.on_bridge(),
+                            world.map.resolved_terrain.as_ref(),
+                        )
+                    })
+            });
+            (
+                target.owner(),
+                target_category,
+                target_is_strange,
+                target_coord,
+                suppress,
+                has_filters,
+                filter_names,
+                source_owner,
+                source_coord,
+            )
+        })
     else {
         return;
     };
     let source_house = source_owner.or(event.source_house);
     let suppressed = |name: &str| {
         suppress
-            && !(has_filters
-                && filter_names
+            && (!has_filters
+                || filter_names
                     .iter()
                     .any(|filter| filter.eq_ignore_ascii_case(name)))
     };

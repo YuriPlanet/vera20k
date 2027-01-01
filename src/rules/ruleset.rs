@@ -880,6 +880,9 @@ pub struct RuleSet {
     projectiles: LookupMap<String, ProjectileHandle>,
     /// The projectiles `projectiles` indexes, one per key.
     projectile_types: Vec<ProjectileType>,
+    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the `NONE` projectile
+    /// section when present, else a constructor-default projectile.
+    default_projectile: ProjectileType,
     /// Country-level rules indexed by country/house type ID.
     countries: HashMap<String, CountryRules>,
     /// Country identities in native `[Countries]` registration order.
@@ -1334,11 +1337,16 @@ pub struct RuleSet {
     pub(crate) match_cheat: Option<crate::rules::personal_rules::MatchCheatProfile>,
 }
 impl RuleSet {
-    pub fn match_cheat(&self)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
+    pub fn match_cheat(&self) -> Option<&crate::rules::personal_rules::MatchCheatProfile> {
         self.match_cheat.as_ref()
     }
-    pub fn match_cheat_for_owner(&self,owner:&str)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
-        self.match_cheat.as_ref().filter(|profile|profile.owner()==owner)
+    pub fn match_cheat_for_owner(
+        &self,
+        owner: &str,
+    ) -> Option<&crate::rules::personal_rules::MatchCheatProfile> {
+        self.match_cheat
+            .as_ref()
+            .filter(|profile| profile.owner() == owner)
     }
 }
 

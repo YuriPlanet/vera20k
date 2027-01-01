@@ -1967,7 +1967,8 @@ impl RuleSet {
         );
         let (weapons, weapon_types) = parse_weapon_types(processed, ini);
         let (warheads, mut warhead_types) = parse_warhead_types(ini, &kratos_damage_text_globals);
-        let (projectiles, projectile_types) = parse_projectile_types(ini, &weapon_types);
+        let (projectiles, projectile_types, default_projectile) =
+            parse_projectile_types(ini, &weapon_types);
         let (ares_super_weapon_metadata, super_weapons, super_weapon_order) =
             parse_superweapon_types(ini, processed, general.psychic_reveal_radius);
         // Parse [CombatDamage] defaults (particle-system fallbacks).
@@ -2131,6 +2132,7 @@ impl RuleSet {
             warhead_types,
             projectiles,
             projectile_types,
+            default_projectile,
             countries,
             country_ids: country_side_registry.country_ids,
             country_indices: country_side_registry.country_indices,
@@ -2517,7 +2519,11 @@ fn parse_warhead_types(
 fn parse_projectile_types(
     ini: &IniFile,
     weapon_types: &[WeaponType],
-) -> (LookupMap<String, ProjectileHandle>, Vec<ProjectileType>) {
+) -> (
+    LookupMap<String, ProjectileHandle>,
+    Vec<ProjectileType>,
+    ProjectileType,
+) {
     // Step 4: Collect projectile IDs referenced by weapons and parse them.
     let mut projectiles: LookupMap<String, ProjectileHandle> = LookupMap::default();
     let mut projectile_types: Vec<ProjectileType> = Vec::new();
@@ -2548,7 +2554,18 @@ fn parse_projectile_types(
         }
     }
 
-    (projectiles, projectile_types)
+    let default_projectile = if let Some(section) = ini.section("NONE") {
+        ProjectileType::from_ini_section(&section.name, section, None)
+    } else {
+        let empty = IniFile::from_str("[NONE]\n__empty=1\n");
+        ProjectileType::from_ini_section(
+            "NONE",
+            empty.section("NONE").expect("empty NONE section"),
+            None,
+        )
+    };
+
+    (projectiles, projectile_types, default_projectile)
 }
 
 fn parse_superweapon_types(

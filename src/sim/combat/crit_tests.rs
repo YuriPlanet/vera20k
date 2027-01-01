@@ -1775,6 +1775,107 @@ fn phobos_return_warhead_hits_the_firer() {
 }
 
 #[test]
+fn phobos_kill_weapon_suppress_types_match_phobos_filter() {
+    for (types, expected_health) in [("KW", 490), ("OTHER", 480)] {
+        let (mut sim, rules, firer, target) = scene(
+            "",
+            "CellSpread=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             KillWeapon=KW\n",
+            &format!(
+                "Secondary=KW\nSuppressKillWeapons=yes\n\
+                 SuppressKillWeapons.Types={types}\n"
+            ),
+            "[KW]\nDamage=10\nRange=5\nROF=20\nWarhead=KWH\n\
+             [Warheads]\n1=KWH\n[KWH]\nCellSpread=0\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+            "Russians",
+        );
+        shoot(&mut sim, &rules, "WH", firer, target, 10);
+        assert_eq!(
+            health(&sim, target),
+            expected_health,
+            "SuppressKillWeapons.Types={types}"
+        );
+    }
+}
+
+#[test]
+fn phobos_crit_extra_damage_uses_the_bullet_firepower_multiplier() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         Crit.Chance=100%\nCrit.ExtraDamage=10\n\
+         Crit.ExtraDamage.ApplyFirepowerMult=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    let detonation = detonation(&mut sim, "WH", firer, target, 0);
+    let payload = detonation.payload.with_firepower_multiplier(
+        crate::util::native_x87::NativeF64Bits::from_bits(4.0f64.to_bits()),
+    );
+    sim.projectiles.spawn(
+        9010,
+        crate::sim::projectile::ProjectileSpawn {
+            native_unique_id: 0,
+            line_trail: None,
+            flat: false,
+            source_id: firer,
+            origin: detonation.impact,
+            target: detonation.target,
+            initial_target_position: detonation.impact,
+            payload,
+            speed_leptons_per_frame: 0,
+            velocity: crate::sim::projectile::ProjectileVelocity::new(0, 0, 0),
+            trajectory: crate::sim::projectile::ProjectileTrajectory::Straight,
+            guidance: None,
+            visual: crate::sim::projectile::ProjectileVisualState::new(0, 0, 0),
+            arm_frames: 0,
+            fuse_frames: None,
+            ranged_fuse: false,
+            tracks_target: false,
+            target_expiry: crate::sim::projectile::TargetExpiryPolicy::Expire,
+            collision: crate::sim::projectile::ProjectileCollisionPolicy::NONE,
+        },
+    );
+    let detonation = ProjectileDetonation {
+        projectile_id: 9010,
+        payload,
+        ..detonation
+    };
+    let mut run = ReceiverRun::default();
+    commit_projectiles(&mut sim, &mut run, &[detonation], &rules, None);
+    run.finish();
+    assert_eq!(
+        health(&sim, target),
+        460,
+        "Crit.ExtraDamage scales by the bullet's captured firepower multiplier"
+    );
+}
+
+#[test]
+fn phobos_crit_warhead_full_detonation_reads_the_default_bullet_cluster() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         Crit.Chance=100%\nCrit.ExtraDamage=10\nCrit.Warhead=CWH\n\
+         Crit.Warhead.FullDetonation=yes\n",
+        "",
+        "[Warheads]\n1=CWH\n[CWH]\nCellSpread=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [NONE]\nCluster=2\nClusterScatter.Min=0\nClusterScatter.Max=0\n",
+        "Russians",
+    );
+    let before = health(&sim, target);
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert_eq!(
+        health(&sim, target),
+        before - 20,
+        "Crit.Warhead full detonation uses the default NONE bullet type's Cluster"
+    );
+}
+
+#[test]
 fn phobos_return_warhead_non_full_keeps_nested_under_attack_pings() {
     let (mut sim, rules, firer, target) = scene(
         "",

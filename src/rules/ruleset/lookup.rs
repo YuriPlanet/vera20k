@@ -878,6 +878,12 @@ impl RuleSet {
         &self.projectile_types[handle.0 as usize]
     }
 
+    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the rules' `NONE`
+    /// projectile or the constructor-default projectile.
+    pub fn default_projectile_type(&self) -> &ProjectileType {
+        &self.default_projectile
+    }
+
     /// The projectile [`Self::projectile`] answers for `id`, to rewrite. Its
     /// handle stays the same, so the weapons' resolved parts stay current.
     pub fn projectile_mut(&mut self, id: &str) -> Option<&mut ProjectileType> {

@@ -26,12 +26,6 @@
 //! - `UnlimboDetonate.KeepSelected` keeps its hidden limbo-launcher selection
 //!   in the per-unit `FootParasite` link memo; `MapClass::UnselectAll` clears
 //!   that memo with the ordinary selection.
-//! - `Crit.Warhead`'s full detonation creates a projectile with no
-//!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
-//! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
-//!   native uses the bullet's firepower captured at launch.
-//! - Crit animations set the owner house but no invoker (VERA stores no anim
-//!   invoker on this branch).
 //! - `Crit.SuppressWhenIntercepted` is read but VERA tracks no intercepted
 //!   bullet, so the bullet's `false` value never suppresses.
 //! - `ApplyPerTargetEffectsOnDetonate=no`: native skips the detonation-time
@@ -410,6 +404,43 @@ pub(crate) fn detonate(
     source_damage: i32,
     effects: &mut DeathEffects,
 ) -> bool {
+    detonate_with_details(
+        world,
+        run,
+        rules,
+        overlay_registry,
+        warhead,
+        warhead_ref,
+        source_id,
+        source_house,
+        impact,
+        intended_target,
+        source_damage,
+        effects,
+        None,
+        None,
+    )
+}
+
+/// [`detonate`] with the bullet's captured firepower multiplier and the
+/// receiver's distance-to-epicenter when the native caller has one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detonate_with_details(
+    world: &mut Simulation,
+    run: &mut ReceiverRun<'_>,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    warhead: &WarheadType,
+    warhead_ref: InternedId,
+    source_id: u64,
+    source_house: Option<InternedId>,
+    impact: ProjectileCoord,
+    intended_target: Option<u64>,
+    source_damage: i32,
+    effects: &mut DeathEffects,
+    bullet_firepower_multiplier: Option<crate::util::native_x87::NativeF64Bits>,
+    distance_leptons: Option<i32>,
+) -> bool {
     detonate_impl(
         world,
         run,
@@ -424,6 +455,8 @@ pub(crate) fn detonate(
         source_damage,
         effects,
         false,
+        bullet_firepower_multiplier,
+        distance_leptons,
     )
 }
 
@@ -444,6 +477,7 @@ pub(crate) fn detonate_from_receiver(
     source_house: Option<InternedId>,
     damage: i32,
     effects: &mut DeathEffects,
+    distance_leptons: i32,
 ) -> bool {
     detonate_impl(
         world,
@@ -459,6 +493,8 @@ pub(crate) fn detonate_from_receiver(
         damage,
         effects,
         true,
+        None,
+        Some(distance_leptons),
     )
 }
 
@@ -477,6 +513,8 @@ fn detonate_impl(
     source_damage: i32,
     effects: &mut DeathEffects,
     receiver_hook: bool,
+    bullet_firepower_multiplier: Option<crate::util::native_x87::NativeF64Bits>,
+    distance_leptons: Option<i32>,
 ) -> bool {
     if !rules.phobos() {
         return false;
@@ -904,6 +942,7 @@ fn detonate_impl(
                 target_house,
                 impact,
                 source_damage,
+                distance_leptons,
                 effects,
             );
         }
@@ -1039,6 +1078,7 @@ fn detonate_impl(
                 target_house,
                 target_id,
                 effects,
+                bullet_firepower_multiplier,
             );
             run.crit_warheads.pop();
             if applied {
@@ -1070,6 +1110,7 @@ fn apply_penetrates_transport(
     source_house: Option<InternedId>,
     impact: ProjectileCoord,
     source_damage: i32,
+    distance_leptons: Option<i32>,
     effects: &mut DeathEffects,
 ) {
     let global_level = rules.crit_globals().penetrates_transport_level;
@@ -1109,10 +1150,14 @@ fn apply_penetrates_transport(
     }
     let fatal_rate = warhead.penetrates_transport_fatal_rate * fatal_rate_multiplier;
     let fatal = fatal_rate > 0.0 && world.scenario_rng.random_double() <= fatal_rate;
-    let distance = crate::util::native_x87::distance_3d_leptons(
-        [impact.x, impact.y, impact.z],
-        [target_coord.x, target_coord.y, target_coord.z],
-    );
+    let distance = distance_leptons
+        .filter(|&distance| distance >= 0)
+        .unwrap_or_else(|| {
+            crate::util::native_x87::distance_3d_leptons(
+                [impact.x, impact.y, impact.z],
+                [target_coord.x, target_coord.y, target_coord.z],
+            )
+        });
     let adjusted_damage = (f64::from(source_damage)
         * warhead.penetrates_transport_damage_multiplier
         * damage_multiplier)
@@ -1684,14 +1729,21 @@ impl<'r> CritHit<'r> {
         source_house: Option<InternedId>,
         target_id: u64,
         impact: ProjectileCoord,
+        bullet_firepower_multiplier: Option<crate::util::native_x87::NativeF64Bits>,
     ) -> Option<Self> {
         let crit = &warhead.crit;
         let mut damage = crit.extra_damage();
-        if crit.extra_damage_apply_firepower_mult(rules.crit_globals())
-            && let Some(owner) = entities.get(source_id)
-        {
-            let firepower = current_firepower_multiplier(entities, interner, houses, rules, owner);
-            damage = crate::sim::attach_effect::scale_i32(damage, firepower);
+        if crit.extra_damage_apply_firepower_mult(rules.crit_globals()) {
+            let firepower = bullet_firepower_multiplier
+                .map(|bits| f64::from_bits(bits.bits()))
+                .or_else(|| {
+                    entities.get(source_id).map(|owner| {
+                        current_firepower_multiplier(entities, interner, houses, rules, owner)
+                    })
+                });
+            if let Some(firepower) = firepower {
+                damage = crate::sim::attach_effect::scale_i32(damage, firepower);
+            }
         }
         let Some(name) = crit.warhead() else {
             return Some(Self::Receiver(EntityDamageEvent::area(
@@ -1737,6 +1789,7 @@ fn crit_effects(
     source_house: Option<InternedId>,
     target_id: u64,
     effects: &mut DeathEffects,
+    bullet_firepower_multiplier: Option<crate::util::native_x87::NativeF64Bits>,
 ) -> bool {
     let entities = &world.substrate.entities;
     let Some((target, target_status)) = entities.get_with_status(target_id) else {
@@ -1788,6 +1841,7 @@ fn crit_effects(
         source_house,
         target_id,
         impact,
+        bullet_firepower_multiplier,
     ) else {
         return true;
     };
