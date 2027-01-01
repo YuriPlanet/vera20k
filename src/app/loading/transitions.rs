@@ -1579,6 +1579,7 @@ fn acknowledge_scenario_startup(
                     shell_rules,
                     &mut audio.sfx_player,
                 );
+                match_state.refresh_network_controller_keys();
             }
             // The connection was lost while the match loaded.
             installed.map_err(|error| {
