@@ -852,6 +852,25 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
     sim.spawn_object("YARD", "Russians", 18, 8, 0, &rules)
         .unwrap();
     assert_eq!(pick(&mut sim, 1400, -1), miner);
+
+    // A fourth miner does not spend the first patrol's credits. Clear
+    // the naval priority or fund both lines and normal expansion resumes.
+    sim.spawn_object("DOCK", "Russians", 24, 12, 0, &rules).unwrap();
+    sim.spawn_object("REF", "Russians", 8, 15, 0, &rules).unwrap();
+    let boat = rules.type_array_index(ObjectCategory::Vehicle, "BOAT").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().plan_mut_for_test();
+    plan.reserve = 0;
+    plan.naval_first = true;
+    plan.naval = vec![boat];
+    plan.lead[1] = 1;
+    assert_eq!(pick(&mut sim, 1400, -1), miner);
+    sim.spawn_object("MINER", "Russians", 14, 8, 0, &rules).unwrap();
+    sim.spawn_object("MINER", "Russians", 15, 8, 0, &rules).unwrap();
+    assert_eq!(pick(&mut sim, 1400, -1), boat);
+    assert_eq!(pick(&mut sim, 1400, miner), boat);
+    assert_eq!(pick(&mut sim, 1900, -1), miner);
+    sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().plan_mut_for_test().lead[1] = 0;
+    assert_eq!(pick(&mut sim, 1400, -1), miner);
 }
 
 #[test]

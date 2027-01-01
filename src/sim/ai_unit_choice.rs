@@ -334,6 +334,28 @@ pub(crate) fn choose(
                 && cost_of(interner, houses, owner, ty, rules) <= funds.saturating_sub(debt).saturating_sub(reserve)
         })
     };
+    // The ordinary harvester rule runs before the commander's shared
+    // vehicle choice. Once three miners are working, respect an explicit
+    // naval priority if that ship can start and both orders cannot be paid.
+    // A separate line, a cached order already in production or an unaffordable
+    // ship must not stall the economy.
+    let ship_before_miner = |miner: &crate::rules::object_type::ObjectType| {
+        if !player_rules || last_stand || kind != UnitChoiceKind::Unit || rules.npatch()
+            || concurrent.is_some() || house.tracking().resource_gatherers() < 3
+            || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        {
+            return false;
+        }
+        let Some(plan) = house.vera_commander().map(|c| c.plan()) else { return false };
+        if !plan.naval_first || plan.lead[1] == 0 { return false; }
+        let Some(ship) = plan.naval.first().and_then(|&i| rules.type_array_at(ObjectCategory::Vehicle, i))
+            .filter(|ty| ty.naval && !ty.harvester && !ty.resource_gatherer)
+        else { return false };
+        let funds = crate::sim::credit_income::available_money(houses, owner).saturating_sub(plan.reserve);
+        let cost = cost_of(interner, houses, owner, ship, rules);
+        cost <= funds && funds < cost.saturating_add(cost_of(interner, houses, owner, miner, rules))
+            && available(ship)
+    };
     // A new prerequisite can change the scored shortlist between the
     // suggestion and the factory's next start. The active object is checked
     // separately below and is never cancelled here.
@@ -362,8 +384,9 @@ pub(crate) fn choose(
         {
             return true;
         }
-        if (ty.harvester || ty.resource_gatherer) && house.tracking().resource_gatherers() <= 0 {
-            return false;
+        if ty.harvester || ty.resource_gatherer {
+            if house.tracking().resource_gatherers() <= 0 { return false; }
+            if ship_before_miner(ty) { return true; }
         }
         let Some(plan) = yard_replacement(interner, house, rules) else {
             return false;
@@ -393,7 +416,7 @@ pub(crate) fn choose(
                     .type_array_at(ObjectCategory::Vehicle, index)
                     .is_some_and(|ty| {
                         (!rules.npatch() || ty.naval == (kind == UnitChoiceKind::NavalUnit))
-                            && fits(ty) && available(ty)
+                            && fits(ty) && available(ty) && !ship_before_miner(ty)
                     })
         })
         .filter(|&index| {
