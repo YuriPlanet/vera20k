@@ -67,7 +67,13 @@ impl Scene {
     /// The Magnetron has just lifted the tank by an ordinary attack order,
     /// through the production frame.
     fn lifted(phobos: bool) -> Self {
-        let mut scene = Self::new(lift_rules(phobos, "CanPassiveAquire=no"));
+        Self::lifted_with_rules(lift_rules(phobos, "CanPassiveAquire=no"))
+    }
+
+    /// As [`Self::lifted`], with rules the caller prepared (`phobos` or
+    /// `fix_original_bugs`).
+    fn lifted_with_rules(rules: RuleSet) -> Self {
+        let mut scene = Self::new(rules);
         let (lifter, held) = (scene.lifter, scene.held);
         scene.order(Command::Attack {
             attacker_id: lifter,
@@ -77,7 +83,7 @@ impl Scene {
             scene.frame();
             scene.holds() && scene.height() > 200
         });
-        assert!(lifted, "the beam lifts the tank (phobos {phobos})");
+        assert!(lifted, "the beam lifts the tank");
         scene
     }
 
@@ -336,4 +342,53 @@ fn phobos_captured_magnetron_drops_the_tank_for_its_old_owner() {
             Some(if phobos { old } else { new })
         );
     }
+}
+
+/// Phobos's vanilla fix "Locomotor warhead won't stop working when firer
+/// (except for vehicle) stop firing": under `Fix Original Gameplay Bugs` a
+/// non-Phobos game follows the same target-driven release.
+#[test]
+fn fix_original_bugs_releases_lift_with_the_target() {
+    let fixed_rules = || {
+        let mut rules = lift_rules(false, "CanPassiveAquire=no");
+        rules.general.fix_original_bugs = true;
+        rules
+    };
+    for order in ["attack", "ground", "stop", "same"] {
+        let mut scene = Scene::lifted_with_rules(fixed_rules());
+        let other = scene
+            .sim
+            .spawn_object("TANK", "Russians", 10, 26, 0, &scene.rules)
+            .unwrap();
+        let lifter = scene.lifter;
+        let command = match order {
+            "attack" => Command::Attack {
+                attacker_id: lifter,
+                target_id: other,
+            },
+            "ground" => Command::ForceAttackCell {
+                attacker_id: lifter,
+                target_rx: 10,
+                target_ry: 26,
+            },
+            "stop" => Command::Stop { entity_id: lifter },
+            _ => Command::Attack {
+                attacker_id: lifter,
+                target_id: scene.held,
+            },
+        };
+        scene.order(command);
+        scene.frame();
+        assert_eq!(
+            scene.holds(),
+            order == "same",
+            "{order}: only the held object keeps the lift"
+        );
+    }
+    let mut scene = Scene::lifted_with_rules(fixed_rules());
+    let lifter = scene.lifter;
+    scene
+        .sim
+        .unit_enter_idle_mode(lifter, &scene.rules, false, &mut FrameEffects::default());
+    assert!(scene.holds(), "idle entry keeps the hold, as under Phobos");
 }

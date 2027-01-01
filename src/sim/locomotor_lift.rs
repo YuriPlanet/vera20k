@@ -533,10 +533,11 @@ impl Simulation {
             false,
         );
         self.apply_call_follow_ups(rules, effects);
-        if rules.phobos() {
+        if rules.clears_lifted_target_state() {
             // Phobos (hook at `0x00710352`): the target stops unloading and
             // leaves its cell and a bridge it is on before the lift starts.
-            // The first frame of its flight marks it again.
+            // The first frame of its flight marks it again. Phobos plays this
+            // as a vanilla fix; `fixes_original_bugs` takes the same branch.
             crate::sim::miner::clear_unload_latch(&mut self.substrate, target);
             // A Kratos wreck skips flight processing. It would never
             // put itself back on the ground or on the bridge deck.

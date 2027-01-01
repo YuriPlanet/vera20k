@@ -9,7 +9,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::test_interner;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};

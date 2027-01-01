@@ -12,7 +12,7 @@ use crate::sim::houses::Houses;
 use crate::sim::movement::mech::mech_set_head;
 use crate::sim::movement::track_host::leave_crate_pickup;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;

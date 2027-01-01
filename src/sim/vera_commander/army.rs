@@ -63,6 +63,7 @@ mod sniper;
 pub(super) mod specialists;
 mod kite;
 mod home_guard;
+pub(super) mod line_guard;
 pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
@@ -115,7 +116,7 @@ use crate::sim::command::Command;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneGrid, ZoneId, ZoneMap};
+use crate::sim::pathfinding::zone::{ZONE_INVALID, ZoneGrid, ZoneId, ZoneMap};
 use crate::sim::world::Simulation;
 
 pub(crate) use crate::sim::commander_state::{
@@ -1486,6 +1487,9 @@ pub(crate) fn think_keeping(
     });
     if tuning.next_gen {
         oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
+        if !tuning.turtle {
+            tech_rides::secure_power(sim,rules,view,profiles,state,orders,&mut resting);
+        }
     }
     if let Some(posts) = &posts {
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
@@ -1547,6 +1551,11 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
+        if line_guard::enabled(tuning) && orders.held(unit.id)
+            && profiles.get(unit.type_id).is_some_and(line_guard::guard)
+        {
+            continue;
+        }
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
             || insertion::reserved(state, unit.id)
@@ -5392,6 +5401,7 @@ fn deploy_infantry(
             room
         });
     }
+    let mut available = Vec::new();
     for unit in view.own.iter().filter(|unit| {
         unit.kind == Kind::Infantry
             && !unit.in_team
@@ -5426,7 +5436,8 @@ fn deploy_infantry(
         }
         let reach = profile.deployed_range + 1;
         let is_raider = state.raiders.contains_key(&unit.id);
-        let in_reach = view.seen.iter().any(|enemy| {
+        let sentry = line_guard::enabled(tuning) && line_guard::guard(profile);
+        let in_range = |enemy: &Seen| {
             let r = if enemy.kind == Kind::Building { profile.deployed_range } else { reach };
             (enemy.kind.fights()
                 || enemy.kind == Kind::Defense
@@ -5436,8 +5447,11 @@ fn deploy_infantry(
                 && profiles
                     .get(enemy.type_id)
                     .is_some_and(|their| profile.deploy_gain(their) > 0)
-        });
-        if !in_reach {
+        };
+        if !view.seen.iter().any(in_range) && !(sentry && view.formation_members().any(in_range)) {
+            if sentry {
+                available.push(unit);
+            }
             continue;
         }
         orders.hold(unit.id);
@@ -5446,6 +5460,9 @@ fn deploy_infantry(
             *deploying.entry(unit.type_id).or_default() += 1;
             place.get_or_insert(unit.cell);
         }
+    }
+    if !available.is_empty() {
+        line_guard::post(sim, view, profiles, state, orders, available);
     }
     if let Some(place) = place {
         let mix: Vec<String> = deploying

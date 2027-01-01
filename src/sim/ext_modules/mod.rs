@@ -982,7 +982,7 @@ pub struct Reader<'a> {
     pub(crate) overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
     /// Current canonical ground path grid for safe placement previews.
     pub(crate) path_grid: Option<&'a crate::sim::pathfinding::PathGrid>,
-    pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone_map::ZoneGrid>,
+    pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone::ZoneGrid>,
     pub(crate) power_states: &'a PowerStates,
     pub(crate) super_weapons: &'a std::collections::BTreeMap<
         crate::sim::intern::InternedId,
