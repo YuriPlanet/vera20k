@@ -12,7 +12,6 @@
 //! snapshot from any thread, so poisoned locks recover their inner value.
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// The most HD picture streams reported at once. The game has one sprite
@@ -43,9 +42,19 @@ struct StreamSlot {
     stats: PictureHdStats,
 }
 
-static STREAMS: Mutex<Vec<StreamSlot>> = Mutex::new(Vec::new());
-static SHARED_MEMORY_ADAPTER: AtomicBool = AtomicBool::new(false);
-static PICTURE_HD_OOM_NOTICE: AtomicBool = AtomicBool::new(false);
+#[derive(Default)]
+struct PictureHdRegistry {
+    streams: Vec<StreamSlot>,
+    oom_notice: bool,
+}
+
+/// Process-wide because the fatal GPU error callback reads the snapshot from
+/// whichever thread failed, with no renderer to reach; pinned as `PANIC_HOOK`
+/// in `architecture_guards::client_owners`.
+static PICTURE_HD: Mutex<PictureHdRegistry> = Mutex::new(PictureHdRegistry {
+    streams: Vec::new(),
+    oom_notice: false,
+});
 
 /// The HD page budget without `VERA_PICTURE_HD_BUDGET_MB`: desktop keeps
 /// 512 MiB for all HD picture streams together, shared-memory desktop GPUs
@@ -122,11 +131,14 @@ pub fn picture_hd_total_budget_bytes() -> u64 {
         .saturating_mul(1 << 20)
 }
 
-/// Remember whether the active adapter shares system memory. Called when a
-/// device is created, before the sprite atlas picks its HD picture budget.
-pub fn note_adapter(info: &wgpu::AdapterInfo) {
-    let shared = crate::render::gpu::shared_memory_graphics(info.backend, info.device_type);
-    SHARED_MEMORY_ADAPTER.store(shared, Ordering::Relaxed);
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn shared_memory_adapter() -> bool {
+    crate::render::gpu::device_shared_memory()
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn shared_memory_adapter() -> bool {
+    false
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -142,23 +154,25 @@ fn adapter_snapshot() -> Option<wgpu::AdapterInfo> {
 /// Remember that an HD picture stream fell back to game-pixel pictures after
 /// GPU out-of-memory, for a one-time in-match notice to the player.
 pub fn note_picture_hd_oom() {
-    PICTURE_HD_OOM_NOTICE.store(true, Ordering::Release);
+    PICTURE_HD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .oom_notice = true;
 }
 
 /// Take the pending HD picture OOM notice, at most once per run.
 pub fn take_picture_hd_oom_notice() -> bool {
-    PICTURE_HD_OOM_NOTICE.swap(false, Ordering::AcqRel)
-}
-
-/// Whether the adapter chosen by `GpuContext` draws from shared system memory.
-pub fn shared_memory_adapter() -> bool {
-    SHARED_MEMORY_ADAPTER.load(Ordering::Relaxed)
+    let mut registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+    let pending = registry.oom_notice;
+    registry.oom_notice = false;
+    pending
 }
 
 /// Reserve a diagnostic slot for one `PictureStream`, or `None` when all
 /// slots are in use (diagnostics only; the stream itself keeps working).
 pub fn register_stream(budget: u64) -> Option<usize> {
-    let mut streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+    let streams = &mut registry.streams;
     if let Some(index) = streams.iter().position(|slot| !slot.active) {
         streams[index] = StreamSlot {
             active: true,
@@ -185,8 +199,8 @@ pub fn register_stream(budget: u64) -> Option<usize> {
 /// Release a stream's diagnostic slot when the stream is dropped.
 pub fn release_stream(slot: Option<usize>) {
     let Some(slot) = slot else { return };
-    let mut streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(entry) = streams.get_mut(slot) {
+    let mut registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(entry) = registry.streams.get_mut(slot) {
         *entry = StreamSlot::default();
     }
 }
@@ -203,8 +217,8 @@ pub fn update_stream_pool(
     stopped: bool,
 ) {
     let Some(slot) = slot else { return };
-    let mut streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(entry) = streams.get_mut(slot)
+    let mut registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(entry) = registry.streams.get_mut(slot)
         && entry.active
     {
         entry.stats.pages = pages;
@@ -223,8 +237,9 @@ pub fn picture_hd_pool_has_room(
     new_page_bytes: u64,
 ) -> bool {
     let cap = picture_hd_total_budget_bytes();
-    let streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
-    let others = streams
+    let registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+    let others = registry
+        .streams
         .iter()
         .enumerate()
         .filter(|&(index, entry)| entry.active && Some(index) != slot)
@@ -248,8 +263,8 @@ fn pool_has_room_within(
 /// Publish the full counters computed by `PictureStream::summary`.
 pub fn update_stream(slot: Option<usize>, stats: PictureHdStats) {
     let Some(slot) = slot else { return };
-    let mut streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(entry) = streams.get_mut(slot)
+    let mut registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(entry) = registry.streams.get_mut(slot)
         && entry.active
     {
         entry.stats = stats;
@@ -258,9 +273,10 @@ pub fn update_stream(slot: Option<usize>, stats: PictureHdStats) {
 
 /// Snapshot the active stream counters, oldest slot first.
 fn stream_snapshots() -> Vec<PictureHdStats> {
-    STREAMS
+    PICTURE_HD
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
+        .streams
         .iter()
         .filter(|slot| slot.active)
         .map(|slot| slot.stats)
@@ -553,23 +569,23 @@ mod tests {
             },
         );
         {
-            let streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
-            let first_stats = streams[first].stats;
+            let registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+            let first_stats = registry.streams[first].stats;
             assert_eq!(first_stats.pages, 3);
             assert_eq!(first_stats.bytes, 100 << 20);
             assert_eq!(first_stats.budget, 512 << 20);
             assert_eq!(first_stats.frame, 610);
             assert!(!first_stats.stopped);
-            let second_stats = streams[second].stats;
+            let second_stats = registry.streams[second].stats;
             assert_eq!(second_stats.frames_hd, 7);
             assert_eq!(second_stats.pending, 1);
             assert_eq!(second_stats.wanted, 2);
         }
         release_stream(Some(first));
         release_stream(Some(second));
-        let streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
-        assert!(!streams[first].active);
-        assert!(!streams[second].active);
+        let registry = PICTURE_HD.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!registry.streams[first].active);
+        assert!(!registry.streams[second].active);
     }
 
     #[test]

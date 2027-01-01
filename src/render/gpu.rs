@@ -399,7 +399,7 @@ impl GpuContext {
         let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
         let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
         let device = Arc::new(device);
-        watch_device_loss(&device, &adapter_info);
+        watch_device_loss(&device);
         // RGBA renders on every backend; the readback hands it over as BGRA
         // (`PendingTextureReadback`).
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -637,7 +637,7 @@ impl GpuContext {
             phase_timer.elapsed()
         );
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        watch_device_loss(&device, &adapter_info);
+        watch_device_loss(&device);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         crate::render::graphics_loss::watch(&device);
 
@@ -1392,6 +1392,16 @@ pub fn device_identity() -> Option<DeviceIdentity> {
         .clone()
 }
 
+/// Whether the chosen adapter draws from shared system memory.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn device_shared_memory() -> bool {
+    DEVICE_IDENTITY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|identity| shared_memory_graphics(identity.backend, identity.device_type))
+}
+
 /// The driver's message once the graphics device is lost; `None` while it
 /// works. See [`GpuContext::device_lost`].
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1407,8 +1417,7 @@ pub fn lost_device() -> Option<&'static str> {
 /// Before a loss an error still ends the game, as wgpu's default handler
 /// (`default_error_handler`) does.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn watch_device_loss(device: &Arc<wgpu::Device>, adapter_info: &wgpu::AdapterInfo) {
-    super::gpu_memory::note_adapter(adapter_info);
+fn watch_device_loss(device: &Arc<wgpu::Device>) {
     device.set_device_lost_callback(move |reason, message| {
         // Mark the loss before logging or starting any background work, so
         // validation errors raised on other threads during the loss are never
