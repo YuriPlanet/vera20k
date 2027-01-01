@@ -1119,37 +1119,90 @@ fn coastal_fire(view: &View, profiles: &Profiles, ship: &Profile) -> Vec<FireArc
 }
 
 fn firing_arcs(view: &View, profiles: &Profiles, ship: &Profile, shore_only: bool) -> Vec<FireArc> {
+    let margin = if ship.hits_air() { 2 } else { 1 };
+    batteries(view, profiles, ship, shore_only)
+        .map(|(at, reach, _)| (at, reach + margin))
+        .collect()
+}
+
+fn batteries<'a>(
+    view: &'a View, profiles: &'a Profiles, ship: &'a Profile, shore_only: bool,
+) -> impl Iterator<Item = ((u16, u16), i32, i64)> + 'a {
     view.contacts()
-        .filter(|e| !shore_only || e.kind.building() || matches!(e.kind, Kind::Infantry | Kind::Vehicle))
-        .filter_map(|e| {
+        .filter(move |e| !shore_only || e.kind.building() || matches!(e.kind, Kind::Infantry | Kind::Vehicle))
+        .filter_map(move |e| {
             let hull = profiles.get(e.type_id)?;
-            let gun = e
-                .cargo
-                .first()
-                .filter(|_| hull.gunner)
+            let gun = e.cargo.first().filter(|_| hull.gunner)
                 .and_then(|&id| profiles.part(Part::Gunner(e.type_id, id)))
                 .unwrap_or(hull);
-            let range = |p: &Profile| {
-                if p.hits_ships && p.rate_vs(ship) > 0 {
-                    p.ground_range
-                } else {
-                    0
-                }
-            };
-            let mut reach = range(gun);
-            if hull.open_topped || hull.occupy_fire {
-                for &id in &e.cargo {
-                    if let Some(rider) = profiles.part(Part::Rider(e.type_id, id)) {
-                        reach = reach.max(range(rider));
+            let riders = e.cargo.iter().filter(|_| hull.open_topped || hull.occupy_fire)
+                .filter_map(|&id| profiles.part(Part::Rider(e.type_id, id)));
+            let mut reach = 0;
+            let mut rate = 0i64;
+            for weapon in std::iter::once(gun).chain(riders) {
+                if weapon.hits_ships && weapon.ground_range > 0 {
+                    let damage = weapon.rate_vs(ship);
+                    if damage > 0 {
+                        reach = reach.max(weapon.ground_range);
+                        rate = rate.saturating_add(damage);
                     }
                 }
             }
-            // A picket must clear the same two-cell margin that its
-            // next patrol and home guard route will require.
-            let margin = if ship.hits_air() { 2 } else { 1 };
-            (reach > 0).then_some((e.cell, reach.min(64) + margin))
+            (reach > 0).then_some((e.cell, reach.min(64), rate))
         })
-        .collect()
+}
+
+// Keep a moving ship on its existing course through a short stretch of
+// light fire. Count simultaneous guns and diagonal travel. Never use this
+// exception to choose a firing station, start a crossing or cancel a retreat.
+fn affordable_passage(
+    from: (u16, u16), to: (u16, u16), speed: i32, hp: i32,
+    guns: &[((u16, u16), i32, i64)], margin: i32, wet: impl Fn((u16, u16)) -> bool,
+) -> bool {
+    let n = u32::from(from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)));
+    let pace = i64::from(vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed));
+    if pace <= 0 || n == 0 || guns.iter().any(|&(g, r, _)| distance_sq(to, g) <= (r + margin).pow(2)) {
+        return false;
+    }
+    let mut prev = from;
+    let mut damage = 0i64;
+    for i in 1..=n.min(16) {
+        let axis = |a: u16, b: u16| ((u32::from(a) * (n-i) + u32::from(b) * i + n/2) / n) as u16;
+        let at = (axis(from.0, to.0), axis(from.1, to.1));
+        if !wet(at) {
+            return false;
+        }
+        let length = if at.0 != prev.0 && at.1 != prev.1 { 362 } else { 256 };
+        let frames = (length + pace - 1) / pace;
+        let mut clear = true;
+        for &(g, r, rate) in guns {
+            if distance_sq(prev, g) <= (r + margin).pow(2) {
+                damage = damage.saturating_add(rate.saturating_mul(frames));
+            }
+            clear &= distance_sq(at, g) > (r + margin).pow(2);
+        }
+        // Rates are thousandths of a hit point per frame. Spend at most
+        // one fifth of the remaining health on a single passage.
+        if damage > i64::from(hp) * 200 {
+            return false;
+        }
+        if clear {
+            return true;
+        }
+        prev = at;
+    }
+    false
+}
+
+#[test]
+fn a_light_crossing_is_cheaper_than_turning_back_under_fire() {
+    let gun = ((76, 103), 5, 720);
+    let cross = |to, hp, guns: &[_]| affordable_passage((72, 105), to, 6, hp, guns, 1, |_| true);
+    assert!(cross((57, 78), 600, &[gun]));
+    assert!(!cross((73, 103), 600, &[gun]));
+    assert!(!cross((57, 78), 60, &[gun]));
+    assert!(!cross((57, 78), 600, &[gun; 8]));
+    assert!(!affordable_passage((72, 105), (57, 78), 6, 600, &[gun], 1, |_| false));
 }
 
 // Check the same tile window as the engine's level projectile collision.
@@ -1586,6 +1639,18 @@ pub(super) fn reposition(
         {
             return true;
         }
+    }
+    if ship.hp > hull.hp / 2 && !clear_water(ship.cell, &guns)
+        && !evading(state, ship, view.frame)
+        && matches!(ship.mission, Some(MissionType::Move | MissionType::Attack))
+        && let Some(live) = sim.entities().get(ship.id)
+        && live.foot_speed.speed_fraction_is_positive()
+        && let Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) = live.navigation.nav_com()
+        && affordable_passage(ship.cell, (rx, ry), hull.speed, ship.hp,
+            &batteries(view, profiles, hull, true).collect::<Vec<_>>(),
+            if hull.hits_air() { 2 } else { 1 }, wet)
+    {
+        return true;
     }
     if let Some(dest) = exit_course(ship.cell, &guns, wet) {
         break_away(orders, state, ship, dest);
