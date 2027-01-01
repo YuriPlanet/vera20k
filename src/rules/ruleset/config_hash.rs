@@ -372,11 +372,6 @@ impl RuleSet {
             )
             .hash(&mut hasher);
         }
-        #[cfg(feature = "phobos")]
-        {
-            b"phobos-super-availability-v1".hash(&mut hasher);
-            self.phobos_super_weapon_metadata.hash(&mut hasher);
-        }
         if self.kratos {
             if !self.kratos_attach_effect_types.types().is_empty()
                 || self

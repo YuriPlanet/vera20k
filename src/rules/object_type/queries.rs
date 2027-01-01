@@ -2526,6 +2526,7 @@ impl ObjectType {
             &self.voice_capture,
             &self.voice_pickup,
             &self.ares_voice_repair,
+            &self.phobos_voice_ifv_repair,
             &self.create_sound,
             &self.damage_sound,
             &self.crashing_sound,

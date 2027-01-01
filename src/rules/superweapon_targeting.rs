@@ -60,6 +60,36 @@ impl HouseMask {
         let _ares = crate::rules::ares_switch::ares_reads();
         read_native_mask(section, key, &HOUSE_TOKENS).map(Self)
     }
+
+    /// Phobos's `Valueable<AffectedHouse>` reader, used by `LimboKill` and
+    /// `Convert`: comma-separated tokens trimmed and matched case-insensitively,
+    /// with the `self`/`ally`/`enemy` aliases in addition to Ares's names.
+    /// Unlike Ares's table, Phobos has no `trump` token. Unknown or empty
+    /// input fails and leaves the caller's prior value.
+    pub(crate) fn read_phobos(section: &IniSection, key: &str) -> Option<Self> {
+        let tokens = section.read_list(key, 0x800)?;
+        if tokens.is_empty() {
+            return None;
+        }
+        tokens.into_iter().try_fold(0u8, |bits, raw| {
+            let token = raw.trim();
+            let bit = match token.to_ascii_lowercase().as_str() {
+                "none" => 0,
+                "owner" | "self" => 1,
+                "allies" | "ally" => 2,
+                "enemies" | "enemy" => 4,
+                "team" => 3,
+                "others" => 6,
+                "all" => 7,
+                // Phobos AffectedHouse has a separate neutral bit that
+                // this three-relation mask cannot represent.
+                "neutral" => 0,
+                _ => return None,
+            };
+            Some(bits | bit)
+        })
+        .map(Self)
+    }
 }
 
 /// Ares AffectedHouse names1009BCE0..1009BD20, read by100341D0.
