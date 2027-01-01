@@ -1585,6 +1585,9 @@ pub(crate) fn think_keeping(
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
             || insertion::reserved(state, unit.id)
+            || tuning.next_gen && !tuning.turtle && unit.kind == Kind::Infantry
+                && (state.raiders.contains_key(&unit.id)
+                    || state.drops.iter().any(|d| d.leg == Leg::Landing && d.passengers.contains(&unit.id)))
             || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
         {
             continue;

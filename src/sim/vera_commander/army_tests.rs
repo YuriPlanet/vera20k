@@ -4192,6 +4192,26 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
         .collect();
     assert_eq!(unload_ids, [1u64, 2, 3].into_iter().collect());
 
+    // The first infantryman is outside while the rest are still
+    // unloading. No main-army order should take the landing away.
+    let mut partial = state.clone();
+    let at = partial.drops[0].landing;
+    partial.drops[0].passengers.push(910);
+    view_arr.own.push(nighthawk_own(910, e1_ty, Kind::Infantry, at, 125, EntityCategory::Infantry));
+    let mut out = Orders::new(owner, 10_530, 10_530);
+    let newer = BrainTuning { next_gen: true, ..tuning.clone() };
+    let taken = transports::air_drops(
+        &sim, &rules, &view_arr, &mem, &profiles, &newer, Some(&dangers),
+        &mut partial, &mut out, &[], &arr_refs, &enemy_buildings,
+        true, false, 12_000, &mut Vec::new(),
+    );
+    assert!(taken.contains(&910));
+    assert_eq!(partial.raiders.get(&910), Some(&partial.drops[0].target));
+    assert_eq!(partial.drops[0].leg, Leg::Landing);
+    assert!(!partial.drops[0].passengers.contains(&910));
+    assert!(out.groups().iter().flatten().any(|e| matches!(e.payload,
+        Command::Attack { attacker_id: 910, .. }
+    )));
     for lift in &mut arrived_lifts {
         lift.passengers = 0;
     }
@@ -4199,7 +4219,7 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
     view_arr.own = arrived_lifts.clone();
     let empty_refs: Vec<&Own> = arrived_lifts.iter().collect();
     let mut orders_done = Orders::new(owner, 10_600, 10_600);
-    transports::air_drops(
+    let claimed = transports::air_drops(
         &sim,
         &rules,
         &view_arr,
@@ -4218,6 +4238,7 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
         &mut Vec::new(),
     );
     assert!(state.drops.iter().all(|d| d.leg == Leg::Returning));
+    assert!(state.raiders.keys().all(|id| claimed.contains(id)));
     assert_eq!(state.raiders.len(), 12, "all 12 dropped troops must enter state.raiders");
 
     // 4. A lone Ready lift (< MIN_TEAM_LIFTS) must NOT launch solo; it returns home.

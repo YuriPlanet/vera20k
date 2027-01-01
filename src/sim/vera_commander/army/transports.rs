@@ -1839,7 +1839,7 @@ fn first_viable_drop_target(
             memory,
             profiles,
             cell,
-            MovementZone::Infantry,
+            tuning.next_gen,
             &[],
         ) else {
             continue;
@@ -1937,7 +1937,7 @@ fn choose_team_mission(
                 memory,
                 profiles,
                 cell,
-                MovementZone::Infantry,
+                tuning.next_gen,
                 &landings,
             )
             .or_else(|| landings.first().copied());
@@ -2123,6 +2123,22 @@ pub(super) fn air_drops(
         view.owner,
         vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
     );
+    // Transfer each passenger before the free army is computed, even
+    // while the rest of the squad is still unloading.
+    if tuning.next_gen && tuning.air_drops {
+        for drop in state.drops.iter_mut().filter(|d| d.leg == Leg::Landing) {
+            drop.passengers.retain(|&id| {
+                if own(id).is_some_and(|u| distance_sq(u.cell, drop.landing) <= 6 * 6)
+                    && !aboard(sim, id, drop.lift)
+                {
+                    state.raiders.insert(id, drop.target);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+    }
     let raiders = std::mem::take(&mut state.raiders);
     for (id, target) in raiders {
         if tuning.next_gen && orders.held(id) {
@@ -2360,7 +2376,12 @@ pub(super) fn air_drops(
                         live_aa_near(view, profiles, lift_p, lift.cell) * 90 / 1000
                             >= i64::from(lift.hp.max(1))
                     });
-                let unsafe_pad = !clear_leg(view, profiles, drop.landing, drop.landing)
+                let closing = tuning.next_gen && landing_dist_sq <= 4
+                    && memory.objects.get(&drop.target).is_none_or(|goal| {
+                        let guns = view.contacts().filter_map(|e| ground_cover(profiles, e));
+                        approach_cost(lift.cell, goal.cell, guns).is_none()
+                    });
+                let unsafe_pad = closing || !clear_leg(view, profiles, drop.landing, drop.landing)
                     || view.contacts().any(|e| staging::contact_range(e,profiles,true,false).is_some_and(|r|
                         r > 0 && distance_sq(e.cell, drop.landing) <= (r.min(64)+3).pow(2)));
                 if unsafe_pad || fatal_landing_aa || fatal_ambush_aa {
@@ -2370,7 +2391,7 @@ pub(super) fn air_drops(
                         lift.cell
                     };
                     log.push(format!(
-                        "drop: {} {} spots heavy AA at {:?}; aborting home",
+                        "drop: {} {} finds unsafe approach at {:?} and returns home",
                         sim.interner().resolve(lift.type_id),
                         lift.id,
                         aa_spot
@@ -2428,6 +2449,7 @@ pub(super) fn air_drops(
                 if lift.passengers == 0 {
                     for &id in &drop.passengers {
                         state.raiders.insert(id, drop.target);
+                        taken.push(id);
                     }
                     log.push(format!(
                         "drop: {} {} set {} down at {:?} for {}",
@@ -2784,17 +2806,16 @@ pub(super) fn air_drops(
                 if cap <= 0 || used < min_fill_for(cap).max(1) {
                     continue;
                 }
-                let landing = drop_landing_excluding(
+                let Some(landing) = drop_landing_excluding(
                     sim,
                     view,
                     rules,
                     memory,
                     profiles,
                     target_cell,
-                    MovementZone::Infantry,
+                    tuning.next_gen,
                     &used_landings,
-                )
-                .unwrap_or(target_cell);
+                ) else { continue };
                 used_landings.push(landing);
                 log.push(format!(
                     "drop: {} {} boards {} for {} at {:?}",
@@ -2977,7 +2998,32 @@ pub(super) fn air_drops(
     taken
 }
 
-/// Where a lift sets infantry of `zone` down for `target`: ground within
+fn ground_cover(profiles: &Profiles, e: &Seen) -> Option<((u16, u16), i32)> {
+    let range = staging::contact_range(e, profiles, true, false)?.min(64);
+    (range > 0).then_some((e.cell, (range + 1).pow(2)))
+}
+
+// A quiet landing can still strand infantry on the wrong side of a
+// firing line. Compare approaches up to the last few cells of the target.
+// One exposed approach is a fallback. Overlapping fields of fire are not.
+fn approach_cost(
+    landing: (u16, u16),
+    target: (u16, u16),
+    guns: impl Iterator<Item = ((u16, u16), i32)>,
+) -> Option<i64> {
+    let end = toward(target, landing, 3);
+    let mut cost = 0;
+    for (at, range_sq) in guns {
+        if distance_to_way_sq(at, landing, end) <= range_sq {
+            if cost > 0 { return None; }
+            cost = i64::from(2 * DROP_NEAR);
+        }
+    }
+    Some(cost)
+}
+
+
+/// Where a lift sets infantry down for `target`: ground within
 /// `DROP_NEAR` cells from which they walk to it, off the buildings it knows
 /// of, spaced at least 2 cells from `exclude` (other Nighthawks in the team),
 /// with the fewest enemy units and defenses near, the nearer the better.
@@ -2988,9 +3034,10 @@ fn drop_landing_excluding(
     memory: &Memory,
     profiles: &Profiles,
     target: (u16, u16),
-    zone: MovementZone,
+    check_walk: bool,
     exclude: &[(u16, u16)],
 ) -> Option<(u16, u16)> {
+    let zone = MovementZone::Infantry;
     let reach = zone_cell(sim, zone, target).and_then(|cell| reach_at(sim, zone, cell))?;
     let map = sim.zone_grid()?.map_for(zone)?;
     // The cells the buildings it knows stand on, with a cell around them.
@@ -3017,6 +3064,11 @@ fn drop_landing_excluding(
             dx >= -w && dx <= w && dy >= -h && dy <= h
         })
     };
+    let cover: Vec<_> = view.contacts()
+        .filter(|_| check_walk)
+        .filter_map(|e| ground_cover(profiles, e))
+        .filter(|&(cell, range)| distance_sq(cell, target) <= (isqrt(range) + 2 * DROP_NEAR).pow(2))
+        .collect();
     // Check the disembarking squad as well as its lift. Cache nearby
     // weapons once per search, including members of grouped contacts.
     let guns: Vec<_> = view.contacts().filter_map(|e| {
@@ -3047,7 +3099,16 @@ fn drop_landing_excluding(
                     continue;
                 }
                 let danger = enemy_near(memory, profiles, cell, 6, true).value;
-                let score = danger * 100 + i64::from(r);
+                let Some(risk) = approach_cost(cell, target, cover.iter().copied()) else { continue };
+                // Same connected component can still mean a lengthy hike
+                // back around a channel. Demand an open approach to the door.
+                if check_walk && (1..isqrt(distance_sq(cell, target)) - 2).any(|n| {
+                    let (x, y) = toward(cell, target, n);
+                    map.zone_at(x, y, MovementLayer::Ground) != reach.component
+                }) {
+                    continue;
+                }
+                let score = danger * 100 + i64::from(r) + risk;
                 if best.is_none_or(|(top, _)| score < top) {
                     best = Some((score, cell));
                 }
@@ -3060,6 +3121,15 @@ fn drop_landing_excluding(
 #[cfg(all(test, tests_sim_commander))]
 mod departure_tests {
     use super::*;
+
+    #[test]
+    fn a_clear_pad_cannot_send_infantry_through_a_firing_line() {
+        let guns = [((21, 17), 16), ((22, 23), 16)];
+        let target = (30, 20);
+        assert_eq!(approach_cost((14, 20), target, guns.into_iter()), None);
+        assert_eq!(approach_cost((40, 20), target, guns.into_iter()), Some(0));
+        assert!(approach_cost((14, 20), target, guns[..1].iter().copied()).unwrap() > 0);
+    }
 
     #[test]
     fn loading_spots_stay_separate_and_do_not_move_when_a_closer_tile_opens() {
