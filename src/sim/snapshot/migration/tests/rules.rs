@@ -328,6 +328,7 @@ fn the_timer_writer_lacks_the_land_only_image_answer() {
                 || bytes == JUMPJET_DEFAULT_READ
                 || bytes == PHOBOS_INITIAL_STRENGTH_DEFAULT_READ
                 || bytes == KRATOS_AE_CATALOG_DEFAULT
+                || bytes == PHOBOS_SUPER_WEAPON_METADATA_DEFAULT
         }),
         "the image answer and the keep-target latch convert as all-zero bytes; \
          the deployment list converts empty, the two deployment answers that \
@@ -335,8 +336,9 @@ fn the_timer_writer_lacks_the_land_only_image_answer() {
          as twelve unset Option tags, the parasite state converts with \
          its infantry culling default, the jumpjet override state converts \
          with all nine overrides unset, the Phobos InitialStrength pass state \
-         converts unreached, and the Kratos AE catalog converts \
-         with its empty constructor value"
+         converts unreached, the Kratos AE catalog converts \
+         with its empty constructor value, and the Phobos superweapon \
+         metadata converts with its constructor defaults"
     );
     let rules = RuleSet::from_processed_rules(&decoded).unwrap();
     let ty = rules.object("E1").unwrap();

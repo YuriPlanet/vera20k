@@ -17,7 +17,9 @@
 use std::sync::OnceLock;
 
 use super::save_codec::PreviousLayout;
-use super::{KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT};
+use super::{
+    KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT, PHOBOS_SUPER_WEAPON_METADATA_DEFAULT,
+};
 
 /// A layout that some writer gave its saves.
 struct Writer {
@@ -1561,7 +1563,11 @@ const HISTORY: &[Writer] = &[
                 ],
             ),
             Fields("HouseBaseState", &["limbo_plants"]),
-            Fields("ProcessedType", &["super_weapon_phobos"]),
+            Filled(
+                "ProcessedType",
+                "super_weapon_phobos",
+                PHOBOS_SUPER_WEAPON_METADATA_DEFAULT,
+            ),
         ],
     },
 ];

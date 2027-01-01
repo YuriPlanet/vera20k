@@ -372,12 +372,6 @@ impl RuleSet {
             )
             .hash(&mut hasher);
         }
-        if self.phobos {
-            b"phobos-superweapon-metadata-v1".hash(&mut hasher);
-            self.phobos_super_weapon_metadata.hash(&mut hasher);
-            b"phobos-ai-superweapon-delay-v1".hash(&mut hasher);
-            self.general.phobos_ai_super_weapon_delay.hash(&mut hasher);
-        }
         if self.kratos {
             if !self.kratos_attach_effect_types.types().is_empty()
                 || self

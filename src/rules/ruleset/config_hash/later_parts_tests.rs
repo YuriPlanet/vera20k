@@ -124,6 +124,9 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     "NoCursor.HotSpot",
     // Phobos's unit description, which only a tooltip shows.
     "UIDescription",
+    // Phobos sidebars draw the weed store as a timer or readiness animation.
+    "UseWeeds.StorageTimer",
+    "UseWeeds.ReadinessAnimationPercentage",
 ];
 
 #[test]

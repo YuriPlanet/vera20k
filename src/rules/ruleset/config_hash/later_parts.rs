@@ -166,6 +166,74 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["SuperWeapons"],
         fold: fold_phobos_superweapons_list,
     },
+    DigestPart {
+        tag: "phobos-superweapon-extensions-v1",
+        under: 0x8C9A_1BA7,
+        keys: &[
+            "AISuperWeaponDelay",
+            "Convert.ResetValues",
+            "Convert.To",
+            "Convert0.To",
+            "Detonate.AtFirer",
+            "Detonate.Damage",
+            "Detonate.Warhead",
+            "Detonate.Warhead.Full",
+            "Detonate.Weapon",
+            "EMPulse.SuspendOthers",
+            "EMPulse.WeaponIndex",
+            "EVA.Activated.Allies",
+            "EVA.Activated.Enemies",
+            "EVA.Activated.Owner",
+            "EVA.LinkedSWAcquired",
+            "LimboDelivery.IDs",
+            "LimboDelivery.RandomWeights",
+            "LimboDelivery.RandomWeights0",
+            "LimboDelivery.RollChances",
+            "LimboDelivery.Types",
+            "LimboKill.Affected",
+            "LimboKill.AffectsHouse",
+            "LimboKill.Counts",
+            "LimboKill.IDs",
+            "Message.Activated.Allies",
+            "Message.Activated.Enemies",
+            "Message.Activated.Owner",
+            "Message.LinkedSWAcquired",
+            "RadType",
+            "SW.AllowAI",
+            "SW.AllowPlayer",
+            "SW.AnyDesignator",
+            "SW.AnyInhibitor",
+            "SW.AuxTechnos",
+            "SW.Designators",
+            "SW.Inhibitors",
+            "SW.InitialReady",
+            "SW.Link",
+            "SW.Link.Grant",
+            "SW.Link.RandomWeights",
+            "SW.Link.RandomWeights0",
+            "SW.Link.Ready",
+            "SW.Link.Reset",
+            "SW.Link.RollChances",
+            "SW.NegTechnos",
+            "SW.Next",
+            "SW.Next.IgnoreDesignators",
+            "SW.Next.IgnoreInhibitors",
+            "SW.Next.RandomWeights",
+            "SW.Next.RandomWeights0",
+            "SW.Next.RealLaunch",
+            "SW.Next.RollChances",
+            "SW.Shots",
+            "SW.TechLevel",
+            "SuperWeaponSidebar.Allow",
+            "SuperWeaponSidebar.PriorityHouses",
+            "SuperWeaponSidebar.RequiredHouses",
+            "SuperWeaponSidebar.Significance",
+            "TabIndex",
+            "UseWeeds",
+            "UseWeeds.Amount",
+        ],
+        fold: fold_phobos_superweapon_extensions,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -511,6 +579,41 @@ fn fold_phobos_transport_passengers(rules: &RuleSet, hasher: &mut PartHasher<'_>
             object.passengers_sync_owner_revert_on_exit().hash(hasher);
         }
     }
+}
+
+/// Phobos `SWTypeExt` extensions and `[General] AISuperWeaponDelay=`. The
+/// metadata is folded per superweapon only when it differs from its default,
+/// and the weed-charge fields only when set, so rules that use none of these
+/// keys keep the digest they had before the part.
+fn fold_phobos_superweapon_extensions(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let default = crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata::default();
+    let metadata: Vec<_> = rules
+        .phobos_super_weapon_metadata
+        .iter()
+        .filter(|(_, metadata)| **metadata != default)
+        .collect();
+    let weed_charge: Vec<(&str, bool, Option<i32>)> = rules
+        .super_weapon_order
+        .iter()
+        .filter_map(|name| {
+            let sw = rules.super_weapon(name)?;
+            (sw.use_weeds || sw.use_weeds_amount.is_some()).then_some((
+                name.as_str(),
+                sw.use_weeds,
+                sw.use_weeds_amount,
+            ))
+        })
+        .collect();
+    let ai_delay = rules.general.phobos_ai_super_weapon_delay;
+    if metadata.is_empty() && weed_charge.is_empty() && ai_delay.is_none() {
+        return;
+    }
+    metadata.hash(hasher);
+    ai_delay.hash(hasher);
+    weed_charge.hash(hasher);
 }
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its
