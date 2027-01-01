@@ -2411,19 +2411,27 @@ fn think_with_cache(
             .max_by_key(|ty| ty.gap_radius_in_cells)
             .map(|ty| ty.base_plan_type_index)
     };
-    // On disconnected starts the first usable yard is a production
-    // prerequisite. Do not wait for a second refinery or an expansion.
+    // A land route does not protect the shore. On a mixed map, open a
+    // useful sea early with spare funds, or respond to a rival fleet now.
+    // On disconnected starts the first yard remains a prerequisite.
     let first_sea = || {
-        if !tuning.next_gen || tuning.turtle || land_reach || factories.naval_yards != 0
+        if !tuning.next_gen || tuning.turtle || factories.naval_yards != 0
             || factories.war_factories == 0 || refineries == 0 || situation.save_for_mcv
         { return None; }
+        let house = sim.houses().get(&owner)?;
+        if !house.ai_production().naval_allowed() { return None; }
         let index = wanted_from_roster(sim, rules, &view, Some(&roster), &rules.shipyard_types)?;
         let ty = rules.building_type_at(index)?;
-        (!site_failed(sim.houses().get(&owner)?, index)
-            && sim.houses().get(&owner)?.ai_production().naval_allowed()
-            && sim.cost_of(owner, ty, rules) <= money
-            && crate::sim::commander_bridge::planned_sea(sim, rules, owner, ty, false, &state.memory).is_some())
-            .then_some(index)
+        let cost = sim.cost_of(owner, ty, rules);
+        if site_failed(house, index) || cost > money { return None; }
+        if land_reach && money < TECH_FIRST_CREDITS
+            && !view.contacts().any(|e| e.kind == model::Kind::Naval
+                || profiles.get(e.type_id).is_some_and(|p| p.naval_factory))
+        { return None; }
+        let useful = crate::sim::commander_bridge::planned_sea(
+            sim, rules, owner, ty, false, &state.memory,
+        )?;
+        (!land_reach || useful).then_some(index)
     };
     state.wanted_building = power_plant(true)
         .or(urgent_depot)

@@ -2656,7 +2656,7 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
          [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Water]\nFloat=100%\n\
+         [Clear]\nFloat=0%\n[Water]\nFloat=100%\n\
          [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
          [VehicleTypes]\n0=SMCV\n\
          [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
@@ -2776,6 +2776,33 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
         sim.houses()[&owner].ai_production().naval_allowed(),
         "run_vera_commanders should lift forbid_naval once a coastal yard can place a Naval Yard"
     );
+
+    // Keep the land route open. A local pond with no enemy shore is
+    // not a reason to delay the economy. A shared sea is.
+    let mut mixed = sim.clone();
+    mixed.spawn_object("NAREFN", "Russians", 16, 22, 0, &rules).unwrap();
+    mixed.spawn_object("NAWEAP", "Russians", 43, 30, 0, &rules).unwrap();
+    mixed.spawn_object("NACNST", "Americans", 16, 45, 0, &rules).unwrap();
+    let first = |sim: &Simulation, next_gen| {
+        let mut state = CommanderState::default();
+        state.army.land_reach = Some(true);
+        let settings = BrainTuning { next_gen, smart_macro: true, ..Default::default() };
+        think(sim, &rules, &profiles, &settings, owner, &mut state, Dice::new(1), true);
+        state.wanted_building
+    };
+    let naval = Some(rules.object("NAYARD").unwrap().base_plan_type_index);
+    mixed.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut().add_credits(3000);
+    let mut rich = mixed.clone();
+    rich.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut().add_credits(15000);
+    assert_ne!(first(&rich, true), naval);
+    for game in [&mut rich, &mut mixed] {
+        game.spawn_object("NAWEAP", "Americans", 39, 44, 0, &rules).unwrap();
+    }
+    assert_eq!(first(&rich, true), naval);
+    assert_ne!(first(&rich, false), naval);
+    assert_ne!(first(&mixed, true), naval);
+    mixed.spawn_object("NAYARD", "Americans", 50, 46, 0, &rules).unwrap();
+    assert_eq!(first(&mixed, true), naval);
 
     // Original AI ignores the second yard and preserves native first-yard-only placement.
     sim.houses_mut_for_test()
