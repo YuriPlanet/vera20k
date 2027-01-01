@@ -467,3 +467,76 @@ fn the_armor_map_answers_as_the_guns_do() {
         }
     }
 }
+
+#[test]
+fn raid_prefers_an_exposed_utility_to_a_rifle_and_ignores_armed_posts() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {return};
+    let rules = &data.rules;
+    let mut sim = rival_arena(rules, 37);
+    let _grid = flat_arena(&mut sim, rules);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let unit = sim.spawn_object("CCOMAND", "Americans", 15, 16, 0, rules).unwrap();
+    sim.spawn_object("E1", "Russians", 21, 16, 0, rules).unwrap();
+    sim.spawn_object("GAPILL", "Russians", 26, 17, 0, rules).unwrap();
+    sim.spawn_object("GAPOWR", "Russians", 3, 16, 0, rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+    let mut orders = Orders::new(owner, sim.session().tick(), 0);
+    act(&sim, rules, &v, &profiles, &mut ArmyState::default(), &mut orders, &mut BTreeSet::new());
+    assert!(orders.into_groups().into_iter().flatten().any(|o| matches!(
+        o.payload, Command::Move{entity_id,target_rx,..} if entity_id == unit && target_rx < 15
+    )));
+}
+
+#[test]
+fn longer_recovery_can_put_a_landing_inside_a_mobile_guns_reach() {
+    assert!(!closes_during_jump(9*9, 5, 7, 3));
+    assert!(closes_during_jump(9*9, 5, 7, 90));
+}
+
+#[test]
+fn two_raiders_split_the_flanks_before_either_can_fire() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {return};
+    let rules = &data.rules;
+    let mut sim = rival_arena(rules, 37);
+    let _grid = flat_arena(&mut sim, rules);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let one = sim.spawn_object("CCOMAND", "Americans", 15, 16, 0, rules).unwrap();
+    let two = sim.spawn_object("CCOMAND", "Americans", 15, 17, 0, rules).unwrap();
+    for (x,y) in [(5, 16), (5, 20), (26, 16)] {
+        sim.spawn_object("GAPOWR", "Russians", x, y, 0, rules).unwrap();
+    }
+    let profiles = Profiles::new(sim.interner(), rules);
+    let mut state = ArmyState::default();
+    for recovering in [false,true] {
+        if recovering {
+            use crate::sim::game_entity::GameEntityFixtures;
+            use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+            let first = sim.entity_mut_for_test(one).unwrap();
+            first.install_teleport_state_for_test(Some(TeleportState::for_test(
+                TeleportPhase::ChronoDelay, 15, 16, 10,
+            )));
+            assert!(first.is_warping_in());
+        }
+        let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+        let mut orders = Orders::new(owner, sim.session().tick(), if recovering { 300 } else { 0 });
+        act(&sim, rules, &v, &profiles, &mut state, &mut orders, &mut BTreeSet::new());
+        let steps: Vec<_> = orders.into_groups().into_iter().flatten().filter_map(|o|
+            match o.payload {
+                Command::Move {entity_id,target_rx,..} => Some((entity_id,target_rx)),
+                _=>None
+            }).collect();
+        if !recovering {
+            assert!(steps.iter().any(|&(id,x)| id==one && x<15), "{steps:?}");
+        } else {
+            assert!(!steps.iter().any(|&(id,_)| id==one), "{steps:?}");
+        }
+        assert!(steps.iter().any(|&(id,x)| id==two && x>15), "{steps:?}");
+    }
+}

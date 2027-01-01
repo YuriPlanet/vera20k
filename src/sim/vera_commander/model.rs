@@ -343,15 +343,7 @@ fn spawn_blows(
     })
 }
 
-/// Whether `weapon`'s projectile reaches aircraft (`AA=`) and the ground
-/// (`AG=`).
-fn reach_of(weapon: &crate::rules::weapon_type::WeaponType, rules: &RuleSet) -> (bool, bool) {
-    weapon
-        .projectile
-        .as_deref()
-        .and_then(|name| rules.projectile(name))
-        .map_or((false, true), |projectile| (projectile.aa, projectile.ag))
-}
+use crate::sim::commander_bridge::reach_of;
 
 /// One special effect wins. Copying infantry must not issue a different attack.
 pub(super) fn copies_disguise(wh: &crate::rules::warhead_type::WarheadType) -> bool {
@@ -364,24 +356,7 @@ pub(super) fn copies_disguise(wh: &crate::rules::warhead_type::WarheadType) -> b
     ) == SpecialDetonationAction::MakesDisguise
 }
 
-/// Keep the projectile, effect and reach from the same mobile weapon.
-/// Some units force slot two on land or have an anti-air primary.
-pub(crate) fn raid_weapon<'a>(
-    unit: &ObjectType,
-    rules: &'a RuleSet,
-) -> Option<&'a crate::rules::weapon_type::WeaponType> {
-    if unit.land_targeting == 1 || unit.is_gattling || unit.uses_multi_weapon(rules.phobos()) {
-        return None;
-    }
-    unit.weapon_list.iter().take(2)
-        .skip(usize::from(unit.land_targeting == 2))
-        .filter_map(|name| rules.weapon(name.as_deref()?))
-        .find(|w| !w.never_use && !w.suicide && !w.spawner && w.range_leptons > 0
-            && w.minimum_range_leptons <= 0 && reach_of(w, rules).1
-            && rules.weapon_warhead(w).is_some_and(|wh|
-                wh.verses_f64.iter().any(|&v| v > 0.0)
-                    && (w.damage > 0 || wh.mind_control || wh.ivan_bomb)))
-}
+pub(crate) use crate::sim::commander_bridge::raid_weapon;
 
 // The deployed infantry guard handler always fires slot 1 at the current cell.
 pub(super) const FIELD_SLOT: usize = 1;

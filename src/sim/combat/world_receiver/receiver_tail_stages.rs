@@ -439,6 +439,11 @@ pub(super) fn retaliation_request(
     // ShouldRetaliate answer false; a wasm `Retaliate` module can
     // still override that native answer as usual.
     let native = !nonprovocative
+        && !ctx.substrate.entities.get(target_id).is_some_and(|e| {
+            crate::sim::commander_bridge::raid_controls_fire(
+                e, ctx.interner, ctx.houses, rules, ctx.team_script_vm,
+            )
+        })
         && crate::sim::combat::combat_targeting::should_retaliate_from_substrate(
             ctx.substrate,
             ctx.bombs,

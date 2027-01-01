@@ -215,6 +215,13 @@ pub(super) fn threats(
     fire
 }
 
+fn closes_during_jump(d2: i32, range: i32, speed: i32, frames: u32) -> bool {
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+    let travel = i64::from(step) * i64::from(frames.saturating_add(3));
+    let cells = ((travel + 255) / 256).clamp(1, 26) as i32;
+    d2 <= (range + cells).pow(2)
+}
+
 fn risk(threats: &[Threat], cell: Tile) -> Risk {
     let mut r = Risk::default();
     for &(at, range, fixed, armor, rate) in threats {
@@ -300,12 +307,15 @@ pub(super) fn act(
     reserved: &mut BTreeSet<u64>,
 ) {
     let mut taken = BTreeSet::new();
+    let mut fronts = Vec::new();
     // The guns that can hurt a type, and the cells armor covers against it.
     let mut known = std::collections::BTreeMap::<InternedId, (Vec<Threat>, ArmorCover)>::new();
-    for u in view
-        .army()
+    // Use stable order when short raid updates alternate with full thinks.
+    let mut specialists: Vec<_> = view.army()
         .filter(|u| u.kind == Kind::Infantry && !u.docked && !u.airborne)
-    {
+        .collect();
+    specialists.sort_unstable_by_key(|u| u.id);
+    for u in specialists {
         if reserved.contains(&u.id)
             || orders.held(u.id)
             || insertion::reserved(state, u.id)
@@ -328,21 +338,12 @@ pub(super) fn act(
         if !p.hits_land || p.speed <= 0 {
             continue;
         }
-        let raider = lab_infantry(rules, ty)
-            && p.teleport_move
-            && !wh.mind_control
-            && !wh.temporal
-            && (wh.ivan_bomb || w.damage > 0)
-            && !p.only_submerged;
+        let raider = crate::sim::commander_bridge::teleport_raider(rules, ty) && !p.only_submerged;
         let controller = wh.mind_control;
         if !controller && !raider {
             continue;
         }
-        if raider && sim.entities().get(u.id).is_some_and(|e| e.is_warping_in()) {
-            orders.hold(u.id);
-            reserved.insert(u.id);
-            continue;
-        }
+        let recovering = raider && sim.entities().get(u.id).is_some_and(|e| e.is_warping_in());
         let range = (w.range_leptons / 256).clamp(1, 64);
         // The longest hop within the shortest practical recovery window.
         let short = if raider {
@@ -445,12 +446,36 @@ pub(super) fn act(
             .filter(|&&(at, range, ..)| distance_sq(u.cell, at) <= 2 * (range + 26 * 26))
             .copied()
             .collect();
+        // A mobile gun outside its current range can reach the landing
+        // cell during recovery. Check the duration of this particular jump.
+        let moving: Vec<_> = if raider {
+            view.contacts().filter_map(|e| {
+                let foe = profiles.get(e.type_id)?;
+                if e.kind == Kind::Infantry || e.kind.building() || foe.speed <= 0 {return None;}
+                let range = near.iter().filter(|&&(at, _, fixed, armor, _)| {
+                    at == e.cell && !fixed && armor
+                }).map(|g| isqrt(g.1)).max()?;
+                Some((e.cell, range, foe.speed))
+            }).collect()
+        } else {Vec::new()};
         let danger = |cell| {
             debug_assert!(
                 distance_sq(u.cell, cell) <= 26 * 26,
                 "a step beyond the listed guns"
             );
-            risk(&near, cell)
+            let mut r = risk(&near, cell);
+            if !moving.is_empty() && !r.armor {
+                let distance = isqrt(distance_sq(u.cell, cell));
+                let recovery = if cell == u.cell { 0 } else { warp_frames(ty,rules,distance + 1) };
+                for &(at, radius, speed) in &moving {
+                    if closes_during_jump(distance_sq(cell, at), radius, speed, recovery) {
+                        r.armor = true;
+                        r.shooters += 1;
+                        r.incoming += 1;
+                    }
+                }
+            }
+            r
         };
         let here = danger(u.cell);
         let valid = |cell: Tile| {
@@ -526,7 +551,7 @@ pub(super) fn act(
                         !armored(e.cell)
                             || disk(e.cell, range.min(12)).any(|c| !armored(c) && valid(c))
                     }
-                    kind => kind.building() && !armored(e.cell),
+                    kind => kind.building() && !t.hits_ground() && !armored(e.cell),
                 }
             })
             .min_by_key(|e| {
@@ -546,6 +571,8 @@ pub(super) fn act(
                                         <= gun.ground_range.clamp(0,64).pow(2)))
                     });
                 (
+                    raider && !e.kind.building(),
+                    raider && fronts.iter().any(|&cell| distance_sq(cell, e.cell) <= 12 * 12),
                     if controller || e.kind.building() {
                         d > range * range || !tactics::can_fire_now(sim, rules, u.id, e.id)
                     } else {
@@ -558,6 +585,17 @@ pub(super) fn act(
                     e.id,
                 )
             });
+        // Claim the objective on approach, including the recovery frames.
+        // A second raider gets a different target and prefers another flank.
+        if raider && let Some(e) = target {
+            taken.insert(e.id);
+            fronts.push(e.cell);
+        }
+        if recovering {
+            orders.hold(u.id);
+            reserved.insert(u.id);
+            continue;
+        }
         let blast = if raider {
             aimed_blast(sim, rules, u.id, u.cell)
         } else {
@@ -642,6 +680,7 @@ pub(super) fn act(
             };
             let retreat = ring(u.cell, step as i16)
                 .chain(ring(u.cell, short as i16))
+                .chain(ring(u.cell, if raider { 6 } else { step as i16 }))
                 .chain([toward(u.cell, view.base_center, step)])
                 .filter(|&c| {
                     valid(c)
@@ -668,7 +707,7 @@ pub(super) fn act(
             let goal = e.cell;
             let step = if controller || distance_sq(u.cell, goal) <= (range + 4).pow(2) {
                 short
-            } else if air_risk {
+            } else if air_risk || !moving.is_empty() {
                 6
             } else {
                 20
@@ -747,7 +786,7 @@ pub(super) fn act(
             || (fights_beside && state.mode != Mode::Retreat)
             || (controller && (target.is_some() || finishing || here.incoming > 0)
                 && state.mode != Mode::Retreat)
-            || (raider && (target.is_some() || here.incoming > 0) && state.mode != Mode::Retreat)
+            || raider
         {
             orders.hold(u.id);
             reserved.insert(u.id);

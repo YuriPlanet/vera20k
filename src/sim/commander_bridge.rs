@@ -533,6 +533,58 @@ pub fn lab_infantry(rules: &RuleSet, unit: &ObjectType) -> bool {
                 && unit.techno_combat().prerequisites().required_stolen_techs() != 0))
 }
 
+/// Whether `weapon`'s projectile reaches aircraft (`AA=`) and the ground
+/// (`AG=`).
+pub fn reach_of(weapon: &crate::rules::weapon_type::WeaponType, rules: &RuleSet) -> (bool, bool) {
+    weapon
+        .projectile
+        .as_deref()
+        .and_then(|name| rules.projectile(name))
+        .map_or((false, true), |projectile| (projectile.aa, projectile.ag))
+}
+
+/// Keep the projectile, effect and reach from the same mobile weapon.
+/// Some units force slot two on land or have an anti-air primary.
+pub fn raid_weapon<'a>(
+    unit: &ObjectType,
+    rules: &'a RuleSet,
+) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    if unit.land_targeting == 1 || unit.is_gattling || unit.uses_multi_weapon(rules.phobos()) {
+        return None;
+    }
+    unit.weapon_list.iter().take(2)
+        .skip(usize::from(unit.land_targeting == 2))
+        .filter_map(|name| rules.weapon(name.as_deref()?))
+        .find(|w| !w.never_use && !w.suicide && !w.spawner && w.range_leptons > 0
+            && w.minimum_range_leptons <= 0 && reach_of(w, rules).1
+            && rules.weapon_warhead(w).is_some_and(|wh|
+                wh.verses_f64.iter().any(|&v| v > 0.0)
+                    && (w.damage > 0 || wh.mind_control || wh.ivan_bomb)))
+}
+
+/// Both the tactical planner and native guard scans need the same
+/// capability check. A stolen-tech controller or temporal weapon is not a
+/// demolition raider.
+pub fn teleport_raider(rules: &RuleSet, unit: &ObjectType) -> bool {
+    unit.locomotor == crate::rules::locomotor_type::LocomotorKind::Teleport
+        && unit.speed > 0 && lab_infantry(rules, unit)
+        && raid_weapon(unit, rules).is_some_and(|w| rules.weapon_warhead(w)
+            .is_some_and(|wh| !wh.mind_control && !wh.temporal && (wh.ivan_bomb || w.damage > 0)))
+}
+
+/// Only the adaptive commander owns these target choices. A passive
+/// acquisition can initiate an irreversible jump between commander ticks.
+/// Use world facts available in replay playback, never planner memory.
+pub(crate) fn raid_controls_fire(
+    entity: &GameEntity, interner: &StringInterner, houses: &Houses, rules: &RuleSet,
+    teams: &dyn crate::sim::teams::TeamRoster,
+) -> bool {
+    interner.object_type(entity.type_ref(), rules).is_some_and(|unit| teleport_raider(rules, unit))
+        && houses.get(&entity.owner()).is_some_and(|h| h.commander_controls_units(rules)
+            && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && !t.turtle))
+        && teams.member_team_type(entity.stable_id()).is_none()
+}
+
 /// A pair of teleporting raiders per unlocked type. The normal build check
 /// still owns prerequisites, national restrictions and any tighter limit.
 pub fn raider_room(
