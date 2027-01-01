@@ -156,7 +156,7 @@ fn salvo_ready(armed: usize, guns: usize, age: u32) -> bool {
 // Probe a ring inside range. Prefer fewer AA arcs, then separation from
 // the other lanes to limit splash. Never stage inside direct enemy fire.
 fn launch_site(
-    sim: &Simulation,
+    grid: &ZoneGrid,
     view: &View,
     profiles: &Profiles,
     u: &Own,
@@ -165,7 +165,7 @@ fn launch_site(
     sites: &formation::Bombardment,
 ) -> Option<Cell> {
     let hull = profiles.get(u.type_id)?;
-    let reach = reach_of(sim, profiles, u)?;
+    let reach = reach_in_grid(grid, profiles, u)?;
     let r = hull.ground_range.clamp(5, 32) - 1;
     let guns: Vec<_> = view
         .contacts()
@@ -204,7 +204,7 @@ fn launch_site(
         let Some(y) = goal.1.checked_add_signed((dy * r / 10) as i16) else {
             continue;
         };
-        let Some(at) = reach_cell(sim, reach, (x, y), 3) else {
+        let Some(at) = reach_cell_in_grid(grid, reach, (x, y), 3) else {
             continue;
         };
         if distance_sq(at, goal) > r * r
@@ -584,7 +584,9 @@ pub(super) fn coordinate(
         };
         let site = plan.sites.get(&u.id).copied().filter(|&at| clear(view,profiles,at,fly)
             && (fly || !positions.iter().any(|(_,other)|distance_sq(*other,at)<=4))).or_else(|| {
-            if !fly {return launch_site(sim,view,profiles,u,goal,&positions,&sites);}
+            if !fly {
+                return launch_site(sim.zone_grid()?, view, profiles, u, goal, &positions, &sites);
+            }
             [sign, -sign, 0]
                 .into_iter()
                 .find_map(|side| staging(sim, view, profiles, u, goal, side, fly))

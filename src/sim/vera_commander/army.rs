@@ -450,7 +450,19 @@ pub(crate) fn reach_cell(
     around: (u16, u16),
     radius: i32,
 ) -> Option<(u16, u16)> {
-    let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone)) else {
+    let Some(grid) = sim.zone_grid() else {
+        return Some(around);
+    };
+    reach_cell_in_grid(grid, reach, around, radius)
+}
+
+fn reach_cell_in_grid(
+    grid: &ZoneGrid,
+    reach: Reach,
+    around: (u16, u16),
+    radius: i32,
+) -> Option<(u16, u16)> {
+    let Some(map) = grid.map_for(reach.zone) else {
         return Some(around);
     };
     for r in 0..=radius {
