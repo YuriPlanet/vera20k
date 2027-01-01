@@ -330,6 +330,42 @@ fn terminal_fire(dangers: &Dangers, profiles: &Profiles, fire: &[i64], hp: i64, 
         / hp.max(1)
 }
 
+// A diversion or a shot for a spy has to work in one pass. Price
+// both legs against the same weapon coverage as the main flight.
+pub(super) struct DirectRun<'a> {
+    dangers: &'a Dangers,
+    profiles: &'a Profiles,
+    jet: &'a Profile,
+    fire: Vec<i64>,
+    hp: i64,
+    from: (u16, u16),
+    home: (u16, u16),
+}
+
+impl<'a> DirectRun<'a> {
+    pub(super) fn new(
+        dangers: &'a Dangers, profiles: &'a Profiles, jet: &'a Profile,
+        pilot: &Own, home: (u16, u16),
+    ) -> Self {
+        Self {
+            dangers, profiles, jet, home, from: pilot.cell,
+            hp: i64::from(pilot.hp.max(1)), fire: dangers.fire_at(profiles, jet),
+        }
+    }
+
+    pub(super) fn net(&self, target: &Seen, victim: &Profile) -> Option<i64> {
+        let risk = |a, b| self.dangers.lost_along(&self.fire, self.hp, JET_TILE_FRAMES, a, b);
+        let outbound = risk(self.from, target.cell)?;
+        let damage = i64::from(self.jet.direct_load[victim.armor]) * (1000 - outbound.min(1000)) / 1000;
+        if target.hp <= 0 || damage < i64::from(target.hp) { return None; }
+        let over = terminal_fire(self.dangers, self.profiles, &self.fire, self.hp, target.cell);
+        let inbound = risk(target.cell, self.home)?;
+        let loss = i64::from(self.jet.cost.max(0)) * (outbound + over + inbound).min(1000) / 1000;
+        let gain = i64::from(victim.cost.max(1)) - loss;
+        (gain > 0).then_some(gain)
+    }
+}
+
 fn bound_for(order: Option<&LastOrder>, shared: Option<u64>, target: u64) -> bool {
     order.is_some_and(|o| match o.kind {
         ATTACK | STRIKE_ATTACK => o.target == target,
@@ -559,14 +595,19 @@ pub(super) fn fly(
         }
         // An aborted run gets one local alternative. Keep the existing
         // return route if there is no clear, unclaimed one-pass kill.
+        // A moving ship can still be visible after the engine has dropped
+        // the attack and sent a loaded jet home. A live target lock or
+        // an unrelated return order must not be interrupted.
+        let returning = now == FlightLeg::CalledOff
+            && unit.mission == Some(MissionType::Enter)
+            && (cell.is_none() || (personal.is_some()
+                && sim.entities().attack_target_of(unit.id).is_none()));
         if tuning.next_gen && unit.ammo_full && !protected
-            && (redirect || (now == FlightLeg::CalledOff && cell.is_none()
-                && unit.mission == Some(MissionType::Enter)))
+            && (redirect || returning)
             && let Some(jet) = profiles.get(unit.type_id)
             && unit.hp >= jet.hp
         {
-            let fire = dangers.fire_at(profiles, jet);
-            let hp = i64::from(unit.hp.max(1));
+            let run = DirectRun::new(dangers, profiles, jet, unit, airfield(sim, view, unit));
             let reach = jet.ground_range.clamp(1, 64) + TURN_NEAR;
             let margin = (jet.splash.clamp(0, 64) + strikes::SPLASH_MARGIN).pow(2);
             let alternative = view.seen.iter().filter_map(|e| {
@@ -590,13 +631,7 @@ pub(super) fn fly(
                     || strikes::air_marks(state, view.frame).any(|c|
                         distance_sq(c, e.cell) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS)
                 { return None; }
-                let outbound=dangers.lost_along(&fire,hp,JET_TILE_FRAMES,unit.cell,e.cell)?;
-                let over=terminal_fire(dangers,profiles,&fire,hp,e.cell);
-                let inbound=dangers.lost_along(&fire,hp,JET_TILE_FRAMES,e.cell,airfield(sim,view,unit))?;
-                let loss=i64::from(jet.cost.max(0))*(outbound+inbound+over).min(1000)/1000;
-                let damage=i64::from(jet.direct_load[p.armor])*(1000-outbound.min(1000))/1000;
-                if damage<i64::from(e.hp) || loss>=i64::from(p.cost) {return None;}
-                Some((std::cmp::Reverse(i64::from(p.cost)-loss), distance, e.id))
+                Some((std::cmp::Reverse(run.net(e, p)?), distance, e.id))
             }).min();
             if let Some((_, _, id)) = alternative {
                 if tuning.air_lessons {

@@ -1178,6 +1178,7 @@ fn lone_guard<'a>(
 }
 
 fn cover_jet(
+    sim: &Simulation,
     view: &View,
     profiles: &Profiles,
     orders: &Orders<'_>,
@@ -1208,33 +1209,17 @@ fn cover_jet(
                     o.id != jet.id
                         && distance_sq(guard.cell, o.cell) <= (j.splash.clamp(0, 64) + 2).pow(2)
                 })
-                || view.contacts().any(|e| {
-                    profiles.get(e.type_id).is_some_and(|q| {
-                        q.rate_vs(j) > 0
-                            && distance_sq(guard.cell, e.cell)
-                                <= (q.air_range.clamp(0, 512) + 1).pow(2)
-                    })
-                })
             {
                 return None;
             }
-            let fire = dangers.fire_at(profiles, j);
-            for (start, end) in [(jet.cell, guard.cell), (guard.cell, jet.cell)] {
-                if dangers.lost_along(
-                    &fire,
-                    i64::from(jet.hp.max(1)),
-                    sorties::JET_TILE_FRAMES,
-                    start,
-                    end,
-                )? != 0
-                {
-                    return None;
-                }
-            }
-            Some((!underway, distance_sq(guard.cell, jet.cell), jet.id))
+            let run = sorties::DirectRun::new(
+                dangers, profiles, j, jet, sorties::airfield(sim, view, jet),
+            );
+            Some((!underway, std::cmp::Reverse(run.net(guard, victim)?),
+                  distance_sq(guard.cell, jet.cell), jet.id))
         })
         .min()
-        .map(|(_, _, id)| id)
+        .map(|(_, _, _, id)| id)
 }
 
 /// Leads owned Allied Spies (`Agent=`, `Infiltrate=`, `CanDisguise=`):
@@ -1422,7 +1407,7 @@ pub(super) fn manage_spies(
         if let Some((score, guard, _)) = guarded
             && best.is_none_or(|(open,_,_,_)|score > open)
             && (!tuning.air_lessons || strikes::air_marks(state,view.frame).next().is_none())
-            && let Some(pilot)=cover_jet(view,profiles,orders,
+            && let Some(pilot)=cover_jet(sim,view,profiles,orders,
                 routes.get_or_insert_with(||Dangers::new(view,memory,profiles,&state.repulses)),state,guard)
         {
             let distance = isqrt(distance_sq(guard.cell, spy.cell));

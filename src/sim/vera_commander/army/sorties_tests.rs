@@ -953,6 +953,10 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
         [SCOUT]\nStrength=90\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
         [PATROL]\nGuardRange=5\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=yes\nPrimary=Maverick\n\
         [BuildingTypes]\n3=FACTORY\n[FACTORY]\nCost=2000\nStrength=900\nSpyable=yes\nFactory=UnitType\n"));
+    ini.merge(&IniFile::from_str(
+        "[BuildingTypes]\n4=WATCH\n[WATCH]\nStrength=900\nCost=400\nIsBaseDefense=yes\nPrimary=WarningShot\n\
+         [WarningShot]\nDamage=1\nROF=100\nRange=8\nWarhead=FlakWH\nProjectile=FlakProj\n",
+    ));
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = rival_arena_with_size(&rules, 3, 64);
     sim.intern_rule_type_ids(&rules);
@@ -1082,6 +1086,8 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
         ..factory.clone()
     });
     assert!(!decide(&v).0);
+    v.seen.last_mut().unwrap().type_id = id("WATCH");
+    assert_eq!(decide(&v), (true, Some(51), None));
     v.seen.pop();
     v.seen[1].hp = 1000;
     assert!(!decide(&v).0);
@@ -1137,6 +1143,24 @@ fn armed_jet_can_finish_a_nearby_target_after_losing_contact() {
         jet.mission = Some(MissionType::Enter);
     });
     a.sees(51, "TANK", (95, 95));
+    a.sees(52, "GI", (71, 73));
+    a.strike(&tuning, &mut state);
+    assert_eq!(state.orders[&1].target, 52);
+}
+
+#[test]
+fn an_armed_return_can_divert_after_the_engine_drops_a_visible_target() {
+    let mut a = arena(&[(1, (10, 10))]);
+    let tuning = BrainTuning { next_gen: true, air_lessons: true, ..air_routes() };
+    let mut state = ArmyState::default();
+    a.sees(50, "TANK", (75, 75));
+    a.strike(&tuning, &mut state);
+    assert_eq!(state.orders[&1].target, 50);
+    a.next_think(|jet| {
+        jet.cell = (70, 70);
+        jet.airborne = true;
+        jet.mission = Some(MissionType::Enter);
+    });
     a.sees(52, "GI", (71, 73));
     a.strike(&tuning, &mut state);
     assert_eq!(state.orders[&1].target, 52);
