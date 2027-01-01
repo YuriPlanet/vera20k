@@ -161,7 +161,8 @@ factories build what a player can build. It sees through fog, shroud and
 gap generators. Cloaked units and disguises still require detection.
 VERA AI starts with the same credits as a player. Ore and gems pay the
 same amount for both. Only Ore Purifiers the house builds or captures
-increase that income. Earlier recordings retain their original economy.
+increase that income. Recordings made with the former one-purifier
+bonus keep that bonus during playback.
 Its units use the player's difficulty multipliers, including the weapon
 firing interval. Sales pay the player's refund, and each production
 category can work on one item at a time. If a factory is lost, its order keeps
