@@ -1,5 +1,7 @@
 //! Small raids use ordinary boarding, movement, unloading and capture commands.
 use super::*;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::commander_state::Insertion;
 type Cell = (u16, u16);
 
@@ -529,15 +531,15 @@ fn exposure(p: &Profiles, e: &Seen, hull: &Profile, from: Cell, to: Cell) -> i64
 // A vehicle's visible weapon mode is enough. Do not inspect an
 // opponent's passenger manifest to identify the person inside.
 fn incoming(
-    sim: &Simulation, rules: &RuleSet, v: &Profiles, e: &Seen, hull: &Profile, at: Cell,
+    entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, v: &Profiles, e: &Seen, hull: &Profile, at: Cell,
 ) -> i64 {
     if v.get(e.type_id).is_some_and(|g| g.gunner) && e.cargo.is_empty()
-        && let Some(unit) = sim.entities().get(e.id)
+        && let Some(unit) = entities.get(e.id)
         && let mode = unit.current_weapon_number()
         && mode > 0
         && let Some(gun) = v.production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
             .iter().find_map(|&(_, id, _)| {
-                if sim.interner().object_type(id, rules)?.ifv_mode != mode { return None; }
+                if interner.object_type(id, rules)?.ifv_mode != mode { return None; }
                 v.part(Part::Gunner(e.type_id, id))
             })
     {
@@ -551,7 +553,7 @@ fn incoming(
 
 // The route grid uses a mobile hull's stock weapon. A gunner can
 // replace that weapon entirely, including with a repair tool.
-fn raid_fire(sim: &Simulation, rules: &RuleSet, grid: &Dangers, v: &View, p: &Profiles, hull: &Profile) -> Vec<i64> {
+fn raid_fire(entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, grid: &Dangers, v: &View, p: &Profiles, hull: &Profile) -> Vec<i64> {
     let mut fire = grid.fire_at(p, hull);
     for (rate, threat) in fire.iter_mut().zip(&grid.threats) {
         if threat.repulse || threat.defense
@@ -560,7 +562,7 @@ fn raid_fire(sim: &Simulation, rules: &RuleSet, grid: &Dangers, v: &View, p: &Pr
         if let Some(live) = v.contacts().find(|e|
             e.cell == threat.cell && e.type_id == threat.type_id)
         {
-            *rate = incoming(sim, rules, p, live, hull, live.cell);
+            *rate = incoming(entities, interner, rules, p, live, hull, live.cell);
         }
     }
     fire
@@ -605,7 +607,7 @@ fn drive_way(
         crate::sim::movement::SpeedRules::new(rules, sim.interner(), sim.houses()).owner_current_speed(e));
     let pace = 25_600 / i64::from(speed.max(live).max(1));
     const UNLOAD_FRAMES: i64 = 6;
-    let ramp = v.contacts().map(|e| incoming(sim, rules, p, e, ty, exit)).sum::<i64>()
+    let ramp = v.contacts().map(|e| incoming(sim.entities(), sim.interner(), rules, p, e, ty, exit)).sum::<i64>()
         .saturating_mul(UNLOAD_FRAMES) / 1000;
     let budget = i64::from(u.hp) - ramp;
     if budget <= 0 || pace <= 0 { return None; }
@@ -638,13 +640,13 @@ fn drive_to_door(
 
 // Engineers are visible on the last steps. Price the exposed walk
 // separately from the hull and the disguised spy's detector race.
-fn can_enter(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, walker: &Profile, hp: i32, exit: Cell, goal: Cell) -> bool {
+fn can_enter(entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, v: &View, p: &Profiles, walker: &Profile, hp: i32, exit: Cell, goal: Cell) -> bool {
     let pace = super::super::harvester_route::frames_per_cell(walker.speed);
     let steps = isqrt(distance_sq(exit, goal)).max(1);
     let mut remaining = i64::from(hp) * 100_000;
     for n in 0..steps {
         let at = toward(exit, goal, n);
-        let rate = v.contacts().map(|e| incoming(sim, rules, p, e, walker, at)).sum::<i64>();
+        let rate = v.contacts().map(|e| incoming(entities, interner, rules, p, e, walker, at)).sum::<i64>();
         remaining = remaining.saturating_sub(rate.saturating_mul(pace));
         if remaining <= 0 { return false; }
     }
@@ -659,7 +661,7 @@ fn alternate_drop(
 ) -> Option<(u64,Cell,Cell)> {
     let road = reach_of(sim,p,car)?;
     let hull = p.get(car.type_id)?;
-    let fire = raid_fire(sim, rules, grid, v, p, hull);
+    let fire = raid_fire(sim.entities(), sim.interner(), rules, grid, v, p, hull);
     let mut options: Vec<_> = v.seen.iter().filter_map(|e| {
         if e.id == current || !e.kind.building() || e.invulnerable || e.hp <= 0
             || !v.enemies.contains(&e.owner) || !p.get(e.type_id)?.spyable
@@ -1250,7 +1252,7 @@ pub(super) fn manage_raids(
                 .and_then(|unit| p.get(unit.type_ref()))
                 .zip(sim.entities().health(r.passenger))
                 .is_none_or(|(walker, health)|
-                    can_enter(sim, rules, v, p, walker, health.current(), at, entrance(p, e, at)))
+                    can_enter(sim.entities(), sim.interner(), rules, v, p, walker, health.current(), at, entrance(p, e, at)))
         };
         let mut alternatives = Vec::new();
         let landing = target.and_then(|e| {
@@ -1433,7 +1435,7 @@ pub(super) fn manage_raids(
                 }
                 send = true;
             } else if let (Some(grid), Some(ty)) = (dangers, p.get(u.type_id)) {
-                let fire = if air { grid.fire_at(p, ty) } else { raid_fire(sim, rules, grid, v, p, ty) };
+                let fire = if air { grid.fire_at(p, ty) } else { raid_fire(sim.entities(), sim.interner(), rules, grid, v, p, ty) };
                 // A fast car can get through fire that would kill a slow one.
                 // Budget the remaining HP through unloading at the exit.
                 let path = if air {

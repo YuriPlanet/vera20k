@@ -678,10 +678,10 @@ fn a_raid_can_cross_fire_but_must_survive_the_drop() {
     let check = Dangers::new(&watched, &Memory::default(), &p, &[]);
     let index = check.threats.iter().position(|g| g.type_id == car.type_id).unwrap();
     assert!(check.fire_at(&p, hull)[index] > 0);
-    assert_eq!(raid_fire(&sim, rules, &check, &watched, &p, hull)[index], 0);
+    assert_eq!(raid_fire(sim.entities(), sim.interner(), rules, &check, &watched, &p, hull)[index], 0);
     let walker = p.get(id("ENGINEER")).unwrap();
-    assert!(can_enter(&sim, rules, &v, &p, walker, 1, (23, 20), (25, 20)));
-    assert!(!can_enter(&sim, rules, &v, &p, walker, 1, (36, 20), (38, 20)));
+    assert!(can_enter(sim.entities(), sim.interner(), rules, &v, &p, walker, 1, (23, 20), (25, 20)));
+    assert!(!can_enter(sim.entities(), sim.interner(), rules, &v, &p, walker, 1, (36, 20), (38, 20)));
     let alt = alternate_drop(&sim, rules, &v, &p, &grid, &car, 902, 4, &BTreeMap::new());
     assert_eq!(alt.map(|r| r.0), Some(target.id));
 }
