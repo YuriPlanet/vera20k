@@ -659,7 +659,13 @@ pub(super) fn act(
                 .filter(|&(r, _, _, _)| r < here || (blast > 0 || planted) && r <= here)
                 .min();
             if let Some((_, _, _, cell)) = retreat {
-                step_to(orders, state, u, cell, raider);
+                // An escape jump may interrupt a live beam. A normal
+                // approach, flank or target switch must keep waiting.
+                if raider {
+                    orders.during(Duty::Evade, |o| step_to(o, state, u, cell, true));
+                } else {
+                    step_to(orders, state, u, cell, false);
+                }
                 acted = true;
             }
         } else if let Some(e) = target
