@@ -1531,6 +1531,8 @@ pub(super) fn manage_spies(
         if let Some((score, guards, site)) = guarded
             && best.is_none_or(|(open,_,_,_)|score > open)
             && tuning.air_routes && tuning.routes
+            && !(distance_sq(spy.cell, view.base_center) <= 18 * 18
+                && insertion::car_on_order(sim, rules, view, profiles, spy))
             && (!tuning.air_lessons || strikes::air_marks(state,view.frame).next().is_none())
             && let Some(guard) = guards.first()
             && let Some(flight) = guards.iter().try_fold(orders.spy_cover.clone(), |mut flight, g| {

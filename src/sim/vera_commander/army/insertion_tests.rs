@@ -246,7 +246,7 @@ fn simultaneous_spies_pick_each_upgrade_and_reuse_a_guarded_producer() {
     use super::super::tests::{engineer_at, huts_view};
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[VehicleTypes]\n0=CAR\n[CAR]\nStrength=200\nSpeed=9\nPassengers=1\nSizeLimit=1\n\
+        "[VehicleTypes]\n0=CAR\n1=LIFT\n[LIFT]\nStrength=200\nSpeed=15\nJumpJet=yes\nSpeedType=Winged\nMovementZone=Fly\nPassengers=4\nSizeLimit=2\n[CAR]\nStrength=200\nSpeed=9\nPassengers=1\nSizeLimit=1\n\
          [InfantryTypes]\n0=AGENT\n1=WATCH\n\
          [AGENT]\nStrength=80\nSize=1\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
          [WATCH]\nStrength=80\nSpeed=7\nDetectDisguise=yes\n\
@@ -347,6 +347,16 @@ fn simultaneous_spies_pick_each_upgrade_and_reuse_a_guarded_producer() {
         bare.enemies = v.enemies.clone();
         bare.seen.push(v.seen[0].clone());
         let mut history = ArmyState::default();
+        let mut waiting = sim.clone();
+        for x in [18, 20] {
+            let spy = waiting.spawn_object("AGENT", "Americans", x, 15, 0, &rules).unwrap();
+            waiting.entities_mut_for_test().health_mut_for_test(spy).unwrap().set_for_test(0);
+            assert!(waiting.entities().get(spy).is_some());
+            let previous = BTreeMap::from([(spy, 40)]);
+            remember_walks(&waiting, &rules, &bare, &p, &mut history, &previous);
+        }
+        assert!(retry_by_car(&bare, &history, 40));
+        history.spy_goals.clear();
         history.spy_goals.insert(9001, 40);
         for _ in 0..3 {
             history = plan(&bare, history);
@@ -361,6 +371,26 @@ fn simultaneous_spies_pick_each_upgrade_and_reuse_a_guarded_producer() {
         bare.own.push(agent(1));
         assert!(need(&bare, &history, 4000));
         bare.own.push(agent(2));
+        waiting.production_mut_for_test().factories_mut().test_enqueue_kernel(
+            v.owner, crate::sim::production::ProductionCategory::Vehicle, id("CAR"), 1, 500,
+        );
+        bare.own.push(Own {
+            kind: Kind::Transport,
+            type_id: id("LIFT"),
+            ..engineer_at(6, (11, 15))
+        });
+        assert!(p.get(id("LIFT")).unwrap().flies);
+        let mut staging = history.clone();
+        let mut out = Orders::new(bare.owner, 1, bare.frame);
+        let target = [(40, bare.seen[0].cell, bare.seen[0].type_id)];
+        tactics::manage_spies(&waiting, &rules, &bare, &Memory::default(), &p, &tuning,
+            &mut staging, &mut out, &target, &mut vec![]);
+        assert!(out.held(1));
+        assert_eq!(staging.orders[&2].kind, CAPTURE);
+        let mut next = Orders::new(bare.owner, 2, bare.frame + 30);
+        manage_raids(&waiting, &rules, &bare, &p, None, &mut staging, &mut next, &[], &tuning, true);
+        assert!(staging.insertions.is_empty());
+        bare.own.pop();
         bare.own.extend_from_slice(&v.own[3..]);
         history = plan(&bare, history);
         assert_eq!(history.spy_goals.get(&1), Some(&40));

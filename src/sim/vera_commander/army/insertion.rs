@@ -114,7 +114,7 @@ pub(super) fn remember_walks(
     state: &mut ArmyState, previous: &BTreeMap<u64, u64>,
 ) {
     for (&agent, &site) in previous {
-        if v.unit(agent).is_some() || sim.entities().get(agent).is_some()
+        if v.unit(agent).is_some() || sim.entities().is_alive(agent)
             || state.insertions.iter().any(|r| r.passenger == agent)
             || retry_by_car(v, state, site)
         {
@@ -230,23 +230,15 @@ pub(crate) fn request_carrier(
             }
             let distant = distance_sq(e.cell, v.base_center) > 15 * 15;
             let mut rush = false;
+            let mut cash = false;
             if spy {
                 let Some(target) = sim.interner().object_type(e.type_id, rules) else {
                     continue;
                 };
-                if !p.get(e.type_id).is_some_and(|t| t.spyable)
-                    || rewards::score(
-                            sim,
-                            rules,
-                            v.owner,
-                            e.owner,
-                            target,
-                            0,
-                        )
-                        .is_none()
-                {
-                    continue;
-                }
+                if !p.get(e.type_id).is_some_and(|t| t.spyable) { continue; }
+                let Some((reward, _)) = rewards::offer(sim, rules, v.owner, e.owner, target, 0)
+                    else { continue };
+                cash = reward == rewards::Reward::Cash;
                 let patrol = guarded(sim, rules, v, p, e);
                 let walk = reaches(sim, foot, e.cell, 4);
                 rush = walk && (patrol || retry_by_car(v, s, e.id));
@@ -285,11 +277,11 @@ pub(crate) fn request_carrier(
                 || !roster.can_build(sim, rules, obj)) { continue; }
             // Rank the route before the price. A car at home cannot
             // cover a channel or displace a safe flight past a screen.
-            let rank = (!(rush && !ty.flies), spy && !ty.flies, !ready, price);
+            let rank = (cash, !rush || ty.flies, spy && !ty.flies, !ready, price);
             if best.is_none_or(|(old, _)| rank < old) {
                 best = Some((rank, (!ready).then_some(id)));
             }
-            if !spy || rush { break; }
+            if !spy || (rush && !cash) { break; }
         }
     }
     best.and_then(|(_, id)| id)
@@ -871,6 +863,12 @@ pub(super) fn manage_raids(
                         && unit_reaches(sim, p, rider, e.cell, 4)
                     {
                         return None;
+                    }
+                    if (guarded(sim, rules, v, p, e) || retry_by_car(v, s, e.id))
+                        && unit_reaches(sim, p, rider, e.cell, 4)
+                        && car_on_order(sim, rules, v, p, rider)
+                    {
+                        carriers.retain(|u| p.get(u.type_id).is_some_and(|t| !t.flies));
                     }
                     let prefer_air = !unit_reaches(sim, p, rider, e.cell, 4)
                         || (screened(v, p, rider.cell, e.cell)
