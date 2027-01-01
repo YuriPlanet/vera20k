@@ -58,6 +58,7 @@ pub(crate) use vera20k_sim_base::sim::{
 pub(crate) use vera20k_sim_storage::sim::touch_log;
 pub use vera20k_sim_storage::sim::{paged_index, touch_log::Touched};
 
+pub use vera20k_sim_world::sim::attach_effect_state;
 pub mod attach_effect;
 pub mod kratos_attach_effect;
 #[cfg(all(test, tests_sim_h_o))]
@@ -226,6 +227,7 @@ pub mod shield;
 
 // --- Passengers, transport, slaves ---
 pub(crate) mod auto_death;
+pub(crate) mod no_queue;
 pub mod parity_digest;
 pub mod passenger;
 pub(crate) mod passenger_deletion;
@@ -233,6 +235,7 @@ pub(crate) mod slave_deposit;
 pub mod slave_manager;
 pub mod spawn_manager;
 pub mod transport_unload;
+pub(crate) mod transport_reloaders;
 
 // --- Economy, map resources ---
 pub mod ore_growth;

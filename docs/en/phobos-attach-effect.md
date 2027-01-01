@@ -278,9 +278,9 @@ With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control
   `Animation.TemporalAction` in its temporal pass; and a cumulative list
   whose `CumulativeAnimations.RestartOnChange=no` changes the existing
   AnimClass's type in place while keeping the percentage through `End`.
-  `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit revert
-  latch, but nothing in VERA20K currently sets `Passengers.SyncOwner_RevertOnExit`,
-  so that arm stays dormant until the producer lands.
+  `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit
+  revert latch, which `Passengers.SyncOwner` holds across the owner restore
+  when a passenger leaves a transport.
 - The duration armor factor now folds the unit armor, the owner country's
   category armor, the unconditional AttachEffect product and the STRONGER rank
   stage; construction also multiplies the new type's own unrestricted

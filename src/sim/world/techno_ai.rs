@@ -1694,7 +1694,6 @@ fn techno_ai_early_update(
                 .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
         });
     }
-    #[cfg(feature = "phobos")]
     sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
     // Phobos `TechnoExt::OnEarlyUpdate` (`Ext/Techno/Body.Update.cpp:26-29`):
     // `CheckDeathConditions` runs after the mind-control range limit; a true
@@ -2392,6 +2391,7 @@ use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::turret_rotate_sound::sample_building_turret_rotation;
 pub(crate) use building_missile::emp_cannon_detonate_self;
+pub(crate) use building_missile::emp_weapon_slot_for;
 pub(crate) use building_missions::ares_prism_breaks_support;
 pub(crate) use building_missions::ares_prism_change_owner;
 pub(crate) use building_missions::ares_prism_shot_damage_add;

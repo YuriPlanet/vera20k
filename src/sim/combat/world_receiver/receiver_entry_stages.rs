@@ -844,8 +844,15 @@ pub(super) fn resolve_defenses(
     if let Some(damage) = receiver_outcome.and_then(|resolved| resolved.outcome.readiness_damage)
         && let Some(target) = ctx.substrate.entities.get_mut_if_object_alive(target_id)
         && let Some(object) = ctx.interner.object_type(target.type_ref(), rules)
+        && target.reduce_ammo_readiness(object, damage)
     {
-        target.reduce_ammo_for_damage(object, damage, ctx.session.binary_frame() as i32);
+        crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+            &mut ctx.substrate.entities,
+            ctx.interner,
+            rules,
+            target_id,
+            ctx.session.binary_frame() as i32,
+        );
     }
     // Techno70196C..701D69 writes its defended/gated/kernel value before
     // team removal and Object's synchronous Tag/Kill/Destroy callbacks.

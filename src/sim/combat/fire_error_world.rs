@@ -408,6 +408,45 @@ impl<'a> FireSubject<'a> {
         let transport_type = transport
             .filter(|_| self.rules.phobos() || self.rules.ares())
             .and_then(|transport| self.interner.object_type(transport.type_ref(), self.rules));
+        // Phobos `TechnoClass_CanFire_OpenTopped` and decloak hooks: with
+        // `[General] Phobos=no` the new options stay at their stock/constructor
+        // values, even when a type carries Phobos keys or Ares enables the
+        // transport checks below.
+        let phobos = self.rules.phobos();
+        let transport_status_offline = phobos
+            && transport.is_some_and(|transport| {
+                self.entities
+                    .resolve_slot(None, transport.stable_id())
+                    .is_some_and(|slot| self.entities.status_at(slot).is_offline())
+            });
+        let transport_attacked_by_locomotor =
+            phobos && transport.is_some_and(|transport| transport.lift().swap_active());
+        let transport_allow_firing_if_deactivated = if phobos {
+            transport_type
+                .and_then(|object| object.open_topped_allow_firing_if_deactivated())
+                .unwrap_or(
+                    self.rules
+                        .phobos_globals
+                        .open_topped_allow_firing_if_deactivated,
+                )
+        } else {
+            true
+        };
+        let transport_allow_firing_if_attacked_by_locomotor = if phobos {
+            transport_type
+                .and_then(|object| object.open_topped_allow_firing_if_attacked_by_locomotor())
+                .unwrap_or(
+                    self.rules
+                        .phobos_globals
+                        .open_topped_allow_firing_if_attacked_by_locomotor,
+                )
+        } else {
+            true
+        };
+        let transport_decloak_to_fire = phobos
+            && transport_type
+                .and_then(|object| object.open_topped_decloak_to_fire())
+                .unwrap_or(self.rules.phobos_globals.open_topped_decloak_to_fire);
         let tethered = firer.is_tethered();
         let radio_link = if tethered {
             firer
@@ -490,7 +529,7 @@ impl<'a> FireSubject<'a> {
                         transport.cloak().is_some_and(|cloak| cloak.state() != 0)
                     }),
                 firer.cloak().map_or(0, |cloak| cloak.state()),
-                firer.parasite().is_paralyzed(frame),
+                self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 lift.swap_active(),
                 lift.target(),
                 temporal.has_link().then(|| temporal.warp_target()),
@@ -507,7 +546,7 @@ impl<'a> FireSubject<'a> {
                 false,
                 false,
                 0,
-                false,
+                self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 false,
                 None,
                 None,
@@ -539,6 +578,12 @@ impl<'a> FireSubject<'a> {
             weapons_disabled,
             module_weapons_disabled,
             transporter_weapons_disabled,
+            transporter_deactivated: transport_status_offline,
+            transporter_attacked_by_locomotor: transport_attacked_by_locomotor,
+            transporter_allow_firing_if_deactivated: transport_allow_firing_if_deactivated,
+            transporter_allow_firing_if_attacked_by_locomotor:
+                transport_allow_firing_if_attacked_by_locomotor,
+            transporter_decloak_to_fire: transport_decloak_to_fire,
             emp_remaining,
             death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
             webbed: firer.infantry.is_some() && firer.is_webbed(frame as i32),
@@ -551,6 +596,7 @@ impl<'a> FireSubject<'a> {
             crashing: firer.crash.is_crashing(),
             sinking,
             in_open_transport,
+            building_upgraded: firer.building_upgrades().count() > 0,
             // The transport being the target is filled by `FirerPart::facts`.
             transporter,
             transporter_gunner_open_topped,
@@ -639,6 +685,9 @@ impl<'a> FireSubject<'a> {
             can_occupy_fire: obj.occupants_fire(),
             emp_pulse_cannon: obj.emp_pulse_cannon,
             turret_anim_is_voxel: obj.turret_anim_is_voxel,
+            multi_weapon: obj.multi_weapon,
+            gunner: obj.gunner,
+            weapon_count: obj.weapon_count,
             ..FirerTypeFacts::default()
         };
         FirerPart {
@@ -693,11 +742,11 @@ impl<'a> FireSubject<'a> {
                         self.entities.invulnerability(entity.stable_id()).as_ref(),
                         frame,
                     );
-                    let (sinking, parasite_lock_until) = if entity.has_attachments() {
-                        (entity.sinking().is_active(), entity.parasite().launch_lock() as i32)
-                    } else {
-                        (false, 0)
-                    };
+                    let sinking = entity.has_attachments() && entity.sinking().is_active();
+                    let parasite_lock_until = self
+                        .entities
+                        .parasite(entity.stable_id())
+                        .launch_lock() as i32;
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
@@ -1198,7 +1247,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             .or_else(|| {
                 self.target
                     .terrain
-                    .map(|_| combat_weapon::TargetFacts::Terrain)
+                    .map(|_| combat_weapon::TargetFacts::Terrain { cell: None })
             });
         combat_weapon::select_naval_targeting_weapon(subject.obj, facts.as_ref())
     }
@@ -1482,6 +1531,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                     self.target.health,
                     target_obj,
                     subject.terrain(),
+                    subject.entities.parasite(target.stable_id()).eater(),
                 )
                 .admits(subject.obj.naval)
             })

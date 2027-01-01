@@ -25,10 +25,14 @@ use crate::render::tactical_draw_plan::{DrawId, RenderZPolicy};
 /// The atlas a body samples. Every body draws through the same SHP pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellBodyAtlas {
-    /// Ordinary overlays (`OverlayAtlas`).
+    /// Ordinary overlays (`OverlayAtlas`, primary 1x/2x page).
     Overlay,
-    /// High-bridge bodies (`BridgeAtlas`).
+    /// Compact 4x HD overlay page (`OverlayAtlas`, page 1).
+    Overlay4x,
+    /// High-bridge bodies (`BridgeAtlas`, primary 1x/2x page).
     Bridge,
+    /// Compact 4x HD high-bridge body page (`BridgeAtlas`, page 1).
+    Bridge4x,
 }
 
 /// How one uploaded body instance draws.
@@ -49,6 +53,8 @@ pub enum ObjectTexture {
     Status(usize),
     /// Per-piece native destination edit; never a texture-only coalesced draw.
     TerrainShp(crate::render::terrain_draw::TerrainPiece),
+    /// Per-piece native destination edit from the compact 4x HD overlay page.
+    TerrainShp4x(crate::render::terrain_draw::TerrainPiece),
     /// An atlas SHP whose source mask performs a native destination edit.
     SpriteAtlasEdit(usize, crate::render::terrain_draw::TerrainPiece),
     UnitAtlasPage(usize),

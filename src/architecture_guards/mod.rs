@@ -835,6 +835,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/stand_in.rs", 5),
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
+                // Phobos ApplyLinkedSW skips the current observer before rolls;
+                // each peer holds the same observer list from the room.
+                ("sim/superweapon/phobos_launch.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
                 // Telemetry reports mark seated observers passive so dashboard
                 // tables exclude them from combatant party rows.
@@ -1068,7 +1071,13 @@ fn authority_token_issuers_are_pinned() {
             "AirMembershipAuthority",
             &[("sim/entity_store/indexes.rs", 1)],
         ),
-        ("AnimHolderAuthority", &[("sim/entity_store/indexes.rs", 1)]),
+        (
+            "AnimHolderAuthority",
+            &[
+                ("sim/entity_store/indexes.rs", 1),
+                ("sim/entity_store/parasite.rs", 1),
+            ],
+        ),
         (
             "LiveTypeStore",
             &[("sim/game_entity/type_conversion.rs", 1)],
@@ -1120,11 +1129,12 @@ fn authority_token_issuers_are_pinned() {
     );
 }
 
-/// `GameEntity::attachments_mut`, `GameEntity::foot_air_mut` and
-/// `Attachments::emp_mut` allocate the attachment box (and the slot behind
-/// it) on first use, so a caller that only needed a read would change save
-/// bytes and state hashes (upstream fix ccda54aa5a). sim-world makes them
-/// public for the runtime owners; each caller here writes state it owns.
+/// `GameEntity::attachments_mut` and `Attachments::emp_mut` allocate
+/// the attachment box (and the slot behind it) on first use, so a caller
+/// that only needed a read would change save bytes and state hashes
+/// (upstream fix ccda54aa5a). sim-world makes them public for the
+/// runtime owners; each caller here writes state it owns. Foot air
+/// moved to the `EntityStore` column, so `foot_air_mut` is gone.
 #[test]
 fn allocating_attachment_handouts_have_pinned_callers() {
     let pinned: &[(&str, &[(&str, usize)])] = &[
@@ -1132,10 +1142,9 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 8),
+                ("sim/game_entity/attachments.rs", 7),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
-                ("sim/game_entity/foot_air_entity.rs", 1),
                 ("sim/game_entity_state.rs", 4),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
@@ -1147,14 +1156,6 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             &[
                 ("sim/game_entity/emp.rs", 6),
                 ("sim/game_entity_state.rs", 1),
-            ],
-        ),
-        (
-            "foot_air_mut",
-            &[
-                ("sim/game_entity/foot_air_entity.rs", 3),
-                // The air shadow's write (`game_entity::foot_air`).
-                ("sim/game_entity/foot_air.rs", 1),
             ],
         ),
     ];
@@ -1171,7 +1172,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
         let Some(production) = file.production.as_deref() else {
             continue;
         };
-        for handout in ["attachments_mut", "foot_air_mut", "emp_mut"] {
+        for handout in ["attachments_mut", "emp_mut"] {
             let count = count_identifier(production, handout);
             if count > 0 {
                 found.insert((file.rel.as_str(), handout, count));
@@ -1451,6 +1452,70 @@ fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Foot air lives only in the `Columns` column
+/// (`sim/entity_store/foot_air.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a foot-air accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::foot_air` is a delegate to the column, and
+/// `sim/game_entity/foot_air_state.rs` keeps the pure state's own
+/// field accessors; the store module is their only production
+/// caller for the column.
+#[test]
+fn foot_air_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    foot_air:")
+                    && !production.contains(".foot_air"),
+                "{} still references Attachments.foot_air",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::foot_air` is a delegate, and
+        // `foot_air_state.rs` owns the pure state's accessors.
+        if file.rel.as_str() != "sim/entity_store/foot_air.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity/foot_air_state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn foot_air(",
+                "fn foot_air_at(",
+                "fn foot_air_value(",
+                "fn foot_air_value_at(",
+                "fn foot_air_slot_at(",
+                "fn air_tracker_cell(",
+                "fn air_tracker_cell_at(",
+                "fn air_slot_cell(",
+                "fn air_slot_cell_at(",
+                "fn air_spatial_bucket(",
+                "fn air_spatial_bucket_at(",
+                "fn air_spatial_enter_order(",
+                "fn air_spatial_enter_order_at(",
+                "fn retain_air_tracker_cell(",
+                "fn occupy_air_slot(",
+                "fn set_air_membership_from_store(",
+                "fn with_air_spatial_membership_for_test(",
+                "fn with_air_tracker_cell_for_test(",
+                "fn with_air_slot_cell_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Rare links live only in the `Columns` column
 /// (`sim/entity_store/rare_links.rs`). `Attachments` no longer carries
 /// them, and no other production file defines a rare-links accessor:
@@ -1541,6 +1606,55 @@ fn invulnerability_is_owned_only_by_the_entity_store_column() {
                 "fn techno_iron_curtain(",
                 "fn ares_write_curtain_timer(",
                 "fn ares_curtain_time_left(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Foot parasite state lives only in the `Columns` column
+/// (`sim/entity_store/parasite.rs`). `Attachments` no longer carries it,
+/// and no other production file defines a parasite accessor: readers
+/// and writers go through the store. `walks.rs` `LiveSlot::parasite` is
+/// a delegate to the column.
+#[test]
+fn parasite_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    parasite:")
+                    && !production.contains("FootParasite"),
+                "{} still references Attachments.parasite",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::parasite` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/parasite.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn parasite(",
+                "fn parasite_mut(",
+                "fn parasite_if_stored_mut(",
+                "fn parasite_class_mut(",
+                "fn parasite_at(",
+                "fn parasite_facts(",
+                "fn parasite_facts_at(",
+                "fn with_entity_and_parasite(",
+                "fn hot_slot_with_parasite_mut(",
             ] {
                 assert!(
                     !production.contains(accessor),

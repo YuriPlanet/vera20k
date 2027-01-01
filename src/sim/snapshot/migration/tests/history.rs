@@ -444,14 +444,16 @@ fn older_saves_read_named_bytes_only_where_zero_would_mislead() {
 
 #[test]
 fn the_classified_cameos_writer_converts_to_the_current_layout() {
-    let source =
-        crate::test_fixture::bytes("tools/save_compatibility/fixtures/classified-cameos.sav")
-            .to_vec();
-    let converted = migrate_named(source, "converted").unwrap();
-    assert_eq!(
-        GameSnapshot::read_header(&converted).unwrap().layout,
-        CURRENT
-    );
+    crate::test_fixture::on_game_stack(|| {
+        let source =
+            crate::test_fixture::bytes("tools/save_compatibility/fixtures/classified-cameos.sav")
+                .to_vec();
+        let converted = migrate_named(source, "converted").unwrap();
+        assert_eq!(
+            GameSnapshot::read_header(&converted).unwrap().layout,
+            CURRENT
+        );
+    });
 }
 
 #[test]

@@ -328,6 +328,9 @@ pub struct LobbyManager {
     /// all dead.
     fresh_http: reqwest::Client,
     session: Arc<Mutex<Option<ActiveSession>>>,
+    /// Held while the lobby is told that a player's game is gone. It has to hear that before it is
+    /// asked to let them back in, or it would count them as away again.
+    away_report: Arc<Mutex<()>>,
     stop_tx: Arc<Mutex<Option<watch::Sender<bool>>>>,
     /// When the session's relay probe passes are due (relay_probes.rs).
     probes: Arc<std::sync::Mutex<ProbeSchedule>>,
@@ -382,6 +385,7 @@ impl Default for LobbyManager {
                 .build()
                 .expect("reqwest client"),
             session: Arc::new(Mutex::new(None)),
+            away_report: Arc::default(),
             stop_tx: Arc::new(Mutex::new(None)),
             probes: Arc::new(std::sync::Mutex::new(ProbeSchedule::default())),
             watch_in_flight: Arc::new(AtomicBool::new(false)),

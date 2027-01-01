@@ -24,12 +24,12 @@ use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::production::FactoryRestoreError;
 use crate::sim::rng::{MainRng, SimRng};
 use crate::sim::runtime::SimResources;
-use crate::sim::snapshot::migration::CONVERTED_RULES_HASH;
+use crate::sim::snapshot::migration::{self, CONVERTED_RULES_HASH, MigrationError};
 use crate::sim::snapshot::saved_local_view::SavedLocalView;
 use crate::sim::snapshot::scenario_resources::{SavedMapMetadata, SavedScenarioResources};
 use crate::sim::snapshot::{
-    GameSnapshot, PlayerSaveCells, SavedSidebarOrder, SavedTacticalView, SnapshotError,
-    SnapshotMapRestoreOutput, SnapshotRestoreError,
+    GameSnapshot, PlayerSaveCells, SavedLaserTrails, SavedSidebarOrder, SavedTacticalView,
+    SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError,
 };
 use crate::sim::world::{Simulation, SnapshotProcessState};
 
@@ -38,6 +38,8 @@ use crate::sim::world::{Simulation, SnapshotProcessState};
 pub enum PlayerSavePrepareError {
     #[error(transparent)]
     Snapshot(#[from] SnapshotError),
+    #[error(transparent)]
+    Migration(#[from] MigrationError),
     #[error(transparent)]
     Restore(SnapshotRestoreError),
     #[error(transparent)]
@@ -165,6 +167,27 @@ impl StagedPlayerSave {
         })
     }
 
+    /// Decode a player save for an ordinary load. A supported older layout is
+    /// converted to this build's layout in memory; the source file is left
+    /// untouched so a player can load old saves without choosing Convert first.
+    pub fn load_for_player(
+        bytes: &[u8],
+        drivers: crate::sim::drivers::SimDrivers,
+    ) -> Result<Self, PlayerSavePrepareError> {
+        let header = GameSnapshot::read_metadata(bytes)?;
+        if header.is_compatible() || !migration::supports(&header) {
+            return Self::load(bytes, drivers);
+        }
+        log::info!(
+            "Loading older-layout save {:?} ({:#010x}) into layout {:#010x} in memory",
+            header.description,
+            header.layout,
+            migration::CURRENT
+        );
+        let converted = migration::migrate_named(bytes.to_vec(), &header.description)?;
+        Self::load(&converted, drivers)
+    }
+
     pub fn saved_resources(&self) -> &SavedScenarioResources {
         &self.saved
     }
@@ -227,6 +250,7 @@ impl StagedPlayerSave {
             mut saved,
             local_view: _,
         } = self;
+        let saved_laser_trails = snapshot.take_saved_laser_trails();
         if saved.fixed_art_hash() != rules_owner.fixed_art().content_hash() {
             return Err(PlayerSavePrepareError::Resources(
                 "fixed ARTMD differs from the saved game".into(),
@@ -269,20 +293,28 @@ impl StagedPlayerSave {
             &theater_name,
         )?;
         // Asset-dependent simulation metadata participates in this digest.
-        // Check the saved rules after binding the incoming assets.
-        // A converted offline profile must still match the original digest.
-        // Rebuilding terrain below can legitimately change that digest.
+        // Check the saved rules after binding the incoming assets. Ordinary
+        // single-player loads keep their retained processed rules, but an
+        // offline profile must still match its original digest. Rebuilding
+        // terrain below can legitimately change that digest.
         let expected = rules.simulation_config_hash();
-        if snapshot.rules_hash != expected
-            && (rules.match_cheat().is_some()
-                || (snapshot.rules_hash != CONVERTED_RULES_HASH
-                    && !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash)))
-        {
-            return Err(PlayerSavePrepareError::from(SnapshotError::RulesMismatch {
-                expected,
-                found: snapshot.rules_hash,
-            })
-            .into());
+        if snapshot.rules_hash != expected && snapshot.rules_hash != CONVERTED_RULES_HASH {
+            if rules.match_cheat().is_some() {
+                return Err(PlayerSavePrepareError::from(SnapshotError::RulesMismatch {
+                    expected,
+                    found: snapshot.rules_hash,
+                })
+                .into());
+            }
+            if !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash) {
+                log::warn!(
+                    "Player save ({:#010x}) has rules digest {:#018x}, current digest is {:#018x}; \
+                     loading its retained processed rules",
+                    snapshot.layout,
+                    snapshot.rules_hash,
+                    expected
+                );
+            }
         }
         // Native family TypeLoad mutates retained image history after raw
         // fields arrive (Terrain71E211/18, Infantry5249AD/B4). Validate the
@@ -407,6 +439,7 @@ impl StagedPlayerSave {
             anim_intensities,
             saved_sidebar_order: sidebar_order,
             tactical_view,
+            saved_laser_trails,
         })
     }
 }
@@ -425,6 +458,8 @@ pub struct PreparedPlayerSave<S = Option<SavedSidebarOrder>> {
     pub anim_intensities: Vec<(u64, i32)>,
     pub saved_sidebar_order: S,
     pub tactical_view: Option<SavedTacticalView>,
+    /// Presentation-owned Phobos LaserTrail state stored on saved objects.
+    pub saved_laser_trails: Option<SavedLaserTrails>,
 }
 
 /// Commit a restored player-save [`Simulation`] onto the live process dummy

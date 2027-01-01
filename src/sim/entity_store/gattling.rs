@@ -143,4 +143,26 @@ impl EntityStore {
         row.idle_decay(table, elite);
         row.value() > 0
     }
+
+    /// Apply the building's idle step under the Phobos `DecreaseValue` hook
+    /// (`0x70DE40`) and report whether its turret should advance.
+    pub fn idle_decay_gattling_phobos(
+        &mut self,
+        id: u64,
+        table: &GattlingStages,
+        elite: bool,
+        settings: &crate::rules::phobos_rate_down::PhobosRateDown,
+        ammo: i32,
+    ) -> bool {
+        let Some(slot) = self.slot(id) else {
+            return false;
+        };
+        if !self.cols.gattling[slot].is_stored() && settings.delay < 0 {
+            return false;
+        }
+        self.prepare_actor_edit(id, slot);
+        let row = &mut self.cols.gattling[slot];
+        row.idle_decay_phobos(table, elite, settings, ammo);
+        row.value() > 0
+    }
 }

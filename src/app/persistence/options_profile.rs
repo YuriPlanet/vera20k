@@ -9,6 +9,7 @@
 use std::io;
 use std::path::Path;
 
+use crate::app::cheat_panel::streamer::Mode as ViewerGiftsMode;
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
@@ -52,7 +53,7 @@ const WONLINE_SECTION: &str = "WOnline";
 const NETWORK_SECTION: &str = "Network";
 /// VERA's own display preferences. gamemd never reads this section.
 const VERA_SECTION: &str = "VERA";
-const VERA_OPTION_COUNT: usize = 96
+const VERA_OPTION_COUNT: usize = 102
     + 3 * cfg!(target_os = "android") as usize
     + cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) as usize;
 
@@ -336,6 +337,10 @@ pub struct RetailOptionsProfile {
     cheat_rpc: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
     skirmish_cheats: bool,
+    /// Automatically open Viewer Gifts at the start of an offline skirmish.
+    viewer_gifts: bool,
+    /// Last explicit mode choice. Independent of opening the window or going live.
+    viewer_gifts_mode: Option<ViewerGiftsMode>,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
     /// Each superweapon may be built that many times and each building
     /// charges its own shot (`docs/en/superweapon-limit.md`). Like Terrain
@@ -346,6 +351,19 @@ pub struct RetailOptionsProfile {
     superweapon_limit: u8,
     /// Optional Skirmish production queue size, including the active item.
     production_queue_limit: i32,
+    /// `[VERA] CrateMaximum=`, `CrateMinimum=` and `CrateRegen=`: the skirmish
+    /// Game Options' crate count and regeneration overrides. 0 keeps the
+    /// scenario's own `[CrateRules]` value
+    /// ([`crate::rules::personal_rules::PersonalRules::set_crate_maximum`] and
+    /// its siblings).
+    crate_maximum: i32,
+    crate_minimum: i32,
+    crate_regen_minutes: i32,
+    /// `[VERA] TiberiumValuePercent=` and `TiberiumGrowthPercent=`: scaling of
+    /// every `[Tiberiums]` variety's value and growth/spread timers. 100 keeps
+    /// the scenario's own rules; 0 growth stops both growth and spread.
+    tiberium_value_percent: u16,
+    tiberium_growth_percent: u16,
     /// `[VERA] SuperweaponLimits=`: the Game Options' Superweapons page, the
     /// most of each superweapon one house may hold and 0 to keep that
     /// superweapon out of the game. `Name=Value` pairs, read by
@@ -713,8 +731,15 @@ impl Default for RetailOptionsProfile {
             retail_pathfinding: false,
             cheat_rpc: false,
             skirmish_cheats: false,
+            viewer_gifts: false,
+            viewer_gifts_mode: None,
             superweapon_limit: 0,
             production_queue_limit: 0,
+            crate_maximum: 0,
+            crate_minimum: 0,
+            crate_regen_minutes: 0,
+            tiberium_value_percent: 100,
+            tiberium_growth_percent: 100,
         superweapon_limits: std::collections::BTreeMap::new(),
             wasm_budget: 0,
             automation_allowed: false,
@@ -1115,6 +1140,12 @@ impl RetailOptionsProfile {
             self.terrain_deformation =
                 vera.read_bool("TerrainDeformation", self.terrain_deformation);
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
+            self.viewer_gifts = vera.read_bool("ViewerGifts", self.viewer_gifts);
+            if let Some(name) = vera.read_name("ViewerGiftsMode", 32) {
+                self.viewer_gifts_mode = ViewerGiftsMode::ALL
+                    .into_iter()
+                    .find(|mode| mode.settings_name().eq_ignore_ascii_case(name));
+            }
             self.cheat_rpc = vera.read_bool("CheatRpc", self.cheat_rpc);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
@@ -1127,6 +1158,21 @@ impl RetailOptionsProfile {
             self.dropship_loadout = vera.read_bool("DropshipLoadout", self.dropship_loadout);
             self.set_production_queue_limit(
                 vera.read_int("ProductionQueueLimit", self.production_queue_limit),
+            );
+            self.crate_maximum = crate::rules::personal_rules::admitted_crate_count(
+                vera.read_int("CrateMaximum", self.crate_maximum),
+            );
+            self.crate_minimum = crate::rules::personal_rules::admitted_crate_count(
+                vera.read_int("CrateMinimum", self.crate_minimum),
+            );
+            self.crate_regen_minutes = crate::rules::personal_rules::admitted_crate_regen_minutes(
+                vera.read_int("CrateRegen", self.crate_regen_minutes),
+            );
+            self.tiberium_value_percent = crate::rules::personal_rules::admitted_tiberium_percent(
+                vera.read_int("TiberiumValuePercent", i32::from(self.tiberium_value_percent)),
+            );
+            self.tiberium_growth_percent = crate::rules::personal_rules::admitted_tiberium_percent(
+                vera.read_int("TiberiumGrowthPercent", i32::from(self.tiberium_growth_percent)),
             );
             self.retail_pathfinding = vera.read_bool("RetailPathfinding", self.retail_pathfinding);
             self.wasm_budget =
@@ -1587,6 +1633,17 @@ impl RetailOptionsProfile {
                     "ProductionQueueLimit",
                     self.production_queue_limit.to_string(),
                 ),
+                ("CrateMaximum", self.crate_maximum.to_string()),
+                ("CrateMinimum", self.crate_minimum.to_string()),
+                ("CrateRegen", self.crate_regen_minutes.to_string()),
+                (
+                    "TiberiumValuePercent",
+                    self.tiberium_value_percent.to_string(),
+                ),
+                (
+                    "TiberiumGrowthPercent",
+                    self.tiberium_growth_percent.to_string(),
+                ),
                 (
                     "SuperweaponLimits",
                     crate::rules::personal_rules::format_superweapon_limits(
@@ -1619,6 +1676,7 @@ impl RetailOptionsProfile {
                     "SkirmishCheats",
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
+                ("ViewerGifts", format_bool(self.viewer_gifts).to_string()),
                 ("CheatRpc", format_bool(self.cheat_rpc).to_string()),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
                 ("RA2Mode", format_bool(self.ra2_mode).to_string()),
@@ -2038,6 +2096,11 @@ impl RetailOptionsProfile {
         rules.set_unit_rebalance(self.unit_rebalance());
         rules.set_dropship_loadout(self.dropship_loadout());
         rules.set_production_queue_limit(self.production_queue_limit());
+        rules.set_crate_maximum(self.crate_maximum());
+        rules.set_crate_minimum(self.crate_minimum());
+        rules.set_crate_regen_minutes(self.crate_regen_minutes());
+        rules.set_tiberium_value_percent(self.tiberium_value_percent());
+        rules.set_tiberium_growth_percent(self.tiberium_growth_percent());
         rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
         rules.set_per_factory_queues(self.effective_per_factory_queues());
@@ -2052,6 +2115,39 @@ impl RetailOptionsProfile {
     pub fn skirmish_cheats(&self) -> bool {
         self.launch_cheats.unwrap_or(self.skirmish_cheats)
     }
+    pub fn viewer_gifts_option(&self) -> Option<bool> {
+        crate::app::cheat_panel::streamer::SUPPORTED.then_some(self.viewer_gifts)
+    }
+    pub fn viewer_gifts(&self) -> bool {
+        self.viewer_gifts_option() == Some(true)
+    }
+    pub fn set_viewer_gifts(&mut self, enabled: bool) {
+        self.viewer_gifts = enabled;
+    }
+
+    pub fn viewer_gifts_mode(&self) -> Option<ViewerGiftsMode> {
+        self.viewer_gifts_mode
+    }
+
+    /// Write just the dashboard choice, even when opening it for one match.
+    pub fn remember_viewer_gifts_mode(
+        &mut self,
+        dir: &Path,
+        mode: ViewerGiftsMode,
+    ) -> io::Result<()> {
+        if self.viewer_gifts_mode != Some(mode) {
+            profile_file::update(dir, |bytes| {
+                set_ini_values(
+                    bytes,
+                    VERA_SECTION,
+                    &[("ViewerGiftsMode", mode.settings_name())],
+                )
+            })?;
+            self.viewer_gifts_mode = Some(mode);
+        }
+        Ok(())
+    }
+
     pub fn cheat_rpc_default(&self) -> bool {
         self.skirmish_cheats() && self.cheat_rpc
     }
@@ -2081,6 +2177,58 @@ impl RetailOptionsProfile {
     pub fn set_production_queue_limit(&mut self, total: i32) {
         self.production_queue_limit =
             crate::util::play_profiles::admitted_production_queue_limit(total);
+    }
+
+    pub fn crate_maximum(&self) -> i32 {
+        self.crate_maximum
+    }
+    pub fn crate_minimum(&self) -> i32 {
+        self.crate_minimum
+    }
+    pub fn crate_regen_minutes(&self) -> i32 {
+        self.crate_regen_minutes
+    }
+    pub fn tiberium_value_percent(&self) -> u16 {
+        self.tiberium_value_percent
+    }
+    pub fn tiberium_growth_percent(&self) -> u16 {
+        self.tiberium_growth_percent
+    }
+
+    pub fn set_crate_maximum(&mut self, value: i32) {
+        self.crate_maximum = crate::rules::personal_rules::admitted_crate_count(value);
+    }
+    pub fn set_crate_minimum(&mut self, value: i32) {
+        self.crate_minimum = crate::rules::personal_rules::admitted_crate_count(value);
+    }
+    pub fn set_crate_regen_minutes(&mut self, minutes: i32) {
+        self.crate_regen_minutes =
+            crate::rules::personal_rules::admitted_crate_regen_minutes(minutes);
+    }
+    pub fn set_tiberium_value_percent(&mut self, percent: u16) {
+        self.tiberium_value_percent =
+            crate::rules::personal_rules::admitted_tiberium_percent(i32::from(percent));
+    }
+    pub fn set_tiberium_growth_percent(&mut self, percent: u16) {
+        self.tiberium_growth_percent =
+            crate::rules::personal_rules::admitted_tiberium_percent(i32::from(percent));
+    }
+    /// Set all five crate and Tiberium overrides together, as one Game Options
+    /// commit. 0 for a crate value keeps the scenario's own rules; 100 for a
+    /// percentage keeps the scenario's own rules.
+    pub fn set_crate_and_tiberium_settings(
+        &mut self,
+        crate_maximum: i32,
+        crate_minimum: i32,
+        crate_regen_minutes: i32,
+        tiberium_value_percent: u16,
+        tiberium_growth_percent: u16,
+    ) {
+        self.set_crate_maximum(crate_maximum);
+        self.set_crate_minimum(crate_minimum);
+        self.set_crate_regen_minutes(crate_regen_minutes);
+        self.set_tiberium_value_percent(tiberium_value_percent);
+        self.set_tiberium_growth_percent(tiberium_growth_percent);
     }
 
     pub fn unit_rebalance(&self) -> bool {
@@ -3009,6 +3157,65 @@ mod tests {
     }
 
     #[test]
+    fn crate_and_tiberium_settings_round_trip_in_vera_ini() {
+        let startup = RetailStartupOptions::default();
+        let defaults = load_snapshot(&startup, b"").retained_profile;
+        assert_eq!(
+            (
+                defaults.crate_maximum(),
+                defaults.crate_minimum(),
+                defaults.crate_regen_minutes(),
+                defaults.tiberium_value_percent(),
+                defaults.tiberium_growth_percent(),
+            ),
+            (0, 0, 0, 100, 100)
+        );
+
+        let mut chosen = RetailOptionsProfile::default();
+        chosen.set_crate_and_tiberium_settings(64, 4, 5, 200, 0);
+        let written = chosen.transform_settings(b"");
+        let text = String::from_utf8_lossy(&written);
+        for expected in [
+            "CrateMaximum=64",
+            "CrateMinimum=4",
+            "CrateRegen=5",
+            "TiberiumValuePercent=200",
+            "TiberiumGrowthPercent=0",
+        ] {
+            assert!(text.contains(expected), "missing {expected} in {text}");
+        }
+        let restored = load_snapshot(&startup, &written).retained_profile;
+        assert_eq!(
+            (
+                restored.crate_maximum(),
+                restored.crate_minimum(),
+                restored.crate_regen_minutes(),
+                restored.tiberium_value_percent(),
+                restored.tiberium_growth_percent(),
+            ),
+            (64, 4, 5, 200, 0)
+        );
+
+        // Hand-edited VERA.INI values are clamped to the admitted ranges.
+        let clamped = load_snapshot(
+            &startup,
+            b"[VERA]\nCrateMaximum=999\nCrateMinimum=-4\nCrateRegen=99\n\
+              TiberiumValuePercent=999\nTiberiumGrowthPercent=-2\n",
+        )
+        .retained_profile;
+        assert_eq!(
+            (
+                clamped.crate_maximum(),
+                clamped.crate_minimum(),
+                clamped.crate_regen_minutes(),
+                clamped.tiberium_value_percent(),
+                clamped.tiberium_growth_percent(),
+            ),
+            (255, 0, 15, 300, 0)
+        );
+    }
+
+    #[test]
     fn network_settings_read_native_defaults_and_narrow_socket_only() {
         let defaults = load_snapshot(&RetailStartupOptions::default(), b"").retained_profile;
         assert_eq!((defaults.network_socket, defaults.network_card), (65535, 0));
@@ -3292,6 +3499,24 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             written.contains("SkipIntro=yes") && !written.contains("SkipStartupLogo"),
             "{written}"
         );
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn viewer_gifts_local_setting_keeps_cheat_rpc_off() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(
+            &startup,
+            b"[VERA]\nCheatRpc=yes\nDiscordPresence=no\nTeammateCursors=no\n",
+        )
+        .retained_profile;
+        assert!(!profile.viewer_gifts());
+        profile.set_viewer_gifts(true);
+        let saved = profile.transform_settings(b"");
+        let loaded = load_snapshot(&startup, &saved).retained_profile;
+        assert!(loaded.viewer_gifts());
+        assert!(!loaded.discord_presence() && !loaded.teammate_cursors());
+        assert!(!loaded.skirmish_cheats() && !loaded.cheat_rpc_default());
     }
 
     #[test]

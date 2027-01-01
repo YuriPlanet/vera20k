@@ -1184,6 +1184,7 @@ pub fn render_game<S>(
             terrain: &world.terrain.normal,
             smudge: &world.smudge,
             smudge_cuts: &world.smudge_cuts,
+            smudge_pages: &world.smudge_pages,
             bridge_shadows: &world.bridge_body_shadow,
             object_layers: &world.object_layers,
             fogged_objects: &world.fogged_objects,

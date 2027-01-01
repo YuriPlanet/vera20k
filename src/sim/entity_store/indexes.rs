@@ -42,20 +42,51 @@ pub(super) struct Indexes {
 }
 
 impl Indexes {
-    pub(super) fn add(&mut self, id: u64, entity: &GameEntity) {
+    pub(super) fn add(
+        &mut self,
+        id: u64,
+        entity: &GameEntity,
+        foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+        grapple_anim: Option<u64>,
+    ) {
         self.list_owned(id, entity);
-        self.airborne.extend(airborne_entry(entity));
+        self.airborne.extend(airborne_entry(foot_air, id));
         self.anim_holders
             .extend(entity.held_anims().map(|anim| (anim, id)));
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.insert((anim, id));
+        }
     }
 
-    pub(super) fn remove(&mut self, id: u64, entity: &GameEntity) {
+    pub(super) fn remove(
+        &mut self,
+        id: u64,
+        entity: &GameEntity,
+        foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+        grapple_anim: Option<u64>,
+    ) {
         self.unlist_owned(id, entity);
-        if let Some(entry) = airborne_entry(entity) {
+        if let Some(entry) = airborne_entry(foot_air, id) {
             self.airborne.remove(&entry);
         }
         for anim in entity.held_anims() {
             self.anim_holders.remove(&(anim, id));
+        }
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.remove(&(anim, id));
+        }
+    }
+
+    pub(super) fn note_anim_holders(
+        &mut self,
+        holder: u64,
+        held_anims: impl IntoIterator<Item = u64>,
+        grapple_anim: Option<u64>,
+    ) {
+        self.anim_holders
+            .extend(held_anims.into_iter().map(|anim| (anim, holder)));
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.insert((anim, holder));
         }
     }
 
@@ -109,15 +140,6 @@ impl EntityStore {
         .flatten()
     }
 
-    pub fn begin_parasite_grapple(&mut self, holder: u64, anim: Option<u64>) -> Option<()> {
-        self.write_held_anim(holder, |entity, authority| {
-            entity
-                .parasite_if_stored_mut()?
-                .begin_grapple(anim, authority)
-        })
-        .flatten()
-    }
-
     /// Store an Anim in one of `holder`'s fields [`GameEntity::held_anims`]
     /// names through `write`, that field's own write, then note every Anim
     /// the holder holds for [`Self::take_anim_holders`]. The only route to
@@ -164,10 +186,25 @@ impl EntityStore {
         });
         debug_assert!(
             !crate::sim::live_read_check_enabled()
-                || self
-                    .par_select(|_, entity| entity.held_anims().any(|held| held == anim))
+                || (self
+                    .par_select(|_, entity| {
+                        entity.held_anims().any(|held| held == anim)
+                    })
                     .iter()
-                    .all(|holder| holders.binary_search(holder).is_ok()),
+                    .all(|holder| holders.binary_search(holder).is_ok())
+                    && self
+                        .cols
+                        .parasite
+                        .iter()
+                        .zip(self.cols.slots.ids())
+                        .filter_map(|(parasite, &id)| {
+                            parasite
+                                .class()
+                                .and_then(|class| class.grapple_anim())
+                                .filter(|&held| held == anim)
+                                .map(|_| id)
+                        })
+                        .all(|holder| holders.binary_search(&holder).is_ok())),
             "an entity holds Anim {anim} without a noted pair"
         );
         holders
@@ -249,16 +286,42 @@ impl EntityStore {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
-        self.blocker_changes.mark(idx);
-        self.touched.note(stable_id, self.cols.slots.len());
-        self.cols.rest.wake(idx);
-        let Some(entity) = self.cols.entities[idx].as_mut() else {
+        // The old airborne entry comes from the column row before the
+        // write; a quiet write (unstored, `None` bucket, enter order
+        // equal to the stable id) changes neither the row nor the set.
+        self.remove_airborne_entry(stable_id, idx);
+        if !self.set_air_membership_from_store(
+            stable_id,
+            bucket,
+            enter_order,
+            AirMembershipAuthority::issue(),
+        ) {
             return;
-        };
-        if let Some(entry) = airborne_entry(entity) {
+        }
+        self.insert_airborne_entry(stable_id, bucket, enter_order);
+    }
+
+    /// Drop `stable_id`'s airborne entry, if its current foot-air row
+    /// names one. Used before a column write that replaces the row.
+    pub(super) fn remove_airborne_entry(&mut self, stable_id: u64, slot: usize) {
+        let foot_air = self.cols.foot_air[slot]
+            .as_deref()
+            .copied()
+            .unwrap_or_else(|| {
+                crate::sim::game_entity::foot_air_state::FootAirState::new(stable_id)
+            });
+        if let Some(entry) = airborne_entry(foot_air, stable_id) {
             self.cols.indexes.airborne.remove(&entry);
         }
-        entity.set_air_membership_from_store(bucket, enter_order, AirMembershipAuthority::issue());
+    }
+
+    /// Insert `stable_id`'s airborne entry for a written bucket.
+    pub(super) fn insert_airborne_entry(
+        &mut self,
+        stable_id: u64,
+        bucket: Option<u16>,
+        enter_order: u64,
+    ) {
         if let Some(bucket) = bucket {
             self.cols
                 .indexes
@@ -349,13 +412,29 @@ impl EntityStore {
     /// `(bucket, enter order, stable_id)` of every stored entity the tracker
     /// holds.
     fn walk_airborne(&self) -> BTreeSet<(u16, u64, u64)> {
-        self.values().filter_map(airborne_entry).collect()
+        self.cols
+            .slots
+            .live_indices()
+            .filter_map(|index| {
+                let id = self.cols.slots.ids()[index];
+                let foot_air = self.cols.foot_air[index]
+                    .as_deref()
+                    .copied()
+                    .unwrap_or_else(|| {
+                        crate::sim::game_entity::foot_air_state::FootAirState::new(id)
+                    });
+                airborne_entry(foot_air, id)
+            })
+            .collect()
     }
 }
 
-/// `entity`'s entry in the airborne set, if the AircraftTracker holds it.
-fn airborne_entry(entity: &GameEntity) -> Option<(u16, u64, u64)> {
-    entity
+/// `foot_air`'s entry in the airborne set, if the AircraftTracker holds it.
+fn airborne_entry(
+    foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+    id: u64,
+) -> Option<(u16, u64, u64)> {
+    foot_air
         .air_spatial_bucket()
-        .map(|bucket| (bucket, entity.air_spatial_enter_order(), entity.stable_id()))
+        .map(|bucket| (bucket, foot_air.air_spatial_enter_order(), id))
 }

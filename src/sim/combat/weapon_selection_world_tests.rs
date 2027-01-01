@@ -78,10 +78,15 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
             world.substrate.entities.gattling(1).stage(),
         ),
         Some(&TargetFacts::Cell {
+            cell: (0, 0),
             land_type: 0,
             tile_in_water_set: false,
             bridge_flag: false,
             webbable: true,
+            overlay_wall: false,
+            overlay_wall_wood: false,
+            overlay_wall_intact: false,
+            techno_content: None,
         }),
         &world.substrate.entities,
         &world.interner,
@@ -300,6 +305,26 @@ fn a_cargo_rider_has_no_controlled_transport_house() {
         Some(expected),
         "a transport-arm rider reaches its OpenTopped carrier's controller"
     );
+    let sync_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+         [VehicleTypes]\n0=CARRIER\n[InfantryTypes]\n0=RIDER\n\
+         [CARRIER]\nStrength=200\nPassengers=1\nOpenTopped=yes\n\
+         [RIDER]\nStrength=100\n",
+    ))
+    .unwrap();
+    assert!(
+        sync_rules.phobos_globals.passengers_sync_owner
+            && sync_rules
+                .object("CARRIER")
+                .unwrap()
+                .passengers_sync_owner()
+                .is_none()
+    );
+    assert_eq!(
+        controlled_transport_house(&sim.substrate.entities, &sync_rules, &sim.interner, rider),
+        None,
+        "Passengers.SyncOwner skips the controlled-transport house lookup"
+    );
 }
 
 #[test]
@@ -332,22 +357,10 @@ fn kratos_crawling_flh_replaces_the_fire_flh_only_while_prone() {
     );
 }
 
-fn infantry_muzzle(
-    rules: &RuleSet,
-    unit: &str,
-    slot: i32,
-    prone: bool,
-    elite: bool,
-) -> [i32; 3] {
+fn infantry_muzzle(rules: &RuleSet, unit: &str, slot: i32, prone: bool, elite: bool) -> [i32; 3] {
     let world = Simulation::new();
-    let mut entity = GameEntity::test_default_of_category(
-        1,
-        unit,
-        "Americans",
-        5,
-        5,
-        EntityCategory::Infantry,
-    );
+    let mut entity =
+        GameEntity::test_default_of_category(1, unit, "Americans", 5, 5, EntityCategory::Infantry);
     entity
         .infantry
         .as_mut()

@@ -715,11 +715,9 @@ impl AoECollector {
                     .wrapping_mul(LEPTONS_PER_LEVEL as i32),
             });
 
-        result.object_list_layer = layer_context
-            .terrain
-            .map_or(ListLayer::Ground, |terrain| {
-                select_object_damage_layer(terrain, impact_rx, impact_ry, exact_impact)
-            });
+        result.object_list_layer = layer_context.terrain.map_or(ListLayer::Ground, |terrain| {
+            select_object_damage_layer(terrain, impact_rx, impact_ry, exact_impact)
+        });
 
         let native_occupancy = layer_context
             .occupancy
@@ -938,9 +936,8 @@ impl AoECollector {
                     terrain_inserted = true;
                 }
                 if self.skips_airborne
-                    && entities
-                        .get(occupant.entity_id)
-                        .is_some_and(|entity| entity.air_tracker_cell() != NATIVE_NULL_CELL)
+                    && entities.get(occupant.entity_id).is_some()
+                    && entities.air_tracker_cell(occupant.entity_id) != NATIVE_NULL_CELL
                 {
                     continue;
                 }

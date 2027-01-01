@@ -515,7 +515,6 @@ pub struct WarheadType {
     /// Phobos `WarheadTypeExt::MindControl_Anim` (`MindControl.Anim=`): the
     /// ring animation this warhead gives a captured object; `None` uses
     /// `[CombatDamage] ControlledAnimationType`.
-    #[cfg(feature = "phobos")]
     pub mind_control_anim: Option<String>,
     /// Phobos AttachEffect attach/remove lists and the reflected-damage
     /// suppressor this warhead carries.
@@ -1173,11 +1172,11 @@ impl WarheadType {
                 section,
             ),
             jumpjet_override: crate::rules::jumpjet_params::JumpjetOverride::from_section(section),
-            #[cfg(feature = "phobos")]
             // The name resolves at the capture site; an unknown later-layer
             // name replaces an earlier valid one, where Phobos keeps it.
-            mind_control_anim: section.read_phobos_nullable_with("MindControl.Anim", None, |raw| {
-                Some(raw.to_owned())
+            mind_control_anim: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_nullable_with("MindControl.Anim", None, |raw| Some(raw.to_owned()))
             }),
             kratos_damage_text: kratos_damage_text_globals
                 .for_warhead(audio_visual, section),

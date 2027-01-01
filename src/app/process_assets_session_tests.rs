@@ -580,6 +580,7 @@ fn ra2_mode_network_computers_start_on_no_team() {
         random_maps_allowed: true,
         allies_allowed: true,
         must_ally: false,
+        client_teams: Default::default(),
         wonline_tournament_allowed: true,
         wonline_clan_tournament_allowed: true,
     };

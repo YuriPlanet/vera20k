@@ -6,6 +6,10 @@
 //! below text glyphs) so the window pass can draw it crisply at native window
 //! pixels before the software cursor.
 
+mod dock;
+mod streamer;
+pub use streamer::dashboard_draws;
+
 use vera20k_gui::{Layer, Origin, Rect, Rgba};
 
 use crate::i18n::{tr, tr_fill};
@@ -470,6 +474,24 @@ fn build_view(
     let pal = palette_for(state.snapshot.theme);
     view.begin(s);
 
+    if state.use_pause_menu {
+        dock::draw(view, state, font, &pal);
+        if !state.open {
+            if let Some(prompt) = state.snapshot.active_spawn_prompt.as_deref() {
+                let banner = layout.collapsed_banner;
+                view.fill(banner, BANNER_BG);
+                view.outline(banner, BANNER_TRIM, (1.5 * s).max(1.0));
+                view.text_at(
+                    font,
+                    banner.inset(7.0 * s, 2.0 * s),
+                    prompt,
+                    RA2_YELLOW,
+                    false,
+                );
+            }
+            return;
+        }
+    }
     if !state.open {
         let chip = layout.collapsed_chip;
         let active_count = state.active_toggle_count();
@@ -1663,9 +1685,20 @@ fn draw_button(
     pal: &ConsolePalette,
     tone: ButtonTone,
 ) {
+    button_face(view, font, rect, label, state.hovered == Some(target), state.pressed == Some(target), pal, tone);
+}
+
+fn button_face(
+    view: &mut CheatPanelView,
+    font: &BitFont,
+    rect: PanelRect,
+    label: &str,
+    hovered: bool,
+    pressed: bool,
+    pal: &ConsolePalette,
+    tone: ButtonTone,
+) {
     let s = view.scale;
-    let hovered = state.hovered == Some(target);
-    let pressed = state.pressed == Some(target);
     let (bg, hi, lo, text_color) = match tone {
         ButtonTone::Normal => (
             if pressed {
@@ -1802,9 +1835,20 @@ fn draw_text_field(
     state: &CheatPanelData,
     pal: &ConsolePalette,
 ) {
+    field_face(view, font, rect, value, placeholder, state.focused_field == Some(id), state.hovered == Some(HitTarget::TextField(id)), pal);
+}
+
+fn field_face(
+    view: &mut CheatPanelView,
+    font: &BitFont,
+    rect: PanelRect,
+    value: &str,
+    placeholder: &str,
+    focused: bool,
+    hovered: bool,
+    pal: &ConsolePalette,
+) {
     let s = view.scale;
-    let focused = state.focused_field == Some(id);
-    let hovered = state.hovered == Some(HitTarget::TextField(id));
     let border = if focused {
         Some(RA2_YELLOW)
     } else if hovered {

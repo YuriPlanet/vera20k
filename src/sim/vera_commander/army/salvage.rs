@@ -78,8 +78,10 @@ fn infestation_retreat(
 ) -> Option<(u16, u16)> {
     let reach = reach_of(sim, profiles, u)?;
     // A mod may break a control link when its owner moves out of range.
-    let limit =
-        crate::sim::commander_bridge::control_limit(sim.interner().object_type(u.type_id, rules)?);
+    let limit = crate::sim::commander_bridge::control_limit(
+        rules,
+        sim.interner().object_type(u.type_id, rules)?,
+    );
     let manager = sim.entities().get(u.id)?.capture_manager()?;
     let avoid = super::StructureAvoidance::new(sim, rules, view, profiles);
     std::iter::once(view.base_center)
@@ -172,7 +174,7 @@ pub(crate) fn plan(
             || u.docked || u.airborne || u.deploy_transitioning || u.invulnerable
             || (u.in_team && crate::sim::commander_bridge::in_team(sim, u.id))
             || !sim.entities().get(u.id).is_some_and(|e| {
-                (u.passengers > 0 || e.parasite().is_infested())
+                (u.passengers > 0 || sim.entities().parasite(u.id).is_infested())
                     && !e.capture_manager().is_some_and(|m| m.has_any())
             })
             || !profiles.get(u.type_id).is_some_and(|p| p.speed > 0 && !p.flies && !p.naval)
@@ -181,7 +183,7 @@ pub(crate) fn plan(
         }
         let reach = reach_of(sim, profiles, u);
         let Some(p) = profiles.get(u.type_id) else { continue };
-        if engaged(u, state) && !sim.entities().get(u.id).is_some_and(|e| e.parasite().is_infested()) {
+        if engaged(u, state) && !sim.entities().parasite(u.id).is_infested() {
             continue;
         }
         let budget = crate::sim::commander_bridge::bite_budget(sim, rules, u.id, u.hp, p.armor);

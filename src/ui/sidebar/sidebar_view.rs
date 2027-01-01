@@ -684,9 +684,21 @@ fn collect_build_entries(
     // Resolve presentation for Super entries. Retained strip order above
     // determines their position together with ordinary build cameos.
     let mut sw_entries: Vec<BuildEntry> = Vec::new();
-    if category == ProductionCategory::Defense {
+    if matches!(
+        tab,
+        SidebarTab::Building | SidebarTab::Defense | SidebarTab::Infantry | SidebarTab::Vehicle
+    ) {
         for sw in sw_views {
             if !sw.ares_show_cameo {
+                continue;
+            }
+            let sw_tab = match sw.phobos_tab_index {
+                0 => SidebarTab::Building,
+                2 => SidebarTab::Infantry,
+                3 => SidebarTab::Vehicle,
+                _ => SidebarTab::Defense,
+            };
+            if sw_tab != tab {
                 continue;
             }
             // The existing type identity selects its own atlas namespace. An
@@ -823,6 +835,7 @@ mod tests {
                 ready_shots: 0,
                 building_shots: Vec::new(),
                 ares_show_cameo: true,
+                phobos_tab_index: 1,
             }];
             let entries = super::collect_build_entries(
                 super::SidebarTab::Defense,

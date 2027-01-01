@@ -185,8 +185,7 @@ pub(super) fn respond(
     }).collect();
     // The engine allocates this class from the primary warhead. The
     // profile's land-vehicle damage test misses water-only parasites.
-    let grabs = |ship: &Own| sim.entities().get(ship.id)
-        .is_some_and(|unit| unit.parasite().class().is_some());
+    let grabs = |ship: &Own| sim.entities().parasite(ship.id).class().is_some();
     let mut targets = Vec::new();
     let mut sheltered = BTreeSet::new();
     let mut berths = BTreeMap::new();

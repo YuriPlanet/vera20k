@@ -184,7 +184,7 @@ pub(in crate::sim::vera_commander::army) fn shield_fleet(
             s.kind == Kind::Naval
                 && !s.invulnerable
                 && !s.docked
-                && sim.entities().get(s.id).is_some_and(|e| e.parasite().eater().is_some())
+                && sim.entities().parasite(s.id).eater().is_some()
                 && profiles
                     .get(s.type_id)
                     .is_some_and(|p| !p.organic && p.cost >= MIN_CLUSTER_VALUE as i32 / 2)

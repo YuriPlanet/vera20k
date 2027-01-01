@@ -43,6 +43,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Target scan and guard ranges](phobos-guard-range.md)
 - [Armed building guard retry delay](phobos-guard-retry-delay.md) (`[General] BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`)
 - [Team-member considered-as types](phobos-team-member-considered-as.md)
+- [Build limit groups](phobos-build-limit-group.md) (`BuildLimitGroup.Types`, `Nums`, `Factor`, `ContentIfAnyMatch`, `NotBuildableIfQueueMatch` and `ExtraLimit.*`)
 - [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload`)
 - [Stored tiberium type](phobos-harvester.md#stored-tiberium-type) (`Storage.TiberiumIndex`)
 - [Global default values](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` and `MindControlRingOffset`)
@@ -57,6 +58,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Warhead self-damage](phobos-allow-damage-on-self.md)
 - [Type select for buildings](phobos-building-type-selectable.md)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)
+- [Initial strength and cloned strength](phobos-initial-strength.md) (`InitialStrength` on TechnoTypes and `InitialStrength.Cloning` on BuildingTypes)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Per-type drop pods](phobos-drop-pod.md)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` and `MissileSpawnAttackCell`)
@@ -83,6 +85,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser Z adjust](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Shipyard aim: shots and attack lines at a building go to the point its `TargetCoordOffset=` names (the three Shipyards in the retail rules) instead of its centre
+- [Laser trails](phobos-laser-trail.md) (`[LaserTrailTypes]`, `LaserTrailN.*`, `LaserTrail.Types`)
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - Jumpjet tilt: a landed Jumpjet vehicle leans with the slope it stands on and rocks when a blast shakes it. The points its shots start from follow. A shot-down one still rolls and pitches only with `TiltCrashJumpjet=yes`
@@ -107,6 +110,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Building DeployFire](phobos-building-deploy-fire.md) (`DeployFire`, `DeployFireWeapon` and `DeployFireDelay` fire a building's weapon at its own cell from `Unload`)
 - [No AlphaImage during buildup](phobos-building-no-alpha-image-on-buildup.md) (global and per-building `NoAlphaImageOnBuildup` hide the AlphaImage while the buildup plays)
 - [Custom sell buildup length](phobos-sell-buildup-length.md) (`SellBuildupLength` changes how many buildup frames a sold `UndeploysInto=` building plays)
+- [Extended Gattling rate-down](phobos-rate-down.md) (`RateDown.Delay`, `RateDown.Reset` and `RateDown.Cover.*` customize Gattling decay)
 - [Factory restrictions and MultipleFactory](phobos-factory-plant-restrictions.md) (`ExcludeFromMultipleFactoryBonus` and `FactoryPlant.AllowTypes`/`DisallowTypes`/`MaxCount`)
 - [Veinholes and weeds](phobos-veins-weeds.md) (`Weeder=` harvesting and storage, the sidebar weed total, `UseWeeds` Supers, and TS veinhole growth, shrink, mouth states, gas puffs and attack animations)
 - [RevealToAll radius](phobos-reveal-to-all-radius.md) (`RevealToAll.Radius` sets the radius its reveal shows)
@@ -150,6 +154,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Chronosphere teleport and movement](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, building sparkle positions, pre/post delays, per-type warp animation lists and Teleport delay keys)
 - [Custom barracks exit cell](phobos-barracks-exit-cell.md) (a BuildingType's `BarracksExitCell` replaces the stock preferred-cell offsets and applies `ExitCoord` to the selected dock)
 - [Building radio-link owner sync](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` globally and per BuildingType controls whether a building takes its docked and linked units when it changes owner)
+- [No-queue enter and unload](phobos-no-queue-enter-unload.md) (`NoQueueUpToEnter`/`NoQueueUpToUnload` let passengers board and leave transports or absorber buildings without the stock queue)
 - [Orders of a captive](phobos-captive-orders.md) (a mind-controlled unit goes on with its attack-move)
 - [Customize whether an aircraft is a cargo plane](phobos-is-a-loaner.md) (an AircraftType's `IsALoaner` replaces the stock UnLimbo determination)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` clears and kills a blacked-out spawner's children; `MissileSpawnAttackCell` aims a launched missile at the target's cell)
@@ -179,7 +184,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Crush tilt and slowdown](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` and `SkipCrushSlowdown`)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
-- Submarines, Dolphins and Giant Squids dive again while they attack: a weapon with `DecloakToFire=no` neither keeps its firer in sight while it reloads nor while its target is in range. The Boomer does so with its torpedoes. A shell in flight still counts for a firer that cloaks meanwhile
+- [Cloaking while rearming and in range](phobos-recloak-reload.md) (submarines, Dolphins and Giant Squids dive again while they attack: a weapon with `DecloakToFire=no` neither keeps its firer in sight while it reloads nor while its target is in range. The Boomer does so with its torpedoes. A shell in flight still counts for a firer that cloaks meanwhile)
 - [Local-only screen shake](phobos-local-screen-shake.md) (`ShakeIsLocal` per warhead and globally)
 - [Warhead debris animations and limits](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` and `DebrisMinimums` per warhead, with the global `Debris.Conventional`)
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
@@ -205,10 +210,12 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Pursuing the target during ApproachTarget](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` makes the Target itself the destination and `ApproachTarget.StopWhenInRange` stops in range, with their legacy aliases)
 - [Wall chain damage](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` sets the damage a wall in its penultimate stage passes to its four linked neighbours)
 - [Weapon combat keys](phobos-weapon-keys.md) (`ROF.RandomDelay` range, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` and `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
+- [MultiWeapon, weapon voices and warp weapons](phobos-multiweapon.md) (`MultiWeapon`, `MultiWeapon.SelectCount`, `MultiWeapon.IsSecondary`, `VoiceWeaponNAttack`/`VoiceEliteWeaponNAttack`, `WarpInWeapon`, `WarpInMinRangeWeapon`, `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`)
 - [Warhead flash rules and combat lights](phobos-warhead-combat-light.md) (`[AudioVisual]` and per-warhead `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, plus `CombatLightChance` and `CLIsBlack`)
 - [Custom electric bolts](phobos-electric-bolt.md) (`Bolt.Disable1/2/3`, `Bolt.Arcs`, `Bolt.Duration`, `Bolt.FollowFLH`, and `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding` globally and per weapon)
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)
 - [Delayed automatic attacks on mind-controlled units](phobos-mind-control-threat-delay.md) (`[General]` and per-warhead `MindControl.ThreatDelay`)
+- [Mind control enhancements, custom overload and conversion reset](phobos-mind-control.md) (`MindControlRangeLimit`, `MindControlSize`, `MindControl.IgnoreSize`, `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`, warhead `MindControl.Anim`, `Overload.*` and `Convert.ResetMindControl`)
 - [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
 - Anti-air fire on bridges: a unit on a high bridge can shoot at aircraft over the same bridge. The original refuses the shot
 - [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
@@ -218,6 +225,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Animation palettes and lighting](phobos-anim-palette.md) (`AltPalette` owner/default scheme, `NO_REMAP` and fog layer, cell-drawer precedence, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, building slots and `TheaterPalette=`)
 - [Tiled animation spacing and alignment](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` and the Tiled `CustomPalette=` palette hook)
 - [Cloaked attachment translucency and keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, `Translucency`/`Translucency.Cloaked` keyframes, deferred `Absolute=` resolution, building-slot frames and interpolation)
+- [Transport passengers, open-topped fire and shared ammo](phobos-transport-passengers.md) (`PassengerDeletion.*`, `OpenTopped.*`/`OpenTransport.*` overrides, `Ammo.Shared*`, `Passengers.SyncOwner*` and `ReloadInTransport`)
 - [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
 
 ## Reference only

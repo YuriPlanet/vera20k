@@ -5,9 +5,10 @@
 //! The per-type keys (`ImmuneToPsionics=`, `MindControlRingOffset=`, a type's
 //! own `MindClearedSound=`) live on `ObjectType`; the per-weapon ones
 //! (`InfiniteMindControl=`) on `WeaponType`; `MindControl=` on `WarheadType`.
-//! Phobos adds `[General] MindControl.IgnoreSize=`,
-//! `MindControlLink.VisibleToHouse=` and `MultiMindControl.ReleaseVictim=`,
-//! resolved per type with these constructor defaults.
+//! Phobos adds `[General] Convert.ResetMindControl=`, `[General] MindControl.IgnoreSize=`,
+//! `MindControlLink.VisibleToHouse=` and `MultiMindControl.ReleaseVictim=`, plus
+//! `[CombatDamage] Overload.ParticleSysCount=`, resolved per type with these
+//! constructor defaults.
 //!
 //! ## Dependency rules
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
@@ -51,9 +52,16 @@ pub struct MindControlRules {
     pub mind_control_sound: Option<String>,
     /// `[AudioVisual] MindClearedSound=` (Rules `+0x264`, `0x0066A0D6`).
     pub mind_cleared_sound: Option<String>,
-    /// `[AudioVisual] MasterMindOverloadDeathSound=` (Rules `+0x258`,
+    /// Phobos `[AudioVisual] MasterMindOverloadDeathSound=` (Rules `+0x258`,
     /// `0x0066A011`).
     pub overload_sound: Option<String>,
+    /// Phobos `[General] Convert.ResetMindControl=` (`Valueable<bool>`,
+    /// constructor false): a converted object's old type decides whether its
+    /// mind-control manager is rebuilt after the new type is applied.
+    pub convert_reset_mind_control: bool,
+    /// Phobos `[CombatDamage] Overload.ParticleSysCount=` (`Valueable<int>`,
+    /// constructor 5): fallback system count for an overload pulse.
+    pub overload_particle_system_count: i32,
     /// `[General] AICaptureLowMoney=`, `AICaptureLowPower=`,
     /// `AICaptureWounded=`, `AICaptureNormal=` (int lists, `0x006703FB..`),
     /// in [`CaptureReason`] order.
@@ -94,6 +102,8 @@ impl Default for MindControlRules {
             mind_control_sound: None,
             mind_cleared_sound: None,
             overload_sound: None,
+            convert_reset_mind_control: false,
+            overload_particle_system_count: 5,
             ai_capture: Default::default(),
             ai_capture_low_money_mark: 0,
             ai_capture_wounded_mark: 0.0,
@@ -134,6 +144,12 @@ impl MindControlRules {
             mind_control_sound: None,
             mind_cleared_sound: None,
             overload_sound: None,
+            convert_reset_mind_control: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_phobos_bool("Convert.ResetMindControl", false)
+            }),
+            overload_particle_system_count: crate::rules::phobos_switch::phobos_read(|| {
+                combat.read_phobos_int("Overload.ParticleSysCount", 5)
+            }),
             ai_capture: [
                 list(general, "AICaptureLowMoney"),
                 list(general, "AICaptureLowPower"),
@@ -143,26 +159,19 @@ impl MindControlRules {
             ai_capture_low_money_mark: general.read_int("AICaptureLowMoneyMark", 0),
             // ReadDouble -> `FSTP dword [ESI+0xEC0]` (`0x00670509`).
             ai_capture_wounded_mark: general.read_float("AICaptureWoundedMark", 0.0),
-            #[cfg(feature = "phobos")]
-            mind_control_ignore_size: crate::rules::ares_switch::not_ares_read(|| {
-                general.read_ares_bool("MindControl.IgnoreSize", true)
+            mind_control_ignore_size: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_phobos_bool("MindControl.IgnoreSize", true)
             }),
-            #[cfg(not(feature = "phobos"))]
-            mind_control_ignore_size: true,
-            #[cfg(feature = "phobos")]
-            mind_control_link_visible_to_house: crate::rules::phobos_shields::read_affected_house(
-                &general,
-                "MindControlLink.VisibleToHouse",
-                crate::rules::phobos_shields::AffectedHouse::ALL,
-            ),
-            #[cfg(not(feature = "phobos"))]
-            mind_control_link_visible_to_house: crate::rules::phobos_shields::AffectedHouse::ALL,
-            #[cfg(feature = "phobos")]
-            multi_mind_control_release_victim: crate::rules::ares_switch::not_ares_read(|| {
-                general.read_ares_bool("MultiMindControl.ReleaseVictim", false)
+            mind_control_link_visible_to_house: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_shields::read_affected_house(
+                    &general,
+                    "MindControlLink.VisibleToHouse",
+                    crate::rules::phobos_shields::AffectedHouse::ALL,
+                )
             }),
-            #[cfg(not(feature = "phobos"))]
-            multi_mind_control_release_victim: false,
+            multi_mind_control_release_victim: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_phobos_bool("MultiMindControl.ReleaseVictim", false)
+            }),
             mind_control_threat_delay: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_phobos_int("MindControl.ThreatDelay", 0)
             }),
@@ -219,7 +228,6 @@ mod tests {
         assert_eq!(rules.mind_cleared_sound.as_deref(), Some("MindCleared"));
     }
 
-    #[cfg(feature = "phobos")]
     #[test]
     fn phobos_globals_read_and_default() {
         let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(

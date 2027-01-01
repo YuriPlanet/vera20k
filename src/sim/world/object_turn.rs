@@ -243,7 +243,7 @@ pub(crate) struct LocomotorProcess {
     /// The Process ran `Per_Cell_Process(2)`: a Hover, tube-exit, touchdown
     /// or warp arrival.
     per_cell_ran: bool,
-    /// The Process UnInit its owner: an aircraft impact or a dead missile.
+    /// The process lost its owner to an impact, removal or warp weapon.
     ended: bool,
 }
 
@@ -751,6 +751,7 @@ impl Simulation {
             teleport_movement::warp_destination_reached(entity, sim.map.resolved_terrain.as_ref())
         });
         let teleport_relocating = teleport_armed && !teleport_reached;
+        let mut warp_distance: Option<i32> = None;
         if teleport_relocating {
             // `0x007193C7`: the detach sweep (`0x0070D4A0`) with the owner,
             // so every Techno aiming at it restores its mission and takes the
@@ -771,6 +772,15 @@ impl Simulation {
                 stable_id,
                 rules,
             );
+            let warp_out_weapon = if rules.phobos() {
+                sim.substrate
+                    .entities
+                    .get(stable_id)
+                    .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| object.warp_out_weapon.clone())
+            } else {
+                None
+            };
             // `0x00719442`: the departure WarpOut at its Location.
             teleport_warp_anim(
                 sim.object_placement_scope_depth(),
@@ -797,14 +807,50 @@ impl Simulation {
                 rules,
                 Some(&sim.houses),
             );
+            // Phobos `Hooks.Teleport.cpp`: WarpOutWeapon detonates at the
+            // teleporter right after its departure anim, before the warp
+            // distance is measured. `FireAsSelf` was removed in DevBuild#28,
+            // so the caller and target are both the teleporter itself.
+            if rules.phobos()
+                && let Some(weapon) = warp_out_weapon.as_deref()
+            {
+                if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                    &sim.substrate.entities,
+                    &mut sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    stable_id,
+                    weapon,
+                    None,
+                    rules,
+                ) {
+                    process.bridge_state_changed |= sim.commit_projectile_detonations(
+                        rules,
+                        overlay_registry,
+                        &[hit],
+                        &mut ctx.effects,
+                    );
+                }
+            }
+            if rules.phobos() {
+                warp_distance = sim.substrate.entities.get_with_status(stable_id).and_then(
+                    |(entity, status)| {
+                        let destination = entity.teleport_state()?.destination_coord()?;
+                        let owner = crate::sim::movement::ground_pose::object_get_coords(
+                            entity,
+                            status.on_bridge(),
+                            sim.map.resolved_terrain.as_ref(),
+                        );
+                        Some(crate::util::native_x87::sqrt_approx_length([
+                            owner.x.wrapping_sub(destination.x),
+                            owner.z.wrapping_sub(destination.z),
+                            owner.y.wrapping_sub(destination.y),
+                        ]))
+                    },
+                )
+            }
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
-            if let Some(eater) = sim
-                .substrate
-                .entities
-                .get(stable_id)
-                .and_then(|entity| entity.parasite().eater())
-            {
+            if let Some(eater) = sim.substrate.entities.parasite(stable_id).eater() {
                 sim.parasite_release(eater, ParasiteRelease::Exit, rules, &mut ctx.effects);
             }
             // `0x007195DB` Mark(UP) and `0x007196BF` Mark(DOWN) bracket the
@@ -917,6 +963,57 @@ impl Simulation {
                 rules,
                 Some(&sim.houses),
             );
+            // Phobos `Hooks.Teleport.cpp`: WarpInWeapon / a min-range
+            // replacement detonates at the arrival right after the WarpIn
+            // anim; distance < ChronoRangeMinimum chooses the min-range
+            // weapon, and UseDistanceAsDamage replaces its Damage with the
+            // whole cells crossed.
+            if rules.phobos() {
+                let warp_in: Option<(String, bool)> = sim
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| {
+                        let in_min_range = warp_distance
+                            .is_some_and(|distance| distance < object.chrono_range_minimum(rules));
+                        let weapon: Option<&str> = if in_min_range {
+                            object
+                                .warp_in_min_range_weapon
+                                .as_deref()
+                                .or(object.warp_in_weapon.as_deref())
+                        } else {
+                            object.warp_in_weapon.as_deref()
+                        };
+                        weapon.map(|name| {
+                            (
+                                name.to_owned(),
+                                object.warp_in_weapon_use_distance_as_damage,
+                            )
+                        })
+                    });
+                if let Some((weapon, use_distance)) = warp_in {
+                    let damage = use_distance.then(|| {
+                        warp_distance.unwrap_or(0) / crate::util::lepton::LEPTONS_PER_CELL_I32
+                    });
+                    if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                        &sim.substrate.entities,
+                        &mut sim.interner,
+                        sim.map.resolved_terrain.as_ref(),
+                        stable_id,
+                        &weapon,
+                        damage,
+                        rules,
+                    ) {
+                        process.bridge_state_changed |= sim.commit_projectile_detonations(
+                            rules,
+                            overlay_registry,
+                            &[hit],
+                            &mut ctx.effects,
+                        );
+                    }
+                }
+            }
         }
         Ok(process)
     }
@@ -1788,6 +1885,15 @@ impl Simulation {
                         next
                     }
                 };
+                if self.projectiles.get(stable_id).is_some() {
+                    emit_projectile_laser_trail_sample(
+                        &self.substrate.entities,
+                        &self.projectiles,
+                        &mut self.lifecycle_outputs,
+                        stable_id,
+                        rules,
+                    );
+                }
                 if let Err(error) =
                     visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome, None)
                 {
@@ -1843,6 +1949,7 @@ impl Simulation {
                 &self.house_alliances,
                 &*self.team_script_vm,
                 &self.houses,
+                Some(&self.bombs),
                 &self.map,
                 &self.trigger_runtime,
                 self.path_batch.is_some(),
@@ -2224,6 +2331,19 @@ impl Simulation {
                 let phase4_appended_mark = self.substrate.logic.append_watermark();
                 let phase4_removals_before = self.substrate.logic.removals();
                 if !bullet_ids.is_empty() {
+                    // Phobos `Ext/Bullet/Hooks.cpp:99-124` updates a trail at
+                    // the start of BulletClass::AI, before flight moves it.
+                    // Output copy-only pre-move state for the presentation
+                    // owner; nothing in simulation state or RNG changes.
+                    for &id in bullet_ids.iter() {
+                        emit_projectile_laser_trail_sample(
+                            &self.substrate.entities,
+                            &self.projectiles,
+                            &mut self.lifecycle_outputs,
+                            id,
+                            rules,
+                        );
+                    }
                     let post_flight_bullets = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::BULLETS,
@@ -2692,7 +2812,11 @@ fn visit_live_object(
             // count would skip, so he wakes and takes it
             // (`parallel_ai::counted_infantry_candidate`).
             if matches!(stage, TurnStage::PreMovement { .. })
-                && sim.substrate.entities.category_of(stable_id).is_some_and(|c| c.is_infantry())
+                && sim
+                    .substrate
+                    .entities
+                    .category_of(stable_id)
+                    .is_some_and(|c| c.is_infantry())
                 && sim.substrate.entities.sleeps_until(stable_id).is_some()
             {
                 sim.substrate.entities.wake(stable_id);
@@ -2792,6 +2916,33 @@ fn visit_live_object(
     #[cfg(not(feature = "debug-tools"))]
     let _ = debug_before;
     Ok(None)
+}
+
+/// Emit a copy-only pre-move projectile sample for Phobos LaserTrail
+/// presentation. Called at the start of a projectile's Bullet AI in both the
+/// batched (`Phase 4a`) and serial live-object turn passes.
+fn emit_projectile_laser_trail_sample(
+    entities: &EntityStore,
+    projectiles: &crate::sim::projectile::ProjectileStore,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !rules.phobos() || rules.art().laser_trails().is_empty() {
+        return;
+    }
+    let Some(projectile) = projectiles.get(id) else {
+        return;
+    };
+    let owner = entities.get(projectile.source_id()).map(|entity| entity.owner());
+    let sample = crate::sim::world::ProjectileLaserTrailSample {
+        id,
+        projectile_type: projectile.payload().projectile_type(),
+        owner,
+        position: projectile.position(),
+        velocity: projectile.velocity(),
+    };
+    lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::ProjectileLaserTrailSample(sample));
 }
 
 impl Simulation {
@@ -3258,6 +3409,16 @@ impl Simulation {
         };
         let quiet = |sim: &Simulation| entered_quiet && sim.quiet(stable_id);
         'post: {
+            // Phobos 0x4DA8A0: NoQueueUpToEnter fast boarding / NearbyLocation
+            // after the foot's locomotor process and before its tail.
+            if sim.no_queue_after_locomotor_enter(stable_id, rules, &mut object_ctx.effects) {
+                // The passenger was limboed into the transport this tick.
+                // Phobos's hook returns to the native Foot tail; VERA stops
+                // here so edge-sound, scatter, piggyback and weapon tails do
+                // not run against a newly limboed entity (documented residual
+                // in phobos-no-queue-enter-unload.md).
+                break 'post;
+            }
             sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
 
             // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.
@@ -3387,16 +3548,21 @@ impl Simulation {
                 // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
                 // The shared Techno owner supplies count/clock semantics; the
                 // Unit-only MobileFire pause is deliberately not used here.
+                let frame = sim.session.binary_frame() as i32;
                 if rules.ares()
-                    && let Some((entity, _)) = sim
+                    && sim
                         .substrate
                         .entities
-                        .get_mut_if_with_status(stable_id, |_, status| {
-                            status.is_object_alive() && !status.in_limbo()
-                        })
-                    && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
+                        .get_with_status(stable_id)
+                        .is_some_and(|(_, status)| status.is_object_alive() && !status.in_limbo())
                 {
-                    entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares());
+                    crate::sim::transport_reloaders::reload_techno_ammo_with_shared(
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        rules,
+                        stable_id,
+                        frame,
+                    );
                 }
                 //51BCA4..51BDCF follows the entire FootAI, including Process and
                 // its tails. A successful Scatter invokes Process a second time
@@ -3468,6 +3634,8 @@ impl Simulation {
                 &sim.terrain_objects,
                 &sim.substrate.occupancy,
                 &sim.house_alliances,
+                &sim.houses,
+                &sim.bombs,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
@@ -3564,27 +3732,22 @@ impl Simulation {
                 // no corresponding ordinary Reload dispatch here. The native
                 // post-Foot alive gate precedes firing; no second gate is added.
                 let now = sim.session.binary_frame() as i32;
-                if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
-                    entity.category().is_unit()
-                        && sim
-                            .interner
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|obj| {
-                                entity.reload_unit_ammo_writes(
-                                    obj,
-                                    now,
-                                    crate::sim::movement::motion_query::is_moving,
-                                )
-                            })
-                }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
-                {
-                    entity
-                        .reload_unit_ammo(
-                            obj,
-                            sim.session.binary_frame() as i32,
-                            rules.ares(),
-                            crate::sim::movement::motion_query::is_moving,
-                        )
+                let unit_reload_writes =
+                    sim.substrate.entities.get(stable_id).is_some_and(|entity| {
+                        entity.category().is_unit()
+                            && sim
+                                .interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|obj| {
+                                    entity.reload_unit_ammo_writes(
+                                        obj,
+                                        now,
+                                        crate::sim::movement::motion_query::is_moving,
+                                    )
+                                })
+                    });
+                if unit_reload_writes {
+                    sim.reload_unit_ammo_with_shared(stable_id, rules, now)
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),

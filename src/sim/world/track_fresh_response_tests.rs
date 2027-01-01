@@ -450,6 +450,16 @@ fn fresh_arm_rows_match_the_original_responses() {
         };
         let movement = frame(input, "movement_timer", [100, 0, 0]);
         let blocked = frame(input, "blocked_timer", [100, 0, 22]);
+        // FootClass ParalysisTimer (+6A0), in the store column.
+        if let Some(paralysis) = input["paralysis"].as_array() {
+            sim.substrate.entities.set_paralysis_for_test(
+                id,
+                crate::sim::timer::CdTimer::started(
+                    paralysis[0].as_i64().unwrap() as i32,
+                    paralysis[1].as_i64().unwrap() as i32,
+                ),
+            );
+        }
         let (e, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
         e.navigation
             .path_replay_mut()
@@ -464,14 +474,6 @@ fn fresh_arm_rows_match_the_original_responses() {
         runtime.start_blocked(blocked[0] as u32, blocked[2] as i32);
         runtime.set_path_blocked_for_test(input["latched"] == true);
         runtime.set_retries_left_for_test(input["retries"].as_u64().unwrap_or(10) as u32);
-        // FootClass ParalysisTimer (+6A0).
-        if let Some(paralysis) = input["paralysis"].as_array() {
-            e.parasite_mut()
-                .set_paralysis_for_test(crate::sim::timer::CdTimer::started(
-                    paralysis[0].as_i64().unwrap() as i32,
-                    paralysis[1].as_i64().unwrap() as i32,
-                ));
-        }
         // A retained selector with the valid byte clear.
         if let Some(selector) = input["selector"].as_i64() {
             if let Some(drive) = e.locomotor.as_mut().filter(|l| {

@@ -284,6 +284,53 @@ pub struct PersonalRules {
     /// Old recordings and ordinary offline play retain authored map rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retail_pathfinding: Option<bool>,
+    /// Skirmish Game Options' Crate Maximum (`[CrateRules] CrateMaximum=`),
+    /// the opening crate count ceiling. `None` keeps the scenario's own value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crate_maximum: Option<i32>,
+    /// Skirmish Game Options' Crate Minimum (`[CrateRules] CrateMinimum=`),
+    /// the opening crate count floor. `None` keeps the scenario's own value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crate_minimum: Option<i32>,
+    /// Skirmish Game Options' Crate Regen (`[CrateRules] CrateRegen=`), in
+    /// average minutes between crate regenerations. `None` keeps the scenario's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crate_regen_minutes: Option<i32>,
+    /// Skirmish Game Options' Tiberium Value percentage, scaling every
+    /// `[Tiberiums]` variety's `Value=` relative to the scenario root. 100 is
+    /// the root's own value and keeps this absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tiberium_value_percent: Option<u16>,
+    /// Skirmish Game Options' Tiberium Growth/Spread speed percentage. 0
+    /// disables both growth and spread, 100 keeps the root's timers, 200
+    /// halves them. 100 keeps this absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tiberium_growth_percent: Option<u16>,
+}
+
+/// Highest crate count a Skirmish Game Options slider offers, matching retail
+/// `[CrateRules] CrateMaximum=255` (the engine's `CRATE_COUNT_LIMIT` is 512).
+pub const CRATE_COUNT_SETTING_MAX: i32 = 255;
+/// Highest average minutes between crate regenerations the slider offers.
+pub const CRATE_REGEN_MINUTES_MAX: i32 = 15;
+/// Highest Tiberium value / growth percentage the sliders offer.
+pub const TIBERIUM_PERCENT_MAX: u16 = 300;
+
+/// A crate count setting, with 0 meaning "keep the scenario's own value".
+pub fn admitted_crate_count(value: i32) -> i32 {
+    value.clamp(0, CRATE_COUNT_SETTING_MAX)
+}
+
+/// A crate regeneration interval in minutes, with 0 meaning "keep the
+/// scenario's own value".
+pub fn admitted_crate_regen_minutes(value: i32) -> i32 {
+    value.clamp(0, CRATE_REGEN_MINUTES_MAX)
+}
+
+/// A Tiberium value or growth percentage, with 100 meaning "keep the
+/// scenario's own value".
+pub fn admitted_tiberium_percent(value: i32) -> u16 {
+    value.clamp(0, i32::from(TIBERIUM_PERCENT_MAX)) as u16
 }
 
 impl PersonalRules {
@@ -324,6 +371,61 @@ impl PersonalRules {
 
     pub fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
+    }
+
+    /// 0 means "keep the scenario's own CrateMaximum"; 1..=`CRATE_COUNT_SETTING_MAX`
+    /// overrides it.
+    pub fn set_crate_maximum(&mut self, value: i32) {
+        self.crate_maximum = (1..=CRATE_COUNT_SETTING_MAX).contains(&value).then_some(value);
+    }
+
+    pub fn crate_maximum(&self) -> Option<i32> {
+        self.crate_maximum
+    }
+
+    /// 0 means "keep the scenario's own CrateMinimum"; 1..=`CRATE_COUNT_SETTING_MAX`
+    /// overrides it.
+    pub fn set_crate_minimum(&mut self, value: i32) {
+        self.crate_minimum = (1..=CRATE_COUNT_SETTING_MAX).contains(&value).then_some(value);
+    }
+
+    pub fn crate_minimum(&self) -> Option<i32> {
+        self.crate_minimum
+    }
+
+    /// 0 means "keep the scenario's own CrateRegen"; 1..=`CRATE_REGEN_MINUTES_MAX`
+    /// overrides the average minutes between crate regenerations.
+    pub fn set_crate_regen_minutes(&mut self, minutes: i32) {
+        self.crate_regen_minutes = (1..=CRATE_REGEN_MINUTES_MAX)
+            .contains(&minutes)
+            .then_some(minutes);
+    }
+
+    pub fn crate_regen_minutes(&self) -> Option<i32> {
+        self.crate_regen_minutes
+    }
+
+    /// 100 is the scenario's own value and stores no override; 0..300 scales
+    /// every `[Tiberiums]` variety's `Value=`.
+    pub fn set_tiberium_value_percent(&mut self, percent: u16) {
+        self.tiberium_value_percent = (percent != 100 && percent <= TIBERIUM_PERCENT_MAX)
+            .then_some(percent);
+    }
+
+    pub fn tiberium_value_percent(&self) -> Option<u16> {
+        self.tiberium_value_percent
+    }
+
+    /// 100 is the scenario's own timers and stores no override; 0 stops both
+    /// growth and spread; 1..300 scales the `Growth=`/`Spread=` frame timers
+    /// inversely (200 halves them, 50 doubles them).
+    pub fn set_tiberium_growth_percent(&mut self, percent: u16) {
+        self.tiberium_growth_percent = (percent != 100 && percent <= TIBERIUM_PERCENT_MAX)
+            .then_some(percent);
+    }
+
+    pub fn tiberium_growth_percent(&self) -> Option<u16> {
+        self.tiberium_growth_percent
     }
 
     pub fn set_building_production_queue(&mut self, on: bool) {
@@ -435,6 +537,11 @@ impl PersonalRules {
             || self.dropship_loadout
             || self.retail_pathfinding()
             || self.per_factory_queues
+            || self.crate_maximum.is_some()
+            || self.crate_minimum.is_some()
+            || self.crate_regen_minutes.is_some()
+            || self.tiberium_value_percent.is_some()
+            || self.tiberium_growth_percent.is_some()
     }
 
     /// The selected root as each scenario reads it: the switches' rules
@@ -514,6 +621,7 @@ impl PersonalRules {
             options.push_str("[General]\n");
             options.push_str(&general);
         }
+        options.push_str(&crate_and_tiberium_settings(root, self));
         let mut root = root.clone();
         root.merge_source_sections(&IniFile::from_str(&options), true);
         Cow::Owned(root)
@@ -568,11 +676,93 @@ impl PersonalRules {
         if self.retail_pathfinding() {
             header.push_str("RetailPathfinding=yes\n");
         }
+        if let Some(max) = self.crate_maximum {
+            header.push_str(&format!("CrateMaximum={max}\n"));
+        }
+        if let Some(min) = self.crate_minimum {
+            header.push_str(&format!("CrateMinimum={min}\n"));
+        }
+        if let Some(regen) = self.crate_regen_minutes {
+            header.push_str(&format!("CrateRegen={regen}\n"));
+        }
+        if let Some(percent) = self.tiberium_value_percent {
+            header.push_str(&format!("TiberiumValuePercent={percent}\n"));
+        }
+        if let Some(percent) = self.tiberium_growth_percent {
+            header.push_str(&format!("TiberiumGrowthPercent={percent}\n"));
+        }
         if let Some(profile)=&self.match_cheat {
             header.push_str(&format!("MatchCheat={}\n",profile.audit()));
         }
         Some(IniFile::from_str(&header).native_crc())
     }
+}
+
+/// Skirmish Game Options' crate and tiberium overrides, relative to the
+/// scenario root. Composing them here means every peer, save and replay reads
+/// the same rules through the normal parsers, and a mod's own `[Tiberiums]`
+/// varieties are scaled along with retail's.
+fn crate_and_tiberium_settings(root: &IniFile, rules: &PersonalRules) -> String {
+    let mut options = String::new();
+    let mut crate_rules = String::new();
+    if let Some(max) = rules.crate_maximum {
+        crate_rules.push_str(&format!("CrateMaximum={max}\n"));
+    }
+    if let Some(min) = rules.crate_minimum {
+        crate_rules.push_str(&format!("CrateMinimum={min}\n"));
+    }
+    if let Some(regen) = rules.crate_regen_minutes {
+        crate_rules.push_str(&format!("CrateRegen={regen}\n"));
+    }
+    if !crate_rules.is_empty() {
+        options.push_str("[CrateRules]\n");
+        options.push_str(&crate_rules);
+    }
+    if rules.tiberium_value_percent.is_none() && rules.tiberium_growth_percent.is_none() {
+        return options;
+    }
+    let list = root.section_or_empty("Tiberiums");
+    // Native TiberiumType parsing uses the same 0x18 name capacity.
+    for name in list.keys().filter_map(|key| list.read_name(key, 0x18)) {
+        let Some(section) = root.section(&name) else {
+            continue;
+        };
+        let mut overrides = String::new();
+        if let Some(percent) = rules.tiberium_value_percent {
+            let scaled = scaled_int(section.read_int("Value", 0), percent);
+            overrides.push_str(&format!("Value={scaled}\n"));
+        }
+        if let Some(percent) = rules.tiberium_growth_percent {
+            if percent == 0 {
+                // GrowthProcessor/SpreadProcessor both return on a percentage
+                // at or below 1e-05, so zero stops growth and spread without
+                // introducing zero-length timers.
+                overrides.push_str("GrowthPercentage=0\nSpreadPercentage=0\n");
+            } else {
+                for key in ["Growth", "Spread"] {
+                    let timer = inverse_scaled_timer(section.read_int(key, 0), percent);
+                    overrides.push_str(&format!("{key}={timer}\n"));
+                }
+            }
+        }
+        if !overrides.is_empty() {
+            options.push_str(&format!("[{name}]\n{overrides}"));
+        }
+    }
+    options
+}
+
+fn scaled_int(base: i32, percent: u16) -> i32 {
+    let scaled = i64::from(base) * i64::from(percent) / 100;
+    scaled.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+fn inverse_scaled_timer(base: i32, percent: u16) -> i32 {
+    if percent == 0 {
+        return base.max(1);
+    }
+    let scaled = i64::from(base) * 100 / i64::from(percent);
+    scaled.clamp(1, i64::from(i32::MAX)) as i32
 }
 
 /// Terrain Deformation's rules: the switch, and the crater keys `root`'s
@@ -1727,5 +1917,85 @@ mod tests {
         // Zero keeps that superweapon's building out of the game, and the
         // building that gives two supers follows the narrower of them.
         assert_eq!(limits(0, 3), [(0, false), (1, false), (0, false)]);
+    }
+
+    #[test]
+    fn crate_and_tiberium_settings_scale_the_scenario_root_rules() {
+        let root = IniFile::from_str(
+            "[CrateRules]\nCrateMaximum=255\nCrateMinimum=1\nCrateRegen=3\n\
+             [Tiberiums]\n0=Riparius\n1=Cruentus\n\
+             [Riparius]\nValue=25\nGrowth=2200\nGrowthPercentage=.06\nSpread=2200\nSpreadPercentage=.06\n\
+             [Cruentus]\nValue=50\nGrowth=10000\nGrowthPercentage=0\nSpread=10000\nSpreadPercentage=0\n",
+        );
+        let default = PersonalRules::default();
+        assert!(!default.changes_rules());
+        assert_eq!(default.compatibility_crc(), None);
+        let unchanged = default.scenario_root(&root);
+        assert_eq!(unchanged.section("CrateRules").unwrap().read_int("CrateMaximum", 0), 255);
+        assert_eq!(unchanged.section("CrateRules").unwrap().read_int("CrateMinimum", 0), 1);
+        assert_eq!(unchanged.section("CrateRules").unwrap().read_int("CrateRegen", 0), 3);
+        assert_eq!(unchanged.section("Riparius").unwrap().read_int("Value", 0), 25);
+        assert_eq!(unchanged.section("Riparius").unwrap().read_int("Growth", 0), 2200);
+
+        let mut doubled = PersonalRules::default();
+        doubled.set_crate_maximum(16);
+        doubled.set_crate_minimum(4);
+        doubled.set_crate_regen_minutes(1);
+        doubled.set_tiberium_value_percent(200);
+        doubled.set_tiberium_growth_percent(200);
+        assert!(doubled.changes_rules());
+        let changed = doubled.scenario_root(&root);
+        let crates = changed.section("CrateRules").unwrap();
+        assert_eq!(crates.read_int("CrateMaximum", 0), 16);
+        assert_eq!(crates.read_int("CrateMinimum", 0), 4);
+        assert_eq!(crates.read_int("CrateRegen", 0), 1);
+        let ore = changed.section("Riparius").unwrap();
+        assert_eq!(ore.read_int("Value", 0), 50);
+        assert_eq!(ore.read_int("Growth", 0), 1100);
+        assert_eq!(ore.read_int("Spread", 0), 1100);
+        let blue = changed.section("Cruentus").unwrap();
+        assert_eq!(blue.read_int("Value", 0), 100);
+        assert_eq!(blue.read_int("Growth", 0), 5000);
+        assert_eq!(blue.read_int("Spread", 0), 5000);
+
+        let mut half = PersonalRules::default();
+        half.set_tiberium_value_percent(50);
+        half.set_tiberium_growth_percent(50);
+        let halved = half.scenario_root(&root);
+        assert_eq!(halved.section("Riparius").unwrap().read_int("Value", 0), 12);
+        assert_eq!(halved.section("Riparius").unwrap().read_int("Growth", 0), 4400);
+        assert_eq!(halved.section("Riparius").unwrap().read_int("Spread", 0), 4400);
+        assert_ne!(doubled.compatibility_crc(), half.compatibility_crc());
+    }
+
+    #[test]
+    fn zero_growth_percent_stops_growth_and_spread_without_zero_timers() {
+        let root = IniFile::from_str(
+            "[Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\nGrowth=2200\n\
+             GrowthPercentage=.06\nSpread=2200\nSpreadPercentage=.06\n",
+        );
+        let mut rules = PersonalRules::default();
+        rules.set_tiberium_growth_percent(0);
+        let changed = rules.scenario_root(&root);
+        let ore = changed.section("Riparius").unwrap();
+        assert_eq!(ore.read_int("Growth", 0), 2200);
+        assert_eq!(ore.read_int("Spread", 0), 2200);
+        assert_eq!(ore.read_double("GrowthPercentage", 1.0), 0.0);
+        assert_eq!(ore.read_double("SpreadPercentage", 1.0), 0.0);
+        assert_eq!(ore.read_int("Value", 0), 25);
+    }
+
+    #[test]
+    fn tiberium_scaling_helpers_stay_finite_at_extremes() {
+        assert_eq!(scaled_int(0, 300), 0);
+        assert_eq!(scaled_int(-10, 50), -5);
+        assert_eq!(scaled_int(i32::MAX, 300), i32::MAX);
+        assert_eq!(scaled_int(i32::MIN, 300), i32::MIN);
+
+        assert_eq!(inverse_scaled_timer(0, 200), 1);
+        assert_eq!(inverse_scaled_timer(-5, 200), 1);
+        assert_eq!(inverse_scaled_timer(1, 300), 1);
+        assert_eq!(inverse_scaled_timer(i32::MAX, 1), i32::MAX);
+        assert_eq!(inverse_scaled_timer(2200, 0), 2200);
     }
 }

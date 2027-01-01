@@ -46,6 +46,7 @@ pub fn open_skirmish_setups(
         .map(|(name, saved)| SavedSeedBrowserRow {
             file_name: Some(name.to_owned()),
             description: description(name),
+            version_label: None,
             last_write_time: saved,
             visible: true,
             loadable: true,

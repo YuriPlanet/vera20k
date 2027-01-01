@@ -59,11 +59,20 @@ fn source_cover() -> bool {
 }
 
 // A twin's texel under `uv` at the level of the camera's zoom, for blitters
-// that take no derivatives: two texels a world pixel. Shadows have the first
-// two levels only (`hd_terrain::RgbaTwin::put_chain`).
+// that take no derivatives: handles both 2x and 4x twins via the ratio of the
+// twin texture to its 1x index plane. Shadows clamp to the 1x level.
 fn cover_texel(uv: vec2f, shadow: bool) -> vec4f {
-    let level = max(1.0 - log2(max(camera.zoom, 1e-6)), 0.0);
-    return textureSampleLevel(t_sprite, s_sprite, uv, select(level, min(level, 1.0), shadow));
+    let scale = max(
+        f32(textureDimensions(t_sprite).x) / max(f32(textureDimensions(source_indices).x), 1.0),
+        1.0,
+    );
+    let level = max(log2(scale / max(camera.zoom, 1e-6)), 0.0);
+    return textureSampleLevel(
+        t_sprite,
+        s_sprite,
+        uv,
+        select(level, min(level, log2(scale)), shadow),
+    );
 }
 
 // Whether the page bound is an indexed SHP page's HD page (`hd_art::ShpHd`),
@@ -188,13 +197,18 @@ fn shp_hd_covers() -> bool {
     return textureDimensions(source_indices).x <= 1u;
 }
 
+// Texel scale (2.0 or 4.0) of the bound SHP HD page (`batch::shp_hd_4x_ramps`).
+fn shp_hd_scale() -> f32 {
+    return max(round(textureLoad(source_ramps, vec2i(0, 0), 0).r * 255.0), 2.0);
+}
+
 // The texels of an SHP HD page a target pixel at `uv` covers: `low` the first
-// corner of its square and `width` its sides, one to two texels long (`span`
-// texels a target pixel; past 200% zoom one, which blends neighbours
-// linearly). At 100% and 200% the square is whole texels.
+// corner of its square and `width` its sides, one to `shp_hd_scale()` texels
+// long (`span` texels a target pixel). At exact integer zooms the square aligns
+// to whole texels.
 struct HdFootprint { low: vec2f, width: vec2f };
 fn shp_hd_footprint(uv: vec2f, span: vec2f) -> HdFootprint {
-    let width = clamp(span, vec2f(1.0), vec2f(2.0));
+    let width = clamp(span, vec2f(1.0), vec2f(shp_hd_scale()));
     let corner = uv * vec2f(textureDimensions(source_house)) - 0.5 * width;
     let whole = round(corner);
     return HdFootprint(select(corner, whole, abs(corner - whole) < vec2f(0.02)), width);
@@ -203,7 +217,7 @@ fn shp_hd_footprint(uv: vec2f, span: vec2f) -> HdFootprint {
 // The texels a target pixel of an unscaled quad spans, for blitters that take
 // no derivatives.
 fn shp_hd_zoom_span() -> vec2f {
-    return vec2f(2.0 / max(camera.zoom, 1e-6));
+    return vec2f(shp_hd_scale() / max(camera.zoom, 1e-6));
 }
 
 // How much of the target pixel at `uv` an SHP HD page's sprite covers.
@@ -214,14 +228,28 @@ fn shp_hd_cover(uv: vec2f) -> f32 {
     let alone = shp_hd_covers();
     var cover = 0.0;
     var area = 0.0;
-    for (var y = first.y; y < first.y + 3; y++) {
-        let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
-        for (var x = first.x; x < first.x + 3; x++) {
-            let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
-            if wx > 0.001 && wy > 0.001 {
-                let stored = textureLoad(source_house, vec2i(x, y), 0);
-                cover += select(stored.a, stored.r, alone) * wx * wy;
-                area += wx * wy;
+    if print.width.x <= 2.01 && print.width.y <= 2.01 {
+        for (var y = first.y; y < first.y + 3; y++) {
+            let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
+            for (var x = first.x; x < first.x + 3; x++) {
+                let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
+                if wx > 0.001 && wy > 0.001 {
+                    let stored = textureLoad(source_house, vec2i(x, y), 0);
+                    cover += select(stored.a, stored.r, alone) * wx * wy;
+                    area += wx * wy;
+                }
+            }
+        }
+    } else {
+        for (var y = first.y; y < first.y + 5; y++) {
+            let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
+            for (var x = first.x; x < first.x + 5; x++) {
+                let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
+                if wx > 0.001 && wy > 0.001 {
+                    let stored = textureLoad(source_house, vec2i(x, y), 0);
+                    cover += select(stored.a, stored.r, alone) * wx * wy;
+                    area += wx * wy;
+                }
             }
         }
     }
@@ -236,13 +264,26 @@ fn shp_hd_color(uv: vec2f, span: vec2f, source_palette: u32) -> vec4f {
     let first = vec2i(floor(print.low));
     var sum = vec4f(0.0);
     var area = 0.0;
-    for (var y = first.y; y < first.y + 3; y++) {
-        let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
-        for (var x = first.x; x < first.x + 3; x++) {
-            let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
-            if wx > 0.001 && wy > 0.001 {
-                sum += shp_hd_texel(vec2i(x, y), source_palette) * (wx * wy);
-                area += wx * wy;
+    if print.width.x <= 2.01 && print.width.y <= 2.01 {
+        for (var y = first.y; y < first.y + 3; y++) {
+            let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
+            for (var x = first.x; x < first.x + 3; x++) {
+                let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
+                if wx > 0.001 && wy > 0.001 {
+                    sum += shp_hd_texel(vec2i(x, y), source_palette) * (wx * wy);
+                    area += wx * wy;
+                }
+            }
+        }
+    } else {
+        for (var y = first.y; y < first.y + 5; y++) {
+            let wy = min(high.y, f32(y + 1)) - max(print.low.y, f32(y));
+            for (var x = first.x; x < first.x + 5; x++) {
+                let wx = min(high.x, f32(x + 1)) - max(print.low.x, f32(x));
+                if wx > 0.001 && wy > 0.001 {
+                    sum += shp_hd_texel(vec2i(x, y), source_palette) * (wx * wy);
+                    area += wx * wy;
+                }
             }
         }
     }
@@ -425,6 +466,9 @@ fn source_color_rect_fast(uv: vec2f, source_rect: vec4f, index: u32, source_pale
     }
     if source_rgba_mip(source_palette) {
         return rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6));
+    }
+    if source_twin() {
+        return hd_source_color(cover_texel(uv, false), vec4f(0.0), index, source_palette);
     }
     return source_color_at(uv, index, source_palette);
 }

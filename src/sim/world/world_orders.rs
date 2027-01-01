@@ -11,7 +11,8 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::ares_tunnel::is_ares_tunnel;
+use crate::sim::bomb::BombList;
 use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -525,6 +526,10 @@ mod multi_engineer_tests;
 mod passenger_entry_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
+#[path = "transport_passengers_tests.rs"]
+mod transport_passengers_tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
 #[path = "self_deploy_site_tests.rs"]
 mod self_deploy_site_tests;
 
@@ -685,6 +690,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             actor_id,
@@ -713,6 +719,7 @@ pub fn unit_repair_action(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     actor_id: u64,
@@ -727,6 +734,8 @@ pub fn unit_repair_action(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         session.binary_frame(),
@@ -755,6 +764,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -774,6 +785,8 @@ pub fn unit_repair_action_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -804,6 +817,8 @@ pub fn unit_repair_action_with(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         cells.as_ref(),
         overlays,
         binary_frame,
@@ -937,6 +952,8 @@ fn heal_warhead_against<'a>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     cells: Option<&NativeCellQuery<'_>>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -958,7 +975,12 @@ fn heal_warhead_against<'a>(
     ) else {
         return None;
     };
-    combat::combat_weapon::select_weapon_index_against_in_query(
+    let world = combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: None,
+    };
+    combat::phobos_multiweapon::select_weapon_index_against_in_query_with_world(
         rules,
         actor,
         actor_type,
@@ -976,6 +998,7 @@ fn heal_warhead_against<'a>(
         interner,
         cells,
         Some(alliances),
+        Some(&world),
     )
     .and_then(|index| {
         combat::combat_weapon::get_weapon(actor, actor_type, index, entities, rules, interner)
@@ -1073,6 +1096,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             actor_id,
@@ -1110,6 +1134,7 @@ pub fn infantry_heal_action(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     actor_id: u64,
@@ -1123,6 +1148,8 @@ pub fn infantry_heal_action(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         session.binary_frame(),
@@ -1150,6 +1177,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1168,6 +1197,8 @@ pub fn infantry_heal_action_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -1203,6 +1234,8 @@ pub fn infantry_heal_action_with(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         cells.as_ref(),
         overlays,
         binary_frame,
@@ -2020,10 +2053,12 @@ pub fn entry_click_action_with_modifiers(
 ///   answers NoEnter;
 /// - otherwise the target's CAN_LOAD decides (`vt+0x278(0x0F)`,
 ///   [`can_load_query`]): ROGER is Enter, NEGATORY NoEnter, any other
-///   answer leaves the base action (`None`).
+///   answer leaves the base action (`None`). On ROGER, a Phobos
+///   `NoQueueUpToEnter` building overrides Enter with Grind (Repair).
 ///
-/// Ares refuses a `NoManualEnter` target with the Passengers test; its
-/// Infantry hook also admits Ares tunnels, which VERA does not port.
+/// Ares refuses a `NoManualEnter` target with the Passengers test. Its
+/// Infantry and Unit hooks also admit Ares tunnels; the NoQueueUpToEnter
+/// override never applies to Ares tunnels.
 ///
 /// [`can_load_query`]: crate::sim::radio::receive::can_load_query
 fn passenger_click_action(
@@ -2053,9 +2088,8 @@ fn passenger_click_action(
     };
     // Ares 3.0 Infantry 100176E0 (hook 0x51ED8E) also lets him enter a
     // `Tunnel=` building, whatever its Passengers= (`sim::ares_tunnel`).
-    let tunnel = rules.ares()
-        && infantry
-        && ares_tunnel_type(entities, interner, target_id, rules).is_some();
+    let ares_tunnel = is_ares_tunnel(entities, interner, target_id, rules);
+    let tunnel = infantry && ares_tunnel;
     let target_obj = interner.object_type(target.type_ref(), rules)?;
     if !combat::combat_weapon::is_ally_by_object(
         Some(alliances),
@@ -2106,7 +2140,7 @@ fn passenger_click_action(
     {
         return Some(EntryClickAction::NoEnter);
     }
-    match crate::sim::radio::receive::can_load_query(
+    let response = crate::sim::radio::receive::can_load_query(
         occupancy,
         entities,
         interner,
@@ -2115,8 +2149,25 @@ fn passenger_click_action(
         target_id,
         actor_id,
         rules,
-    ) {
-        crate::sim::radio::RadioResponse::Roger => Some(EntryClickAction::Enter),
+    );
+    match response {
+        crate::sim::radio::RadioResponse::Roger => {
+            if rules.phobos()
+                && target.category() == EntityCategory::Structure
+                && target_obj.passengers > 0
+                && target_obj.phobos_no_queue_up_to_enter(rules)
+                && !ares_tunnel
+            {
+                // Phobos hooks 0x51EE36 / 0x740375 run only inside the
+                // CAN_LOAD ROGER branch of the native mouse-over handler:
+                // a NoQueueUpToEnter building answers Repair there instead
+                // of Enter. NEGATORY / no answer keep NoEnter / the stock
+                // base action.
+                Some(EntryClickAction::Grind)
+            } else {
+                Some(EntryClickAction::Enter)
+            }
+        }
         crate::sim::radio::RadioResponse::Negatory => Some(EntryClickAction::NoEnter),
         _ => None,
     }
@@ -2727,7 +2778,7 @@ fn techno_controllable_for(
     }
     let status = entities.status_at(slot);
     if object.spawned
-        || actor.parasite().is_paralyzed(session.binary_frame())
+        || entities.parasite_at(slot).is_paralyzed(session.binary_frame())
         || status.is_warped_out()
         || actor.is_warping_in()
         || actor.seldom.slave.owner().is_some()

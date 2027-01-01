@@ -508,7 +508,13 @@ fn apply_deploy_ammo_change(
         .ammo_mut()
         .is_some_and(|ammo| ammo.change_for_deploy(delta, maximum))
     {
-        entity.start_reloading_ammo(object, now);
+        crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+            &mut substrate.entities,
+            interner,
+            rules,
+            id,
+            now,
+        );
     }
 }
 

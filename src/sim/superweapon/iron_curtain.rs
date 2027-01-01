@@ -677,11 +677,7 @@ fn foot_iron_curtain(
         );
         return;
     }
-    if let Some(eater) = substrate
-        .entities
-        .get(id)
-        .and_then(|entity| entity.parasite().eater())
-    {
+    if let Some(eater) = substrate.entities.parasite(id).eater() {
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::ExitUnit(eater));
         crate::sim::combat::parasite::parasite_force_release(
@@ -700,19 +696,17 @@ fn foot_iron_curtain(
         .entities
         .get(id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules));
-    if let Some((entity, row)) = substrate.entities.get_mut_with_invulnerability(id) {
-        entity.parasite_mut().end_paralysis(frame);
-        let duration = crate::sim::superweapon::invulnerability::ares_curtain_duration(
-            object,
-            duration,
-            InvulnKind::IronCurtain,
-            rules.ares(),
-        );
-        *row = Some(crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
-            crate::sim::timer::CdTimer::started(frame as i32, duration),
-            InvulnKind::IronCurtain,
-        ));
+    if let Some(parasite) = substrate.entities.parasite_mut(id) {
+        parasite.end_paralysis(frame);
     }
+    substrate.entities.techno_iron_curtain(
+        id,
+        object,
+        frame,
+        duration,
+        InvulnKind::IronCurtain,
+        rules.ares(),
+    );
 }
 
 /// Phobos `FootClass_IronCurtain_Organics` (`0x4DEAEE`): the TechnoType's

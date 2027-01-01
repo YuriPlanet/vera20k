@@ -13,6 +13,7 @@ use crate::sim::combat::world_receiver::apply_area_damage;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -157,16 +158,32 @@ pub(crate) fn trigger_explosion_at_waypoint(
     Some(())
 }
 
+/// One in-place weapon/warhead detonation request. `weapon == None` uses the
+/// default bullet and `warhead` with `damage` or zero; `warhead == None` uses
+/// the weapon's own warhead. `impact == None` uses the centre of `cell`.
+#[derive(Clone, Copy, Default)]
+pub struct InPlaceDetonation<'a> {
+    pub weapon: Option<&'a WeaponType>,
+    pub warhead: Option<&'a WarheadType>,
+    pub cell: (i16, i16),
+    pub target: Option<u64>,
+    pub source: Option<u64>,
+    pub firing_house: Option<InternedId>,
+    pub damage: Option<i32>,
+    pub impact: Option<ProjectileCoord>,
+}
+
 impl super::Simulation {
     /// A Wasm module's `DetonateWeapon`: a bullet of `weapon` that is created
-    /// at the centre of `cell`, on a bridge's deck, and explodes there at
-    /// once, as Phobos `WeaponTypeExt::DetonateAt` does. Unlike the trigger
-    /// action above it goes through the Bullet receiver chain, so the
+    /// at `impact` (or the centre of `cell`, on a bridge's deck) and explodes
+    /// there at once, as Phobos `WeaponTypeExt::DetonateAt` does. Unlike the
+    /// trigger action above it goes through the Bullet receiver chain, so the
     /// weapon's radiation, its projectile's shrapnel and its warhead's
     /// effects apply too; a warhead whose arm claims the impact (mind
     /// control, Temporal and so on) deals no area damage, as when fired.
     /// The bullet's target is `target`, an object standing in the cell, or
-    /// the cell. `source` and its house get the credit. A bridge it breaks
+    /// the cell. `source` and its house get the credit; an explicit
+    /// `firing_house` credits that house instead. A bridge it breaks
     /// publishes `BridgeStateChanged`, as a trigger action's damage does.
     /// `false` when the cell has no coordinate.
     ///
@@ -180,51 +197,81 @@ impl super::Simulation {
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
-        weapon: &WeaponType,
-        cell: (i16, i16),
-        target: Option<u64>,
-        source: Option<u64>,
+        request: InPlaceDetonation<'_>,
         frame_effects: &mut super::FrameEffects<'_>,
     ) -> bool {
-        let Some([x, y, z]) = trigger_cell_coord(self.map.resolved_terrain.as_ref(), cell) else {
-            return false;
+        let impact = match request.impact {
+            Some(impact) => impact,
+            None => {
+                let Some([x, y, z]) =
+                    trigger_cell_coord(self.map.resolved_terrain.as_ref(), request.cell)
+                else {
+                    return false;
+                };
+                ProjectileCoord::new(x, y, z)
+            }
         };
-        let Some(warhead) = rules.weapon_warhead(weapon) else {
-            return true;
+        let warhead = match request.warhead {
+            Some(warhead) => warhead,
+            None => {
+                let Some(weapon) = request.weapon else {
+                    return true;
+                };
+                let Some(warhead) = rules.weapon_warhead(weapon) else {
+                    return true;
+                };
+                warhead
+            }
         };
-        let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
+        let source_house = request.firing_house.or_else(|| {
+            request
+                .source
+                .and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()))
+        });
         let parasite = projectile_special_detonation_action(
             SpecialDetonationFlags::of(warhead),
             SpecialDetonationTarget::default(),
         ) == SpecialDetonationAction::Parasite;
-        let source_id = source.filter(|_| !parasite).unwrap_or(RAD_NO_ATTACKER);
-        let payload = ProjectilePayload::new(
-            weapon.damage,
+        let source_id = request
+            .source
+            .filter(|_| !parasite)
+            .unwrap_or(RAD_NO_ATTACKER);
+        let damage = request
+            .damage
+            .unwrap_or_else(|| request.weapon.map_or(0, |weapon| weapon.damage));
+        let projectile = request
+            .weapon
+            .and_then(|weapon| weapon.projectile.as_deref())
+            .map(|name| self.interner.intern(name));
+        let bright = request
+            .weapon
+            .map_or(warhead.bright, |weapon| weapon.bright);
+        let mut payload = ProjectilePayload::new(
+            damage,
             self.interner.intern(&warhead.id),
-            weapon
-                .projectile
-                .as_deref()
-                .map(|name| self.interner.intern(name)),
-            weapon.bright,
-        )
-        .with_installed_weapon(Some(self.interner.intern(&weapon.id)))
-        .with_source_house(source_house);
+            projectile,
+            bright,
+        );
+        if let Some(weapon) = request.weapon {
+            payload = payload.with_installed_weapon(Some(self.interner.intern(&weapon.id)));
+        }
+        payload = payload.with_source_house(source_house);
         let detonation = ProjectileDetonation {
             // No bullet flies: like the other shots exploded in place, it
             // stands at its target, or nowhere for a cell.
-            projectile_id: target.unwrap_or(0),
+            projectile_id: request.target.unwrap_or(0),
             source_id,
-            target: target.map_or_else(
+            target: request.target.map_or_else(
                 || {
                     ProjectileTarget::looked_up_cell(
                         self.map.resolved_terrain.as_ref(),
-                        cell.0 as u16,
-                        cell.1 as u16,
+                        request.cell.0 as u16,
+                        request.cell.1 as u16,
                     )
                 },
                 ProjectileTarget::Entity,
             ),
-            impact: ProjectileCoord::new(x, y, z),
+            impact,
             payload,
             reason: ProjectileDetonationReason::ModuleWeapon,
         };

@@ -219,9 +219,12 @@ pub(crate) fn prepare<'a>(
                     // Small hits can be lethal together.
                     incoming_damage = incoming_damage.saturating_add(damage);
                     let fighting = u.mission == Some(MissionType::Attack) || out_with_attack(state, u.id);
-                    // A deployed infantryman's escape move also packs up the weapon.
-                    let missile = infantry && u.deployed && matches!(b.profile, ImpactProfile::Rocket { .. });
-                    return if going || !fighting || missile {
+                    // A field guard must pack up before the missile arrives.
+                    // Other deployed infantry still weigh the incoming damage.
+                    let field_guard = infantry && u.deployed
+                        && matches!(b.profile, ImpactProfile::Rocket { .. })
+                        && super::fields::site(sim, rules, profiles, u.type_id, Some(u.id)).is_some();
+                    return if going || !fighting || field_guard {
                         damage > 0
                     } else {
                         worth_dodging(incoming_damage, u.hp)
@@ -580,15 +583,25 @@ fn an_attacker_ignores_scratches_but_a_dodge_once_begun_is_finished() {
 
     sim.set_logic_order_for_test(vec![tank, missiles[0]]);
     let guard = sim.spawn_object("DESO", "Russians", 46, 45, 0, rules).unwrap();
+    let gi = sim.spawn_object("E1", "Russians", 46, 47, 0, rules).unwrap();
     sim.entity_mut_for_test(guard).unwrap().mission_leaf
         .set_infantry_doing_verified(crate::sim::commander_bridge::fixtures::DO_DEPLOYED).unwrap();
+    sim.entity_mut_for_test(gi).unwrap().mission_leaf
+        .set_infantry_doing_verified(crate::sim::commander_bridge::fixtures::DO_DEPLOYED).unwrap();
     let mut defense = View::read(&sim, rules, &profiles, owner, false, false).unwrap();
-    let posted = defense.own.iter_mut().find(|u| u.id == guard).unwrap();
-    assert!(posted.deployed);
-    posted.mission = Some(MissionType::Attack);
-    posted.hp = 10000;
+    for id in [guard, gi] {
+        let posted = defense.own.iter_mut().find(|u| u.id == id).unwrap();
+        assert!(posted.deployed);
+        posted.mission = Some(MissionType::Attack);
+        posted.hp = 10000;
+    }
     let response = prepare(&sim, rules, &profiles, &defense, &fresh, true);
     assert!(response.trips.iter().any(|(id, order)| *id == guard && order.kind == EVACUATE));
+    let damage = incoming_impacts(&sim, rules)[0].forecast(&sim, rules, gi).unwrap();
+    assert!(damage > 0 && !worth_dodging(damage, 10000));
+    assert!(!response.assigned.contains(&gi), "ordinary deployed infantry keep firing");
+    defense.own.iter_mut().find(|u| u.id == gi).unwrap().hp = damage * 8;
+    assert!(prepare(&sim, rules, &profiles, &defense, &fresh, true).assigned.contains(&gi));
     let hit = incoming_impacts(&sim, rules)[0].forecast(&sim, rules, tank).unwrap();
     assert!(hit > 0);
     let own = view.own.iter_mut().find(|u| u.id == tank).unwrap();

@@ -101,6 +101,9 @@ pub fn render_pause_menu_shell(
             let id = u16::try_from(id).ok()?;
             if let Some(button) = template.button(id) {
                 return Some(match button {
+                    PauseMenuButton::CheatMenu if menus.pause_cheat_menu() == Some(true) => {
+                        crate::i18n::tr("VERA:CheatMenuOn")
+                    }
                     PauseMenuButton::SharedPause => {
                         shared_pause.map(crate::i18n::tr).unwrap_or_default()
                     }

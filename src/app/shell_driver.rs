@@ -1591,14 +1591,18 @@ impl App {
                 target_os = "android"
             ))]
             Purpose::UseCopilot(file) => {
-                if yes {
+                if let Some(pick) = super::shell_skirmish::CopilotPick::after_download(
+                    file,
+                    yes,
+                    state.settings.copilot(),
+                ) {
                     super::shell_skirmish::select_copilot_from_skirmish(
                         &state.platform.window,
                         &state.config,
                         &mut state.frontend.skirmish_shell_state,
                         &mut state.process_assets,
                         &mut state.settings,
-                        super::shell_skirmish::CopilotPick::Use(file),
+                        pick,
                     );
                 }
             }
@@ -1619,7 +1623,7 @@ impl App {
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.strings,
-                    &state.settings,
+                    &mut state.settings,
                     on_mods_page,
                     &removal,
                     yes,

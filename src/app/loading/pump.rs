@@ -1290,6 +1290,11 @@ fn campaign_personal_rules(
     rules.set_unit_rebalance(false);
     rules.set_dropship_loadout(false);
     rules.set_production_queue_limit(0);
+    rules.set_crate_maximum(0);
+    rules.set_crate_minimum(0);
+    rules.set_crate_regen_minutes(0);
+    rules.set_tiberium_value_percent(100);
+    rules.set_tiberium_growth_percent(100);
     rules.set_automation_allowed(false);
     rules
 }

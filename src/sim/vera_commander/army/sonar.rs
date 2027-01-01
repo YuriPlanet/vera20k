@@ -103,10 +103,7 @@ pub(super) fn direct(
         .iter()
         .filter(|u| {
             rescue && matches!(u.kind, Kind::Naval | Kind::Transport)
-                && sim
-                    .entities()
-                    .get(u.id)
-                    .is_some_and(|e| e.parasite().eater().is_some())
+                && sim.entities().parasite(u.id).eater().is_some()
         })
         .collect();
     if rescue && victims.is_empty() { return; }
@@ -127,7 +124,7 @@ pub(super) fn direct(
         else {
             return true;
         };
-        if entity.parasite().eater().is_some() {
+        if sim.entities().parasite(s.id).eater().is_some() {
             return true;
         }
         let Some(p) = profiles.get(s.type_id) else {
@@ -260,9 +257,8 @@ fn rescue_targets_the_grabbed_hull_then_stops() {
     let mut state = ArmyState::default();
     for grabbed in [true, false] {
         sim.entities_mut_for_test()
-            .get_mut(carrier)
+            .parasite_mut(carrier)
             .unwrap()
-            .parasite_mut()
             .set_eater_for_test(grabbed.then_some(500));
         let mut orders = Orders::new(view.owner, 0, view.frame);
         let mut fleet = vec![&ship];

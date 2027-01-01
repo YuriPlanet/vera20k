@@ -2050,7 +2050,7 @@ pub(crate) fn plan_with_roster(
         }
     }
     if !situation.save_for_mcv && !situation.wants_mcv && (!situation.income_inactive || view.own.iter().any(|u|
-        sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_some()))) {
+        sim.entities().parasite(u.id).eater().is_some())) {
         use super::army::counterbattery::{hunter, same_sea, specialist};
         // Start a small screen before the first salvo. Count threats and
         // available interceptors separately for each connected body of water.
@@ -2158,9 +2158,7 @@ pub(crate) fn plan_with_roster(
                 .count();
             let active = defenders()
                 .filter(|u| {
-                    sim.entities()
-                        .get(u.id)
-                        .is_some_and(|s| s.parasite().class().is_some())
+                    sim.entities().parasite(u.id).class().is_some()
                 })
                 .count();
             if active >= contact_slots(ranged, enemies.len(), launchers) {
@@ -2208,7 +2206,7 @@ pub(crate) fn plan_with_roster(
                                 && sim
                                     .entities()
                                     .get(e.id)
-                                    .is_some_and(|s| s.parasite().eater().is_none())
+                                    .is_some_and(|s| sim.entities().parasite(s.stable_id()).eater().is_none())
                         })
                         .count();
                     if active + pending >= contact_slots(ranged, victims, launchers) {
@@ -2234,14 +2232,14 @@ pub(crate) fn plan_with_roster(
                 let here = |cell| same_sea(sim, yard, cell);
                 let fleet: Vec<_> = view.army().filter(|u| u.kind == Kind::Naval && here(u.cell)).collect();
                 let caught: Vec<_> = view.own.iter().filter(|u| matches!(u.kind, Kind::Naval | Kind::Transport) && here(u.cell)
-                    && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_some())).collect();
+                    && sim.entities().parasite(u.id).eater().is_some()).collect();
                 let grabbed = !caught.is_empty();
                 if raided && !grabbed && fleet.is_empty() { continue; }
                 let grapplers = view.contacts().any(|e| e.kind == Kind::Naval && here(e.cell)
-                    && sim.entities().get(e.id).is_some_and(|s| s.parasite().class().is_some() || profiles.get(e.type_id).is_some_and(|p| p.naval && p.parasite)));
+                    && sim.entities().get(e.id).is_some_and(|s| sim.entities().parasite(s.stable_id()).class().is_some() || profiles.get(e.type_id).is_some_and(|p| p.naval && p.parasite)));
                 let rescuers: Vec<_> = fleet.iter().filter(|u| {
                     !u.docked && profiles.get(u.type_id).is_some_and(|p| u.hp > p.hp / 2)
-                        && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()
+                        && sim.entities().get(u.id).is_some_and(|e| sim.entities().parasite(e.stable_id()).eater().is_none()
                             && sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
                                 super::army::sonar::wave(ty, rules, e.veterancy.rank()).is_some()))
                 }).collect();

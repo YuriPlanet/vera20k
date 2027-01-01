@@ -122,6 +122,7 @@ pub struct SkirmishShellState {
     /// right panel rather than large under the player rows.
     panel_map: bool,
     selected_mode_allies_allowed: bool,
+    build_off_ally_locked: bool,
     selected_mode_must_ally: bool,
     /// Whether the selected mode's class admits observers.
     selected_mode_observers_allowed: bool,
@@ -499,18 +500,9 @@ impl SkirmishShellState {
         &self.selected_copilot
     }
 
-    /// Discovered co-pilot files plus any saved selection whose file is currently
-    /// absent from `Copilots/`, so the dropdown still shows and can clear it.
+    /// A saved name is not an installed module.
     pub fn copilot_files(&self) -> Vec<&str> {
-        let mut files: Vec<&str> = self.copilots.iter().map(String::as_str).collect();
-        if !self.selected_copilot.is_empty()
-            && !files
-                .iter()
-                .any(|file| file.eq_ignore_ascii_case(&self.selected_copilot))
-        {
-            files.push(self.selected_copilot.as_str());
-        }
-        files
+        self.copilots.iter().map(String::as_str).collect()
     }
 
     /// Only while a co-pilot can play the next match: one is picked, still
@@ -597,7 +589,9 @@ impl SkirmishShellState {
             SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy,
             SkirmishCheckboxId::CratesAppear0x696 => self.crates,
             SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons,
-            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally,
+            SkirmishCheckboxId::BuildOffAlly0x69d => {
+                self.build_off_ally && !self.build_off_ally_locked
+            }
         }
     }
 
@@ -614,7 +608,11 @@ impl SkirmishShellState {
             SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy = on,
             SkirmishCheckboxId::CratesAppear0x696 => self.crates = on,
             SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons = on,
-            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally = on,
+            SkirmishCheckboxId::BuildOffAlly0x69d => {
+                if !self.build_off_ally_locked {
+                    self.build_off_ally = on;
+                }
+            }
         }
     }
 
