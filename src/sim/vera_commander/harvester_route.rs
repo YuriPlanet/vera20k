@@ -108,13 +108,6 @@ pub(crate) const LOSS_AVOID_FRAMES: u32 = 5400;
 /// commits to a way yet (`|_, _| false`).
 pub(crate) type Opens<'a> = &'a dyn Fn(Reach, (u16, u16)) -> bool;
 
-/// One harvestable ore cell in the map survey.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RawOre {
-    cell: OreCell,
-    gem: bool,
-}
-
 /// Dense bounding-box index mapping ore cells to field indices (`u32::MAX` = none),
 /// falling back to a `BTreeMap` only if coordinates span more than `MAX_DENSE_CELLS`.
 #[derive(Clone, Debug, Default)]
@@ -271,6 +264,7 @@ pub(crate) struct OreCell {
     pub bales: i64,
     /// What one of its bales is worth (`Value=`).
     pub bale_value: i64,
+    gem: bool,
 }
 
 /// One ore field: ore cells no more than `FIELD_GAP` apart.
@@ -286,7 +280,8 @@ pub(crate) struct Field {
 }
 
 impl Field {
-    fn new(cells: Vec<OreCell>, gem_bales: i64) -> Self {
+    fn new(cells: Vec<OreCell>) -> Self {
+        let gem_bales = cells.iter().filter(|c| c.gem).map(|c| c.bales).sum();
         let bales = cells.iter().map(|cell| cell.bales).sum();
         let value = cells.iter().map(|cell| cell.bales * cell.bale_value).sum();
         let bounds = cells.iter().fold(
@@ -342,7 +337,7 @@ impl Field {
 
 /// Harvestable raw ore cells inside the playfield and not on structural high
 /// bridge spans. Shared by the commanders thinking this frame.
-fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
+fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<OreCell> {
     let (Some(terrain), Some(overlays)) = (sim.resolved_terrain(), sim.overlay_grid()) else {
         return Vec::new();
     };
@@ -406,12 +401,10 @@ fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
             if bale_value <= 0 {
                 continue;
             }
-            raw.push(RawOre {
-                cell: OreCell {
-                    cell: (x, y),
-                    bales,
-                    bale_value,
-                },
+            raw.push(OreCell {
+                cell: (x, y),
+                bales,
+                bale_value,
                 gem,
             });
         }
@@ -422,8 +415,8 @@ fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
 /// Clusters ore cells no more than `FIELD_GAP` apart into fields in top-row
 /// order, removing each cell from the open grid when pushed so no cell is
 /// queued more than once.
-fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
-    let mut entries: Vec<RawOre> = raw.collect();
+fn cluster_fields(raw: impl Iterator<Item = OreCell>) -> Vec<Field> {
+    let mut entries: Vec<OreCell> = raw.collect();
     if entries.is_empty() {
         return Vec::new();
     }
@@ -432,7 +425,7 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
     let mut max_x = 0u16;
     let mut max_y = 0u16;
     for entry in &entries {
-        let (x, y) = entry.cell.cell;
+        let (x, y) = entry.cell;
         min_x = min_x.min(x);
         min_y = min_y.min(y);
         max_x = max_x.max(x);
@@ -441,22 +434,18 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
     let width = usize::from(max_x - min_x) + 1;
     let height = usize::from(max_y - min_y) + 1;
     if width.saturating_mul(height) > MAX_DENSE_CELLS {
-        let mut ore: BTreeMap<(u16, u16), RawOre> = entries
+        let mut ore: BTreeMap<(u16, u16), OreCell> = entries
             .into_iter()
-            .map(|entry| ((entry.cell.cell.1, entry.cell.cell.0), entry))
+            .map(|entry| ((entry.cell.1, entry.cell.0), entry))
             .collect();
         let mut fields = Vec::new();
         while let Some((&first_key, _)) = ore.iter().next() {
             let first = ore.remove(&first_key).expect("peeked first ore cell");
             let mut cells = Vec::new();
-            let mut gem_bales = 0;
             let mut open = vec![first];
             while let Some(entry) = open.pop() {
-                if entry.gem {
-                    gem_bales += entry.cell.bales;
-                }
-                let at = entry.cell.cell;
-                cells.push(entry.cell);
+                let at = entry.cell;
+                cells.push(entry);
                 let (x, y) = (i32::from(at.0), i32::from(at.1));
                 for dy in -FIELD_GAP..=FIELD_GAP {
                     for dx in -FIELD_GAP..=FIELD_GAP {
@@ -471,43 +460,39 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
                 }
             }
             cells.sort_by_key(|cell| (cell.cell.1, cell.cell.0));
-            fields.push(Field::new(cells, gem_bales));
+            fields.push(Field::new(cells));
         }
         return fields;
     }
     // Sort stably by `(y, x)` so seeds are discovered in exact top-row order,
     // keeping the last entry if duplicate coordinates appear.
-    entries.sort_by_key(|entry| (entry.cell.cell.1, entry.cell.cell.0));
+    entries.sort_by_key(|entry| (entry.cell.1, entry.cell.0));
     let mut grid = vec![u32::MAX; width * height];
     for (idx, entry) in entries.iter().enumerate() {
-        let gx = usize::from(entry.cell.cell.0 - min_x);
-        let gy = usize::from(entry.cell.cell.1 - min_y);
+        let gx = usize::from(entry.cell.0 - min_x);
+        let gy = usize::from(entry.cell.1 - min_y);
         grid[gy * width + gx] = idx as u32;
     }
     let mut fields = Vec::new();
-    let mut open: Vec<RawOre> = Vec::new();
+    let mut open: Vec<OreCell> = Vec::new();
     let min_x_i = i32::from(min_x);
     let min_y_i = i32::from(min_y);
     let width_i = width as i32;
     let height_i = height as i32;
     for (seed_idx, seed_entry) in entries.iter().enumerate() {
-        let sx = usize::from(seed_entry.cell.cell.0 - min_x);
-        let sy = usize::from(seed_entry.cell.cell.1 - min_y);
+        let sx = usize::from(seed_entry.cell.0 - min_x);
+        let sy = usize::from(seed_entry.cell.1 - min_y);
         let seed_pos = sy * width + sx;
         if grid[seed_pos] != seed_idx as u32 {
             continue;
         }
         grid[seed_pos] = u32::MAX;
         let mut cells = Vec::new();
-        let mut gem_bales = 0;
         open.clear();
         open.push(*seed_entry);
         while let Some(entry) = open.pop() {
-            if entry.gem {
-                gem_bales += entry.cell.bales;
-            }
-            let at = entry.cell.cell;
-            cells.push(entry.cell);
+            let at = entry.cell;
+            cells.push(entry);
             let gx = i32::from(at.0) - min_x_i;
             let gy = i32::from(at.1) - min_y_i;
             let y0 = (gy - FIELD_GAP).max(0);
@@ -527,7 +512,7 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
             }
         }
         cells.sort_by_key(|cell| (cell.cell.1, cell.cell.0));
-        fields.push(Field::new(cells, gem_bales));
+        fields.push(Field::new(cells));
     }
     fields
 }
@@ -656,6 +641,21 @@ impl Threats {
                 .collect(),
             frame,
         }
+    }
+
+    // A long seam can touch both bases. Weigh only ore served by a
+    // working dock and clear of every enemy doorstep. Do not credit
+    // unsafe cells toward the load, its value or the number of workers.
+    fn home_end(&self, field: &Field, docks: &[(u16, u16)]) -> Option<Field> {
+        let cells: Vec<_> = field.cells.iter().copied().filter(|c| {
+            crate::sim::commander_bridge::refinery_serves_ore(docks, c.cell)
+                && self.bases.iter().all(|&b| distance_sq(b, c.cell) > DOORSTEP_CELLS.pow(2))
+        }).collect();
+        if cells.is_empty() {
+            return None;
+        }
+        let local = Field::new(cells);
+        self.danger(&local).is_none().then_some(local)
     }
 
     /// Why `field` is not safe, if it is not.
@@ -1481,6 +1481,7 @@ pub(super) fn route(
         due,
         &read.fields,
         &read.cell_index,
+        adaptive,
     );
 }
 
@@ -1501,6 +1502,7 @@ fn send(
     mut due: Vec<(usize, Why)>,
     fields: &[Field],
     cell_fields: &CellFieldGrid,
+    adaptive: bool,
 ) {
     let frame = view.frame;
     // Spent: on a field that holds less than it has room for.
@@ -1536,6 +1538,13 @@ fn send(
     let threats = Threats::read(view, memory, profiles, &routes.losses);
     let dangers: Vec<Option<Danger>> = fields.iter().map(|field| threats.danger(field)).collect();
     let refineries = refineries(view, profiles);
+    let local: Vec<_> = fields.iter().zip(&dangers).map(|(field, danger)| {
+        if adaptive && *danger == Some(Danger::Doorstep) {
+            threats.home_end(field, &refineries)
+        } else {
+            None
+        }
+    }).collect();
     let jump_range = i64::from(rules.general.chrono_harv_too_far_distance.max(0));
     // Who actively works or heads for each field, and the remaining room they
     // still need from it. Precomputed in O(H) for O(1) lookup per field.
@@ -1596,9 +1605,11 @@ fn send(
         let mut best: Option<Choice> = None;
         let mut current: Option<Choice> = None;
         for (field, field_data) in fields.iter().enumerate() {
-            if dangers[field].is_some() {
-                continue;
-            }
+            let field_data = match &local[field] {
+                Some(part) => part,
+                None if dangers[field].is_some() => continue,
+                None => field_data,
+            };
             let (count, claimed_total) = field_load[field];
             let (others, claimed) = if at == Some(field) {
                 (count - 1, claimed_total - room)
@@ -1617,7 +1628,9 @@ fn send(
             ) else {
                 continue;
             };
-            if at == Some(field) {
+            if at == Some(field) && local[field].as_ref().is_none_or(|part| {
+                routes.trips.get(&id).is_some_and(|&to| part.within(to, 0))
+            }) {
                 current = Some(choice);
             }
             if best.is_none_or(|top| {
@@ -1647,7 +1660,7 @@ fn send(
             );
             continue;
         }
-        if why == Why::Spent && at == Some(best.field) {
+        if why == Why::Spent && at == Some(best.field) && local[best.field].is_none() {
             if let Some(tracked) = routes.harvesters.get_mut(&id) {
                 tracked.sent = Some(frame);
             }
@@ -1671,7 +1684,7 @@ fn send(
             ),
         )]);
         if log_on {
-            let field = &fields[best.field];
+            let field = local[best.field].as_ref().unwrap_or(&fields[best.field]);
             let was = match at.map(|field| (field, dangers[field])) {
                 Some((_, Some(danger))) => format!(", away from {}", danger.says()),
                 Some((field, None)) if field != best.field => {
@@ -1760,22 +1773,18 @@ fn note_losses(
 mod dense_cluster_tests {
     use super::*;
 
-    fn reference_cluster(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
-        let mut ore: BTreeMap<(u16, u16), RawOre> = raw
-            .map(|entry| ((entry.cell.cell.1, entry.cell.cell.0), entry))
+    fn reference_cluster(raw: impl Iterator<Item = OreCell>) -> Vec<Field> {
+        let mut ore: BTreeMap<(u16, u16), OreCell> = raw
+            .map(|entry| ((entry.cell.1, entry.cell.0), entry))
             .collect();
         let mut fields = Vec::new();
         while let Some((&first_key, _)) = ore.iter().next() {
             let first = ore.remove(&first_key).expect("peeked first ore cell");
             let mut cells = Vec::new();
-            let mut gem_bales = 0;
             let mut open = vec![first];
             while let Some(entry) = open.pop() {
-                if entry.gem {
-                    gem_bales += entry.cell.bales;
-                }
-                let at = entry.cell.cell;
-                cells.push(entry.cell);
+                let at = entry.cell;
+                cells.push(entry);
                 let (x, y) = (i32::from(at.0), i32::from(at.1));
                 for dy in -FIELD_GAP..=FIELD_GAP {
                     for dx in -FIELD_GAP..=FIELD_GAP {
@@ -1790,7 +1799,7 @@ mod dense_cluster_tests {
                 }
             }
             cells.sort_by_key(|cell| (cell.cell.1, cell.cell.0));
-            fields.push(Field::new(cells, gem_bales));
+            fields.push(Field::new(cells));
         }
         fields
     }
@@ -1808,12 +1817,10 @@ mod dense_cluster_tests {
             let y = 5 + next(40) as u16;
             let bales = 1 + i64::from(next(12));
             let gem = next(4) == 0;
-            raw.push(RawOre {
-                cell: OreCell {
-                    cell: (x, y),
-                    bales,
-                    bale_value: if gem { 50 } else { 25 },
-                },
+            raw.push(OreCell {
+                cell: (x, y),
+                bales,
+                bale_value: if gem { 50 } else { 25 },
                 gem,
             });
         }

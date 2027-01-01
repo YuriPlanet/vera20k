@@ -805,11 +805,6 @@ fn a_harvester_on_a_spent_field_moves_on() {
 // -- The exact branches -----------------------------------------------------
 
 fn field(cells: &[((u16, u16), i64, i64)]) -> Field {
-    let gems = cells
-        .iter()
-        .filter(|&&(_, _, value)| value == 50)
-        .map(|&(_, bales, _)| bales)
-        .sum();
     Field::new(
         cells
             .iter()
@@ -817,9 +812,9 @@ fn field(cells: &[((u16, u16), i64, i64)]) -> Field {
                 cell,
                 bales,
                 bale_value,
+                gem: bale_value == 50,
             })
             .collect(),
-        gems,
     )
 }
 
@@ -2523,4 +2518,43 @@ fn a_deployed_miner_respects_the_production_modules_rally_orders() {
         vera20k_wasm_ext_abi::Status::Ok,
     );
     assert!(!escapes(&sim));
+}
+
+#[test]
+fn a_shared_seam_keeps_its_safe_home_ore_in_the_trip_comparison() {
+    let rules = rules();
+    let far = (16, 51);
+    let (mut sim, owner) = arena(&rules, &[ORE, (25, 31), (30, 31), far], &[], &[]);
+    sim.spawn_object("GACNST", "Americans", 39, 31, 0, &rules).unwrap();
+    let id = harvester(&mut sim, &rules, PAD, MissionType::Harvest, MinerState::SearchOre, 0);
+    let mut options = tuning(true);
+    for adaptive in [false, true] {
+        options.next_gen = adaptive;
+        let mut routes = Routes::default();
+        let orders = sent(&sim, &rules, owner, &options, &mut explored_state(), &mut routes);
+        let &at = routes.trips_for_test().get(&id).unwrap();
+        assert!(near(at, if adaptive { ORE } else { far }), "{adaptive} {at:?} {orders:?}");
+        assert!(super::distance_sq(at, (39,31)) > super::DOORSTEP_CELLS.pow(2));
+    }
+}
+
+#[test]
+fn home_ore_does_not_borrow_richness_or_safety_from_the_far_side() {
+    let rules = rules();
+    let (sim, owner) = arena(&rules, &[], &[], &[]);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let v = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let mut t = Threats::read(&v, &view::Memory::default(), &profiles, &[]);
+    let local = field(&[((18, 31), 4, 25), ((20, 31), 4, 25), ((22, 31), 12, 50)]);
+    t.bases.push((38, 31));
+    assert_eq!(t.danger(&local), Some(Danger::Doorstep));
+    let docks = &[(16, 31)];
+    let safe = t.home_end(&local, docks).unwrap();
+    assert_eq!((safe.bales, safe.value, safe.gem_bales), (8, 200, 0));
+    assert!(t.home_end(&local, &[]).is_none());
+    t.defenses.push(((20, 32), 5));
+    assert!(t.home_end(&local, docks).is_none());
+    t.defenses.clear();
+    t.bases.push((33, 31));
+    assert!(t.home_end(&local, docks).is_none());
 }
