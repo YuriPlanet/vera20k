@@ -217,7 +217,9 @@
 //! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
 //! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
 //! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
-//! `Psychedelic.StackingMode`), and the transport/passenger keys
+//! `Psychedelic.StackingMode`), the extended Gattling rate-down keys (a
+//! TechnoType's `RateDown.Delay`, `RateDown.Reset`, `RateDown.Cover.Value` and
+//! `RateDown.Cover.AmmoBelow`), and the transport/passenger keys
 //! (`PassengerDeletion.*` with its `[General]` defaults, a TechnoType's
 //! `OpenTopped.*`/`ReloadInTransport`/`Passengers.SyncOwner*` with their
 //! `[General]` defaults, `Ammo.Shared*`, and a TechnoType's `OpenTransport.*`

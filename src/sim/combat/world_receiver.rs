@@ -1501,16 +1501,34 @@ fn commit_entity(
             }
             receiver_entry_stages::ParasiteOutcome::Sonic { eater } => {
                 world.parasite_release(eater, ParasiteRelease::Exit, rules, run.effects());
-                if target.attacker_id != RAD_NO_ATTACKER
-                    && let Some(event) = drop_target(
+                if target.attacker_id != RAD_NO_ATTACKER {
+                    let (event, assigned) = drop_target(
                         &mut world.substrate.entities,
                         &world.trigger_runtime,
                         target.attacker_id,
                         false,
                         rules,
-                    )
-                {
-                    world.raise_module_event(rules, run.effects(), event);
+                    );
+                    if assigned {
+                        crate::sim::combat::gattling::apply_rate_down_target_reset(
+                            &mut world.substrate.entities,
+                            &world.interner,
+                            &world.session,
+                            &world.fog,
+                            &world.house_alliances,
+                            &mut world.sound_events,
+                            &world.houses,
+                            world.map.resolved_terrain.as_ref(),
+                            &world.super_weapons,
+                            &world.terrain_objects,
+                            target.attacker_id,
+                            rules,
+                            run.effects(),
+                        );
+                    }
+                    if let Some(event) = event {
+                        world.raise_module_event(rules, run.effects(), event);
+                    }
                 }
             }
         }

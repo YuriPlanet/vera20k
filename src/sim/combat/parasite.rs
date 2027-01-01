@@ -478,13 +478,30 @@ impl Simulation {
             // (`0x0062A3D4`) also clear the archive target; the AttachTo
             // refusal (`0x0062AA96..0x0062AAC9`) keeps it.
             if !mega_mission(&self.substrate.entities, owner).is_attack_move() {
-                let changed = drop_target(
+                let (changed, assigned) = drop_target(
                     &mut self.substrate.entities,
                     &self.trigger_runtime,
                     owner,
                     cause != ParasiteRelease::Refused,
                     rules,
                 );
+                if assigned {
+                    crate::sim::combat::gattling::apply_rate_down_target_reset(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.super_weapons,
+                        &self.terrain_objects,
+                        owner,
+                        rules,
+                        effects,
+                    );
+                }
                 if let Some(event) = changed {
                     self.raise_module_event(rules, effects, event);
                 }
@@ -518,24 +535,26 @@ impl Simulation {
 }
 
 /// Clear `id`'s Target, and its archive target with `archive`. Answers the
-/// Wasm module `TargetChanged` (`ext_modules::control`) the caller raises.
-#[must_use = "raise it (Simulation::raise_module_event)"]
+/// Wasm module `TargetChanged` (`ext_modules::control`) the caller raises and
+/// whether the bare target store was admitted.
+#[must_use = "raise the event and run the target-set hook"]
 pub(super) fn drop_target(
     entities: &mut EntityStore,
     triggers: &TriggerRuntime,
     id: u64,
     archive: bool,
     rules: &RuleSet,
-) -> Option<ModuleEvent> {
+) -> (Option<ModuleEvent>, bool) {
     let before = module_target_before(entities, triggers, id);
     let mission = entities.mission(id);
+    let mut assigned = false;
     if let (Some(mission), Some((entity, attack_target, passive_scan))) =
         (mission, entities.get_mut_with_target_and_passive_scan(id))
     {
         if archive {
             entity.set_archive_target(None);
         }
-        crate::sim::mission::concrete_effects::represented_assign_target(
+        assigned = crate::sim::mission::concrete_effects::represented_assign_target(
             entity,
             mission,
             attack_target,
@@ -545,7 +564,10 @@ pub(super) fn drop_target(
             rules.keeps_interrupted_burst(),
         );
     }
-    ModuleEvent::target_changed(triggers, entities, id, before)
+    (
+        ModuleEvent::target_changed(triggers, entities, id, before),
+        assigned,
+    )
 }
 
 /// AttachTo refusal `0x0062AA02..0x0062AA2E`: Unlimbo at the centre of the

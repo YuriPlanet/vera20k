@@ -2007,6 +2007,9 @@ impl ObjectType {
             // Retained per-pass flag/table from the ordered Rules owner.
             is_gattling: false,
             gattling_stages: Default::default(),
+            phobos_rate_down: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_rate_down::PhobosRateDown::read(section)
+            }),
             turret_count: 0,
             has_turret_tooltips: section.read_bool("HasTurretTooltips", false),
             drainable: section.read_bool("Drainable", false),

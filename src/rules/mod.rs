@@ -203,6 +203,10 @@ pub mod phobos_power_plant_enhancer;
 mod phobos_prone_speed_tests;
 pub mod phobos_psychedelic;
 pub mod phobos_radiation;
+pub mod phobos_rate_down;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_rate_down_tests.rs"]
+mod phobos_rate_down_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_reinforcement_spawn_tests.rs"]
 mod phobos_reinforcement_spawn_tests;

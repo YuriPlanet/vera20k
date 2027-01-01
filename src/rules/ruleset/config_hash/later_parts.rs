@@ -110,6 +110,17 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         fold: fold_phobos_initial_strength,
     },
     DigestPart {
+        tag: "phobos-rate-down-v1",
+        under: 0x8606_BD7C,
+        keys: &[
+            "RateDown.Delay",
+            "RateDown.Reset",
+            "RateDown.Cover.Value",
+            "RateDown.Cover.AmmoBelow",
+        ],
+        fold: fold_phobos_rate_down,
+    },
+    DigestPart {
         tag: "phobos-transport-passengers-v1",
         under: 0xB73C_7FE7,
         keys: &[
@@ -355,6 +366,32 @@ fn fold_phobos_initial_strength(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
         b"initial-strength-cloning".hash(hasher);
         cloning_initial_strengths.hash(hasher);
     }
+}
+
+/// Phobos extended Gattling rate-down keys. Non-default type values fold the
+/// type table; stock values fold nothing.
+fn fold_phobos_rate_down(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let changed = rules
+        .object_list
+        .iter()
+        .any(|object| object.phobos_rate_down != Default::default());
+    if !changed {
+        return;
+    }
+    rules
+        .object_list
+        .iter()
+        .map(|object| {
+            (
+                (object.category, object.id.to_ascii_uppercase()),
+                object.phobos_rate_down,
+            )
+        })
+        .collect::<BTreeMap<_, _>>()
+        .hash(hasher);
 }
 
 /// Phobos transport/passenger globals and per-type keys. A game that leaves
