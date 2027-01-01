@@ -656,6 +656,10 @@ fn a_raid_can_cross_fire_but_must_survive_the_drop() {
         let safe = (26, 20);
         let way = route(&car, exposed).unwrap();
         assert!((1..1000).contains(&way.lost));
+        let stopped = Own { cell: exposed, ..car.clone() };
+        let at_door = route(&stopped, exposed).unwrap();
+        assert_eq!(drive_loss(&grid, &fire, &p, &at_door, exposed, 1024), 0);
+        assert!(at_door.lost > 0 && at_door.lost < way.lost);
         let detour = drive_to_door(&sim, rules, &v, &p, &grid, &fire, &car, hull,
             [exposed, safe].into_iter()).unwrap();
         assert_eq!(detour.turns.last(), Some(&safe));

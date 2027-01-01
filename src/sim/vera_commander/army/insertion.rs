@@ -573,7 +573,7 @@ fn drive_loss(grid: &Dangers, fire: &[i64], p: &Profiles, way: &route::Way,
     mut from: Cell, pace: i64) -> i64 {
     let mut damage = 0i64;
     for &to in &way.turns {
-        let steps = isqrt(distance_sq(from, to)).max(1);
+        let steps = isqrt(distance_sq(from, to));
         // Count the time leaving each cell. The next leg or the unload
         // budget accounts for time spent at this leg's endpoint.
         for step in 0..steps {
