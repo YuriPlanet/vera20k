@@ -2657,7 +2657,8 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [Clear]\nFloat=0%\n[Water]\nFloat=100%\n\
-         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n4=BUOY\n\
+         [BUOY]\nStrength=100\nNaval=yes\nWaterBound=yes\nOwner=Americans,Russians\nTechLevel=1\nCost=100\n\
          [VehicleTypes]\n0=SMCV\n\
          [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
          [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
@@ -2783,11 +2784,13 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
     mixed.spawn_object("NAREFN", "Russians", 16, 22, 0, &rules).unwrap();
     mixed.spawn_object("NAWEAP", "Russians", 43, 30, 0, &rules).unwrap();
     mixed.spawn_object("NACNST", "Americans", 16, 45, 0, &rules).unwrap();
+    let mut mixed_rules = rules.clone();
+    mixed_rules.shipyard_types.insert(0, "BUOY".into());
     let first = |sim: &Simulation, next_gen| {
         let mut state = CommanderState::default();
         state.army.land_reach = Some(true);
         let settings = BrainTuning { next_gen, smart_macro: true, ..Default::default() };
-        think(sim, &rules, &profiles, &settings, owner, &mut state, Dice::new(1), true);
+        think(sim, &mixed_rules, &profiles, &settings, owner, &mut state, Dice::new(1), true);
         state.wanted_building
     };
     let naval = Some(rules.object("NAYARD").unwrap().base_plan_type_index);
@@ -2800,6 +2803,8 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
     }
     assert_eq!(first(&rich, true), naval);
     assert_ne!(first(&rich, false), naval);
+    assert_ne!(first(&mixed, true), naval);
+    mixed.spawn_object("BUOY", "Americans", 50, 38, 0, &rules).unwrap();
     assert_ne!(first(&mixed, true), naval);
     mixed.spawn_object("NAYARD", "Americans", 50, 46, 0, &rules).unwrap();
     assert_eq!(first(&mixed, true), naval);

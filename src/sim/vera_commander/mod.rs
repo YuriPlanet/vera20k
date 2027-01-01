@@ -2420,14 +2420,23 @@ fn think_with_cache(
         { return None; }
         let house = sim.houses().get(&owner)?;
         if !house.ai_production().naval_allowed() { return None; }
-        let index = wanted_from_roster(sim, rules, &view, Some(&roster), &rules.shipyard_types)?;
+        // A list entry can lose its factory or switch production categories.
+        // Test the same capability that production and primary selection use.
+        let yard = |id| profiles.get(id).is_some_and(|p| {
+            p.naval_factory && p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
+        });
+        let index = rules.shipyard_types.iter().find_map(|name| {
+            if !yard(sim.interner().get(name)?) { return None; }
+            wanted_from_roster(sim, rules, &view, Some(&roster), std::slice::from_ref(name))
+        })?;
         let ty = rules.building_type_at(index)?;
         let cost = sim.cost_of(owner, ty, rules);
         if site_failed(house, index) || cost > money { return None; }
-        if land_reach && money < TECH_FIRST_CREDITS
-            && !view.contacts().any(|e| e.kind == model::Kind::Naval
-                || profiles.get(e.type_id).is_some_and(|p| p.naval_factory))
-        { return None; }
+        if land_reach && money < TECH_FIRST_CREDITS && !view.contacts().any(|e| {
+            e.kind == model::Kind::Naval || yard(e.type_id)
+        }) {
+            return None;
+        }
         let useful = crate::sim::commander_bridge::planned_sea(
             sim, rules, owner, ty, false, &state.memory,
         )?;
