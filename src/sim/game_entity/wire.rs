@@ -599,6 +599,7 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                None,
                 SpawnOwner::default(),
             ))
             .unwrap()
@@ -659,6 +660,7 @@ mod tests {
                 &Sparse::EMPTY,
                 None,
                 &Sparse::EMPTY,
+                None,
                 None,
                 SpawnOwner::default(),
             ))
