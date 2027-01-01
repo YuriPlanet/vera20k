@@ -4278,14 +4278,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              inside the same borrow as the actor's other retained-Anim clears, \
              so separate expire_behind_anim / get_mut hand-outs would double-wake",
         ),
-        (
-            "sim/entity_store/bunker.rs",
-            "get_mut_with_bunker",
-            "the entity store owns the bunker column; docking::bunker_link takes one \
-              prepare_actor_edit hand-out per side and writes the link inside the \
-              same borrow as the actor field beside it (assign_object_group, \
-              bunker_runtime reset), so a separate get_mut would double-wake",
-        ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
         ("sim/cell_map.rs", "get_or_insert_with", CELL_MAP),
