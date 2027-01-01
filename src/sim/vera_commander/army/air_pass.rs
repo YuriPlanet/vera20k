@@ -1,11 +1,37 @@
 //! Follow actual airfield passes separately from losses to air defenses.
 use super::*;
-use crate::sim::commander_state::AirPass;
+use crate::sim::commander_state::{AirPass, MissedStrike};
 
 const SETTLE: u32 = 90;
 const TRACK_LIMIT: u32 = 450;
 const MISSED: u32 = 2700;
 const ESCAPED: u32 = MISSED / 2;
+
+// Waiting alone does not fix a failed shot at a sentry that simply
+// stepped aside and returned to the same post. A new location or
+// damage to the target can change the odds.
+fn unchanged(miss: &MissedStrike, target: &Seen, frame: u32) -> bool {
+    target.hp >= miss.hp
+        && (frame < miss.retry
+            || miss
+                .escaped_from
+                .is_some_and(|at| distance_sq(at, target.cell) <= 12 * 12))
+}
+
+fn record(state: &mut ArmyState, pass: AirPass, frame: u32, delay: u32) {
+    let miss = state
+        .missed_strikes
+        .entry(pass.target)
+        .or_insert(MissedStrike {
+            hp: pass.hp,
+            retry: frame,
+            escaped_from: None,
+        });
+    miss.retry = miss.retry.max(frame.saturating_add(delay));
+    if pass.evaded {
+        miss.escaped_from = Some(pass.cell);
+    }
+}
 
 pub(super) fn waiting(state: &ArmyState, target: &Seen, frame: u32) -> bool {
     state
@@ -15,7 +41,7 @@ pub(super) fn waiting(state: &ArmyState, target: &Seen, frame: u32) -> bool {
         || state
             .missed_strikes
             .get(&target.id)
-            .is_some_and(|&(hp, until)| frame < until && target.hp >= hp)
+            .is_some_and(|miss| unchanged(miss, target, frame))
 }
 
 // Observe the final attack order, including a direct retarget, before a
@@ -27,8 +53,9 @@ pub(super) fn observe(
     in_flight: impl Fn(u64, u64) -> bool,
 ) {
     let now = v.frame;
-    state.missed_strikes.retain(|&id, (hp, until)| {
-        now < *until && v.contact(id).is_some_and(|e| e.hp > 0 && e.hp >= *hp)
+    state.missed_strikes.retain(|&id, miss| {
+        v.contact(id)
+            .is_some_and(|e| e.hp > 0 && unchanged(miss, e, now))
     });
     let mut complete = Vec::new();
     state.air_passes.retain(|&pilot, pass| {
@@ -38,6 +65,9 @@ pub(super) fn observe(
         if e.hp <= 0 || e.hp < pass.hp || e.invulnerable {
             return false;
         }
+        if pass.approached && distance_sq(e.cell, pass.cell) >= 9 {
+            pass.evaded = true;
+        }
         if let Some(fired) = pass.released {
             // Some loads land well after the expended jet turns around.
             let elapsed = now.saturating_sub(fired);
@@ -45,7 +75,7 @@ pub(super) fn observe(
                 return true;
             }
             if elapsed < TRACK_LIMIT {
-                complete.push((e.id, e.hp, MISSED));
+                complete.push((*pass, MISSED));
             }
             return false;
         }
@@ -77,15 +107,14 @@ pub(super) fn observe(
             // A mobile target escaped the final approach. A recall on the
             // outbound leg, or a plane still waiting to launch, teaches nothing.
             if distance_sq(e.cell, pass.cell) >= 9 {
-                complete.push((e.id, e.hp, ESCAPED));
+                complete.push((*pass, ESCAPED));
             }
             return false;
         }
         true
     });
-    for (id, hp, delay) in complete {
-        let miss = state.missed_strikes.entry(id).or_insert((hp, now));
-        miss.1 = miss.1.max(now.saturating_add(delay));
+    for (pass, delay) in complete {
+        record(state, pass, now, delay);
     }
 }
 
@@ -100,11 +129,15 @@ pub(super) fn diverted(v: &View, state: &mut ArmyState, pilot: u64, target: u64)
     }
     let Some(e) = v.contact(target) else { return };
     if e.hp > 0 && e.hp >= pass.hp && !e.invulnerable && distance_sq(e.cell, pass.cell) >= 9 {
-        let miss = state
-            .missed_strikes
-            .entry(target)
-            .or_insert((e.hp, v.frame));
-        miss.1 = miss.1.max(v.frame.saturating_add(ESCAPED));
+        record(
+            state,
+            AirPass {
+                evaded: true,
+                ..*pass
+            },
+            v.frame,
+            ESCAPED,
+        );
         state.air_passes.remove(&pilot);
     }
 }
@@ -147,6 +180,7 @@ pub(super) fn remember(v: &View, ps: &Profiles, state: &mut ArmyState, strike: &
                 cell: e.cell,
                 ordered: v.frame,
                 released: None,
+                evaded: false,
                 approached: u.airborne
                     && ps.get(u.type_id).is_some_and(|p| {
                         distance_sq(u.cell, e.cell) <= (p.ground_range.clamp(1, 64) + 6).pow(2)

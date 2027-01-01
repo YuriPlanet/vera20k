@@ -426,6 +426,15 @@ pub struct AirPass {
     pub ordered: u32,
     pub released: Option<u32>,
     pub approached: bool,
+    pub evaded: bool,
+}
+
+/// Skip a failed mobile strike while the same conditions still hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MissedStrike {
+    pub hp: i32,
+    pub retry: u32,
+    pub escaped_from: Option<(u16, u16)>,
 }
 
 /// The army's state between thinks.
@@ -463,11 +472,11 @@ pub struct ArmyState {
     pub naval_reach: Option<bool>,
     pub reach_frame: u32,
     pub reach_cell: (u16, u16),
-    /// Aircraft ID to its current pass. Target ID to (observed HP, retry frame).
+    /// Aircraft ID to its current pass.
     #[serde(default)]
     pub air_passes: BTreeMap<u64, AirPass>,
     #[serde(default)]
-    pub missed_strikes: BTreeMap<u64, (i32, u32)>,
+    pub missed_strikes: BTreeMap<u64, MissedStrike>,
     pub strike_target: Option<u64>,
     pub naval_target: Option<u64>,
     pub orders: BTreeMap<u64, LastOrder>,

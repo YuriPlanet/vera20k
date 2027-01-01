@@ -1234,7 +1234,7 @@ fn air_pass_waits_for_impact_then_offers_other_targets_to_both_planners() {
         j.ammo_full = true;
     });
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
-    assert_eq!(s.missed_strikes[&50].0, 300);
+    assert_eq!(s.missed_strikes[&50].hp, 300);
     assert!(s.air_passes.is_empty());
     a.sees(51, "TANK", (30, 12));
     for air_routes in [false, true] {
@@ -1247,7 +1247,7 @@ fn air_pass_waits_for_impact_then_offers_other_targets_to_both_planners() {
         a.strike(&t, &mut copy);
         assert_eq!(copy.orders.get(&1).map(|o| o.target), Some(51));
     }
-    let until = s.missed_strikes[&50].1;
+    let until = s.missed_strikes[&50].retry;
     assert!(!air_pass::waiting(&s, &a.view.seen[0], until));
     a.view.seen[0].hp -= 1;
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
@@ -1312,6 +1312,10 @@ fn air_pass_remembers_a_late_diversion_before_the_pilot_switches_targets() {
     assert!(s.missed_strikes.is_empty());
     air_pass::diverted(&a.view, &mut s, 1, 50);
     assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 420));
+    a.view.seen[0].cell = (19, 12);
+    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 5000));
+    a.view.seen[0].cell = (40, 12);
+    assert!(!air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 5000));
     assert!(s.air_passes.is_empty());
 }
 
