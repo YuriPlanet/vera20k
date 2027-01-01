@@ -245,13 +245,12 @@ pub(crate) fn ares_enter_nearest_vehicle(
         }
         best = Some((distance, identity, id));
     }
-    let Some((actor, actor_mission)) = entities.get_mut_with_mission(actor_id) else {
+    let Some((actor, actor_mission, building_entry)) =
+        entities.get_mut_with_mission_and_building_entry(actor_id)
+    else {
         return false;
     };
-    actor
-        .seldom
-        .building_entry
-        .set_nearest_occupiable_seek(best.is_some());
+    building_entry.set_nearest_occupiable_seek(best.is_some());
     actor
         .seldom
         .ares
@@ -1012,12 +1011,11 @@ mod tests {
             seeking.navigation.nav_com(),
             Some(crate::sim::components::NavTargetRef::object(host))
         );
-        assert!(
-            seeking
-                .seldom
-                .building_entry
-                .should_enter_nearest_occupiable()
-        );
+        assert!(sim
+            .substrate
+            .entities
+            .building_entry(driver)
+            .should_enter_nearest_occupiable());
         assert!(seeking.seldom.ares.vehicle_driver.vehicle_seek());
         sim.change_owner_with_rules(host, no_drive, &rules, None, &mut FrameEffects::default());
         assert_eq!(
@@ -1070,12 +1068,11 @@ mod tests {
         );
         assert!(!vehicle_seek(&mut sim, &rules, driver));
         let stopped = sim.substrate.entities.get(driver).unwrap();
-        assert!(
-            !stopped
-                .seldom
-                .building_entry
-                .should_enter_nearest_occupiable()
-        );
+        assert!(!sim
+            .substrate
+            .entities
+            .building_entry(driver)
+            .should_enter_nearest_occupiable());
         assert!(!stopped.seldom.ares.vehicle_driver.vehicle_seek());
     }
 }

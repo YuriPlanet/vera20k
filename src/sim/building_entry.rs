@@ -909,10 +909,8 @@ impl Simulation {
         let Some(owner) = substrate.entities.get(stable_id).map(GameEntity::owner) else {
             return;
         };
-        if houses.get(&owner).is_some_and(|house| house.is_human())
-            && let Some(passenger) = substrate.entities.get_mut(stable_id)
-        {
-            passenger.seldom.building_entry.clear_absorber_seek();
+        if houses.get(&owner).is_some_and(|house| house.is_human()) {
+            substrate.entities.clear_absorber_seek(stable_id);
         }
     }
 }
@@ -979,7 +977,7 @@ pub(crate) fn foot_enter_bio_reactor(
         };
         candidates.push((absorber, roger, distance));
     }
-    let Some(foot) = substrate.entities.get_mut(id) else {
+    let Some((foot, building_entry)) = substrate.entities.get_mut_with_building_entry(id) else {
         return false;
     };
     let (best, reissue) = pick_bio_reactor(
@@ -987,7 +985,7 @@ pub(crate) fn foot_enter_bio_reactor(
         foot.seldom.radio_contacts.slot(0),
         foot.pending_entry(),
     );
-    foot.seldom.building_entry.seek_absorber(best.is_some());
+    building_entry.seek_absorber(best.is_some());
     let Some(best) = best else {
         return false;
     };
@@ -1088,10 +1086,12 @@ pub(crate) fn foot_enter_battle_bunker(
             id,
         )
     });
-    let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
+    let Some((foot, mission, building_entry)) =
+        entities.get_mut_with_mission_and_building_entry(id)
+    else {
         return false;
     };
-    foot.seldom.building_entry.seek_occupiable(best.is_some());
+    building_entry.seek_occupiable(best.is_some());
     let Some(best) = best else {
         return false;
     };
@@ -1197,12 +1197,12 @@ pub(crate) fn foot_enter_nearest_occupiable(
             best_distance = distance;
         }
     }
-    let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
+    let Some((foot, mission, building_entry)) =
+        entities.get_mut_with_mission_and_building_entry(id)
+    else {
         return false;
     };
-    foot.seldom
-        .building_entry
-        .set_nearest_occupiable_seek(best.is_some());
+    building_entry.set_nearest_occupiable_seek(best.is_some());
     let Some(best) = best else {
         return false;
     };
@@ -1342,20 +1342,6 @@ fn walk_from_last(
             (building, distance)
         })
         .collect()
-}
-
-/// Sets `+0x690` as a seek that found an occupiable building would.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn set_should_enter_occupiable_for_test(entity: &mut GameEntity, value: bool) {
-    entity.seldom.building_entry.seek_occupiable(value);
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn set_should_enter_nearest_occupiable_for_test(entity: &mut GameEntity, value: bool) {
-    entity
-        .seldom
-        .building_entry
-        .set_nearest_occupiable_seek(value);
 }
 
 #[cfg(all(test, tests_sim_a_b))]

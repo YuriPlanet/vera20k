@@ -168,6 +168,17 @@ fn entity(sim: &Simulation, id: u64) -> &GameEntity {
     sim.entities().get(id).unwrap()
 }
 
+fn seeking(sim: &Simulation, id: u64) -> bool {
+    sim.entities().building_entry(id).seeking()
+}
+
+fn set_absorber_for_test(sim: &mut Simulation, id: u64, value: bool) {
+    let mut latches = sim.entities().building_entry(id);
+    latches.seek_absorber(value);
+    sim.entities_mut_for_test()
+        .set_building_entry_for_test(id, latches);
+}
+
 /// Runs the production frame until `done` holds, for at most `frames`
 /// frames; answers whether it held.
 fn run_until(
@@ -321,13 +332,13 @@ fn script_action_62_sends_the_members_a_reactor_takes() {
     assert_eq!(state.members().collect::<Vec<_>>(), [tank]);
     assert!(state.advance_pending());
     assert_eq!(sim.team_script_vm().team_for_member(infantry), None);
-    let (entity, entity_hot) = sim.entities().get_with_hot(infantry).unwrap();
-    assert!(entity.seeking_building_entry());
+    let (_, entity_hot) = sim.entities().get_with_hot(infantry).unwrap();
+    assert!(seeking(&sim, infantry));
     assert_eq!(
         entity_hot.mission().queued(),
         MissionId::from_known(MissionType::Enter)
     );
-    assert!(!sim.entities().get(tank).unwrap().seeking_building_entry());
+    assert!(!seeking(&sim, tank));
 }
 
 /// `TeamClass::Can_Add` refuses a Foot seeking a building's entry
@@ -353,10 +364,7 @@ fn a_seeking_foot_is_not_recruited() {
         Some(0)
     );
 
-    sim.entities_mut_for_test()
-        .get_mut(infantry)
-        .unwrap()
-        .set_should_enter_absorber_for_test(true);
+    set_absorber_for_test(&mut sim, infantry, true);
 
     assert_eq!(
         team_can_add(
@@ -383,16 +391,8 @@ fn ra2_recruits_a_seeking_foot() {
     crate::sim::team_script_vm::attach(&mut sim);
     let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
     let team = seek_team(&mut sim, 62, Vec::new());
-    sim.entities_mut_for_test()
-        .get_mut(infantry)
-        .unwrap()
-        .set_should_enter_absorber_for_test(true);
-    assert!(
-        sim.entities()
-            .get(infantry)
-            .unwrap()
-            .seeking_building_entry()
-    );
+    set_absorber_for_test(&mut sim, infantry, true);
+    assert!(seeking(&sim, infantry));
 
     assert_eq!(
         team_can_add(
@@ -428,7 +428,7 @@ fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
     sim.despawn_entity_for_test(reactor);
 
     assert!(run_until(&mut sim, &rules, &grid, 300, |sim| {
-        !entity(sim, infantry).seeking_building_entry()
+        !seeking(sim, infantry)
     }));
     let foot = entity(&sim, infantry);
     assert!(foot.passenger_role().is_none());
@@ -469,14 +469,12 @@ fn a_seeker_beaten_to_the_last_slot_gives_up() {
     let far = spawn(&mut sim, &rules, "INIT", "YuriCountry", 8, 10);
     let _team = seek_team(&mut sim, 62, vec![near, far]);
     assert!(run_until(&mut sim, &rules, &grid, 30, |sim| {
-        [near, far]
-            .iter()
-            .all(|&id| entity(sim, id).seeking_building_entry())
+        [near, far].iter().all(|&id| seeking(sim, id))
     }));
 
     assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
         entity(sim, near).passenger_role().inside_transport_id() == Some(reactor)
-            && !entity(sim, far).seeking_building_entry()
+            && !seeking(sim, far)
     }));
     assert_eq!(
         entity(&sim, reactor)
@@ -513,8 +511,11 @@ fn script_action_63_sends_the_members_a_bunker_admits() {
     assert_eq!(state.members().collect::<Vec<_>>(), [tank]);
     assert!(state.advance_pending());
     assert_eq!(sim.team_script_vm().team_for_member(infantry), None);
-    assert!(entity(&sim, infantry).should_enter_occupiable_for_test());
-    assert!(!entity(&sim, tank).seeking_building_entry());
+    assert!(sim
+        .entities()
+        .building_entry(infantry)
+        .should_enter_occupiable());
+    assert!(!seeking(&sim, tank));
 }
 
 /// Two occupiers of one team garrison in arrival order (`Occupants.AddItem`,
@@ -562,7 +563,9 @@ fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
     let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
     let _team = seek_team(&mut sim, 63, vec![infantry]);
     assert!(run_until(&mut sim, &rules, &grid, 30, |sim| {
-        entity(sim, infantry).should_enter_occupiable_for_test()
+        sim.entities()
+            .building_entry(infantry)
+            .should_enter_occupiable()
     }));
     for id in 1000..1005 {
         sim.entities_mut_for_test()
@@ -574,7 +577,7 @@ fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
     }
 
     assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
-        !entity(sim, infantry).seeking_building_entry()
+        !seeking(sim, infantry)
     }));
     let foot = entity(&sim, infantry);
     assert!(!sim.entities().in_limbo(infantry));

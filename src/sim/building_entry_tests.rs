@@ -429,6 +429,42 @@ fn entity(sim: &Simulation, id: u64) -> &GameEntity {
     sim.substrate.entities.get(id).unwrap()
 }
 
+/// Install `+0x68F` as a seek that found an absorber would, through
+/// the store column (no wake).
+fn set_should_enter_absorber_for_test(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
+    value: bool,
+) {
+    let mut latches = entities.building_entry(id);
+    latches.seek_absorber(value);
+    entities.set_building_entry_for_test(id, latches);
+}
+
+/// Install `+0x690` as a seek that found an occupiable building
+/// would, through the store column (no wake).
+fn set_should_enter_occupiable_for_test(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
+    value: bool,
+) {
+    let mut latches = entities.building_entry(id);
+    latches.seek_occupiable(value);
+    entities.set_building_entry_for_test(id, latches);
+}
+
+/// Install `+0x691` as a seek that found an occupiable building
+/// would, through the store column (no wake).
+fn set_should_enter_nearest_occupiable_for_test(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
+    value: bool,
+) {
+    let mut latches = entities.building_entry(id);
+    latches.set_nearest_occupiable_seek(value);
+    entities.set_building_entry_for_test(id, latches);
+}
+
 /// Runs the production frame until `done` holds, for at most `frames`
 /// frames; answers whether it held.
 fn run_until(
@@ -792,7 +828,11 @@ fn the_nearest_own_reactor_with_room_takes_the_foot() {
     assert!(seek(&mut sim, &rules, foot));
 
     let (entity, hot) = sim.substrate.entities.get_with_hot(foot).unwrap();
-    assert!(entity.seldom.building_entry.should_enter_absorber());
+    assert!(sim
+        .substrate
+        .entities
+        .building_entry(foot)
+        .should_enter_absorber());
     assert_eq!(
         hot.mission().queued(),
         MissionId::from_known(MissionType::Enter)
@@ -847,10 +887,7 @@ fn the_latches_are_saved_and_hashed() {
     let occupier = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 14);
     assert!(seek(&mut sim, &rules, foot));
     assert!(garrison_seek(&mut sim, &rules, occupier));
-    set_should_enter_nearest_occupiable_for_test(
-        sim.substrate.entities.get_mut(occupier).unwrap(),
-        true,
-    );
+    set_should_enter_nearest_occupiable_for_test(&mut sim.substrate.entities, occupier, true);
 
     let bytes = crate::sim::snapshot::GameSnapshot::save_validated(&sim, 0, 0, "Seek", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -858,41 +895,31 @@ fn the_latches_are_saved_and_hashed() {
         .sim;
     restored.restore_after_snapshot_load().unwrap();
 
-    assert!(
-        entity(&restored, foot)
-            .seldom
-            .building_entry
-            .should_enter_absorber()
-    );
-    assert!(
-        entity(&restored, occupier)
-            .seldom
-            .building_entry
-            .should_enter_occupiable()
-    );
-    assert!(
-        entity(&restored, occupier)
-            .seldom
-            .building_entry
-            .should_enter_nearest_occupiable()
-    );
-    let latched = restored.state_hash();
-    restored
+    assert!(restored
         .substrate
         .entities
-        .get_mut(foot)
-        .unwrap()
-        .set_should_enter_absorber_for_test(false);
+        .building_entry(foot)
+        .should_enter_absorber());
+    assert!(restored
+        .substrate
+        .entities
+        .building_entry(occupier)
+        .should_enter_occupiable());
+    assert!(restored
+        .substrate
+        .entities
+        .building_entry(occupier)
+        .should_enter_nearest_occupiable());
+    let latched = restored.state_hash();
+    set_should_enter_absorber_for_test(&mut restored.substrate.entities, foot, false);
     let absorber_cleared = restored.state_hash();
     assert_ne!(absorber_cleared, latched);
-    set_should_enter_occupiable_for_test(
-        restored.substrate.entities.get_mut(occupier).unwrap(),
-        false,
-    );
+    set_should_enter_occupiable_for_test(&mut restored.substrate.entities, occupier, false);
     let house_garrison_cleared = restored.state_hash();
     assert_ne!(house_garrison_cleared, absorber_cleared);
     set_should_enter_nearest_occupiable_for_test(
-        restored.substrate.entities.get_mut(occupier).unwrap(),
+        &mut restored.substrate.entities,
+        occupier,
         false,
     );
     assert_ne!(restored.state_hash(), house_garrison_cleared);
@@ -1513,13 +1540,17 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     let _ = civilian;
     let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
     let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
-    set_should_enter_occupiable_for_test(sim.substrate.entities.get_mut(tank).unwrap(), true);
+    set_should_enter_occupiable_for_test(&mut sim.substrate.entities, tank, true);
 
     assert!(garrison_seek(&mut sim, &rules, infantry));
     assert!(!garrison_seek(&mut sim, &rules, tank));
 
     let (foot, foot_hot) = sim.substrate.entities.get_with_hot(infantry).unwrap();
-    assert!(foot.seldom.building_entry.should_enter_occupiable());
+    assert!(sim
+        .substrate
+        .entities
+        .building_entry(infantry)
+        .should_enter_occupiable());
     assert_eq!(
         foot_hot.mission().current(),
         MissionId::from_known(MissionType::Capture)
@@ -1528,7 +1559,7 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
         foot.navigation.nav_com(),
         Some(NavTargetRef::Object { id }) if id == near
     ));
-    assert!(!entity(&sim, tank).seldom.building_entry.seeking());
+    assert!(!sim.substrate.entities.building_entry(tank).seeking());
 
     // Full, then red: neither admits, and the latch clears.
     for id in 1000..1005 {
@@ -1549,7 +1580,11 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     // is civilian (TechLevel -1).
     if !rules.ares_form() {
         assert!(!garrison_seek(&mut sim, &rules, infantry));
-        assert!(!entity(&sim, infantry).seldom.building_entry.seeking());
+        assert!(!sim
+            .substrate
+            .entities
+            .building_entry(infantry)
+            .seeking());
     }
 }
 
@@ -1565,11 +1600,8 @@ fn occupants_are_admitted_in_order_and_a_human_drops_its_seek() {
     let first = spawn(&mut sim, &rules, "E1", "Americans", 14, 10);
     let second = spawn(&mut sim, &rules, "E1", "YuriCountry", 14, 12);
     for id in [first, second] {
-        set_should_enter_occupiable_for_test(sim.substrate.entities.get_mut(id).unwrap(), true);
-        set_should_enter_nearest_occupiable_for_test(
-            sim.substrate.entities.get_mut(id).unwrap(),
-            true,
-        );
+        set_should_enter_occupiable_for_test(&mut sim.substrate.entities, id, true);
+        set_should_enter_nearest_occupiable_for_test(&mut sim.substrate.entities, id, true);
     }
     sim.sound_events.clear_for_test();
 
@@ -1588,19 +1620,17 @@ fn occupants_are_admitted_in_order_and_a_human_drops_its_seek() {
     }
 
     assert_eq!(occupants(&sim, bunker), [first, second]);
-    assert!(!entity(&sim, first).seldom.building_entry.seeking());
-    assert!(
-        entity(&sim, second)
-            .seldom
-            .building_entry
-            .should_enter_occupiable()
-    );
-    assert!(
-        entity(&sim, second)
-            .seldom
-            .building_entry
-            .should_enter_nearest_occupiable()
-    );
+    assert!(!sim.substrate.entities.building_entry(first).seeking());
+    assert!(sim
+        .substrate
+        .entities
+        .building_entry(second)
+        .should_enter_occupiable());
+    assert!(sim
+        .substrate
+        .entities
+        .building_entry(second)
+        .should_enter_nearest_occupiable());
     let americans = sim.interner.intern("Americans");
     let cues: Vec<_> = sim
         .sound_events
@@ -1641,14 +1671,8 @@ fn an_ejected_human_occupant_drops_its_seek() {
             )
             .unwrap()
         );
-        set_should_enter_occupiable_for_test(
-            sim.substrate.entities.get_mut(occupant).unwrap(),
-            true,
-        );
-        set_should_enter_nearest_occupiable_for_test(
-            sim.substrate.entities.get_mut(occupant).unwrap(),
-            true,
-        );
+        set_should_enter_occupiable_for_test(&mut sim.substrate.entities, occupant, true);
+        set_should_enter_nearest_occupiable_for_test(&mut sim.substrate.entities, occupant, true);
 
         let out = crate::sim::passenger::garrison_eject::sell_building_occupants(
             &mut sim,
@@ -1662,19 +1686,21 @@ fn an_ejected_human_occupant_drops_its_seek() {
         ejected.push(occupant);
     }
 
-    assert!(!entity(&sim, ejected[0]).seldom.building_entry.seeking());
-    assert!(
-        entity(&sim, ejected[1])
-            .seldom
-            .building_entry
-            .should_enter_occupiable()
-    );
-    assert!(
-        entity(&sim, ejected[1])
-            .seldom
-            .building_entry
-            .should_enter_nearest_occupiable()
-    );
+    assert!(!sim
+        .substrate
+        .entities
+        .building_entry(ejected[0])
+        .seeking());
+    assert!(sim
+        .substrate
+        .entities
+        .building_entry(ejected[1])
+        .should_enter_occupiable());
+    assert!(sim
+        .substrate
+        .entities
+        .building_entry(ejected[1])
+        .should_enter_nearest_occupiable());
 }
 
 /// The Guard head with `+0x690` set (`0x004D508A..0x004D509E`): the seek
@@ -1686,7 +1712,7 @@ fn the_guard_head_garrison_seek_answers_captures_rate() {
     let (mut sim, _) = arena(&rules);
     let _bunker = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 16, 10);
     let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
-    set_should_enter_occupiable_for_test(sim.substrate.entities.get_mut(infantry).unwrap(), true);
+    set_should_enter_occupiable_for_test(&mut sim.substrate.entities, infantry, true);
     let now = sim.session.binary_frame();
     sim.substrate
         .mission_assign_exact(infantry, MissionId::from_known(MissionType::Guard), now)
@@ -2048,7 +2074,8 @@ fn nearest_occupiable_production_matches_native_controls() {
             .navigation
             .set_nav_com_for_test(nav.map(NavTargetRef::object));
         set_should_enter_nearest_occupiable_for_test(
-            sim.substrate.entities.get_mut(foot).unwrap(),
+            &mut sim.substrate.entities,
+            foot,
             row["latch"] == true,
         );
 
@@ -2057,9 +2084,9 @@ fn nearest_occupiable_production_matches_native_controls() {
         assert_eq!(returned, row["result"] == 1, "row {number}: result");
         let actor = entity(&sim, foot);
         assert_eq!(
-            actor
-                .seldom
-                .building_entry
+            sim.substrate
+                .entities
+                .building_entry(foot)
                 .should_enter_nearest_occupiable(),
             row["latch_after"] == 1,
             "row {number}: retained691"

@@ -935,13 +935,11 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
         .unwrap()
         .veterancy
         .set_raw_for_test(NativeF32Bits::from_bits(2_f32.to_bits()));
+    let mut passenger_latches = sim.substrate.entities.building_entry(passenger);
+    passenger_latches.set_nearest_occupiable_seek(true);
     sim.substrate
         .entities
-        .get_mut(passenger)
-        .unwrap()
-        .seldom
-        .building_entry
-        .set_nearest_occupiable_seek(true);
+        .set_building_entry_for_test(passenger, passenger_latches);
     let before = sim.substrate.entities.keys_sorted();
     let warhead = sim.interner.intern("ESCAPEWH");
     let hit = EntityDamageEvent::direct_receiver(
@@ -984,12 +982,11 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
         let (entity, status) = sim.entities().get_with_status(id).unwrap();
         assert!(status.is_object_alive() && !status.in_limbo());
         assert!(entity.passenger_role().inside_transport().is_none());
-        assert!(
-            !entity
-                .seldom
-                .building_entry
-                .should_enter_nearest_occupiable()
-        );
+        assert!(!sim
+            .substrate
+            .entities
+            .building_entry(id)
+            .should_enter_nearest_occupiable());
     }
 }
 

@@ -145,6 +145,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's parasite column value the turn must leave.
     expected_parasite: vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    /// The object's building-entry column value the turn must leave.
+    expected_building_entry: vera20k_sim_world::sim::building_entry_state::BuildingEntryLatches,
     /// The object's foot-air column value the turn must leave.
     expected_foot_air:
         Option<vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState>,
@@ -493,6 +495,7 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_parasite: self.substrate.entities.parasite(id).clone(),
+            expected_building_entry: self.substrate.entities.building_entry(id),
             expected_foot_air: self.substrate.entities.foot_air(id).copied(),
             expected_gattling,
             expected_rare_links: *self.substrate.entities.rare_links(id),
@@ -563,6 +566,7 @@ pub(super) fn finish_sleep_check(
         check.expected_invulnerability.as_ref(),
         check.expected_foot_air.as_ref(),
         &check.expected_parasite,
+        check.expected_building_entry,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -582,6 +586,7 @@ pub(super) fn finish_sleep_check(
         store.invulnerability_slot_at(slot).as_ref(),
         store.foot_air_slot_at(slot).as_deref(),
         store.parasite_at(slot),
+        store.building_entry_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

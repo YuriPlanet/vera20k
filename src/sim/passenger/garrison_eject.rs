@@ -296,13 +296,16 @@ fn place_garrison_passenger_at_cell(
     }
     // `0x004580CB..0x004580E2`: a human house's occupant drops its garrison
     // seeks (`+0x691`, `+0x690`).
-    if let Some(pax) = sim.substrate.entities.get_mut(passenger_id)
+    // The hand-out wakes before the human check, as the old
+    // `get_mut` did: a present non-human passenger still wakes.
+    if let Some((pax, building_entry)) =
+        sim.substrate.entities.get_mut_with_building_entry(passenger_id)
         && sim
             .houses
             .get(&pax.owner())
             .is_some_and(|house| house.is_human())
     {
-        pax.seldom.building_entry.clear_occupy_seeks();
+        building_entry.clear_occupy_seeks();
     }
     // 4580EF is Infantry51B1F0(NULL), not a carrier-pointer clear.
     // Use its existing target/path owner. Native51B25D..51B26D also clears a

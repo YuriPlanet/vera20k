@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's building-entry latches, by value.
+    #[inline]
+    pub fn building_entry(&self) -> crate::sim::building_entry_state::BuildingEntryLatches {
+        self.store.building_entry_at(self.slot)
+    }
 }
 
 impl EntityStore {

@@ -33,6 +33,7 @@ impl Columns {
         self.invulnerability.reserve(additional);
         self.foot_air.reserve(additional);
         self.parasite.reserve(additional);
+        self.building_entry.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -54,6 +55,7 @@ impl Columns {
         invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
         foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
+        building_entry: crate::sim::building_entry_state::BuildingEntryLatches,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -102,6 +104,7 @@ impl Columns {
         edit.write(&mut self.invulnerability, invulnerability);
         edit.write(&mut self.foot_air, foot_air);
         edit.write(&mut self.parasite, parasite);
+        edit.write(&mut self.building_entry, building_entry);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -156,6 +159,7 @@ impl EntityStore {
             invulnerability,
             None,
             parasite,
+            crate::sim::building_entry_state::BuildingEntryLatches::default(),
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -220,6 +224,9 @@ impl EntityStore {
         // Reset parasite before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored parasite state.
         cols.parasite[slot] = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+        // Reset building entry before any compaction can shift the
+        // hole, so a deferred hole never resurrects a stored latch.
+        cols.building_entry[slot] = crate::sim::building_entry_state::BuildingEntryLatches::default();
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -256,6 +263,7 @@ impl EntityStore {
             cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
             cols.foot_air[dest] = std::mem::take(&mut cols.foot_air[src]);
             cols.parasite[dest] = std::mem::take(&mut cols.parasite[src]);
+            cols.building_entry[dest] = cols.building_entry[src];
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -275,6 +283,7 @@ impl EntityStore {
         cols.invulnerability.truncate(kept);
         cols.foot_air.truncate(kept);
         cols.parasite.truncate(kept);
+        cols.building_entry.truncate(kept);
     }
 }
 
@@ -305,6 +314,7 @@ impl serde::Serialize for EntityStore {
                     self.invulnerability_slot_at(slot).as_ref(),
                     self.foot_air_slot_at(slot).as_deref(),
                     self.parasite_at(slot),
+                    self.building_entry_at(slot),
                 ),
             )?;
         }
@@ -332,6 +342,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 invulnerability,
                 foot_air,
                 parasite,
+                building_entry,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -348,6 +359,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 invulnerability,
                 foot_air,
                 parasite,
+                building_entry,
             );
         }
         Ok(store)

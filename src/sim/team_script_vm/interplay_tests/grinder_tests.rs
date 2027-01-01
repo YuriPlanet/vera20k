@@ -102,7 +102,7 @@ fn script60_uses_only_own_grinders_and_releases_members_only_on_success() {
         foot_hot.mission().queued().known(),
         Some(MissionType::Eaten)
     );
-    assert!(!foot.seeking_building_entry());
+    assert!(!sim.entities().building_entry(civ).seeking());
 }
 
 #[test]

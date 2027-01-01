@@ -898,7 +898,11 @@ fn a_captive_sent_to_a_bio_reactor_does_not_hunt() {
 
     let entity = sim.substrate.entities.get(gi).unwrap();
     assert_eq!(queued_mission(&sim, gi), Some(MissionType::Enter));
-    assert!(entity.seldom.building_entry.should_enter_absorber());
+    assert!(sim
+        .substrate
+        .entities
+        .building_entry(gi)
+        .should_enter_absorber());
     assert_eq!(
         entity.navigation.nav_com(),
         Some(crate::sim::components::NavTargetRef::object(reactor))
