@@ -1403,6 +1403,7 @@ fn think_with_cache(
                                     && !army::hut_given_up(&state.army, id, view.frame)));
                 }
                 (cut_off || (tuning.mend_bridges && (near || mends.ore.contains(&id))))
+                    && (!tuning.mend_routes || mends.worthwhile(sim, &view, profiles, id))
                     && army::usable_hut(&view, &state.army, tuning, id, cell)
                     && (sim.zone_grid().is_none()
                         || home_infantry_reach

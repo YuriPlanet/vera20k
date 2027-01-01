@@ -122,6 +122,8 @@ pub(crate) fn needs_crossing(
             && !hut_given_up(state, id, view.frame)
             && site_reach(sim, home.zone(), c).is_some_and(|target| target != home)
             && !local_engineer(sim, view, state, id, c)
+            && access::opening(sim, rules, view, home, c).is_none()
+            && reach::site_hut(sim, view, state, home, c).is_none()
     })
 }
 
@@ -523,7 +525,9 @@ fn plan(
             let walk = site_reach(sim, foot.zone(), c) == Some(foot);
             let dist = distance_sq(eng.cell, c);
             let rank = priority(sim, rules, view.owner, id);
-            if (walk && dist < 35 * 35)
+            if (!walk && (access::opening(sim, rules, view, foot, c).is_some()
+                || reach::site_hut(sim, view, state, foot, c).is_some()))
+                || (walk && dist < 35 * 35)
                 || (!walk && rank.is_none())
                 || !safe(view, c)
                 || hut_given_up(state, id, view.frame)

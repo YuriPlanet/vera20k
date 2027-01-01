@@ -108,6 +108,50 @@ pub(crate) struct Mends {
     pub(crate) ore: Vec<u64>,
 }
 
+// The first reachable repair on a route to the actual entrance.
+// Do not infer a crossing just from a hut near the objective.
+pub(super) fn site_hut(sim:&Simulation, view:&View, state:&ArmyState, home:Reach, at:(u16,u16))->Option<u64>{
+    if view.huts.is_empty() {return None;}
+    let goal=tech_rides::site_reach(sim,home.zone(),at)?;
+    if goal==home {return None;}
+    let map=sim.zone_grid()?.map_for(home.zone())?;
+    let mut links=crossings(sim,view,state,map);
+    links.retain(|c|!super::blew(state,c.hut.1));
+    let path=way(home.component,&[goal.component],&links)?;
+    Some(links[path.first()?.0].hut.0)
+}
+
+impl Mends {
+    pub(super) fn add_sites(&mut self, sim:&Simulation, view:&View, state:&ArmyState){
+        let Some(home)=infantry_reach_near(sim,view.base_center) else {return;};
+        for &(id,at) in &view.tech {
+            if !super::hut_given_up(state,id,view.frame)
+                && super::super::safe_for_engineer(view,true,at)
+                && let Some(first)=site_hut(sim,view,state,home,at)
+                && !self.ore.contains(&first) {
+                    self.ore.push(first);
+                }
+        }
+    }
+
+    // Apply before recruitment and again before issuing a repair order.
+    pub(crate) fn worthwhile(&self,sim:&Simulation,view:&View,ps:&Profiles,id:u64)->bool {
+        if sim.zone_grid().is_none(){return true;}
+        if self.rank(id)>=2{return false;}
+        let money=crate::sim::credit_income::available_money(sim.houses(),view.owner);
+        let mut income=false;
+        let mut production=false;
+        for b in view.own.iter().filter(|b|b.kind.building() && b.hp>0){
+            let Some(p)=ps.get(b.type_id) else {continue;};
+            income |= p.refinery || p.deploys_into_refinery || p.mobile_refinery;
+            production |= p.factory==Some(crate::rules::object_type::FactoryType::UnitType) && !p.naval_factory;
+        }
+        // Preserve the opening. A link to a known resource can come
+        // before an optional attack route once vehicle production is up.
+        income && production && money>=if self.ore.contains(&id){1500}else{2500}
+    }
+}
+
 impl Mends {
     pub(crate) fn plan(
         sim: &Simulation,

@@ -37,6 +37,7 @@ pub(crate) mod island_ore;
 pub(crate) mod evacuation;
 pub(super) mod fields;
 mod transports;
+mod access;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
@@ -1501,6 +1502,7 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
         if !tuning.turtle {
+            access::clear(sim, rules, view, profiles, state, orders, &mut resting);
             tech_rides::secure_power(sim,rules,view,profiles,state,orders,&mut resting);
         }
     }
@@ -1825,6 +1827,9 @@ pub(crate) fn think_keeping(
     }
     if tuning.mend_routes {
         outlook.mends = reach::Mends::plan(sim, view, profiles, state, outlook.land.as_ref());
+        if tuning.next_gen {
+            outlook.mends.add_sites(sim, view, state);
+        }
     }
     let land_open = outlook
         .land

@@ -606,6 +606,8 @@ pub(super) fn engineers(
             .copied()
             .filter(|hut| !claimed_huts.contains(&hut.0))
             .filter(|hut| usable_hut(view, state, tuning, hut.0, hut.1))
+            .filter(|hut| !tuning.next_gen || !tuning.mend_routes || current_trip==Some(hut.0)
+                || mends.worthwhile(sim, view, profiles, hut.0))
             .filter(|hut| engineer_reaches(sim, profiles, engineer, hut.1, 2))
             .collect();
         // The bridge that opens the most first (`MendRoutes=`): the way to
