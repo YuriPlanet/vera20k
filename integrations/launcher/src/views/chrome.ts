@@ -102,8 +102,10 @@ export function closeLangMenu(): void {
   }
   const existing = document.getElementById('lang-menu-popover');
   existing?.remove();
-  const btn = document.getElementById('lang-toggle-btn');
-  if (btn) btn.setAttribute('aria-expanded', 'false');
+  for (const id of ['lang-toggle-btn', 'chooser-lang-btn']) {
+    const btn = document.getElementById(id);
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
 }
 
 export function setUiLang(lang: UiLang, ctx: ChromeViewContext): void {
@@ -134,7 +136,7 @@ export function toggleUiLang(ctx: ChromeViewContext): void {
   setUiLang(order[(idx + 1) % order.length], ctx);
 }
 
-export function toggleLangMenu(ctx: ChromeViewContext): void {
+export function toggleLangMenu(ctx: ChromeViewContext, anchorEl?: HTMLElement | null): void {
   const existing = document.getElementById('lang-menu-popover');
   if (existing) {
     closeLangMenu();
@@ -144,7 +146,7 @@ export function toggleLangMenu(ctx: ChromeViewContext): void {
     langMenuCleanup();
     langMenuCleanup = null;
   }
-  const btn = document.getElementById('lang-toggle-btn');
+  const btn = anchorEl ?? document.getElementById('lang-toggle-btn');
   if (!btn) {
     toggleUiLang(ctx);
     return;

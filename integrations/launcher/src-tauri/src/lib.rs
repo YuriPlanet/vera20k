@@ -18,7 +18,10 @@ use discord_rpc::DiscordRpcManager;
 use lobby_v4::LobbyManager;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow,
+    WindowEvent,
+};
 use updater::DownloadState;
 use vera_cli::RunningEngine;
 
@@ -73,9 +76,97 @@ fn reveal_main_window_once(app: &AppHandle) {
     }
 }
 
+/// Tracks whether the main window is still showing the compact startup chooser or has expanded
+/// into the full launcher workspace. Closing while in chooser mode never overwrites saved bounds.
+#[derive(Default)]
+struct LauncherWindowMode {
+    full_launcher: AtomicBool,
+}
+
+impl LauncherWindowMode {
+    fn is_full(&self) -> bool {
+        self.full_launcher.load(Ordering::SeqCst)
+    }
+
+    fn enter_full(&self) -> bool {
+        !self.full_launcher.swap(true, Ordering::SeqCst)
+    }
+}
+
+const CHOOSER_WIDTH: f64 = 860.0;
+const CHOOSER_HEIGHT: f64 = 550.0;
+const CHOOSER_MIN_WIDTH: f64 = 680.0;
+const CHOOSER_MIN_HEIGHT: f64 = 440.0;
+const FULL_DEFAULT_WIDTH: f64 = 1440.0;
+const FULL_DEFAULT_HEIGHT: f64 = 900.0;
+const FULL_MIN_WIDTH: f64 = 1024.0;
+const FULL_MIN_HEIGHT: f64 = 680.0;
+
+fn apply_chooser_window_bounds(win: &WebviewWindow) {
+    let _ = win.unmaximize();
+    let _ = win.set_min_size(Some(LogicalSize::new(CHOOSER_MIN_WIDTH, CHOOSER_MIN_HEIGHT)));
+    let (w, h) = match win.current_monitor().ok().flatten() {
+        Some(mon) => {
+            let scale = mon.scale_factor().max(1.0);
+            let mon_w = (mon.size().width as f64 / scale - 48.0).max(CHOOSER_MIN_WIDTH);
+            let mon_h = (mon.size().height as f64 / scale - 72.0).max(CHOOSER_MIN_HEIGHT);
+            (CHOOSER_WIDTH.min(mon_w), CHOOSER_HEIGHT.min(mon_h))
+        }
+        None => (CHOOSER_WIDTH, CHOOSER_HEIGHT),
+    };
+    let _ = win.set_size(LogicalSize::new(w, h));
+    let _ = win.center();
+}
+
+fn apply_full_window_bounds(win: &WebviewWindow, bounds: Option<&WindowBounds>) {
+    let _ = win.set_min_size(Some(LogicalSize::new(FULL_MIN_WIDTH, FULL_MIN_HEIGHT)));
+    if let Some(bounds) = bounds {
+        if let Ok(monitors) = win.available_monitors() {
+            let rects: Vec<(i32, i32, u32, u32)> = monitors
+                .iter()
+                .map(|m| {
+                    let pos = m.position();
+                    let sz = m.size();
+                    (pos.x, pos.y, sz.width, sz.height)
+                })
+                .collect();
+            if let Some((w, h, x, y)) = clamp_window_bounds_to_monitors(bounds, &rects) {
+                let _ = win.set_size(PhysicalSize::new(w, h));
+                let _ = win.set_position(PhysicalPosition::new(x, y));
+                if bounds.maximized {
+                    let _ = win.maximize();
+                }
+                return;
+            }
+        }
+    }
+    let (w, h) = match win.current_monitor().ok().flatten() {
+        Some(mon) => {
+            let scale = mon.scale_factor().max(1.0);
+            let mon_w = (mon.size().width as f64 / scale - 48.0).max(FULL_MIN_WIDTH);
+            let mon_h = (mon.size().height as f64 / scale - 72.0).max(FULL_MIN_HEIGHT);
+            (FULL_DEFAULT_WIDTH.min(mon_w), FULL_DEFAULT_HEIGHT.min(mon_h))
+        }
+        None => (FULL_DEFAULT_WIDTH, FULL_DEFAULT_HEIGHT),
+    };
+    let _ = win.set_size(LogicalSize::new(w, h));
+    let _ = win.center();
+}
+
 #[tauri::command]
 fn reveal_main_window(app: AppHandle) {
     reveal_main_window_once(&app);
+}
+
+#[tauri::command]
+fn enter_full_launcher(app: AppHandle) {
+    if app.state::<LauncherWindowMode>().enter_full() {
+        if let Some(win) = app.get_webview_window("main") {
+            let cfg = config::load_config();
+            apply_full_window_bounds(&win, cfg.window_bounds.as_ref());
+            let _ = win.set_focus();
+        }
+    }
 }
 
 fn dispatch_deep_link(app: &AppHandle, action: DeepLinkAction) {
@@ -137,6 +228,7 @@ pub fn run() {
         ))
         .manage(PendingDeepLinks::default())
         .manage(MainWindowReveal::default())
+        .manage(LauncherWindowMode::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let links = deep_link::extract_deep_links_from_args(argv.into_iter().skip(1));
             if links.is_empty() {
@@ -153,26 +245,17 @@ pub fn run() {
             app.state::<launcher_counts::Counts>().opened();
             #[cfg(target_os = "macos")]
             set_macos_dock_icon();
+            let mut has_cold_deep_links = false;
             for action in deep_link::extract_deep_links_from_args(std::env::args().skip(1)) {
+                has_cold_deep_links = true;
                 app.state::<PendingDeepLinks>().push_cold_start(action);
             }
-            if let (Some(win), Some(bounds)) = (app.get_webview_window("main"), &initial_bounds) {
-                if let Ok(monitors) = win.available_monitors() {
-                    let rects: Vec<(i32, i32, u32, u32)> = monitors
-                        .iter()
-                        .map(|m| {
-                            let pos = m.position();
-                            let sz = m.size();
-                            (pos.x, pos.y, sz.width, sz.height)
-                        })
-                        .collect();
-                    if let Some((w, h, x, y)) = clamp_window_bounds_to_monitors(bounds, &rects) {
-                        let _ = win.set_size(PhysicalSize::new(w, h));
-                        let _ = win.set_position(PhysicalPosition::new(x, y));
-                        if bounds.maximized {
-                            let _ = win.maximize();
-                        }
-                    }
+            if let Some(win) = app.get_webview_window("main") {
+                if has_cold_deep_links {
+                    app.state::<LauncherWindowMode>().enter_full();
+                    apply_full_window_bounds(&win, initial_bounds.as_ref());
+                } else {
+                    apply_chooser_window_bounds(&win);
                 }
             }
             let handle = app.handle().clone();
@@ -189,7 +272,9 @@ pub fn run() {
                 }
             }
             if let WindowEvent::CloseRequested { .. } = event {
-                if window.label() == "main" {
+                if window.label() == "main"
+                    && window.app_handle().state::<LauncherWindowMode>().is_full()
+                {
                     let is_min = window.is_minimized().unwrap_or(false);
                     if !is_min {
                         if let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) {
@@ -251,6 +336,7 @@ pub fn run() {
             commands::system::take_pending_deep_links,
             commands::system::request_window_attention,
             reveal_main_window,
+            enter_full_launcher,
             commands::lobby::lobby_stats,
             commands::lobby::lobby_status,
             commands::lobby::lobby_remembered,
@@ -349,6 +435,15 @@ mod tests {
         assert!(reveal.claim());
         assert!(!reveal.claim());
         assert!(!reveal.claim());
+    }
+
+    #[test]
+    fn launcher_window_mode_starts_in_chooser_and_enters_full_only_once() {
+        let mode = LauncherWindowMode::default();
+        assert!(!mode.is_full());
+        assert!(mode.enter_full());
+        assert!(mode.is_full());
+        assert!(!mode.enter_full());
     }
 
     #[test]

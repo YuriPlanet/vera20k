@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -917,6 +917,184 @@ pub fn spawn_engine_managed_with_room(
         } else {
             String::new()
         },
+        command_preview,
+        used_bundle_dir: use_bundle_dir,
+    })
+}
+
+/// Launches VERA20k directly into its original in-game menu and exits the launcher cleanly
+/// once the game window is up (or stays open and reports an error if startup fails early).
+pub fn spawn_engine_direct_and_exit(
+    app: &AppHandle,
+    running: &RunningEngine,
+    vera_bin: &str,
+    ra2_dir: &str,
+    mod_folder: Option<&str>,
+    label: &str,
+) -> Result<LaunchResponse, String> {
+    let exe_path = Path::new(vera_bin);
+    require_game_program(vera_bin)?;
+    if !Path::new(ra2_dir).is_dir() {
+        return Err(format!("RA2/YR game folder not found: {ra2_dir}"));
+    }
+
+    running.try_reserve(label)?;
+
+    let launcher_cfg = crate::config::load_config();
+    let use_bundle_dir = is_macos_app_bundle_exe(exe_path);
+
+    let work_dir_res: Result<PathBuf, String> = if use_bundle_dir {
+        (|| {
+            let dir = vera_data_dir(Some(vera_bin));
+            fs::create_dir_all(&dir)
+                .map_err(|e| format!("Failed to create VERA20k data dir: {e}"))?;
+            let _ = fs::remove_file(dir.join("spawn_result.json"));
+            Ok(dir)
+        })()
+    } else {
+        (|| {
+            let runs_root = app_data_dir().join("runs");
+            let dir = runs_root.join(format!("direct-{}", now_unix_ms()));
+            fs::create_dir_all(&dir).map_err(|e| format!("Failed to create run dir: {e}"))?;
+            prune_old_runs(&runs_root, "direct-", KEPT_RUNS);
+            Ok(dir)
+        })()
+    };
+
+    let work_dir = match work_dir_res {
+        Ok(d) => d,
+        Err(e) => {
+            running.cancel_reservation();
+            return Err(e);
+        }
+    };
+
+    let mut cmd = Command::new(vera_bin);
+    game_directory(&mut cmd, vera_bin, ra2_dir);
+    launch_settings(
+        &mut cmd,
+        &launcher_cfg.player_name,
+        &launcher_cfg.engine_settings,
+    );
+    cmd.current_dir(&work_dir);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    let mut preview_parts = vec![format!("\"{vera_bin}\"")];
+    let selection = mod_args(mod_folder);
+    cmd.args(&selection);
+    match selection.as_slice() {
+        ["--mod", name] => preview_parts.push(format!("--mod \"{name}\"")),
+        ["--no-mod"] => preview_parts.push("--no-mod".into()),
+        _ => {}
+    }
+    let command_preview = preview_parts.join(" ");
+
+    let prev_log_sig = snapshot_engine_log(&work_dir);
+    let launch_time = SystemTime::now();
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            running.cancel_reservation();
+            return Err(format!("Failed to launch VERA20k: {e}"));
+        }
+    };
+
+    let pid = child.id();
+    let run_dir_str = work_dir.to_string_lossy().to_string();
+    let started_state = EngineRunningState {
+        pid,
+        mode: "direct".to_string(),
+        label: label.to_string(),
+        run_dir: run_dir_str.clone(),
+        started_epoch_ms: now_unix_ms(),
+    };
+    running.activate(started_state.clone());
+    let _ = app.emit("engine-started", &started_state);
+
+    let app_clone = app.clone();
+    let running_clone = running.clone();
+    let work_dir_clone = work_dir.clone();
+    let label_owned = label.to_string();
+
+    std::thread::spawn(move || {
+        let log_path = work_dir_clone.join("logs").join("ra2.log");
+        let fresh_threshold = launch_time
+            .checked_sub(Duration::from_millis(200))
+            .unwrap_or(UNIX_EPOCH);
+
+        for tick in 0..30 {
+            std::thread::sleep(Duration::from_millis(80));
+            if let Ok(Some(status)) = child.try_wait() {
+                let exit_code = status.code().unwrap_or(1);
+                let was_stopped = running_clone.release_and_take_stopped(pid);
+                let result_str = if was_stopped {
+                    "cancelled".to_string()
+                } else if exit_code == 0 {
+                    "quit".to_string()
+                } else {
+                    "failed".to_string()
+                };
+                let log_tail = if !was_stopped && exit_code != 0 {
+                    read_latest_log_tail(&work_dir_clone, 40)
+                } else {
+                    None
+                };
+                restore_main_window(&app_clone);
+                let _ = app_clone.emit(
+                    "engine-exited",
+                    &EngineExitEvent {
+                        pid,
+                        mode: "direct".to_string(),
+                        label: label_owned,
+                        exit_code,
+                        result: result_str,
+                        reason: None,
+                        failure: None,
+                        rules_parts: None,
+                        duration_seconds: 0.0,
+                        frames: 0,
+                        watch: false,
+                        can_return: false,
+                        log_tail,
+                        run_dir: work_dir_clone.to_string_lossy().to_string(),
+                    },
+                );
+                return;
+            }
+
+            let cur_sig = fs::metadata(&log_path)
+                .ok()
+                .and_then(|m| Some((m.modified().ok()?, m.len())));
+            let log_updated = is_fresh_log_update(prev_log_sig, cur_sig, fresh_threshold);
+            let ready = log_updated
+                && fs::read_to_string(&log_path)
+                    .map(|txt| log_indicates_window_ready(&txt))
+                    .unwrap_or(false);
+
+            // Once VERA20k is up (or ~2.0s in with the process running cleanly), hand off and exit.
+            if ready || tick >= 25 {
+                hide_main_window(&app_clone);
+                let _ = app_clone.emit(
+                    "engine-handoff",
+                    &EngineHandoffEvent {
+                        pid,
+                        phase: "hidden".to_string(),
+                    },
+                );
+                std::thread::sleep(Duration::from_millis(120));
+                app_clone.exit(0);
+                return;
+            }
+        }
+    });
+
+    Ok(LaunchResponse {
+        pid,
+        run_dir: run_dir_str,
+        spawn_ini_path: String::new(),
         command_preview,
         used_bundle_dir: use_bundle_dir,
     })

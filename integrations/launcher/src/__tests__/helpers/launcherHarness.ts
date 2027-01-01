@@ -159,6 +159,7 @@ export const mocks = {
   onLobbyUpgradeRequired: vi.fn(async () => () => {}),
   onLobbyMaintenance: vi.fn(async () => () => {}),
   revealMainWindow: vi.fn(async () => {}),
+  enterFullLauncher: vi.fn(async () => {}),
 };
 
 export const mockEarthCtrl = {
@@ -364,6 +365,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.skirmish.mapPath = '';
   app.state.skirmish.mapSort = 'name';
   app.hideFileDropOverlay();
+  app.resetStartupChooser();
   app.state.skirmish.teamsCount = 2;
   app.state.skirmish.gameMode = 1;
   app.state.skirmish.techLevel = 10;

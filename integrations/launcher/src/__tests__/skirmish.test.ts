@@ -1921,6 +1921,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     });
 
     await app.boot();
+    await app.enterFullLauncherFromChooser();
     await flushAsync();
     expect(app.state.recentMaps).toEqual(['/maps/bay.map', '/maps/zebra.map']);
 
