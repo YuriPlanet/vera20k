@@ -722,10 +722,13 @@ pub(super) fn engineers(
             false
         };
 
-        // A bridge that joins its home to ore goes before a tech building
-        // too (`MendRoutes=`).
-        let completing = tuning.next_gen && tech_candidates.first().is_some_and(|&(id, cell)|
-            Some(id) == current_trip && distance_sq(engineer.cell, cell) <= 12 * 12);
+        // Stay on a reachable power capture. Its entrance can open while
+        // this engineer is approaching a bridge on the same route.
+        let completing = tuning.next_gen && tech_candidates.first().is_some_and(|&(id, cell)| {
+            let d = distance_sq(engineer.cell,cell);
+            (Some(id) == current_trip && d <= 12*12)
+                || super::super::prefers_tech_power(sim,rules,view.owner,id,d)
+        });
         if !completing && (cut_off || route_hut) {
             let (sent_hut, hut_blocked) =
                 try_huts(state, orders, &mut claimed_huts, &mut blocked, log);

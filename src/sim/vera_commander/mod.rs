@@ -1844,6 +1844,14 @@ fn think_with_cache(
         situation.raid_carrier = prepare_spy.then(|| request(true)).flatten()
             .or_else(|| prepare_capture.then(|| request(false)).flatten());
     }
+    if tuning.next_gen && tuning.smart_macro && !tuning.turtle && factories.war_factories > 0
+        && factories.barracks > 0 && harvesters >= 2 && !situation.incoming_siege
+        && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
+        && situation.repair_carrier.is_none() && situation.raid_carrier.is_none()
+        && !situation.lift_wanted && situation.transports_wanted == 0
+    {
+        situation.raid_carrier = army::tech_rides::power_car(sim,rules,&view,profiles,&state.army,&roster);
+    }
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
     // first refineries and war factory (`RadarFrames=`, `LabFrames=`).

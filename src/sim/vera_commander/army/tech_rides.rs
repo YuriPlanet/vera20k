@@ -506,6 +506,59 @@ fn ground_car(p: &Profile) -> bool {
         && (!p.open_topped || p.gunner)
 }
 
+fn air_risk(v: &View, ps: &Profiles) -> bool {
+    v.contacts().any(|e| e.hp > 0 && ps.get(e.type_id).is_some_and(|p|
+        p.flies && p.hits_ground() && p.hits_land))
+}
+
+// Reserve one fast carrier for the trip. Its empty weapon may be the
+// only air cover available between unloading and capture.
+pub(in super::super) fn power_car(
+    sim: &Simulation, rules: &RuleSet, v: &View, ps: &Profiles, state: &ArmyState,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+) -> Option<InternedId> {
+    use super::super::supply;
+    use crate::sim::ai_unit_choice::UnitChoiceKind;
+    if state.tech_ride.is_some() || !air_risk(v,ps) { return None; }
+    let foot = infantry_reach_near(sim,v.base_center)?;
+    let site = v.tech.iter().filter(|&&(id,cell)| {
+        let d = distance_sq(v.base_center,cell);
+        d > 18*18 && super::super::prefers_tech_power(sim,rules,v.owner,id,d)
+            && safe(v,cell) && !hut_given_up(state,id,v.frame)
+            && !state.hut_trips.values().any(|t| t.hut==id)
+            && (site_reach(sim,foot.zone(),cell)==Some(foot)
+                || access::opening(sim,rules,v,foot,cell).is_some())
+    }).min_by_key(|&&(id,c)| (distance_sq(v.base_center,c),id))?.1;
+    let eng = v.own.iter().find(|u| u.kind==Kind::Engineer && !u.in_team
+        && !committed_to_trip(v,state,u) && !insertion::reserved(state,u.id)
+        && !state.boarding.contains_key(&u.id) && distance_sq(u.cell,v.base_center)<=18*18)
+        .map(|u|u.type_id).or_else(||supply::pending(sim,v)
+            .find(|&id|ps.get(id).is_some_and(|p| p.kind==Kind::Engineer)))
+        .or_else(||ps.production_candidates(UnitChoiceKind::Infantry).iter().find_map(|&(_,id,idx)|{
+            (ps.profile_at(idx).kind==Kind::Engineer
+                && roster.can_build(sim,rules,sim.interner().object_type(id,rules)?)).then_some(id)
+        }))?;
+    let fits = |id| ps.get(id).is_some_and(ground_car) && accepts(sim,rules,id,eng);
+    if supply::pending(sim,v).any(fits) || v.own.iter().any(|u| fits(u.type_id)
+        && u.passengers==0 && !committed_to_trip(v,state,u) && !insertion::reserved(state,u.id)
+        && !state.boarding.values().any(|&(to,_)|to==u.id)
+        && unit_reaches(sim,ps,u,site,6)) {return None;}
+    let wall = access::opening(sim,rules,v,foot,site);
+    ps.production_candidates(UnitChoiceKind::Unit).iter().filter_map(|&(_,id,idx)|{
+        let p=ps.profile_at(idx);
+        if !fits(id) || !p.hits_air() {return None;}
+        let obj=sim.interner().object_type(id,rules)?;
+        if super::super::national::skip(rules,obj,p) || !roster.can_build(sim,rules,obj)
+            || wall.is_some_and(|at|!armed_car(p) && !(obj.crusher
+                && access::barrier(sim,rules,v.owner,at).is_some_and(|flags|
+                    flags.crushable || obj.movement_zone==MovementZone::CrusherAll))) {
+            return None;
+        }
+        let road=zone_cell(sim,p.zone,v.base_center).and_then(|at|reach_at(sim,p.zone,at))?;
+        reaches(sim,road,site,6).then_some((sim.cost_of(v.owner,obj,rules),id))
+    }).min_by_key(|x|x.0).map(|x|x.1)
+}
+
 fn armed_car(p: &Profile) -> bool {
     p.bridge_blow > 0 && p.hits_land && !p.only_submerged && p.ground_range > p.splash + 2
 }
@@ -677,6 +730,7 @@ fn plan(
     state: &ArmyState,
     orders: &Orders<'_>,
 ) -> Option<TechRide> {
+    let danger = air_risk(view,profiles);
     let mut best = None;
     for eng in view.own.iter().filter(|u| {
         u.kind == Kind::Engineer
@@ -703,7 +757,7 @@ fn plan(
             let breach = (!walk).then(|| access::opening(sim, rules, view, foot, c)).flatten();
             let by_road = walk || breach.is_some();
             if (!by_road && reach::site_hut(sim, view, state, foot, c).is_some())
-                || (walk && dist < 35 * 35)
+                || (walk && dist < 35 * 35 && !(danger && rank == Some(0) && dist > 18 * 18))
                 || (!by_road && rank.is_none())
                 || !safe(view, c)
                 || hut_given_up(state, id, view.frame)
@@ -755,7 +809,7 @@ fn plan(
                     continue;
                 }
                 let shoot = breach.is_some_and(|at|access::drive(sim,rules,profiles,car,at).is_none());
-                let key = (by_road, rank.unwrap_or(2), dist, shoot, pickup, car.id, eng.id, id);
+                let key = (by_road, rank.unwrap_or(2), dist, shoot, danger && !p.hits_air(), pickup, car.id, eng.id, id);
                 if best.is_none_or(|(k, _)| key < k) {
                     best = Some((
                         key,
@@ -775,6 +829,34 @@ fn plan(
     best.map(|(_, r)| r)
 }
 
+// A passenger can replace the carrier's anti-air weapon. Keep one
+// unassigned escort with the ride when the loaded weapon cannot cover it.
+fn cover_ride(
+    sim: &Simulation, view: &View, ps: &Profiles, state: &mut ArmyState,
+    orders: &mut Orders<'_>, car: &Own, site: Cell,
+) {
+    let Some(hull) = ps.get(car.type_id).filter(|p| ground_car(p)) else { return };
+    let gun = car.cargo.first().filter(|_| hull.gunner)
+        .and_then(|&id| ps.part(Part::Gunner(car.type_id, id)));
+    if gun.unwrap_or(hull).hits_air() || !air_risk(view, ps) { return; }
+    let guard = view.army().filter(|u| {
+        u.id != car.id && u.kind == Kind::Vehicle && u.passengers == 0
+            && !orders.held(u.id) && oil_post::available(view, state, u)
+            && !matches!(u.mission, Some(MissionType::Attack | MissionType::Enter))
+            && distance_sq(u.cell, car.cell) <= 20 * 20
+            && ps.get(u.type_id).is_some_and(|p| p.hits_air() && p.speed > 0
+                && !p.flies && !p.naval && u.hp * 2 > p.hp)
+            && unit_reaches(sim, ps, u, site, 6)
+    }).min_by_key(|u| (distance_sq(u.cell, car.cell), u.id));
+    let Some(u) = guard else { return };
+    let near = toward(site, view.base_center, 4);
+    let Some(at) = reach_of(sim, ps, u).and_then(|r| reach_cell(sim, r, near, 4)) else { return };
+    if distance_sq(u.cell, at) > 4 {
+        orders.attack_move(state, &[u], at);
+    }
+    orders.hold(u.id);
+}
+
 pub(super) fn manage_tech_ride(
     sim: &Simulation,
     rules: &RuleSet,
@@ -789,6 +871,22 @@ pub(super) fn manage_tech_ride(
         .or_else(|| plan(sim, rules, view, profiles, state, orders))
     else {
         wait_for_rider(sim, rules, view, profiles, state, orders);
+        // Do not walk out of boarding range when an escort is already
+        // being supplied. An engineer in the field keeps the current job.
+        if air_risk(view,profiles) && let Some(foot) = infantry_reach_near(sim,view.base_center)
+            && let Some(eng) = view.own.iter().find(|u|
+                u.kind == Kind::Engineer && !u.in_team && !u.docked && !orders.held(u.id)
+                && !state.hut_trips.contains_key(&u.id) && !state.boarding.contains_key(&u.id)
+                && !insertion::reserved(state,u.id) && !committed_to_trip(view,state,u)
+                && distance_sq(u.cell,view.base_center)<=12*12
+                && preferred_power(sim,rules,view,state,u,foot).is_some()
+                && sim.production().factories().holders_insertion_ordered().any(|(_, f)|
+                    f.owner() == view.owner && f.object().is_some_and(|obj|
+                        profiles.get(obj.type_id).is_some_and(|p| ground_car(p) && p.hits_air())
+                        && accepts(sim, rules, obj.type_id, u.type_id))))
+        {
+            orders.hold(eng.id);
+        }
         return;
     };
     let Some(car) = view.unit(ride.carrier).filter(|c| !c.in_team) else {
@@ -848,6 +946,7 @@ pub(super) fn manage_tech_ride(
             }
         }
         if let Some(point) = dest {
+            cover_ride(sim, view, profiles, state, orders, car, point);
             // Arrival tolerance must not permit an unload across the channel.
             let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
                 && reach_at(sim, MovementZone::Infantry, car.cell)
@@ -901,7 +1000,14 @@ pub(super) fn manage_tech_ride(
                 );
                 orders.hold(eng.id);
             }
-            orders.move_to(state, &[car], view.base_center);
+            let cover = goal.is_some_and(|at| distance_sq(at,eng.cell)<=12*12)
+                && orders.held(eng.id) && air_risk(view,profiles)
+                && profiles.get(car.type_id).is_some_and(|p| ground_car(p) && p.hits_air());
+            if cover {
+                orders.guard_area(state,car,eng.cell);
+            } else {
+                orders.move_to(state, &[car], view.base_center);
+            }
             orders.hold(car.id);
             return;
         }
@@ -1303,4 +1409,40 @@ pub(super) fn secure_power(
             busy.insert(u.id);
         }
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_loaded_car_without_air_defense_borrows_one_free_escort() {
+    let Some(ret) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &ret.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 8, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let id = sim.spawn_object("FV", "Americans", 10, 20, 0, rules).unwrap();
+    let free = sim.spawn_object("FV", "Americans", 12, 20, 0, rules).unwrap();
+    let spare = sim.spawn_object("FV", "Americans", 14, 20, 0, rules).unwrap();
+    let ps = Profiles::new(sim.interner(), rules);
+    let mut v = View::read(&sim, rules, &ps, owner, false, true).unwrap();
+    v.base_center = (10, 20);
+    let mut car = v.unit(id).unwrap().clone();
+    let mut state = ArmyState::default();
+    let site = (40, 20);
+    let check = |v: &View, car: &Own, state: &mut ArmyState| {
+        let mut o = Orders::new(owner, 1, 100);
+        cover_ride(&sim, v, &ps, state, &mut o, car, site);
+        (o.held(free), o.held(spare))
+    };
+    v.seen.push(Seen {
+        id: 100, owner: sim.interner().get("Russians").unwrap(),
+        cell: (54, 20), kind: Kind::Air, type_id: sim.interner().get("ORCA").unwrap(),
+        hp: 150, invulnerable: false, on_bridge: false, cargo: vec![],
+    });
+    assert_eq!(check(&v, &car, &mut state), (false, false));
+    car.passengers = 1;
+    car.cargo = vec![sim.interner().get("ENGINEER").unwrap()];
+    assert_eq!(check(&v, &car, &mut state), (true, false));
+    v.seen.clear();
+    assert_eq!(check(&v, &car, &mut state), (false, false));
 }
