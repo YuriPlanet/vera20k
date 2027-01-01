@@ -827,6 +827,12 @@ pub fn hovered_help<'a>(
     {
         return Some(help);
     }
+    if let Some(hint) = menus
+        .options_page()
+        .and_then(|page| page.dialog.category().gpu_risk_hint())
+    {
+        return Some(hint);
+    }
     super::dialog_page::help(presentation.dialog_ui(), None)
 }
 
