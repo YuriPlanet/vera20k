@@ -67,13 +67,14 @@ pub(in super::super) fn needs_patrol(
     view: &View,
     profiles: &Profiles,
     water: (u16, u16),
+    wanted: usize,
 ) -> bool {
     let ready = view.army().filter(|u| {
         u.kind == Kind::Naval && !u.docked
             && profiles.get(u.type_id).is_some_and(|p| line_ship(p) && u.hp > p.hp / 3)
             && counterbattery::same_sea(sim, water, u.cell)
-    }).take(2).count();
-    ready < 2 && interest(sim, view, profiles, water).is_some()
+    }).take(wanted).count();
+    ready < wanted && interest(sim, view, profiles, water).is_some()
 }
 
 pub(in super::super) fn select_primary_yard(
@@ -154,7 +155,7 @@ pub(in super::super) fn select_primary_yard(
                 .find(|&(_, cell, range)| reaches(sim, sea, cell, range))
                 .map(|(dist, _, _)| dist);
             // Launch the opening patrol in the sea that requested it.
-            let patrol = line_ship(ship) && needs_patrol(sim, view, profiles, from);
+            let patrol = line_ship(ship) && needs_patrol(sim, view, profiles, from, 2);
             let distance = nearest.or_else(|| patrol.then_some(i32::MAX / 2))?;
             Some((
                 exposed,
@@ -213,12 +214,12 @@ fn switch_only_to_the_sea_with_a_reachable_ship() {
     assert_eq!(interest(&sim, &view, &profiles, (44, 24)), Some(Interest::EnemyNavy));
     // Only one column of land separates the enemy from the first sea.
     // Two ships in the first sea cannot patrol the second one.
-    assert!(needs_patrol(&sim, &view, &profiles, (44, 24)));
+    assert!(needs_patrol(&sim, &view, &profiles, (44, 24), 2));
     let mut nearby = view.seen[0].clone();
     nearby.id = 100;
     nearby.cell = (26, 24);
     view.seen.push(nearby);
-    assert!(!needs_patrol(&sim, &view, &profiles, (16, 24)));
+    assert!(!needs_patrol(&sim, &view, &profiles, (16, 24), 2));
     let run = |s: &Simulation, current| {
         let mut orders = Orders::new(owner, 1, 0);
         select_primary_yard(s, &view, &profiles, current, Some(0), &mut orders);

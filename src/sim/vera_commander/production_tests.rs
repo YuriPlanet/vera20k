@@ -603,6 +603,8 @@ fn a_contested_coast_can_put_a_patrol_before_an_optional_ferry() {
         cell: (20, 12), hp: 1000, on_bridge: false, cargo: vec![], invulnerable: false,
     });
     assert_eq!(first(&view, &s), Some(index(&rules, ObjectCategory::Vehicle, "PATROL")));
+    s.tech_shuttle = sim.interner().get("LIFT");
+    assert_eq!(first(&view, &s), Some(index(&rules, ObjectCategory::Vehicle, "PATROL")));
     s.incoming_siege = true;
     assert_eq!(first(&view, &s), ferry);
     s.incoming_siege = false;

@@ -1253,13 +1253,16 @@ pub(crate) fn plan_with_roster(
     let mut priority_ship = None;
     // On a shared land and sea front, a transport or an AA-only hull
     // cannot hold the water. Count committed ships before requesting more.
+    // A remote engineer can take the second launch. Do not let a
+    // speculative pickup leave a contested sea without a combatant.
+    let patrols = if situation.tech_shuttle.is_some() { 1 } else { 2 };
     let coastal_start = tuning.next_gen && tuning.smart_macro && situation.land_reach
-        && situation.naval_reach && situation.island_load.is_none() && situation.tech_shuttle.is_none()
+        && situation.naval_reach && situation.island_load.is_none()
         && !situation.save_for_mcv && !situation.wants_mcv && !situation.incoming_siege
         && !situation.income_inactive && situation.approach != Approach::LastStand
         && !yards.is_empty() && !urgent_air && !land_raid(view, profiles)
         && !super::supply::pending(sim, view).any(|id| profiles.get(id).is_some_and(line_ship))
-        && yards.iter().any(|&at| needs_patrol(sim, view, profiles, at));
+        && yards.iter().any(|&at| needs_patrol(sim, view, profiles, at, patrols));
     let mobile_drain=|p:&Profile|p.flies && p.drains_buildings && !p.airport_bound
         && p.speed>0 && p.hits_ground() && p.rate_vs_buildings()>0;
     let drain_count=view.army().filter(|u|profiles.get(u.type_id).is_some_and(mobile_drain)).count();
