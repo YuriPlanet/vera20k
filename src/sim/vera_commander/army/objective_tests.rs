@@ -2079,3 +2079,57 @@ fn a_split_column_takes_its_turn_even_when_the_detour_leads_away_from_the_target
     field.issue_orders(&view, &mut state);
     assert_eq!(state.mode, Mode::Retreat);
 }
+
+#[test]
+fn a_marching_front_can_gain_ground_while_the_middle_stays_put() {
+    let field = Field::new();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (48, 10), 600)]);
+    state.route = vec![(10, 50), (48, 50)];
+    state.via = Some(state.route[0]);
+    state.step = state.route[0];
+    state.progress_distance = i32::MAX;
+    for (i, unit) in view.own.iter_mut().enumerate() {
+        unit.cell = (10, if i < 3 { 26 } else { 16 });
+    }
+    field.decide(&view, &mut state);
+    let initial = state.progress_distance;
+    // A fresh rear rank replaces the first. The middle stays at (10, 21).
+    for (i, unit) in view.own.iter_mut().enumerate() {
+        unit.cell = (10, if i < 3 { 34 } else { 8 });
+    }
+    view.frame += STALL_FRAMES + 30;
+    field.decide(&view, &mut state);
+    assert_eq!(state.progress_distance, initial - 8);
+    assert_eq!(state.progress_frame, view.frame);
+    assert_eq!(state.via, Some((10, 50)));
+
+    view.frame += STALL_FRAMES + 30;
+    field.issue_orders(&view, &mut state);
+    assert_eq!(state.mode, Mode::Retreat);
+}
+
+#[test]
+fn scouts_and_aircraft_cannot_claim_progress_for_a_ground_column() {
+    let field = Field::new();
+    let mut units: Vec<_> = (1..=16).map(|id| field.tank(id)).collect();
+    let center = (10, 10);
+    let turn = (10, 50);
+    let remaining = |units: &[Own]| {
+        let group: Vec<_> = units.iter().collect();
+        march_remaining(&group, center, (50, 50), &[turn])
+    };
+    for unit in &mut units {
+        unit.cell = center;
+    }
+    let initial = remaining(&units);
+    for unit in &mut units[..3] {
+        unit.cell = turn;
+    }
+    // Three of sixteen is short of a quarter. A flier does not make four.
+    units[3].cell = (10, 30);
+    units[3].airborne = true;
+    assert_eq!(remaining(&units), initial);
+    units[3].airborne = false;
+    assert_eq!(remaining(&units), initial - 20);
+    assert_eq!(remaining(&units[..2]), initial);
+}

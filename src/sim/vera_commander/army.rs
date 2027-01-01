@@ -2952,6 +2952,33 @@ fn route_length(from: (u16, u16), goal: (u16, u16), turns: &[(u16, u16)]) -> u32
     length
 }
 
+/// Reinforcements can pull the middle back while the front keeps marching.
+/// Count the distance covered by at least a quarter of the wave, with a
+/// minimum of three ground units. Aircraft can fly straight over the cliff.
+fn march_remaining(
+    group: &[&Own],
+    center: (u16, u16),
+    goal: (u16, u16),
+    turns: &[(u16, u16)],
+) -> i32 {
+    let Some((&turn, rest)) = turns.split_first() else {
+        return isqrt(distance_sq(center, goal));
+    };
+    let mut leg = distance_sq(center, turn);
+    let needed = group.len().div_ceil(4).max(3);
+    let mut ahead: Vec<_> = group
+        .iter()
+        .filter(|unit| unit.kind != Kind::Air && !unit.airborne)
+        .map(|unit| distance_sq(unit.cell, turn))
+        .filter(|&distance| distance < leg)
+        .collect();
+    if ahead.len() >= needed {
+        leg = *ahead.select_nth_unstable(needed - 1).1;
+    }
+    let rest = route_length(turn, goal, rest).min(i32::MAX as u32) as i32;
+    isqrt(leg).saturating_add(rest)
+}
+
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn approach_frames_include_detours_and_column_speed() {
@@ -3768,7 +3795,7 @@ fn advance_with_team(
         .iter()
         .any(|&cell| distance_sq(cell, center) <= PROGRESS_CELLS * PROGRESS_CELLS);
     let remaining = if tuning.next_gen && !state.route.is_empty() {
-        route_length(center, target_cell, &state.route).min(i32::MAX as u32) as i32
+        march_remaining(&group, center, target_cell, &state.route)
     } else {
         distance
     };
