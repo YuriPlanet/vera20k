@@ -25,9 +25,37 @@ pub(super) fn guard(p: &Profile) -> bool {
             .any(|(armor, &rate)| rate > 0 && p.deployed_auto[armor])
 }
 
+// The engine temporarily points base_center at an expansion while placing
+// a building there. Guard the established production cluster through that
+// change. If it is destroyed, surviving factories can anchor the next one.
+fn production_center(view: &View, ps: &Profiles) -> Cell {
+    let sites: Vec<_> = view
+        .own
+        .iter()
+        .filter_map(|b| {
+            if !b.kind.building() || b.hp <= 0 {
+                return None;
+            }
+            let p = ps.get(b.type_id)?;
+            (!p.naval_factory && (p.construction_yard || p.factory.is_some() || p.refinery))
+                .then_some((b.cell, p.construction_yard, b.id))
+        })
+        .collect();
+    sites
+        .iter()
+        .max_by_key(|&&(cell, yard, id)| {
+            let neighbours = sites
+                .iter()
+                .filter(|other| distance_sq(cell, other.0) <= HOME * HOME)
+                .count();
+            (neighbours, yard, std::cmp::Reverse(id))
+        })
+        .map_or(view.base_center, |site| site.0)
+}
+
 // Cover the strongest known opponent or a combined raid, not the sum of
 // every distant army on a large map. Count actual members of formations.
-fn demand(view: &View, ps: &Profiles, p: &Profile) -> usize {
+fn demand(view: &View, ps: &Profiles, p: &Profile, home: Cell) -> usize {
     let mut armies = BTreeMap::new();
     let mut close = 0;
     for e in view.contacts() {
@@ -41,7 +69,7 @@ fn demand(view: &View, ps: &Profiles, p: &Profile) -> usize {
             continue;
         }
         *armies.entry(e.owner).or_insert(0usize) += 1;
-        if distance_sq(e.cell, view.base_center) <= 24 * 24 {
+        if distance_sq(e.cell, home) <= 24 * 24 {
             close += 1;
         }
     }
@@ -62,16 +90,18 @@ pub(in super::super) fn needed(
     }
     // A small screen on a tight budget. Expand it only with spare cash.
     let affordable = (spare / cost.max(1) / 2).max(4) as usize;
-    let wanted = demand(view, ps, p).min(affordable);
+    let home = production_center(view, ps);
+    let wanted = demand(view, ps, p, home).min(affordable);
     let mut suitable = BTreeMap::new();
     wanted > 0
         && super::super::supply::supplied(sim, view, ps, |u| {
-            distance_sq(view.base_center, u.cell) <= HOME * HOME
+            distance_sq(home, u.cell) <= HOME * HOME
         })
         .filter(|&id| {
             *suitable.entry(id).or_insert_with(|| {
-                ps.get(id)
-                    .is_some_and(|q| std::ptr::eq(p, q) || (guard(q) && demand(view, ps, q) > 0))
+                ps.get(id).is_some_and(|q| {
+                    std::ptr::eq(p, q) || (guard(q) && demand(view, ps, q, home) > 0)
+                })
             })
         })
         .take(wanted)
@@ -79,8 +109,7 @@ pub(in super::super) fn needed(
             < wanted
 }
 
-fn posts(view: &View, orders: &Orders<'_>) -> Vec<Cell> {
-    let home = view.base_center;
+fn posts(view: &View, orders: &Orders<'_>, home: Cell) -> Vec<Cell> {
     let front = toward(home, view.rival_start().unwrap_or(home), 9);
     let mut cells = Vec::new();
     for dx in -4i16..=4 {
@@ -118,9 +147,10 @@ pub(super) fn post(
     orders: &mut Orders<'_>,
     mut units: Vec<&Own>,
 ) {
+    let home = production_center(view, ps);
     units.retain(|u| {
         !u.on_bridge
-            && distance_sq(view.base_center, u.cell) <= HOME * HOME
+            && distance_sq(home, u.cell) <= HOME * HOME
             && !insertion::reserved(state, u.id)
             && !home_guard::busy_with_task(state, u.id)
     });
@@ -140,7 +170,7 @@ pub(super) fn post(
         let p = ps.get(u.type_id).unwrap();
         let wanted = *targets
             .entry(u.type_id)
-            .or_insert_with(|| demand(view, ps, p));
+            .or_insert_with(|| demand(view, ps, p, home));
         if posted >= wanted {
             continue;
         }
@@ -154,13 +184,13 @@ pub(super) fn post(
             };
             let Some(at) = prior
                 .filter(|&at| {
-                    distance_sq(at, view.base_center) <= HOME * HOME
+                    distance_sq(at, home) <= HOME * HOME
                         && !orders.blocks_ground_cell(at, true)
                         && open(&at)
                 })
                 .or_else(|| {
                     slots
-                        .get_or_insert_with(|| posts(view, orders))
+                        .get_or_insert_with(|| posts(view, orders, home))
                         .iter()
                         .copied()
                         .find(open)
@@ -236,7 +266,7 @@ mod tests {
         view.starts = vec![(51, 51), (86, 51)];
         view.enemies.push(id("Russians"));
         let p = ps.get(u.type_id).unwrap();
-        assert_eq!(demand(&view, &ps, p), 0);
+        assert_eq!(demand(&view, &ps, p, view.base_center), 0);
         let mut enemy = Seen {
             id: 20,
             owner: id("Russians"),
@@ -253,15 +283,15 @@ mod tests {
             id: 21,
             ..enemy.clone()
         });
-        assert_eq!(demand(&view, &ps, p), 4);
+        assert_eq!(demand(&view, &ps, p, view.base_center), 4);
         enemy.id = 22;
         enemy.type_id = id("JUMPJET");
         enemy.kind = Kind::Air;
         view.seen.push(enemy);
-        assert_eq!(demand(&view, &ps, p), 6);
+        assert_eq!(demand(&view, &ps, p, view.base_center), 6);
         let mut restricted = p.clone();
         restricted.deployed_auto[ps.get(id("JUMPJET")).unwrap().armor] = false;
-        assert_eq!(demand(&view, &ps, &restricted), 4);
+        assert_eq!(demand(&view, &ps, &restricted, view.base_center), 4);
         let mut state = ArmyState::default();
         state.raiders.insert(1, 120);
         state.mode = Mode::Advance;
@@ -278,7 +308,7 @@ mod tests {
         assert!((3..=8).all(|id| orders.held(id)));
         assert!(!orders.held(1) && !orders.held(2));
         let mut slots = BTreeSet::new();
-        for u in &mut view.own[2..] {
+        for u in &mut view.own[2..8] {
             let o = state.orders.get(&u.id).unwrap();
             assert_eq!(o.kind, TO_POST);
             u.cell = decode_cell_key(o.target);
@@ -286,6 +316,30 @@ mod tests {
         }
         view.own[2].cell.0 += 1;
         view.own[2].mission = Some(MissionType::Guard);
+        let yard = Own {
+            id: 40,
+            type_id: id("GACNST"),
+            kind: Kind::Building,
+            cell: (51, 51),
+            ..u.clone()
+        };
+        view.own.extend([
+            yard.clone(),
+            Own {
+                id: 41,
+                type_id: id("GAWEAP"),
+                cell: (54, 51),
+                ..yard.clone()
+            },
+            Own {
+                id: 42,
+                cell: (81, 81),
+                ..yard
+            },
+        ]);
+        view.base_center = (81, 81);
+        assert_eq!(production_center(&view, &ps), (51, 51));
+        assert!(!needed(&sim, &view, &ps, p, 20000, 400));
         for frame in [150, 180] {
             let mut orders = Orders::new(view.owner, u64::from(frame), frame);
             post(
@@ -304,7 +358,7 @@ mod tests {
                 .filter(|e| matches!(e.payload, Command::ToggleInfantryDeploy { .. }))
                 .count();
             assert_eq!(toggles, if frame == 150 { 6 } else { 0 });
-            for u in &mut view.own[2..] {
+            for u in &mut view.own[2..8] {
                 u.deployed = true;
             }
         }
