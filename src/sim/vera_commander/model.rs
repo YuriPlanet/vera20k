@@ -73,6 +73,8 @@ pub(crate) struct Profile {
     /// Sight, in cells.
     pub sight: i32,
     pub speed: i32,
+    /// Absolute flight speed in leptons per frame for jumpjet routes.
+    pub jumpjet_pace: Option<i32>,
     /// The longest reach of its weapons, in cells, and of those that hit
     /// the ground.
     pub range: i32,
@@ -635,6 +637,7 @@ impl Profile {
             armor: armor_index(&object.armor).index().min(ARMORS - 1),
             sight: i32::from(crate::sim::vision::sight_radius(object.sight, rules.ares())),
             speed: object.speed.max(0),
+            jumpjet_pace: object.jumpjet.then(|| object.jumpjet_params.speed.to_num::<i32>()),
             range: 0,
             ground_range: 0,
             air_range: 0,

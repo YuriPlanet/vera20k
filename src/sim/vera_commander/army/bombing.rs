@@ -54,6 +54,25 @@ fn benefit(p: &Profile, hp: i32, redundant: bool) -> i64 {
     worth + worth * i64::from(p.hp.saturating_sub(hp).max(0)) / i64::from(p.hp.max(1))
 }
 
+fn tile_time(p:&Profile)->i64 {
+    let speed = p.jumpjet_pace.unwrap_or(p.speed);
+    256*i64::from(route::TILE)/i64::from(speed.max(1))
+}
+
+// Count the concentrated incoming fire once across the wing. A route
+// that loses the last bomber before release cannot earn any demolition.
+fn proceeds(value:i64,cost:i64,loss:i64,wing:usize)->i64 {
+    if loss>=1000*wing as i64 {return 0;}
+    (value - cost.saturating_mul(loss.max(0))/1000).max(0)
+}
+
+#[test]
+fn airships_need_a_survivor_and_a_profitable_objective() {
+    assert_eq!(proceeds(6000,2000,1100,1),0);
+    assert_eq!(proceeds(1000,2000,1100,3),0);
+    assert_eq!(proceeds(6000,2000,1100,3),3800);
+}
+
 fn flight(
     sim: &Simulation,
     danger: Option<&Dangers>,
@@ -68,7 +87,7 @@ fn flight(
             ..Way::default()
         });
     };
-    let frames = 256 * i64::from(route::TILE) / i64::from(gun.speed.max(1));
+    let frames = tile_time(gun);
     route::find_paced(
         sim,
         grid,
@@ -147,7 +166,7 @@ pub(super) fn raid_opening(
         Some((Some(e.id) != current, Reverse(value / i64::from(12 + travel)), e.id, e, at, value, damage))
     }).collect();
     choices.sort_by_key(|&(stay, score, id, ..)| (stay, score, id));
-    let frames = 256 * i64::from(route::TILE) / i64::from(p.speed.max(1));
+    let frames = tile_time(p);
     for (_, _, _, target, at, value, damage) in choices.into_iter().take(8) {
         let Some(path) = flight(sim, Some(danger), &fire, lead, p, at) else { continue };
         // Terrain and AA can force a detour. Price the trip to weapon range,
@@ -239,12 +258,12 @@ pub(super) fn choose<'a>(
                     .sum(),
             ) > count
         });
-        let value = if blocked { value / 6 } else { value };
-        choices.push((value * 1000 / (20 + i64::from(isqrt(d))), e, value));
+        let rank = if blocked { value / 6 } else { value };
+        choices.push((rank * 1000 / (20 + i64::from(isqrt(d))), e, value, blocked));
     }
-    choices.sort_by_key(|(score, e, _)| (Some(e.id) != current, Reverse(*score), e.id));
+    choices.sort_by_key(|(score, e, ..)| (Some(e.id) != current, Reverse(*score), e.id));
     let mut best = None;
-    for (bound, e, value) in choices.into_iter().take(16) {
+    for (bound, e, value, blocked) in choices.into_iter().take(16) {
         if best.as_ref().is_some_and(|(score, _, _)| *score > bound) {
             continue;
         }
@@ -257,8 +276,14 @@ pub(super) fn choose<'a>(
             cells += i64::from(isqrt(distance_sq(last, at)));
             last = at;
         }
-        let risk = path.lost.clamp(0, 5000);
-        let score = value * 1000 / (20 + cells) * 1000 / (1000 + 3 * risk);
+        let risk = path.lost.max(0);
+        let value = if let Some(count)=ready_wing {
+            proceeds(value,i64::from(gun.cost.max(1)),risk,count)
+        } else {value};
+        if value<=0 {continue;}
+        let risk=risk.min(5000);
+        let rank = if blocked { value / 6 } else { value };
+        let score = rank * 1000 / (20 + cells) * 1000 / (1000 + 3 * risk);
         if best
             .as_ref()
             .is_none_or(|(s, d, _)| (score, Reverse(cells)) > (*s, Reverse(*d)))
@@ -321,7 +346,7 @@ pub(super) fn navigate<'a>(
         let mut diverted = prior.is_some_and(|r| r.diverted);
         if review
             && !diverted
-            && path.as_ref().is_none_or(|w| w.lost > 600)
+            && path.as_ref().is_none_or(|w| w.lost > 250)
             && let Some(better) = choose(
                 sim,
                 view,
@@ -348,7 +373,7 @@ pub(super) fn navigate<'a>(
             while remaining.len() > 1 && distance_sq(u.cell, remaining[0]) <= 4 {
                 remaining = &remaining[1..];
             }
-            let frames = 256 * i64::from(route::TILE) / i64::from(p.speed.max(1));
+            let frames = tile_time(p);
             let cost = |lane: &[Cell]| lane_cost(u.cell, lane, danger, &fire, i64::from(u.hp.max(1)), frames);
             let direction = |at: Cell| (i64::from(at.0) - i64::from(u.cell.0),
                                         i64::from(at.1) - i64::from(u.cell.1));

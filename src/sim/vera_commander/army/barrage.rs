@@ -452,8 +452,17 @@ pub(super) fn coordinate(
             && !state.sortie_progress.get(&e.id).is_some_and(|q|q.2 > frame) {
             return Some(e.id);
         }
-        bombing::choose(sim,view,profiles,dangers,state,u,None,None,retry.then_some(wing)).map(|e|e.id)
+        bombing::choose(sim,view,profiles,dangers,state,u,None,None,Some(wing)).map(|e|e.id)
     });
+    // When no distant objective pays, leave the ships free to fire.
+    // A bomber already over hostile territory took the local branch above.
+    let units:Vec<_>=units.into_iter().filter(|u| {
+        if !bomber(u) || air_goal.is_some() || !view.seen.iter().any(|e| bombing::legal(profiles, u, e)) {return true;}
+        orders.hold(u.id);
+        false
+    }).collect();
+    main.retain(|u|!orders.held(u.id));
+    if units.is_empty() {state.barrage=None; return;}
     let sites = formation::Bombardment::read(view, profiles);
     let screens: Vec<_> = view.contacts().filter(|_| failed).filter_map(|e| {
         let gun = profiles.get(e.type_id)?;
@@ -648,7 +657,7 @@ pub(super) fn coordinate(
     let pressed = positions.iter().any(|(u,_)| bomber(u) && view.contacts().any(|e|
         profiles.get(e.type_id).is_some_and(|p| p.hits_air()
             && distance_sq(e.cell,u.cell) <= p.air_range.clamp(1,64).pow(2))));
-    let commit = pressed || age >= 1200;
+    let commit = pressed || (age >= 1200 && air_goal==Some(target.id));
     let required = if support || commit { 1 } else { needed(cover) };
     let enough = bombers >= required;
     let staged = positions
