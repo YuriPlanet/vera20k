@@ -449,44 +449,264 @@ pub(super) fn direct(
     None
 }
 
+// Check the short leg on the unit's own movement layer, including bridges.
+// The engine still owns pathfinding. A connected region alone does not
+// imply that a direct approach across an inlet is possible.
+fn leg(from: Cell, to: Cell, open: impl Fn(Cell) -> bool) -> bool {
+    let n = isqrt(distance_sq(from, to));
+    (1..=n).all(|i| open(toward(from, to, i)))
+}
+
+// Try a short flank only if both legs to the current march waypoint are
+// clear. A reachable cell on the far shore is not a safe route to it.
+fn flank(
+    from: Cell,
+    goal: Cell,
+    previous: Option<Cell>,
+    threats: &[Threat],
+    open: impl Fn(Cell) -> bool,
+    free: impl Fn(Cell) -> bool,
+) -> Option<Cell> {
+    if goal == (0, 0) || distance_sq(from, goal) > 24 * 24 || exposure(from, threats) > 0 {
+        return None;
+    }
+    // Check each cell against the squared weapon radius. Rounding a
+    // diagonal down to whole cells can close a valid narrow passage.
+    let safe = |at| {
+        open(at)
+            && threats
+                .iter()
+                .all(|t| distance_sq(at, t.at) > t.range.pow(2))
+    };
+    if !safe(goal) {
+        return None;
+    }
+    if leg(from, goal, safe) {
+        return free(goal).then_some(goal);
+    }
+    let usable = |at| at != from && free(at) && leg(from, at, safe) && leg(at, goal, safe);
+    if let Some(at) = previous
+        && distance_sq(from, at) <= 18 * 18
+        && usable(at)
+    {
+        return Some(at);
+    }
+    let mut best = None;
+    for n in [4i16, 8, 12, 16] {
+        for dx in [-n, -n / 2, 0, n / 2, n] {
+            for dy in [-n, -n / 2, 0, n / 2, n] {
+                let (Some(x), Some(y)) =
+                    (from.0.checked_add_signed(dx), from.1.checked_add_signed(dy))
+                else {
+                    continue;
+                };
+                let at = (x, y);
+                if dx.abs().max(dy.abs()) != n || distance_sq(from, at) > 18 * 18 || !usable(at) {
+                    continue;
+                }
+                let cost = isqrt(distance_sq(from, at)) + isqrt(distance_sq(at, goal));
+                if best.is_none_or(|old| (cost, at) < old) {
+                    best = Some((cost, at));
+                }
+            }
+        }
+    }
+    best.map(|(_, at)| at)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod channel_tests {
+    use super::*;
+    #[test]
+    fn use_the_open_bank_only_if_the_whole_detour_is_safe() {
+        let start = (10, 10);
+        let goal = (26, 10);
+        let open = |p: Cell| p.0 != 18 || p.1 >= 17;
+        let mut fire = vec![Threat {
+            at: (18, 10),
+            range: 6,
+        }];
+        assert!(!leg(start, goal, open));
+        let via = flank(start, goal, None, &fire, open, |_| true).unwrap();
+        assert!(via.1 >= 17);
+        assert_eq!(
+            flank(start, goal, Some(via), &fire, open, |_| true),
+            Some(via)
+        );
+        fire.push(Threat {
+            at: (18, 18),
+            range: 6,
+        });
+        assert_eq!(flank(start, goal, None, &fire, open, |_| true), None);
+        assert_eq!(
+            flank(start, goal, None, &[], |_| true, |_| true),
+            Some(goal)
+        );
+        assert_eq!(
+            flank(start, goal, None, &[], |at| at.0 != 18, |_| true),
+            None
+        );
+    }
+}
+
 // Intercept a short weapon's pursuit before it walks into a defended
 // channel. Keep real return shots and routes that already lead away.
-pub(in super::super) fn screen_line(sim:&Simulation, rules:&RuleSet, view:&View, profiles:&Profiles,
-    state:&mut ArmyState, orders:&mut Orders<'_>, group:&[&Own], goal:Cell) {
-    let posts:Vec<_>=view.contacts().filter_map(|e|Some((e,emplacement(sim,profiles,e)?))).collect();
-    if posts.len()<2 {return;}
+pub(in super::super) fn screen_line(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    group: &[&Own],
+    goal: Cell,
+) {
+    let Some(grid) = sim.zone_grid() else {
+        return;
+    };
+    let contacts: Vec<_> = view
+        .contacts()
+        .filter_map(|e| {
+            let p = profiles.get(e.type_id)?;
+            if e.hp <= 0 || p.flies || p.naval || !p.hits_land || p.only_submerged {
+                return None;
+            }
+            let deployed = emplacement(sim, profiles, e);
+            let reach = deployed.unwrap_or(p.ground_range).clamp(0, 64);
+            (reach > 0).then_some((e, p, deployed, reach))
+        })
+        .collect();
+    if contacts.is_empty() {
+        return;
+    }
+    let posts = contacts
+        .iter()
+        .filter(|(_, _, deployed, _)| deployed.is_some())
+        .take(2)
+        .count();
     for &u in group {
-        if u.kind!=Kind::Vehicle || u.docked || u.invulnerable || orders.held(u.id) {continue;}
-        let Some(g)=fighting_profile(profiles,u) else {continue};
-        if g.naval || escorts::battery(g) || g.repair_range>0 || g.speed<=0 {continue;}
-        let mut line=Vec::new();
-        for &(e,r) in &posts {
-            let Some(enemy)=profiles.get(e.type_id) else {continue};
-            if enemy.deployed_vs[g.armor]>0 && distance_sq(u.cell,e.cell)<=(r+2).pow(2)
-                && g.damaging_range[enemy.armor]<r {line.push(Threat{at:e.cell,range:r});}
+        if u.kind != Kind::Vehicle || u.docked || u.invulnerable || orders.held(u.id) {
+            continue;
         }
-        if line.is_empty() {continue;}
-        if let Some(enemy)=view.contacts().filter(|o|o.hp>0 && !o.invulnerable
-            && distance_sq(o.cell,u.cell)<=g.ground_range.clamp(0,64).pow(2)
-            && profiles.get(o.type_id).is_some_and(|p|p.rate_vs(g)>0 && g.damaging_range[p.armor]>0)
-            && tactics::can_fire_now(sim,rules,u.id,o.id))
-            .min_by_key(|o|(distance_sq(o.cell,u.cell),o.id)) {
-            orders.attack(state,&[u],enemy);
+        let Some(g) = fighting_profile(profiles, u) else {
+            continue;
+        };
+        if g.naval || escorts::battery(g) || g.repair_range > 0 || g.speed <= 0 {
+            continue;
+        }
+        let Some(reach) = reach_in_grid(grid, profiles, u) else {
+            continue;
+        };
+        let Some(map) = grid.map_for(reach.zone()) else {
+            continue;
+        };
+        let open = |at: Cell| reach.stands(map, at.0, at.1);
+        let mut line = Vec::new();
+        let mut channel = false;
+        for &(e, enemy, deployed, max) in &contacts {
+            let d = distance_sq(u.cell, e.cell);
+            if d > (max + 2).pow(2) {
+                continue;
+            }
+            let r = match deployed {
+                Some(r) if enemy.deployed_vs[g.armor] > 0 => r,
+                None if enemy.rate_vs(g) > 0 => enemy.damaging_range[g.armor].min(max),
+                _ => continue,
+            };
+            if r <= g.damaging_range[enemy.armor] || d > (r + 2).pow(2) {
+                continue;
+            }
+            let gap = !leg(u.cell, e.cell, |at| at == e.cell || open(at));
+            if gap || deployed.is_some() {
+                channel |= gap;
+                line.push(Threat {
+                    at: e.cell,
+                    range: r,
+                });
+            }
+        }
+        if line.is_empty() || (!channel && posts < 2) {
+            continue;
+        }
+        if let Some(enemy) = view
+            .contacts()
+            .filter(|o| {
+                o.hp > 0
+                    && !o.invulnerable
+                    && distance_sq(o.cell, u.cell) <= g.ground_range.clamp(0, 64).pow(2)
+                    && profiles
+                        .get(o.type_id)
+                        .is_some_and(|p| p.rate_vs(g) > 0 && g.damaging_range[p.armor] > 0)
+                    && tactics::can_fire_now(sim, rules, u.id, o.id)
+            })
+            .min_by_key(|o| (distance_sq(o.cell, u.cell), o.id))
+        {
+            orders.attack(state, &[u], enemy);
             orders.hold(u.id);
             continue;
         }
-        let next=state.orders.get(&u.id).and_then(|o|match o.kind {
-            MOVE|ATTACK_MOVE=>Some(decode_cell_key(o.target)),
-            ATTACK=>view.contact(o.target).map(|e|e.cell),
-            _=>None,
-        }).unwrap_or(goal);
-        let advancing=|at|line.iter().any(|t|distance_sq(toward(u.cell,at,2),t.at)<distance_sq(u.cell,t.at));
-        let unsafe_order=advancing(next);
-        if !unsafe_order && !advancing(goal) {continue;}
-        if let Some(back)=FixedFire(line).withdraw(sim,profiles,orders,u,state.rally) {
-            orders.move_to_exact(state,u,back);
-        } else if unsafe_order && matches!(u.mission,Some(MissionType::Move|MissionType::AttackMove|MissionType::Attack)) {
-            orders.push([Command::Stop{entity_id:u.id}]);
+        let next = state
+            .orders
+            .get(&u.id)
+            .and_then(|o| match o.kind {
+                MOVE | ATTACK_MOVE => Some(decode_cell_key(o.target)),
+                ATTACK => view.contact(o.target).map(|e| e.cell),
+                _ => None,
+            })
+            .unwrap_or(goal);
+        let advancing = |at| {
+            line.iter()
+                .any(|t| distance_sq(toward(u.cell, at, 2), t.at) < distance_sq(u.cell, t.at))
+        };
+        let unsafe_order = advancing(next);
+        if !unsafe_order && !advancing(goal) {
+            continue;
+        }
+        if channel && exposure(u.cell, &line) == 0 {
+            // Include other nearby weapons when checking the flank, even
+            // if they have shorter reach or are on our side of the gap.
+            let mut fire = Vec::new();
+            for &(e, p, deployed, max) in &contacts {
+                if distance_sq(u.cell, e.cell) > (24 + max).pow(2) {
+                    continue;
+                }
+                let r = match deployed {
+                    Some(r) if p.deployed_vs[g.armor] > 0 => r,
+                    None if p.rate_vs(g) > 0 => p.damaging_range[g.armor].min(max),
+                    _ => continue,
+                };
+                if r > 0 {
+                    fire.push(Threat {
+                        at: e.cell,
+                        range: r,
+                    });
+                }
+            }
+            let previous = state
+                .orders
+                .get(&u.id)
+                .filter(|o| o.kind == MOVE)
+                .map(|o| decode_cell_key(o.target));
+            if let Some(via) = flank(u.cell, goal, previous, &fire, open, |at| {
+                !orders.blocks_ground_cell(at, false)
+                    && !sim.occupancy().has_ground_and_deck_objects(at.0, at.1).0
+            }) {
+                if via != u.cell {
+                    orders.move_to_exact(state, u, via);
+                }
+                orders.hold(u.id);
+                continue;
+            }
+        }
+        if let Some(back) = FixedFire(line).withdraw(sim, profiles, orders, u, state.rally) {
+            orders.move_to_exact(state, u, back);
+        } else if unsafe_order
+            && matches!(
+                u.mission,
+                Some(MissionType::Move | MissionType::AttackMove | MissionType::Attack)
+            )
+        {
+            orders.push([Command::Stop { entity_id: u.id }]);
             state.orders.remove(&u.id);
         }
         orders.hold(u.id);
