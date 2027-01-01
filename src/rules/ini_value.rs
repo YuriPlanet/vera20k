@@ -1147,10 +1147,12 @@ impl IniSection {
         })
     }
 
-    /// Phobos `Valueable<ColorStruct>` (`INI_EX::Read3Bytes`, then
-    /// `Parser<BYTE,3>` at `src/Utilities/TemplateDef.h`): a comma-separated
-    /// `R,G,B` needs all three channels inside `0..=255`. Absent, empty and
-    /// rejected text keep the current color.
+    /// Phobos `Valueable<ColorStruct>` (`INI_EX::Read3Bytes` at
+    /// `Utilities/TemplateDef.h:258..273`, then `Parser<BYTE,3>::Parse` at
+    /// `Utilities/Parser.h:70..106,307..337`): three comma-separated channels
+    /// parsed with the `Parser<BYTE>` forms (`$%hu`, `%hxh`, `%hu`) and
+    /// rejected above 255. Absent, empty and rejected text keep the current
+    /// color.
     pub(crate) fn read_phobos_color(&self, key: &str, current: [u8; 3]) -> [u8; 3] {
         self.read_string_with(key, 2048, current, |current, raw| {
             parse_phobos_color(raw).unwrap_or(current)
@@ -2469,14 +2471,14 @@ pub(crate) fn parse_ares_int(value: &str) -> Option<i32> {
     }
 }
 
-/// Phobos `Parser<BYTE,3>::Parse`: three comma-separated channels, each
-/// converted with the `BYTE` scan that rejects values above 255. All three
-/// must convert; otherwise no color is produced.
+/// Phobos `Valueable<ColorStruct>` (`INI_EX::Read3Bytes` at
+/// `Utilities/TemplateDef.h:258..273`, then `Parser<BYTE,3>::Parse` at
+/// `Utilities/Parser.h:70..106,307..337`): MultiParser splits trimmed comma
+/// tokens and `Parser<BYTE>::TryParse` accepts `$%hu`, `%hxh` and `%hu`,
+/// rejecting a channel above 255. This is the same split and byte scan as
+/// Ares's `parse_ares_color`.
 fn parse_phobos_color(value: &str) -> Option<[u8; 3]> {
-    let mut channels = [0i32; 3];
-    (scan_int_fields(value, &mut channels) == 3
-        && channels.iter().all(|channel| (0..=255).contains(channel)))
-    .then(|| channels.map(|channel| channel as u8))
+    parse_ares_color(value)
 }
 
 /// Ares 3.0 `detail::parse<T>(value, out, count)` (1000C7E0 for int,
@@ -2492,10 +2494,10 @@ fn parse_ares_coord3(value: &str) -> Option<[i32; 3]> {
     (scan_ares_fields(value, &mut fields) == 3).then_some(fields)
 }
 
-/// `detail::parse<unsigned char>` 100089C0 with three channels:
-/// `Parser<BYTE>::TryParse` (10076A10) scans the token like `Parser<int>`
-/// (`$%hu`, `%hxh`, `%hu`) into a WORD, keeping its low 16 bits, and accepts
-/// it only up to 255.
+/// `detail::parse<unsigned char>` 100089C0 with three channels, shared by
+/// Ares colors and Phobos `Parser<BYTE,3>`: `Parser<BYTE>::TryParse` (10076A10)
+/// scans each token like `Parser<int>` (`$%hu`, `%hxh`, `%hu`) into a WORD,
+/// keeping its low 16 bits, and accepts it only up to 255.
 fn parse_ares_color(value: &str) -> Option<[u8; 3]> {
     let mut fields = [0; 3];
     if scan_ares_fields(value, &mut fields) != 3 {

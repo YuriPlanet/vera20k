@@ -181,6 +181,10 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     // Phobos LaserTrail ART attachments and VoxelAnim trails: visual effects only.
     "LaserTrail.Types",
     "LaserTrail0.Type",
+    // Phobos custom TechnoType tint: lighting presentation only.
+    "Tint.Color",
+    "Tint.Intensity",
+    "Tint.VisibleToHouses",
 ];
 
 #[test]

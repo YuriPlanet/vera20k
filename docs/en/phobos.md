@@ -96,6 +96,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Custom radiation types](phobos-custom-radiation.md)
 - A unit that is already falling or sinking keeps doing so in the frame a direct radiation hit takes its last Health (hook `0x4D7431`)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
+- [Custom TechnoType tint](phobos-techno-tint.md) (`Tint.Color`, `Tint.Intensity` and `Tint.VisibleToHouses` on a TechnoType)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animated terrain and destruction effects](phobos-terrain-animation.md) (`IsAnimated` for non-spawners, `AnimationLength`, `DestroyAnim` and `DestroySound`)
 - [Terrain damaged frames, crumbling and passability](phobos-terrain-objects.md)

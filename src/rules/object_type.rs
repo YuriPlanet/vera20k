@@ -538,6 +538,39 @@ pub struct PhobosOreGathering {
     pub frames_per_dir: Vec<i32>,
 }
 
+/// Phobos `TechnoTypeExt::Tint` (`TintTypeClass`, `src/New/Type/Affiliated/
+/// TintTypeClass.{h,cpp}`): the colour, lighting intensity and viewer mask a
+/// TechnoType wears on every draw. `Valueable` fields default to black, 0.0
+/// and `AffectedHouse::All`; [`Self::enabled`] is Phobos
+/// `TintTypeClass::IsEnabled`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhobosTechnoTint {
+    /// `Tint.Color=` (`Valueable<ColorStruct>`): RGB bytes.
+    pub color: [u8; 3],
+    /// `Tint.Intensity=`: added to the lighting intensity in thousandths.
+    pub intensity: f64,
+    /// `Tint.VisibleToHouses=`: which viewers receive the tint.
+    pub visible_to_houses: crate::rules::phobos_shields::AffectedHouse,
+}
+
+impl Default for PhobosTechnoTint {
+    fn default() -> Self {
+        Self {
+            color: [0, 0, 0],
+            intensity: 0.0,
+            visible_to_houses: crate::rules::phobos_shields::AffectedHouse::ALL,
+        }
+    }
+}
+
+impl PhobosTechnoTint {
+    /// `TintTypeClass::IsEnabled`: either a non-black colour or a nonzero
+    /// intensity makes the tint active.
+    pub fn enabled(&self) -> bool {
+        self.color != [0, 0, 0] || self.intensity != 0.0
+    }
+}
+
 /// `Owner=`, `RequiredHouses=` and `ForbiddenHouses=` as House-type masks
 /// ([`crate::rules::ruleset::RuleSet::house_type_mask`]). The masks depend
 /// on the Country registry, so the Rules build and each registry refresh
@@ -1443,6 +1476,10 @@ pub struct ObjectType {
     /// `Insignia.ShowEnemy`), accumulated over every reached Rules pass by
     /// the ordered TechnoType reader.
     pub phobos_insignia: crate::rules::insignia_type::PhobosInsignia,
+    /// Phobos `TechnoTypeExt::Tint` (`Tint.Color`, `Tint.Intensity`,
+    /// `Tint.VisibleToHouses`). Read even while Phobos is off; presentation
+    /// applies it only when `RuleSet::phobos()` is on.
+    pub phobos_tint: PhobosTechnoTint,
     /// Ares `TechnoTypeExt` insignia keys (`Insignia*`, `InsigniaFrame*`,
     /// `Insignia.ShowEnemy`), accumulated like the Phobos block above.
     pub ares_insignia: crate::rules::insignia_type::AresInsignia,

@@ -247,13 +247,15 @@
 //! `ParticleSysCount`, and a WarheadType's `MindControl.Anim`),
 //! nonprovocative warheads
 //! (`Nonprovocative`), allied berserk
-//! (`[CombatDamage] AllowBerzerkOnAllies`), weapon selection and voices
-//! (`MultiWeapon`, `VoiceWeaponNAttack`, `VoiceEliteWeaponNAttack` and
-//! `VoiceIFVRepair`), warp weapons (`WarpInWeapon`, `WarpInMinRangeWeapon`,
-//! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`) and the dropship loadout's
-//! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),
-//! whereas `AllowParallelAIQueues`, which Ares reads too, turns neither
-//! switch on.
+//! (`[CombatDamage] AllowBerzerkOnAllies`), custom TechnoType tint
+//! (`Tint.Color`, `Tint.Intensity` and `Tint.VisibleToHouses`), weapon
+//! selection and voices (`MultiWeapon`, `VoiceWeaponNAttack`,
+//! `VoiceEliteWeaponNAttack` and `VoiceIFVRepair`), warp weapons
+//! (`WarpInWeapon`, `WarpInMinRangeWeapon`,
+//! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`) and the dropship
+//! loadout's `[Basic] DropshipLoadout.*` keys
+//! (`rules::phobos_dropship_loadout`), whereas `AllowParallelAIQueues`, which
+//! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch
