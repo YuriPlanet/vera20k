@@ -1095,16 +1095,29 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // The Phobos ForceWeapon selection defaults: thirteen unset (-1)
+            // weapon IDs, unset options, and NoAmmoWeapon=-1 with
+            // NoAmmoWeapons.IgnoreNeverUse=true.
+            let phobos_weapon_selection_default = crate::util::save_codec::serialize(
+                &crate::rules::object_type::PhobosWeaponSelection::default(),
+            )
+            .unwrap();
+            // No target yet for the Phobos Gattling rate-down reset (`LastTargetID`).
+            let rate_down_no_target: &[u8] = &[0xFF; 4];
             // The Kratos AttachEffect fields default to an empty per-entity
             // state and an empty rules catalog (`Some(catalog)`).
             let ae_state_default = crate::sim::snapshot::migration::KRATOS_AE_STATE_DEFAULT;
             let ae_catalog_default = crate::sim::snapshot::migration::KRATOS_AE_CATALOG_DEFAULT;
+            let superweapon_metadata_default =
+                crate::sim::snapshot::migration::PHOBOS_SUPER_WEAPON_METADATA_DEFAULT;
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
             // the stock `MissingCameo=XXICON.SHP` name, the third `[Colors]`
-            // entry `TimerBlinkColorScheme=5`, or the Kratos AttachEffect
-            // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`).
+            // entry `TimerBlinkColorScheme=5`, the Phobos rate-down
+            // `LastTargetID=0xFFFFFFFF` sentinel, the Kratos AttachEffect
+            // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`),
+            // or the Phobos superweapon metadata constructor defaults.
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
@@ -1116,8 +1129,11 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == phobos_weapon_selection_default.as_slice()
+                        || fill == rate_down_no_target
                         || fill == ae_state_default
                         || fill == ae_catalog_default
+                        || fill == superweapon_metadata_default
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

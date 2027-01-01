@@ -384,14 +384,7 @@ fn retail_ai_engineer_hunt_acquires_enters_repairs_and_is_consumed() {
         .unwrap();
     for _ in 0..600 {
         sim.advance_tick(&[], Some(&rules), Some(&path), Some(&registry), 66);
-        if sim
-            .substrate
-            .entities
-            .health(building)
-            .unwrap()
-            .current()
-            == full
-        {
+        if sim.substrate.entities.health(building).unwrap().current() == full {
             assert!(!sim.substrate.entities.is_object_alive(engineer));
             return;
         }

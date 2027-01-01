@@ -21,6 +21,7 @@ pub(super) struct Devices {
     pub(super) monitors: Vec<(String, String)>,
     pub(super) outputs: Vec<(String, String)>,
     pub(super) copilots: Vec<String>,
+    pub(super) other_automation: bool,
     pub(super) max_zoom: Vec<Zoom>,
 }
 
@@ -75,6 +76,8 @@ impl Devices {
             monitors,
             outputs,
             copilots,
+            other_automation: crate::app::input::hotkeys::offline_controller_configured()
+                || crate::map::source::mod_dir().is_some_and(crate::app::mods::has_client_module),
             max_zoom,
         }
     }
@@ -262,31 +265,31 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
                 .iter()
                 .find(|file| file.eq_ignore_ascii_case(saved))
                 .cloned()
-                .unwrap_or_else(|| saved.to_owned());
-            let mut all_files = devices.copilots.clone();
-            if !current.is_empty()
-                && !all_files
-                    .iter()
-                    .any(|file| file.eq_ignore_ascii_case(&current))
-            {
-                all_files.push(current.clone());
-            }
+                .unwrap_or_default();
+            let all_files = &devices.copilots;
             let options = std::iter::once((String::new(), tr("VERA:CopilotOff"))).chain(
                 all_files.iter().map(|f| {
                     (
                         f.clone(),
-                        crate::bot_files::copilot_display_label(f, &all_files),
+                        crate::bot_files::copilot_display_label(f, all_files),
                     )
                 }),
             );
-            select(
+            let missing = change.is_none() && !saved.is_empty() && current.is_empty();
+            let mut field = select(
                 (current, String::new()),
                 options,
                 change,
                 |v| v.0.clone(),
                 |v| v.1.clone(),
                 |v| p.choose_copilot(v.0),
-            )
+            )?;
+            // An explicit Off must be selectable even when the saved file
+            // is missing. Older launchers still display the safe Off value.
+            if missing {
+                field["missingSelection"] = json!(true);
+            }
+            Ok(field)
         }
     }
 }
@@ -425,6 +428,14 @@ pub(super) fn edit(
     let mut rows = vec![];
     for row in ui::ROWS.iter().filter(|row| row.setting.available()) {
         let change = changes.get(row.id);
+        if devices.copilots.is_empty() {
+            match row.setting {
+                Setting::List(List::Copilot) => continue,
+                Setting::Checkbox(Check::AutomationAllowed)
+                    if !devices.other_automation && !before.automation_allowed() => continue,
+                _ => {}
+            }
+        }
         let mut field = match row.setting {
             Setting::List(id) => list(id, &mut p, change, devices)?,
             Setting::Slider(id) => slider(id, &mut p, values[id], change)?,
@@ -502,5 +513,12 @@ pub(super) fn edit(
             .all(|k| k == LEGACY_DIFFICULTY || rows.iter().any(|r| r["id"] == k.as_str())),
         "Unknown game option"
     );
+    // Validate against the controls offered before Apply. Then return the
+    // controls that are usable after it, including a last grant just revoked.
+    if before.automation_allowed() && !p.automation_allowed()
+        && devices.copilots.is_empty() && !devices.other_automation
+    {
+        rows.retain(|row| row["id"] != "AutomationAllowed");
+    }
     Ok((p, rows))
 }

@@ -316,6 +316,7 @@ pub use test_hooks::{
 pub(in crate::sim) mod voxel_meteor_tests;
 pub(crate) use display_registry::entity_layer;
 pub use lifecycle::LifecycleOutput;
+pub use lifecycle::ProjectileLaserTrailSample;
 pub(crate) use lifecycle::object_get_coords_cell;
 pub use lifecycle::{
     BuildingLight, ConcealOutcome, ObjectLifecycle, PlacementEvidence, RemovalFacts, RevealOutcome,
@@ -635,6 +636,7 @@ pub use cell_content::cell_objects;
 pub use cell_content::cell_overlay;
 pub(crate) use cell_content::first_ground_cell_object;
 pub(crate) use cell_content::native_cell_content;
+pub(crate) use cell_content::native_cell_has_techno_content;
 pub(crate) use cell_content::next_cell_object;
 pub(crate) use cell_content::remove_exploding_overlay;
 pub(crate) use crash::ares_kill_cargo;
@@ -678,6 +680,7 @@ pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
+pub(crate) use house_defeat::house_holds_nothing;
 pub use house_defeat::house_type_is_civilian;
 pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
@@ -892,6 +895,7 @@ pub(crate) use track_cell_recalc::{recalculate_track_cell, track_cell_recalc_is_
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;
+pub use trigger_explosion::InPlaceDetonation;
 pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use trigger_strikes::launch_nuke_payload_at_cell;
 pub use trigger_strikes::trigger_chemical_strike;

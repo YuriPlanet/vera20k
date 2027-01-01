@@ -50,6 +50,24 @@ impl Default for ChronoshiftRules {
 }
 
 impl TechnoSuperWeaponRules {
+    /// Phobos `TechnoTypeExt` reads the same two range keys as Ares. Called
+    /// outside the Ares reader block so a Phobos-only game still applies
+    /// them; `phobos_shared_key_read` keeps the shared keys from selecting
+    /// either extension by themselves.
+    pub fn read_phobos_shared_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
+        let designator_range = self.designator_range;
+        let inhibitor_range = self.inhibitor_range;
+        let (designator_range, inhibitor_range) =
+            crate::rules::phobos_switch::phobos_shared_key_read(|| {
+                (
+                    section.read_ares_nullable_int("DesignatorRange", designator_range),
+                    section.read_ares_nullable_int("InhibitorRange", inhibitor_range),
+                )
+            });
+        self.designator_range = designator_range;
+        self.inhibitor_range = inhibitor_range;
+    }
+
     pub fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
         // Ares TechnoTypeExt::LoadFromINI1003DEC0: Ignore1003ED8F,
         // then nullable reads at

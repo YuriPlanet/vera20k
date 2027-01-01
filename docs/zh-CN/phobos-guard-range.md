@@ -28,10 +28,6 @@ AreaGuardRange=   ; 浮点数，单位为格；未设置时沿用 GuardRange
 - `rules/object_type/reader.rs` — 两个 Phobos 读取，包括 `AreaGuardRange` 的 `<default>`、`none` 与 `<none>` 清除。
 - `rules/ini_value.rs` — `read_phobos_nullable_leptons`，即 `Nullable<Leptons>` 读取器及其 `ReadDouble`/F2I 转换。
 - `rules/ruleset/config_hash.rs` — Phobos 配置哈希中的非默认类型值。
-- `sim/combat/threat_range.rs` — `guard_range_leptons`（覆盖与零值决策）、`guard_weapon_range`（按开关选择武器回退形态）、`stock_guard_weapon_range`/`turret_guard_weapon_range`（原版的槽位 0/1 较大值与 Phobos 的当前炮塔）和 `threat_range_leptons`（加倍、巡逻下限与封顶）。
+- `sim/combat/threat_range.rs` — `guard_range_leptons`（覆盖与零值决策）、`guard_weapon_range`（按开关选择武器回退形态）、`stock_guard_weapon_range`/`turret_guard_weapon_range`（原版的槽位 0/1 较大值、Phobos 的当前炮塔，以及在 `0x6F90DE` 取 `MultiWeapon.SelectCount` 个槽位最大射程的 `GetMultiWeaponRange`）和 `threat_range_leptons`（加倍、巡逻下限与封顶）。
 - `sim/combat/greatest_threat.rs` — 用同一个生效警戒值决定是否需要读取实时武器射程；Phobos 的 `AreaThreats` 目标类型也向同一个所有者询问 `GetGuardRange(1)`。
 - `sim/world/techno_ai/foot_patrol.rs` — 巡逻把自身任务传给同一个范围归属者。
-
-## 残留差异
-
-- Phobos 的 `MultiWeapon` 扩展增加了第二种武器回退形态：对于没有多炮塔的类型，`GetMultiWeaponRange` 取 `MultiWeapon.SelectCount` 个槽位中最大的射程，同一最大值还会在 `0x6F90DE` 处替换零半径巡走边界（`src/Ext/Techno/Hooks.MultiWeapon.cpp`）。VERA 尚未移植 `MultiWeapon`、`MultiWeapon.SelectCount` 和 `MultiWeapon.IsSecondary`，因此该分支保持休眠，这类类型仍取槽位 0 和 1 中较大的一个。触发条件：没有显式 `GuardRange=` 的 mod `MultiWeapon` 类型；原版数据不会设置任何 `MultiWeapon` 键。

@@ -53,6 +53,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Zielsuch- und Wachreichweiten](phobos-guard-range.md)
 - [Wiederholungsverzögerung bewaffneter Gebäude auf Wache](phobos-guard-retry-delay.md) (`[General] BuildingGuardRetryDelay` und `GuardRetryDelay` je BuildingType)
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md)
+- [Baulimit-Gruppen](phobos-build-limit-group.md) (`BuildLimitGroup.Types`, `Nums`, `Factor`, `ContentIfAnyMatch`, `NotBuildableIfQueueMatch` und `ExtraLimit.*`)
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload`)
 - [Gespeicherte Tiberiumart](phobos-harvester.md#gespeicherte-tiberiumart) (`Storage.TiberiumIndex`)
 - [Globale Standardwerte](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` und `MindControlRingOffset`)
@@ -92,6 +93,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
+- [Laser-Spuren (LaserTrail)](phobos-laser-trail.md) (`[LaserTrailTypes]`, `LaserTrailN.*`, `LaserTrail.Types`)
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
 - Jumpjet-Neigung: Ein gelandetes Jumpjet-Fahrzeug neigt sich mit dem Hang, auf dem es steht, und schwankt, wenn eine Explosion es erschüttert. Die Startpunkte seiner Schüsse folgen. Beim Absturz rollt und nickt es weiterhin nur mit `TiltCrashJumpjet=yes`
@@ -167,6 +169,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [DeployFire für Gebäude](phobos-building-deploy-fire.md) (`DeployFire`, `DeployFireWeapon` und `DeployFireDelay` feuern die Waffe eines Gebäudes aus `Unload` auf die eigene Zelle)
 - [Kein AlphaImage während des Aufbaus](phobos-building-no-alpha-image-on-buildup.md) (globales und Gebäude-`NoAlphaImageOnBuildup` verstecken das AlphaImage während der Aufbauanimation)
 - [Benutzerdefinierte Verkaufsaufbau-Länge](phobos-sell-buildup-length.md) (`SellBuildupLength` ändert, wie viele Aufbau-Frames ein verkauftes `UndeploysInto=`-Gebäude spielt)
+- [Erweiterte Gattling-Rate-Down-Logik](phobos-rate-down.md) (`RateDown.Delay`, `RateDown.Reset` und `RateDown.Cover.*` passen den Gattling-Abbau an)
 - [Fabrikbeschränkungen und MultipleFactory](phobos-factory-plant-restrictions.md) (`ExcludeFromMultipleFactoryBonus` und `FactoryPlant.AllowTypes`/`DisallowTypes`/`MaxCount`)
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode`, global und im Client, sowie `WeaponGroupAsN` je Fahrzeug)
 - [Erweiterte Flugzeugmissionen](phobos-extended-aircraft-missions.md) (Wegpunkte, Wasserziele, Guard/AreaGuard/Attack Move, Schleifenpatrouille, FastScramble und alle `ExtendedAircraftMissions.*`-Schlüssel)
@@ -212,6 +215,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Ziel während ApproachTarget direkt verfolgen](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` macht das Ziel selbst zum Zielort und `ApproachTarget.StopWhenInRange` hält in Reichweite an, samt alter Aliasse)
 - [Kettenschaden an Mauern](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` bestimmt den Schaden, den eine Mauer in der vorletzten Stufe an ihre vier verbundenen Nachbarn weitergibt)
 - [Waffenkampf-Schlüssel](phobos-weapon-keys.md) (`ROF.RandomDelay`-Bereich, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` und `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
+- [MultiWeapon, Waffenstimmen und Warp-Waffen](phobos-multiweapon.md) (`MultiWeapon`, `MultiWeapon.SelectCount`, `MultiWeapon.IsSecondary`, `VoiceWeaponNAttack`/`VoiceEliteWeaponNAttack`, `WarpInWeapon`, `WarpInMinRangeWeapon`, `WarpInWeapon.UseDistanceAsDamage` und `WarpOutWeapon`)
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual]` und pro Sprengkopf `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, dazu `CombatLightChance` und `CLIsBlack`)
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
 - [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)

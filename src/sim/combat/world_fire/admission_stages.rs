@@ -86,6 +86,9 @@ pub(super) fn select_weapon<'r>(
     entities: &EntityStore,
     interner: &StringInterner,
     house_alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &crate::sim::bomb::BombList,
+    occupancy: &OccupancyGrid,
     session: &ScenarioSession,
     overlay_grid: Option<&OverlayGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -101,6 +104,11 @@ pub(super) fn select_weapon<'r>(
     sequences: Option<&'r SequenceSet>,
     out: &mut CombatEmit,
 ) -> WeaponPick<'r> {
+    let selection_world = super::super::phobos_multiweapon::WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    };
     let Some((firer_slot, firer)) = entities.get_in_hot_slot(snap.stable_id) else {
         return WeaponPick::Stop;
     };
@@ -139,7 +147,7 @@ pub(super) fn select_weapon<'r>(
         #[cfg(debug_assertions)]
         {
             let choose = || {
-                combat_weapon::select_weapon_against(
+                super::super::phobos_multiweapon::select_weapon_against_with_world(
                     rules,
                     firer,
                     obj,
@@ -157,6 +165,7 @@ pub(super) fn select_weapon<'r>(
                     interner,
                     terrain,
                     fog_enabled.then_some(house_alliances),
+                    Some(&selection_world),
                 )
                 .map(|(index, _)| index)
             };
@@ -193,7 +202,7 @@ pub(super) fn select_weapon<'r>(
         )
     } else {
         let select = || {
-            combat_weapon::select_weapon_against(
+            super::super::phobos_multiweapon::select_weapon_against_with_world(
                 rules,
                 firer,
                 obj,
@@ -211,6 +220,7 @@ pub(super) fn select_weapon<'r>(
                 interner,
                 terrain,
                 fog_enabled.then_some(house_alliances),
+                Some(&selection_world),
             )
         };
         // A latched infantryman goes on only on its weapon's fire frame
@@ -226,8 +236,8 @@ pub(super) fn select_weapon<'r>(
                     .as_ref()
                     .is_some_and(|infantry| infantry.is_prone());
                 let stage = entities.stage(snap.stable_id).map_or(0, |s| s.value());
-                stage != infantry_fire_frame(obj, sequences, 0, prone)
-                    && stage != infantry_fire_frame(obj, sequences, 1, prone)
+                stage != infantry_fire_frame(obj, sequences, false, prone)
+                    && stage != infantry_fire_frame(obj, sequences, true, prone)
             }
             && skips_latched_choice(selection_is_quiet(
                 entities,
@@ -272,6 +282,7 @@ pub(super) fn check_infantry_fire_frame(
     entities: &EntityStore,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
+    rules: &RuleSet,
     sequences: Option<&SequenceSet>,
     weapon_index: i32,
     reach: &mut FireReach,
@@ -289,7 +300,12 @@ pub(super) fn check_infantry_fire_frame(
         //5206DE skips the first GetFireError.5209AF asks the second only
         // at exact equality, including signed/out-of-range retained stages.
         if entities.stage_at(slot).value()
-            != infantry_fire_frame(obj, sequences, weapon_index, prone)
+            != infantry_fire_frame(
+                obj,
+                sequences,
+                obj.is_secondary_weapon(rules, weapon_index),
+                prone,
+            )
         {
             return None;
         }
@@ -597,6 +613,7 @@ pub(super) fn infantry_action(
     entities: &mut EntityStore,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
+    rules: &RuleSet,
     sequences: Option<&SequenceSet>,
     weapon_index: i32,
 ) -> Option<InfantryActionFacts> {
@@ -612,7 +629,12 @@ pub(super) fn infantry_action(
     let requested = if fire_fly {
         crate::sim::movement::infantry_action::DO_FIRE_FLY
     } else {
-        infantry_fire_action(sequences, weapon_index, was_prone, was_deploy_doing)
+        infantry_fire_action(
+            sequences,
+            obj.is_secondary_weapon(rules, weapon_index),
+            was_prone,
+            was_deploy_doing,
+        )
     };
     let action = if !fire_fly
         && actor.airstrike_link().is_some()
@@ -692,7 +714,12 @@ pub(super) fn recheck_infantry_after_action<'r>(
         .as_ref()
         .is_some_and(|infantry| infantry.is_prone());
     if owners.entities.stage_at(slot).value()
-        != infantry_fire_frame(obj, sequences, weapon_index, prone)
+        != infantry_fire_frame(
+            obj,
+            sequences,
+            obj.is_secondary_weapon(rules, weapon_index),
+            prone,
+        )
     {
         return InfantryPostAction::Stop;
     }
@@ -706,12 +733,17 @@ pub(super) fn recheck_infantry_after_action<'r>(
         && prone == facts.was_prone
         && actor.infantry_deploy_doing() == facts.was_deploy_doing
         && !matches!(post_doing, 0xB..=0xF | 0x14 | 0x15 | 0x22..=0x24);
+    let selection_world = super::super::phobos_multiweapon::WeaponSelectionWorld {
+        houses: owners.houses,
+        bombs: owners.bombs,
+        occupancy: Some(owners.occupancy),
+    };
     let mut selected = selected;
     let code = if reuse_frame0_ok {
         #[cfg(debug_assertions)]
         {
             let check = || {
-                let (idx2, _) = combat_weapon::select_weapon_against(
+                let (idx2, _) = super::super::phobos_multiweapon::select_weapon_against_with_world(
                     rules,
                     actor,
                     obj,
@@ -729,6 +761,7 @@ pub(super) fn recheck_infantry_after_action<'r>(
                     owners.interner,
                     owners.terrain,
                     fog_enabled.then_some(owners.house_alliances),
+                    Some(&selection_world),
                 )?;
                 let code2 =
                     owners.fire_error_for_firer(rules, fog_enabled, obj, actor, target, idx2);
@@ -747,25 +780,28 @@ pub(super) fn recheck_infantry_after_action<'r>(
         }
         fire_error::FireError::Ok
     } else {
-        let Some((next_index, next_selected)) = combat_weapon::select_weapon_against(
-            rules,
-            actor,
-            obj,
-            &combat_weapon::attacker_facts_with_gattling_stage(
+        let Some((next_index, next_selected)) =
+            super::super::phobos_multiweapon::select_weapon_against_with_world(
+                rules,
                 actor,
-                owners.entities.mission_at(slot),
                 obj,
-                owners.entities.gattling_at(slot).stage(),
-            ),
-            target.as_ref(),
-            owners.entities,
-            owners.terrain_objects,
-            owners.overlays,
-            owners.session.binary_frame(),
-            owners.interner,
-            owners.terrain,
-            fog_enabled.then_some(owners.house_alliances),
-        ) else {
+                &combat_weapon::attacker_facts_with_gattling_stage(
+                    actor,
+                    owners.entities.mission_at(slot),
+                    obj,
+                    owners.entities.gattling_at(slot).stage(),
+                ),
+                target.as_ref(),
+                owners.entities,
+                owners.terrain_objects,
+                owners.overlays,
+                owners.session.binary_frame(),
+                owners.interner,
+                owners.terrain,
+                fog_enabled.then_some(owners.house_alliances),
+                Some(&selection_world),
+            )
+        else {
             return InfantryPostAction::Stop;
         };
         selected = next_selected;

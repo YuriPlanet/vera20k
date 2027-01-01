@@ -231,19 +231,11 @@ fn try_iron_curtain(
     if state.mode == Mode::Advance || (assemble && state.mode != Mode::Retreat) {
         // Use a reachable ground objective. A target across a strait
         // cannot justify gathering armor or spending the charge.
-        let host = |e: &Seen| {
-            use crate::sim::combat::combat_weapon::ParasiteVictimFacts;
-            e.kind == Kind::Vehicle && sim.entities().get_with_core(e.id).is_some_and(|(unit, core)| {
-                sim.interner().object_type(unit.type_ref(), rules).is_some_and(|ty|
-                    ParasiteVictimFacts::of(unit, core.status(), core.health(), ty, sim.resolved_terrain())
-                        .admits(false))
-            })
-        };
         let objective = |u: &Own, e: &Seen| {
             !e.invulnerable
                 && (e.kind.building() || e.kind == Kind::Vehicle)
                 && distance_sq(e.cell, u.cell) <= 36 * 36
-                && profiles.get(u.type_id).zip(profiles.get(e.type_id)).is_some_and(|(p, q)| p.rate_vs(q) > 0 && (!p.parasite || host(e)))
+                && profiles.get(u.type_id).zip(profiles.get(e.type_id)).is_some_and(|(p, q)| p.rate_vs(q) > 0 && (!p.parasite || party::host(sim, rules, e)))
                 && reach_of(sim, profiles, u).is_none_or(|r| reaches(sim, r, e.cell, 2))
         };
         // The hunt and rear guard remove parasites from the main column.

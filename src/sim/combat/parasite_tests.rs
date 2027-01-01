@@ -214,11 +214,7 @@ impl Arena {
     }
 
     fn eater_of(&self, victim: u64) -> Option<u64> {
-        self.sim
-            .substrate
-            .entities
-            .get(victim)
-            .and_then(|v| v.parasite().eater())
+        self.sim.substrate.entities.parasite(victim).eater()
     }
 
     fn in_limbo(&self, id: u64) -> bool {
@@ -267,10 +263,7 @@ impl Arena {
     fn infect(&mut self, rules: &RuleSet, owner: u64, victim: u64) {
         self.attack(owner, victim);
         self.until(rules, 200, |sim| {
-            sim.substrate
-                .entities
-                .get(victim)
-                .is_some_and(|v| v.parasite().eater() == Some(owner))
+            sim.substrate.entities.parasite(victim).eater() == Some(owner)
         });
     }
 }
@@ -416,16 +409,16 @@ fn parasite_grapple_anim_name(rules: &RuleSet) -> Option<String> {
     arena.until(rules, 20, |sim| {
         sim.substrate
             .entities
-            .get(squid)
-            .and_then(|entity| entity.parasite().class())
+            .parasite(squid)
+            .class()
             .is_some_and(|class| class.grapple().phase() != 0)
     });
     let anim = arena
         .sim
         .substrate
         .entities
-        .get(squid)
-        .and_then(|entity| entity.parasite().class())
+        .parasite(squid)
+        .class()
         .and_then(|class| class.grapple().anim());
     anim.map(|id| {
         arena
@@ -654,11 +647,15 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
         "PointerExpired unlimboes the dog at the victim's cell"
     );
     assert!(
-        dog_entity.parasite().class().unwrap().victim().is_none(),
+        arena.sim.substrate.entities.parasite(dog)
+            .class()
+            .unwrap()
+            .victim()
+            .is_none(),
         "the ParasiteClass forgets its victim"
     );
     assert!(
-        !dog_entity.parasite().is_paralyzed(arena.frame()),
+        !arena.sim.substrate.entities.parasite(dog).is_paralyzed(arena.frame()),
         "PointerExpired release does not paralyze"
     );
     // ObjectClass::ReceiveDamage's exact-zero Destroy (0x005F57AF) runs
@@ -882,9 +879,7 @@ fn the_reselect_memo_stays_out_of_the_peer_hash() {
             .sim
             .substrate
             .entities
-            .get(dog)
-            .unwrap()
-            .parasite()
+            .parasite(dog)
             .limbo_reselect();
         (memo, arena.sim.state_hash())
     };
@@ -1041,22 +1036,25 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
     // Attach the drone by hand: the eject (PointerExpired) path is what the
     // fix changes, not the capture admission.
     let frame = arena.frame();
-    {
-        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
-        entity.parasite_mut().allocate_class(frame);
-        entity
-            .parasite_class_mut()
-            .unwrap()
-            .set_victim_for_test(Some(plane));
-    }
     arena
         .sim
         .substrate
         .entities
-        .get_mut(plane)
+        .parasite_mut(drone)
         .unwrap()
-        .parasite_mut()
-        .set_eater_for_test(Some(drone));
+        .allocate_class(frame);
+    arena
+        .sim
+        .substrate
+        .entities
+        .parasite_class_mut(drone)
+        .unwrap()
+        .set_victim_for_test(Some(plane));
+    arena
+        .sim
+        .substrate
+        .entities
+        .set_eater_for_test(plane, Some(drone));
     arena
         .sim
         .substrate
@@ -1120,22 +1118,25 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
             .set_cell_marked_for_test(false);
     }
     let frame = arena.frame();
-    {
-        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
-        entity.parasite_mut().allocate_class(frame);
-        entity
-            .parasite_class_mut()
-            .unwrap()
-            .set_victim_for_test(Some(plane));
-    }
     arena
         .sim
         .substrate
         .entities
-        .get_mut(plane)
+        .parasite_mut(drone)
         .unwrap()
-        .parasite_mut()
-        .set_eater_for_test(Some(drone));
+        .allocate_class(frame);
+    arena
+        .sim
+        .substrate
+        .entities
+        .parasite_class_mut(drone)
+        .unwrap()
+        .set_victim_for_test(Some(plane));
+    arena
+        .sim
+        .substrate
+        .entities
+        .set_eater_for_test(plane, Some(drone));
     arena
         .sim
         .substrate
@@ -1415,7 +1416,7 @@ fn a_missed_jump_onto_a_taken_cell_lands_nearby_with_phobos() {
                     .entities
                     .status(next)
                     .is_some_and(|status| status.is_object_alive())
-                    || sim.substrate.entities.get(next).unwrap().parasite().eater() == Some(jumper)
+                    || sim.substrate.entities.parasite(next).eater() == Some(jumper)
             });
         }
     }
@@ -1642,20 +1643,25 @@ fn the_nearby_retry_serves_only_a_missed_jump() {
     let tank = arena.spawn(&rules, "MTNK", "Americans", (20, 20));
     limbo(&mut arena, drone);
     let frame = arena.frame();
-    let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
-    entity.parasite_mut().allocate_class(frame);
-    entity
-        .parasite_class_mut()
+    arena
+        .sim
+        .substrate
+        .entities
+        .parasite_mut(drone)
+        .unwrap()
+        .allocate_class(frame);
+    arena
+        .sim
+        .substrate
+        .entities
+        .parasite_class_mut(drone)
         .unwrap()
         .set_victim_for_test(Some(tank));
     arena
         .sim
         .substrate
         .entities
-        .get_mut(tank)
-        .unwrap()
-        .parasite_mut()
-        .set_eater_for_test(Some(drone));
+        .set_eater_for_test(tank, Some(drone));
     water_cells(&mut arena, &[(20, 20)]);
     release(&mut arena, drone, ParasiteRelease::Exit);
     assert!(owner_is_gone(&arena, drone), "an ExitUnit is not retried");

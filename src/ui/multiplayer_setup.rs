@@ -708,6 +708,29 @@ pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
 pub const OPTION_CAPTIONS: [u16; 3] = [0x7F30, 0x7F31, 0x7F32];
 pub const SUPERWEAPON_LIMIT_CAPTION: u16 = 0x7F33;
 pub const TECH_LEVEL_CAPTION: u16 = 0x7F35;
+/// The room's crate and Tiberium economy trackbars, on Game Options' second
+/// page ([`HostRules`](crate::skirmish_launch::HostRules)).
+pub const CRATE_MAXIMUM: u16 = 0x7F2A;
+pub const CRATE_MINIMUM: u16 = 0x7F2B;
+pub const CRATE_REGEN: u16 = 0x7F2C;
+pub const TIBERIUM_VALUE_PERCENT: u16 = 0x7F2D;
+pub const TIBERIUM_GROWTH_PERCENT: u16 = 0x7F2E;
+pub const ECONOMY_TRACKBARS: [u16; 5] = [
+    CRATE_MAXIMUM,
+    CRATE_MINIMUM,
+    CRATE_REGEN,
+    TIBERIUM_VALUE_PERCENT,
+    TIBERIUM_GROWTH_PERCENT,
+];
+pub const ECONOMY_CAPTIONS: [u16; 5] = [0x7F3A, 0x7F3B, 0x7F3C, 0x7F3D, 0x7F3E];
+/// Their labels in VERA's language files, as Skirmish's economy page has them.
+pub const ECONOMY_CAPTION_LABELS: [&str; 5] = [
+    "VERA:CrateMaximum",
+    "VERA:CrateMinimum",
+    "VERA:CrateRegen",
+    "VERA:TiberiumValuePercent",
+    "VERA:TiberiumGrowthPercent",
+];
 /// [`CHECKBOXES`]' captions.
 const CHECKBOX_LABELS: [&str; 5] = [
     "GUI:ShortGame",
@@ -1205,6 +1228,7 @@ pub fn game_options_controls(page: RoomBox) -> Vec<u16> {
         RoomBox::MoreOptions => ROOM_CHECKBOXES
             .into_iter()
             .chain([SUPERWEAPON_LIMIT])
+            .chain(ECONOMY_TRACKBARS)
             .collect(),
     }
 }
@@ -1224,6 +1248,13 @@ fn on_game_options_page(view: &SetupView, page: RoomBox, id: u16) -> bool {
         TECH_LEVEL_CAPTION => page == RoomBox::GameOptions && view.trackbar_shows(TECH_LEVEL),
         SUPERWEAPON_LIMIT_CAPTION => {
             page == RoomBox::MoreOptions && view.trackbar_shows(SUPERWEAPON_LIMIT)
+        }
+        id if ECONOMY_CAPTIONS.contains(&id) => {
+            page == RoomBox::MoreOptions
+                && view.trackbar_shows(ECONOMY_TRACKBARS[ECONOMY_CAPTIONS
+                    .iter()
+                    .position(|caption| *caption == id)
+                    .unwrap_or(0)])
         }
         COMPUTER_TAKEOVER if !view.offers_takeover => false,
         id => game_options_controls(page).contains(&id),
@@ -1824,6 +1855,10 @@ pub struct MultiplayerSetupLayout {
     pub tech_level_label: RectPx,
     /// [`SUPERWEAPON_LIMIT`]'s label, on Game Options' second page.
     pub superweapon_limit_label: RectPx,
+    /// [`ECONOMY_CAPTIONS`]' labels, on Game Options' second page.
+    pub economy_labels: [(&'static str, RectPx); ECONOMY_CAPTIONS.len()],
+    /// [`ECONOMY_TRACKBARS`]' rects, on Game Options' second page.
+    pub economy_trackbars: [(u16, RectPx); ECONOMY_TRACKBARS.len()],
     /// VERA's team bar under the roster, with the Teams count's label, the
     /// host's Room size's, and the host's Quick Team Setup, in a room with
     /// teams, and Bulk Seat Actions.
@@ -1834,7 +1869,7 @@ pub struct MultiplayerSetupLayout {
     pub seat_menu: Option<RectPx>,
     /// The team bar's Auto-ready checkbox, the host's, over its lists.
     pub auto_ready: Option<RectPx>,
-    pub trackbars: [(u16, RectPx); 8],
+    pub trackbars: [(u16, RectPx); 8 + ECONOMY_TRACKBARS.len()],
     pub labels: Vec<(&'static str, RectPx)>,
     pub option_labels: [(&'static str, RectPx); 3],
     pub game_options: Option<GameOptionsLayout>,
@@ -1944,6 +1979,8 @@ impl MultiplayerSetupLayout {
             room_checkboxes: [RectPx::new(0, 0, 0, 0); ROOM_CHECKBOXES.len()],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
+            economy_labels: [("", RectPx::new(0, 0, 0, 0)); ECONOMY_CAPTIONS.len()],
+            economy_trackbars: [(0, RectPx::new(0, 0, 0, 0)); ECONOMY_TRACKBARS.len()],
             team_bar: None,
             teams_label: RectPx::new(0, 0, 0, 0),
             room_size_label: RectPx::new(0, 0, 0, 0),
@@ -1959,6 +1996,11 @@ impl MultiplayerSetupLayout {
                 (SUPERWEAPON_LIMIT, RectPx::new(0, 0, 0, 0)),
                 (TECH_LEVEL, RectPx::new(0, 0, 0, 0)),
                 (ROOM_SIZE, RectPx::new(0, 0, 0, 0)),
+                (CRATE_MAXIMUM, RectPx::new(0, 0, 0, 0)),
+                (CRATE_MINIMUM, RectPx::new(0, 0, 0, 0)),
+                (CRATE_REGEN, RectPx::new(0, 0, 0, 0)),
+                (TIBERIUM_VALUE_PERCENT, RectPx::new(0, 0, 0, 0)),
+                (TIBERIUM_GROWTH_PERCENT, RectPx::new(0, 0, 0, 0)),
             ],
             labels: LABELS
                 .iter()
@@ -2163,6 +2205,33 @@ impl MultiplayerSetupLayout {
         }
         self.tech_level_label = scale.scale_rect(tech_level.0);
         self.superweapon_limit_label = scale.scale_rect(form_row(0).0);
+        // The five economy sliders share two compact columns below the room
+        // checkboxes, above the page and OK buttons.
+        let economy_slot = |index: usize| {
+            let (col, row) = match index {
+                0 => (0, 0),
+                1 => (1, 0),
+                2 => (0, 1),
+                3 => (1, 1),
+                _ => (0, 2),
+            };
+            let x = if col == 0 { 24 } else { 226 };
+            let y = 202 + 28 * row;
+            (popup(x, y + 2, 92, 17), popup(x + 96, y, 100, 21))
+        };
+        for (index, &id) in ECONOMY_TRACKBARS.iter().enumerate() {
+            let (label, track) = economy_slot(index);
+            self.economy_labels[index] = (ECONOMY_CAPTION_LABELS[index], label);
+            self.economy_trackbars[index] = (id, track);
+        }
+        let economy_rects = self.economy_trackbars;
+        for (id, bar) in &mut self.trackbars {
+            if ECONOMY_TRACKBARS.contains(id) {
+                if let Some((_, rect)) = economy_rects.iter().find(|(each, _)| each == id) {
+                    *bar = *rect;
+                }
+            }
+        }
         // Two columns of checkboxes on each page, the left one over the art.
         // The first page has the native five, then beside them the four
         // C2 keeps hidden, Bases next to Short Game, which it ties to it, and
@@ -2645,6 +2714,13 @@ impl MultiplayerSetupLayout {
             VERA_PATHFINDING => self.game_options.map(|popup| popup.pathfinding),
             SUPERWEAPON_LIMIT_CAPTION => self.game_options.map(|_| self.superweapon_limit_label),
             TECH_LEVEL_CAPTION => self.game_options.map(|_| self.tech_level_label),
+            id if ECONOMY_CAPTIONS.contains(&id) => self.game_options.and_then(|_| {
+                ECONOMY_CAPTIONS
+                    .iter()
+                    .position(|caption| *caption == id)
+                    .and_then(|index| self.economy_labels.get(index))
+                    .map(|(_, rect)| *rect)
+            }),
             CAMPAIGN_SERIES => Some(self.mode_label),
             CAMPAIGN_STAGE => Some(self.map_label),
             TEAM_MENU => self.team_menu,
@@ -3125,7 +3201,8 @@ fn game_options_spec() -> NodeSpec {
         .chain(ROOM_CHECKBOXES);
     let trackbars = OPTION_TRACKBARS
         .into_iter()
-        .chain([TECH_LEVEL, SUPERWEAPON_LIMIT]);
+        .chain([TECH_LEVEL, SUPERWEAPON_LIMIT])
+        .chain(ECONOMY_TRACKBARS);
     let caption = |id, key| {
         node(NodeKind::Text, id)
             .label(key)
@@ -3149,6 +3226,12 @@ fn game_options_spec() -> NodeSpec {
             SUPERWEAPON_LIMIT_CAPTION,
             labels::SUPERWEAPON_LIMIT_LABEL,
         ))
+        .children(
+            ECONOMY_CAPTIONS
+                .into_iter()
+                .zip(ECONOMY_CAPTION_LABELS)
+                .map(|(id, key)| caption(id, key)),
+        )
 }
 
 /// VERA's missing-map offer, in paint order: its text, Download (greyed

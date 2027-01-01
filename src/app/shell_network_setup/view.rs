@@ -19,6 +19,9 @@ use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition, LaunchTeam};
 use crate::skirmish_modes::mode_by_id;
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
+use crate::util::play_profiles::{
+    CRATE_COUNT_STEPS, CRATE_REGEN_STEPS, TIBERIUM_PERCENT_STEPS, step_position,
+};
 use crate::ui::skirmish_shell::{
     self, SkirmishComboItem, SkirmishCountryChoice, SkirmishShellState, SkirmishTrackbarId,
 };
@@ -1177,6 +1180,57 @@ pub fn view(
                 crate::ui::skirmish_shell::game_options::TECH_LEVEL_RANGE.max,
             ),
             range: crate::ui::skirmish_shell::game_options::TECH_LEVEL_RANGE,
+            enabled: host,
+            visible: dialog.modern && !campaign,
+        },
+        // The crate and Tiberium economy sliders, in VERA's Game Options.
+        SetupTrackbar {
+            id: CRATE_MAXIMUM,
+            value: step_position(
+                &CRATE_COUNT_STEPS,
+                options.host_rules.crate_maximum.unwrap_or(0),
+            ),
+            range: TrackbarRange::new(0, CRATE_COUNT_STEPS.len() as i32 - 1, 1),
+            enabled: host,
+            visible: dialog.modern && !campaign,
+        },
+        SetupTrackbar {
+            id: CRATE_MINIMUM,
+            value: step_position(
+                &CRATE_COUNT_STEPS,
+                options.host_rules.crate_minimum.unwrap_or(0),
+            ),
+            range: TrackbarRange::new(0, CRATE_COUNT_STEPS.len() as i32 - 1, 1),
+            enabled: host,
+            visible: dialog.modern && !campaign,
+        },
+        SetupTrackbar {
+            id: CRATE_REGEN,
+            value: step_position(
+                &CRATE_REGEN_STEPS,
+                options.host_rules.crate_regen_minutes.unwrap_or(0),
+            ),
+            range: TrackbarRange::new(0, CRATE_REGEN_STEPS.len() as i32 - 1, 1),
+            enabled: host,
+            visible: dialog.modern && !campaign,
+        },
+        SetupTrackbar {
+            id: TIBERIUM_VALUE_PERCENT,
+            value: step_position(
+                &TIBERIUM_PERCENT_STEPS,
+                i32::from(options.host_rules.tiberium_value_percent.unwrap_or(100)),
+            ),
+            range: TrackbarRange::new(0, TIBERIUM_PERCENT_STEPS.len() as i32 - 1, 1),
+            enabled: host,
+            visible: dialog.modern && !campaign,
+        },
+        SetupTrackbar {
+            id: TIBERIUM_GROWTH_PERCENT,
+            value: step_position(
+                &TIBERIUM_PERCENT_STEPS,
+                i32::from(options.host_rules.tiberium_growth_percent.unwrap_or(100)),
+            ),
+            range: TrackbarRange::new(0, TIBERIUM_PERCENT_STEPS.len() as i32 - 1, 1),
             enabled: host,
             visible: dialog.modern && !campaign,
         },

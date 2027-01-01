@@ -1616,3 +1616,268 @@ fn a_neutral_armed_object_still_draws_the_technician_roll() {
         }
     }
 }
+
+#[test]
+fn phobos_passengers_sync_owner_follows_transport_and_reverts_on_exit() {
+    use crate::sim::passenger::{
+        BoardingArm, DepartureFailure, DepartureRoute, board_passenger, depart_cargo_head,
+    };
+
+    let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Sides]\nGDI=Americans\nNod=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+         [InfantryTypes]\n0=PAX\n[PAX]\nStrength=125\nSpeed=4\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [VehicleTypes]\n0=HULL\n[HULL]\nStrength=300\nPassengers=2\n",
+    );
+    assert!(rules.phobos());
+    for (name, side) in [("Americans", 0), ("Russians", 1)] {
+        let owner = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(owner, side, None, false, 0, 10));
+    }
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    let hull = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+    let pax = spawn(&mut sim, &rules, "PAX", "Americans", 17, 15);
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        pax,
+        hull,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut Default::default(),
+    ));
+    sim.change_owner_with_rules(
+        hull,
+        russian,
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), russian);
+    let result = depart_cargo_head(
+        &mut sim,
+        &rules,
+        hull,
+        DepartureRoute::Vehicle,
+        |sim, passenger, _| {
+            assert_eq!(
+                sim.substrate.entities.get(passenger).unwrap().owner(),
+                american,
+                "the departing passenger reverts before placement"
+            );
+            Err(DepartureFailure::Placement)
+        },
+        &mut Default::default(),
+    );
+    assert_eq!(result, Err(DepartureFailure::Placement));
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), american);
+}
+
+/// Phobos' dying-unit cargo owner restore (`0x737F80`) runs before Ares'
+/// survivor hook. The restore must not hold the exit-revert latch, so an
+/// `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` passenger sees the restore as
+/// an ordinary owner change and remains marked for death.
+#[test]
+fn phobos_ares_dying_transport_restores_owner_before_survivors() {
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Sides]\nGDI=Americans\nNod=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+         [InfantryTypes]\n0=PAX\n[PAX]\nStrength=125\nSpeed=4\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         AutoDeath.Behavior=kill\nAutoDeath.OnOwnerChange=yes\n\
+         AutoDeath.OnOwnerChange.IgnoreRevertOnExit=yes\nAutoDeath.AllowLimboed=yes\n\
+         [VehicleTypes]\n0=HULL\n[HULL]\nStrength=300\nPassengers=2\n\
+         Crewed=no\nSurvivor.Pilots=0\nSurvivor.PassengerChance=100\n\
+         Survivor.ElitePassengerChance=100\n\
+         [Warheads]\n0=KILLWH\n\
+         [KILLWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    assert!(rules.ares() && rules.phobos());
+    for (name, side) in [("Americans", 0), ("Russians", 1)] {
+        let owner = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(owner, side, None, false, 0, 10));
+    }
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    let hull = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+    let pax = spawn(&mut sim, &rules, "PAX", "Americans", 17, 15);
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        pax,
+        hull,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut Default::default(),
+    ));
+    sim.change_owner_with_rules(
+        hull,
+        russian,
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), russian);
+    assert!(
+        sim.entities()
+            .get(pax)
+            .unwrap()
+            .seldom
+            .should_be_dead
+            .is_set(),
+        "the transport owner sync marked the passenger for AutoDeath"
+    );
+
+    let warhead = sim.interner.intern("KILLWH");
+    let hit = EntityDamageEvent::direct_receiver(
+        hull,
+        100_000,
+        0,
+        RAD_NO_ATTACKER,
+        None,
+        warhead,
+        ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    sim.commit_noncombat_aoe_hits(&rules, Some(&overlays), &[hit], &mut Default::default());
+
+    let passenger = sim.entities().get(pax).expect("the passenger survived");
+    assert_eq!(
+        passenger.owner(),
+        american,
+        "the dying unit restores the passenger's recorded owner"
+    );
+    assert!(
+        passenger.seldom.should_be_dead.is_set(),
+        "the pre-Ares restore is not the exit-revert latch, so AutoDeath still fires"
+    );
+}
+
+/// Phobos' LeaveTransport hook (`0x4DE722`) runs after `RemoveFirstPassenger`
+/// and before the native gunner check/RemoveGunner (`0x4DE724..0x4DE742`).
+/// A temporal gunner's transfer back to the departing passenger samples the
+/// house ROF bias inside `RemoveGunner`, so the restored owner must already
+/// be visible there.
+#[test]
+fn phobos_departure_reverts_passenger_before_gunner_remove() {
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::passenger::{BoardingArm, DepartureRoute, board_passenger, depart_cargo_head};
+
+    let (mut sim, mut rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n1=Russians\n\
+             [Sides]\nGDI=Americans\nNod=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+             [InfantryTypes]\n0=PAX\n[PAX]\nStrength=125\nSpeed=4\n\
+             Primary=TEMPGUN\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+             [VehicleTypes]\n0=HULL\n1=DUMMY\n\
+             [HULL]\nStrength=300\nPassengers=2\nGunner=yes\n\
+             [DUMMY]\nStrength=1000\nSpeed=0\n\
+             [Weapons]\n0=TEMPGUN\n\
+             [TEMPGUN]\nDamage=1\nROF=200\nRange=5\n\
+             Projectile=InvisibleLow\nWarhead=TEMPWH\n\
+             [Projectiles]\n0=InvisibleLow\n\
+             [InvisibleLow]\nInviso=yes\n\
+             [Warheads]\n0=TEMPWH\n\
+             [TEMPWH]\nTemporal=yes\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    rules.general.difficulty_rows[HouseDifficulty::Hard.table_index()].rof = 1.5;
+    assert!(rules.phobos());
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    sim.houses
+        .register(HouseState::new(american, 0, None, false, 0, 10));
+    let mut russian_house = HouseState::new(russian, 1, None, false, 0, 10);
+    russian_house.set_difficulty_from_rules_for_test(
+        HouseDifficulty::Hard,
+        &rules.general,
+        Default::default(),
+        RulePolicy::default(),
+        1,
+        0,
+    );
+    assert_eq!(russian_house.rof_bias().bits(), 1.5_f64.to_bits());
+    sim.houses.register(russian_house);
+
+    let hull = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+    let pax = spawn(&mut sim, &rules, "PAX", "Americans", 17, 15);
+    let dummy = spawn(&mut sim, &rules, "DUMMY", "Americans", 18, 15);
+    sim.temporal_initiate_warp(
+        pax,
+        Some(dummy),
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        pax,
+        hull,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut Default::default(),
+    ));
+    assert!(
+        sim.substrate
+            .entities
+            .get(hull)
+            .and_then(|entity| entity.temporal().link())
+            .is_some(),
+        "boarding moved the temporal link to the gunner transport"
+    );
+    sim.change_owner_with_rules(
+        hull,
+        russian,
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), russian);
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate
+        .entities
+        .rearm_timer_mut(hull)
+        .unwrap()
+        .start(frame, 100);
+    assert!(
+        sim.substrate
+            .entities
+            .rearm_timer(hull)
+            .unwrap()
+            .remaining(frame)
+            != 0
+    );
+
+    let result = depart_cargo_head(
+        &mut sim,
+        &rules,
+        hull,
+        DepartureRoute::Vehicle,
+        |_, _, _| Ok(()),
+        &mut Default::default(),
+    );
+    assert_eq!(result, Ok(()));
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), american);
+    let duration = sim.substrate.entities.rearm_timer(pax).unwrap().duration();
+    assert!(
+        (200..=202).contains(&duration),
+        "RemoveGunner must sample the restored American ROF bias (200..202), got {duration}"
+    );
+}

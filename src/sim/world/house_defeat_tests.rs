@@ -714,7 +714,12 @@ fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(object["limbo"].as_bool().unwrap());
                 if object["parasite"] == true {
-                    entity.parasite_mut().allocate_class(100);
+                    drop(entity);
+                    sim.substrate
+                        .entities
+                        .parasite_mut(id)
+                        .unwrap()
+                        .allocate_class(100);
                 }
             }
         }

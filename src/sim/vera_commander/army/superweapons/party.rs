@@ -21,7 +21,7 @@ fn eligible(p: &Profile) -> bool {
         && !p.organic
 }
 
-fn host(sim: &Simulation, rules: &RuleSet, e: &Seen) -> bool {
+pub(super) fn host(sim: &Simulation, rules: &RuleSet, e: &Seen) -> bool {
     if e.invulnerable || e.kind != Kind::Vehicle {
         return false;
     }
@@ -37,6 +37,7 @@ fn host(sim: &Simulation, rules: &RuleSet, e: &Seen) -> bool {
                 core.health(),
                 ty,
                 sim.resolved_terrain(),
+                sim.entities().parasite(e.id).eater(),
             )
             .admits(false)
         })
@@ -612,6 +613,15 @@ fn one_charge_frees_the_formation_and_dispatches_distinct_hosts() {
             invulnerable: false,
         });
     }
+    let victim = &view.seen[0];
+    assert!(host(&sim, rules, victim));
+    sim.entities_mut_for_test()
+        .parasite_mut(victim.id)
+        .unwrap()
+        .set_eater_for_test(Some(party.members[0]));
+    assert!(!host(&sim, rules, victim));
+    sim.entities_mut_for_test().parasite_mut(victim.id).unwrap().set_eater_for_test(None);
+    assert!(host(&sim, rules, victim));
     let mut state = ArmyState {
         curtain_party: Some(party),
         ..Default::default()
