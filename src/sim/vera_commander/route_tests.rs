@@ -336,6 +336,11 @@ fn an_army_uses_the_distant_ramp_even_when_both_cliff_edges_share_a_zone() {
             assert_eq!(way.turns.last(), Some(&to));
             let air = army(&sim, &dangers, &[], 400, None, from, to).unwrap();
             assert_eq!(air.turns, [to]);
+            // A burrowing column passes under the cliff.
+            let under = super::super::army::reach_at(&sim, MovementZone::Subterranean, from);
+            let way = army(&sim, &dangers, &[], 400, under, from, to).unwrap();
+            assert!(under.is_some());
+            assert_eq!(way.turns, [to]);
         }
     }
 }

@@ -3877,19 +3877,28 @@ fn advance_with_team(
         return;
     }
     // Step on once most of the army has reached the step, or it waited long.
-    let reached = group
-        .iter()
-        .filter(|unit| distance_sq(unit.cell, state.step) <= tuning.leash * tuning.leash)
-        .count();
+    let most_at = |cell: (u16, u16)| {
+        let there = group
+            .iter()
+            .filter(|unit| distance_sq(unit.cell, cell) <= tuning.leash * tuning.leash)
+            .count();
+        there * 100 >= group.len() * tuning.step_percent.max(0) as usize
+    };
+    let reached = most_at(state.step);
     // A turn of its way, once the army or its step is at it, gives way to
     // the next; a flank's cell, once the army is near it, leaves the way
     // straight on.
     // A step can advance on a timer, even while the units are stuck.
-    // Do not let it consume turns on the column's behalf.
+    // Do not let it consume turns on the column's behalf. Stragglers can hold
+    // the column's middle back, so most of the army at the turn is enough.
     if !state.route.is_empty() {
         while state.route.first().is_some_and(|&turn| {
             distance_sq(center, turn) <= tuning.leash * tuning.leash
-                || (!tuning.next_gen && distance_sq(state.step, turn) <= 16)
+                || if tuning.next_gen {
+                    most_at(turn)
+                } else {
+                    distance_sq(state.step, turn) <= 16
+                }
         }) {
             state.route.remove(0);
         }
@@ -3900,7 +3909,7 @@ fn advance_with_team(
     {
         state.via = None;
     }
-    if reached * 100 >= group.len() * tuning.step_percent.max(0) as usize
+    if reached
         || frame.saturating_sub(state.step_frame) > 600
     {
         let next = toward(

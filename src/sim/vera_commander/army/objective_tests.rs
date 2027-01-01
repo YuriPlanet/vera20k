@@ -1935,3 +1935,21 @@ fn a_wave_can_walk_away_from_the_objective_to_reach_a_ramp_but_cannot_wait_forev
         state.avoid.iter().any(|&(id, until)| id == 700 && until > view.frame)
     );
 }
+
+#[test]
+fn stragglers_do_not_keep_the_rest_of_a_wave_at_a_turn() {
+    let field = Field::new();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (48, 10), 600)]);
+    let bend = (10, 42);
+    state.route = vec![bend, (48, 42)];
+    state.via = Some(bend);
+    state.step = bend;
+    // Four of six tanks are there. The other two, far behind, pull the
+    // column's middle out of reach of the turn.
+    for (i, tank) in view.own.iter_mut().enumerate() {
+        tank.cell = if i < 4 { bend } else { (10, 12) };
+    }
+    field.decide(&view, &mut state);
+    assert_eq!(state.route, [(48, 42)]);
+    assert_eq!(state.via, Some((48, 42)));
+}

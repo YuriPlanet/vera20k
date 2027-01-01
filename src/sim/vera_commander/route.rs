@@ -16,6 +16,7 @@ use std::collections::BinaryHeap;
 use super::army::{Reach, Repulse};
 use super::model::{Force, Kind, Part, Profile, Profiles};
 use super::view::{Memory, View};
+use crate::rules::locomotor_type::MovementZone;
 use crate::sim::intern::InternedId;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneMap;
@@ -763,8 +764,8 @@ pub(crate) fn find_paced(
     )
 }
 
-/// Ground columns follow terrain contours. Aircraft, scouts and other
-/// independent orders keep their own route policy.
+/// Ground columns follow terrain contours, except those that dig under them.
+/// Aircraft, scouts and other independent orders keep their own route policy.
 pub(super) fn army(
     sim: &Simulation,
     dangers: &Dangers,
@@ -774,7 +775,9 @@ pub(super) fn army(
     from: (u16, u16),
     to: (u16, u16),
 ) -> Option<Way> {
-    let heights = reach.and_then(|_| sim.path_grid());
+    let heights = reach
+        .filter(|reach| reach.zone() != MovementZone::Subterranean)
+        .and_then(|_| sim.path_grid());
     search(
         sim,
         dangers,
