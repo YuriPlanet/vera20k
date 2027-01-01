@@ -273,9 +273,10 @@ impl HouseState {
         self.tracking_mut(WRITE).limbo_airport_docks(docks);
     }
 
-    pub(super) fn add_to_game_tracking(&mut self, entity: &GameEntity) {
+    pub(super) fn add_to_game_tracking(&mut self, entity: &GameEntity, nominal_survivor: bool) {
         let factors = self.cost_factors();
-        self.tracking_mut(WRITE).added_to_game(entity, &factors);
+        self.tracking_mut(WRITE)
+            .added_to_game(entity, &factors, nominal_survivor);
     }
 
     pub(super) fn remove_from_game_tracking_prefix(&mut self, entity: &GameEntity) {
@@ -712,7 +713,12 @@ impl HouseTracking {
 
     /// `HouseClass::Added_To_Game @ 0x00502A80`, pricing with this house's
     /// `factors`.
-    fn added_to_game(&mut self, entity: &GameEntity, factors: &HouseCostFactors) {
+    fn added_to_game(
+        &mut self,
+        entity: &GameEntity,
+        factors: &HouseCostFactors,
+        nominal_survivor: bool,
+    ) {
         let facts = entity.tracking_facts();
         if facts.resource_gatherer() {
             self.resource_gatherers = self.resource_gatherers.wrapping_add(1);
@@ -744,7 +750,7 @@ impl HouseTracking {
             EntityCategory::Structure if !dont_score => &mut self.active_building_types,
             //502C3C..502C7A: force value above still changes. Removed does
             //not test6D9, so repeated placement can retain negative counts.
-            EntityCategory::Infantry if !dont_score && !entity.is_nominal_survivor() => {
+            EntityCategory::Infantry if !dont_score && !nominal_survivor => {
                 &mut self.active_infantry_types
             }
             _ => return,

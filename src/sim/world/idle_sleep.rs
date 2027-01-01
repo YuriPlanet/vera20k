@@ -149,6 +149,8 @@ pub(super) struct SleepCheck {
     expected_parasite: vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     /// The object's production start price column value the turn must leave.
     expected_production_start_price: i32,
+    /// The object's nominal-survivor column value the turn must leave.
+    expected_nominal_survivor: bool,
     /// The object's foot-air column value the turn must leave.
     expected_foot_air:
         Option<vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState>,
@@ -503,6 +505,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .production_start_price(id),
+            expected_nominal_survivor: self.substrate.entities.nominal_survivor(id),
             expected_foot_air: self.substrate.entities.foot_air(id).copied(),
             expected_gattling,
             expected_rare_links: *self.substrate.entities.rare_links(id),
@@ -575,6 +578,7 @@ pub(super) fn finish_sleep_check(
         check.expected_foot_air.as_ref(),
         &check.expected_parasite,
         check.expected_production_start_price,
+        check.expected_nominal_survivor,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -596,6 +600,7 @@ pub(super) fn finish_sleep_check(
         store.foot_air_slot_at(slot).as_deref(),
         store.parasite_at(slot),
         store.production_start_price_at(slot),
+        store.nominal_survivor_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

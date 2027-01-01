@@ -356,8 +356,9 @@ fn tactical_world_tip_text_for_viewer(
         return String::new();
     }
     let ares = rules.ares();
+    let nominal_survivor = view.entities().nominal_survivor(entity.stable_id());
     match entity.category() {
-        EntityCategory::Infantry if entity.is_nominal_survivor() => {
+        EntityCategory::Infantry if nominal_survivor => {
             return csf.map_or_else(
                 || "TXT_TECHNICIAN".to_owned(),
                 |csf| csf.text("TXT_TECHNICIAN").into_owned(),

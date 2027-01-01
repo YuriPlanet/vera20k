@@ -495,11 +495,10 @@ impl Simulation {
             return false;
         };
         if has_buildup && rules.object(crew).is_some_and(|object| object.nominal()) {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("constructed building crew")
-                .mark_nominal_survivor();
+            assert!(
+                self.substrate.entities.mark_nominal_survivor(id),
+                "constructed building crew"
+            );
         }
         //443141 raises A8E7AC after the constructor and before the caller's
         //ordinary481180. It remains raised through Scatter/Walk and the
@@ -1704,11 +1703,10 @@ impl Simulation {
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.nominal());
                 if nominal {
-                    self.substrate
-                        .entities
-                        .get_mut(id)
-                        .expect("successfully revealed sale crew")
-                        .mark_nominal_survivor();
+                    assert!(
+                        self.substrate.entities.mark_nominal_survivor(id),
+                        "successfully revealed sale crew"
+                    );
                 }
                 true
             };

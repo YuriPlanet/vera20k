@@ -36,6 +36,7 @@ impl Columns {
         self.foot_air.reserve(additional);
         self.parasite.reserve(additional);
         self.production_start_price.reserve(additional);
+        self.nominal_survivor.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -59,6 +60,7 @@ impl Columns {
         foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
         production_start_price: i32,
+        nominal_survivor: bool,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -109,6 +111,7 @@ impl Columns {
         edit.write(&mut self.foot_air, foot_air);
         edit.write(&mut self.parasite, parasite);
         edit.write(&mut self.production_start_price, production_start_price);
+        edit.write(&mut self.nominal_survivor, nominal_survivor);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -165,6 +168,7 @@ impl EntityStore {
             None,
             parasite,
             0,
+            false,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -233,6 +237,9 @@ impl EntityStore {
         // Reset production start price before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored price.
         cols.production_start_price[slot] = 0;
+        // Reset nominal survivor before any compaction can shift the hole,
+        // so a deferred hole never resurrects a stored survivor flag.
+        cols.nominal_survivor[slot] = false;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -271,6 +278,7 @@ impl EntityStore {
             cols.foot_air[dest] = std::mem::take(&mut cols.foot_air[src]);
             cols.parasite[dest] = std::mem::take(&mut cols.parasite[src]);
             cols.production_start_price[dest] = cols.production_start_price[src];
+            cols.nominal_survivor[dest] = std::mem::take(&mut cols.nominal_survivor[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -292,6 +300,7 @@ impl EntityStore {
         cols.foot_air.truncate(kept);
         cols.parasite.truncate(kept);
         cols.production_start_price.truncate(kept);
+        cols.nominal_survivor.truncate(kept);
     }
 }
 
@@ -324,6 +333,7 @@ impl serde::Serialize for EntityStore {
                     self.foot_air_slot_at(slot).as_deref(),
                     self.parasite_at(slot),
                     self.production_start_price_at(slot),
+                    self.nominal_survivor_at(slot),
                 ),
             )?;
         }
@@ -353,6 +363,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 foot_air,
                 parasite,
                 production_start_price,
+                nominal_survivor,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -371,6 +382,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 foot_air,
                 parasite,
                 production_start_price,
+                nominal_survivor,
             );
         }
         Ok(store)

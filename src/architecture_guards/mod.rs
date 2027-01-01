@@ -1762,6 +1762,60 @@ fn cloak_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Nominal-survivor identity lives only in the `Columns` column
+/// (`sim/entity_store/nominal_survivor.rs`). `Seldom` no longer
+/// carries it — only the `wire_nominal_survivor` slot, which preserves
+/// the wire name, type and position — and no other production file
+/// defines a nominal-survivor accessor: readers and writers go through
+/// the store. `walks.rs` `LiveSlot::nominal_survivor` is a delegate to
+/// the column, `crew_survival.rs` is the store writer's caller, and
+/// `save_order.rs` / `wire.rs` carry only the wire slot.
+#[test]
+fn nominal_survivor_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    nominal_survivor:")
+                    && !production.contains(".nominal_survivor")
+                    && !production.contains("fn is_nominal_survivor(")
+                    && !production.contains("fn mark_nominal_survivor("),
+                "{} still references Seldom.nominal_survivor",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::nominal_survivor` is a delegate, and
+        // `crew_survival.rs` calls the store writer; the wire slot in
+        // `save_order.rs` / `wire.rs` is the only wire representation.
+        if file.rel.as_str() != "sim/entity_store/nominal_survivor.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/crew_survival.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "sim/game_entity/wire.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn nominal_survivor(",
+                "fn nominal_survivor_at(",
+                "fn mark_nominal_survivor(",
+                "fn set_nominal_survivor_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

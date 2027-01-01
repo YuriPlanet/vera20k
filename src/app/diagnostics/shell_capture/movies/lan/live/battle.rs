@@ -2970,7 +2970,7 @@ fn sale_crew_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<Valu
     Ok(
         json!({"native_frame":frame,"id":id,"owner":sim.house_display_name(entity.owner()),
         "type":sim.interner().resolve(entity.type_ref()),"health":hot.health().current(),
-        "estimated_health":sim.entities().estimated_health(id).map_or(0,|h|h.get()),"nominal":entity.is_nominal_survivor(),
+        "estimated_health":sim.entities().estimated_health(id).map_or(0,|h|h.get()),"nominal":sim.entities().nominal_survivor(id),
         "in_limbo":hot.status().in_limbo(),"alive":hot.is_alive(),"position":entity.position,
         "mission":mission.current().raw(),"queued_mission":mission.queued().raw(),
         "destination":entity.navigation.nav_com(),"in_logic":sim.in_logic_vector(id),

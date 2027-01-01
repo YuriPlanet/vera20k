@@ -417,6 +417,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.parasite(id),
                     // This store never installed a production start price.
                     store.production_start_price(id),
+                    // This store never marked a nominal survivor.
+                    store.nominal_survivor(id),
                 ),
             )
         })
@@ -3417,6 +3419,128 @@ fn parasite_begin_grapple_registers_held_anim_and_unlinked_answers_none() {
     // An `UNLINKED` row answers `None` after the wake, registering nothing.
     assert_eq!(store.begin_parasite_grapple(2, Some(88)), None);
     assert!(store.take_anim_holders(88).is_empty());
+}
+
+#[test]
+fn nominal_survivor_insert_defaults_clear_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(!store.nominal_survivor(1));
+    assert!(!store.nominal_survivor(5));
+    assert!(!store.nominal_survivor(42));
+
+    store.set_nominal_survivor_for_test(1, true);
+    assert!(store.nominal_survivor(1));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.nominal_survivor(1));
+    assert!(!store.nominal_survivor(3));
+    let slot = store.slot_of(3).unwrap();
+    assert!(!store.nominal_survivor_at(slot));
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert!(!live.nominal_survivor());
+}
+
+#[test]
+fn nominal_survivor_replace_resets_and_remove_deferred_compaction() {
+    let mut store = store_of([1, 2, 3, 4]);
+    store.set_nominal_survivor_for_test(3, true);
+    assert!(store.nominal_survivor(3));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(3));
+    assert!(!store.nominal_survivor(3), "replace resets to clear");
+
+    store.set_nominal_survivor_for_test(2, true);
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(!store.nominal_survivor(2), "absent reads as clear");
+    assert!(store.slot_ids().contains(&2), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+
+    // Re-inserting a removed id starts clear, not from the hole.
+    store.insert(make_entity(2));
+    assert!(!store.nominal_survivor(2));
+}
+
+#[test]
+fn nominal_survivor_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_nominal_survivor_for_test(1, true);
+    let mut clone = store.clone();
+    clone.set_nominal_survivor_for_test(1, false);
+    clone.set_nominal_survivor_for_test(2, true);
+    assert!(store.nominal_survivor(1));
+    assert!(!store.nominal_survivor(2));
+    assert!(!clone.nominal_survivor(1));
+    assert!(clone.nominal_survivor(2));
+}
+
+#[test]
+fn nominal_survivor_round_trip_and_load_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    store.set_nominal_survivor_for_test(1, true);
+    store.set_nominal_survivor_for_test(3, true);
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for (id, expected) in [(1, true), (2, false), (3, true)] {
+        assert_eq!(restored.nominal_survivor(id), expected, "id {id}");
+        // A nominal-survivor-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn nominal_survivor_writer_wakes_ungated_and_reads_do_not() {
+    let mut store = EntityStore::new();
+    store.insert(GameEntity::test_default_of_category(
+        1,
+        "GI",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Infantry,
+    ));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(!store.nominal_survivor(1));
+    assert!(!store.nominal_survivor(42));
+    assert!(!store.nominal_survivor_at(slot));
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // The writer wakes unconditionally, even when marking again.
+    assert!(store.mark_nominal_survivor(1));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+    assert!(store.nominal_survivor(1));
+    store.sleep_until(1, 50, 0);
+    assert!(store.mark_nominal_survivor(1));
+    assert_eq!(store.hand_outs(), hand_outs + 2, "re-marking wakes too");
+    assert!(store.sleeps_until(1).is_none());
+
+    // Absent ids are no-ops.
+    assert!(!store.mark_nominal_survivor(42));
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
 }
 
 #[test]
