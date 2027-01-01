@@ -127,6 +127,7 @@ pub mod attach_effect;
 pub mod building_select_bracket;
 pub mod digital_display;
 pub mod insignia_type;
+pub mod build_limit_group;
 pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
 pub mod kratos_aircraft_attitude;
@@ -183,6 +184,9 @@ pub mod phobos_globals;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_infantry_deploy_tests.rs"]
 mod phobos_infantry_deploy_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_multiweapon_tests.rs"]
+mod phobos_multiweapon_tests;
 pub mod phobos_initial_strength;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_initial_strength_tests.rs"]
@@ -202,7 +206,12 @@ pub mod phobos_power_plant_enhancer;
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
 pub mod phobos_psychedelic;
+pub mod laser_trail_type;
 pub mod phobos_radiation;
+pub mod phobos_rate_down;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_rate_down_tests.rs"]
+mod phobos_rate_down_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_reinforcement_spawn_tests.rs"]
 mod phobos_reinforcement_spawn_tests;
@@ -212,6 +221,9 @@ pub mod phobos_selection_flash;
 #[path = "phobos_sell_buildup_tests.rs"]
 mod phobos_sell_buildup_tests;
 pub mod phobos_shields;
+pub mod phobos_superweapon;
+#[cfg(all(test, tests_rules_o_z))]
+mod phobos_superweapon_switch_tests;
 pub mod phobos_sw_sidebar;
 pub mod phobos_switch;
 #[cfg(all(test, tests_rules_o_z))]

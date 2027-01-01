@@ -12,9 +12,11 @@ use crate::util::direction::DIRECTION_DELTAS;
 
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::in_range::techno_can_fire_at_target;
+use crate::sim::combat::in_range::techno_can_fire_at_target_with_world;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -86,6 +88,7 @@ fn stock_cloak_tick_facts(
     fog: &FogState,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     power_states: &PowerStates,
@@ -160,7 +163,7 @@ fn stock_cloak_tick_facts(
         session.binary_frame() as i32,
         entities.unit_death_counter_at(slot),
     );
-    let paralyzed = entity.parasite().is_paralyzed(session.binary_frame());
+    let paralyzed = entities.parasite_at(slot).is_paralyzed(session.binary_frame());
     // Ares ShouldNotCloak10043A40 applies the same blockers to rank cloak
     // and raw ability, and rejects parachutes and deactivated self-cloakers.
     let active_cloak = if rules.ares() {
@@ -252,10 +255,15 @@ fn stock_cloak_tick_facts(
     // asks the weapon selected against the current target at the live Gattling
     // stage, as `CanFireAt6F77B0` does.
     let target = entities.attack_target_of(id);
+    let selection_world = bombs.map(|bombs| WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    });
     let fires_cloaked = || {
         use crate::sim::combat::combat_weapon;
         rules.phobos()
-            && combat_weapon::select_weapon_against(
+            && crate::sim::combat::phobos_multiweapon::select_weapon_against_with_world(
                 rules,
                 entity,
                 object,
@@ -273,6 +281,7 @@ fn stock_cloak_tick_facts(
                 interner,
                 terrain,
                 Some(alliances),
+                selection_world.as_ref(),
             )
             .and_then(|(index, _)| {
                 combat_weapon::get_weapon_against(
@@ -298,7 +307,21 @@ fn stock_cloak_tick_facts(
         //    target and must still permit cloak entry.
         //    Consumed original controls: tools/spatial_oracle/cloak_target_gate.
         && (!target.is_some_and(|target| {
-            techno_can_fire_at_target(occupancy, entities, interner, terrain_objects, alliances, terrain, overlays, session.binary_frame(), id, target, rules, registry)
+            techno_can_fire_at_target_with_world(
+                occupancy,
+                entities,
+                interner,
+                terrain_objects,
+                alliances,
+                terrain,
+                overlays,
+                session.binary_frame(),
+                id,
+                target,
+                rules,
+                registry,
+                selection_world.as_ref(),
+            )
         }) || fires_cloaked())
         // CanAutoCloak @006FBDC0 (6FBF0A..6FBF1C) exempts Buildings (WhatAmI
         // 6) from this progress gate; the three Foot categories use it.
@@ -521,6 +544,7 @@ fn tick_building_cloak(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -753,6 +777,7 @@ pub(super) fn cloak_field_entry(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -1150,6 +1175,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
+            Some(&sim.bombs),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             &sim.power_states,
@@ -1276,6 +1302,7 @@ pub(super) fn tick_stock_cloak_producer(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,

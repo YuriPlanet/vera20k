@@ -48,7 +48,7 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         crate::util::sparse::Sparse::from_value(*entities.gattling(source));
     let rare_links = crate::util::sparse::Sparse::from_value(*entities.rare_links(source));
     json!({
-        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source), entities.low_bridge_tube_slot_at(entities.slot_of(source).unwrap()).as_deref(), &gattling, entities.kratos_aircraft_attitude_slot_at(entities.slot_of(source).unwrap()).as_deref(), &rare_links, entities.invulnerability_slot_at(entities.slot_of(source).unwrap()).as_ref(), entities.foot_air_slot_at(entities.slot_of(source).unwrap()).as_deref())).unwrap()),
+        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source), entities.low_bridge_tube_slot_at(entities.slot_of(source).unwrap()).as_deref(), &gattling, entities.kratos_aircraft_attitude_slot_at(entities.slot_of(source).unwrap()).as_deref(), &rare_links, entities.invulnerability_slot_at(entities.slot_of(source).unwrap()).as_ref(), entities.foot_air_slot_at(entities.slot_of(source).unwrap()).as_deref(), entities.parasite(source))).unwrap()),
         "actor_in_logic":sim.in_logic_vector(actor.stable_id()),
         "bullets":bullets,
         "anims":sim.test_parts().substrate.anims.iter().map(|(_, anim)|

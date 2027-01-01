@@ -279,11 +279,15 @@ impl Simulation {
         let naval_eater = self
             .substrate
             .entities
-            .get(target)
-            .and_then(|entity| entity.parasite().eater())
+            .parasite(target)
+            .eater()
             .filter(|&eater| {
                 self.substrate.entities.get(eater).is_some_and(|eater| {
-                    eater.parasite().class().is_some()
+                    self.substrate
+                        .entities
+                        .parasite(eater.stable_id())
+                        .class()
+                        .is_some()
                         && self
                             .object_type(eater.type_ref(), rules)
                             .is_some_and(|object| object.naval)

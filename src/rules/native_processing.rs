@@ -31,6 +31,7 @@ mod pass_houses;
 pub mod pass_processor;
 mod pass_references;
 mod pass_techno;
+mod phobos_superweapon;
 mod processed_layers;
 pub mod processed_type;
 mod ra2_base_defense;

@@ -43,6 +43,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Target scan and guard ranges](phobos-guard-range.md)
 - [Armed building guard retry delay](phobos-guard-retry-delay.md) (`[General] BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`)
 - [Team-member considered-as types](phobos-team-member-considered-as.md)
+- [Build limit groups](phobos-build-limit-group.md) (`BuildLimitGroup.Types`, `Nums`, `Factor`, `ContentIfAnyMatch`, `NotBuildableIfQueueMatch` and `ExtraLimit.*`)
 - [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload`)
 - [Stored tiberium type](phobos-harvester.md#stored-tiberium-type) (`Storage.TiberiumIndex`)
 - [Global default values](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` and `MindControlRingOffset`)
@@ -84,6 +85,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser Z adjust](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Shipyard aim: shots and attack lines at a building go to the point its `TargetCoordOffset=` names (the three Shipyards in the retail rules) instead of its centre
+- [Laser trails](phobos-laser-trail.md) (`[LaserTrailTypes]`, `LaserTrailN.*`, `LaserTrail.Types`)
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - Jumpjet tilt: a landed Jumpjet vehicle leans with the slope it stands on and rocks when a blast shakes it. The points its shots start from follow. A shot-down one still rolls and pitches only with `TiltCrashJumpjet=yes`
@@ -108,6 +110,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Building DeployFire](phobos-building-deploy-fire.md) (`DeployFire`, `DeployFireWeapon` and `DeployFireDelay` fire a building's weapon at its own cell from `Unload`)
 - [No AlphaImage during buildup](phobos-building-no-alpha-image-on-buildup.md) (global and per-building `NoAlphaImageOnBuildup` hide the AlphaImage while the buildup plays)
 - [Custom sell buildup length](phobos-sell-buildup-length.md) (`SellBuildupLength` changes how many buildup frames a sold `UndeploysInto=` building plays)
+- [Extended Gattling rate-down](phobos-rate-down.md) (`RateDown.Delay`, `RateDown.Reset` and `RateDown.Cover.*` customize Gattling decay)
 - [Factory restrictions and MultipleFactory](phobos-factory-plant-restrictions.md) (`ExcludeFromMultipleFactoryBonus` and `FactoryPlant.AllowTypes`/`DisallowTypes`/`MaxCount`)
 - [Veinholes and weeds](phobos-veins-weeds.md) (`Weeder=` harvesting and storage, the sidebar weed total, `UseWeeds` Supers, and TS veinhole growth, shrink, mouth states, gas puffs and attack animations)
 - [RevealToAll radius](phobos-reveal-to-all-radius.md) (`RevealToAll.Radius` sets the radius its reveal shows)
@@ -207,6 +210,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Pursuing the target during ApproachTarget](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` makes the Target itself the destination and `ApproachTarget.StopWhenInRange` stops in range, with their legacy aliases)
 - [Wall chain damage](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` sets the damage a wall in its penultimate stage passes to its four linked neighbours)
 - [Weapon combat keys](phobos-weapon-keys.md) (`ROF.RandomDelay` range, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` and `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
+- [MultiWeapon, weapon voices and warp weapons](phobos-multiweapon.md) (`MultiWeapon`, `MultiWeapon.SelectCount`, `MultiWeapon.IsSecondary`, `VoiceWeaponNAttack`/`VoiceEliteWeaponNAttack`, `WarpInWeapon`, `WarpInMinRangeWeapon`, `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`)
 - [Warhead flash rules and combat lights](phobos-warhead-combat-light.md) (`[AudioVisual]` and per-warhead `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, plus `CombatLightChance` and `CLIsBlack`)
 - [Custom electric bolts](phobos-electric-bolt.md) (`Bolt.Disable1/2/3`, `Bolt.Arcs`, `Bolt.Duration`, `Bolt.FollowFLH`, and `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding` globally and per weapon)
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)

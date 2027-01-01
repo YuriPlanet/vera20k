@@ -834,7 +834,13 @@ fn gsi_06_13_fixture_mover(
     );
     // A seeded path is only Foot+5E0. Native terminal +504 checks NavCom
     // independently; install the real destination before executing it.
-    super::navcom::set_destination_internal_cell(&mut e, goal, None, 0);
+    super::navcom::set_destination_internal_cell(
+        &mut e,
+        goal,
+        None,
+        0,
+        crate::sim::entity_store::ParasiteFacts::default(),
+    );
     (e, hot)
 }
 

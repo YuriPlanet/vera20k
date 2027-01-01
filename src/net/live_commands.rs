@@ -368,8 +368,11 @@ impl LiveCommandSession {
         self.local_automation_guest=Some(LocalAutomationGuest(bytes));
         Ok(())
     }
-    pub fn local_automation_guest(&self)->Option<&[u8]> {
-        self.local_automation_guest.as_ref().map(|guest|guest.0.as_slice())
+    /// The local guest can be used only until its one match lease ends.
+    /// The bytes stay installed after retirement to prevent a second install.
+    pub fn local_automation_guest(&self) -> Option<&[u8]> {
+        let guest = self.local_automation_guest.as_ref()?;
+        (!self.startup.failed() && self.automation_lease.active()).then_some(guest.0.as_slice())
     }
 
     /// One local lease a match, once the startup certified the policy.

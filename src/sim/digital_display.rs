@@ -98,20 +98,37 @@ pub fn values_for_display(
             object.passengers,
         ),
         DigitalInfoType::Tiberium => {
-            let bales = entity.storage_bales(sim.miner(entity.stable_id()));
-            // Native `StorageClass` holds float credit amounts; VERA stores
-            // whole bales, each carrying its `TiberiumClass Value=`. Summing
-            // those values in the selected slot reproduces the credit amount
-            // for every whole bale it can represent.
-            let amount = if info_index > 0 && info_index as usize <= rules.tiberium_types.len() {
-                let wanted = info_index - 1;
-                bales
-                    .iter()
-                    .filter(|bale| i32::from(bale.tiberium_type.0) == wanted)
-                    .map(|bale| i32::from(bale.value))
-                    .sum()
+            let slot = (info_index > 0 && info_index as usize <= rules.tiberium_types.len())
+                .then(|| (info_index - 1) as usize);
+            let amount = if entity.category() == crate::map::entities::EntityCategory::Structure {
+                // Native `TechnoClass::GetStorage` for a structure is its
+                // `StorageClass` (`+0x33C`), whose four float slots include
+                // Ares ledger transfers and fractional holds. Phobos casts
+                // `GetAmount(index)` / `GetTotalAmount()` to `int`
+                // (`Ext/Techno/Body.Visuals.cpp:580-588`); VERA's building
+                // storage view is the same owner that feeds refinery/silo art.
+                if let Some(storage) = crate::sim::building_art::storage_view(
+                    sim.entities(),
+                    &sim.houses,
+                    entity.stable_id(),
+                ) {
+                    storage.display_amount(slot)
+                } else {
+                    0
+                }
             } else {
-                bales.iter().map(|bale| i32::from(bale.value)).sum()
+                // A harvester stores discrete bales; `StorageClass`'s amounts
+                // are level counts, not credits (`Value=` is applied only when
+                // unloading into the owner). Fractional slots only arise in
+                // building/house stores, read above.
+                let bales = entity.storage_bales(sim.miner(entity.stable_id()));
+                match slot {
+                    Some(slot) => bales
+                        .iter()
+                        .filter(|bale| usize::from(bale.tiberium_type.0) == slot)
+                        .count() as i32,
+                    None => bales.len() as i32,
+                }
             };
             (amount, object.storage)
         }
@@ -266,13 +283,9 @@ pub fn values_for_display(
             if !entity.category().is_structure() {
                 return None;
             }
-            // `SuperWeapons=` is the Ares list; a game Ares does not play
-            // has the two stock slots and no additional entries.
-            let additional: &[String] = if rules.ares_form() {
-                object.additional_super_weapons()
-            } else {
-                &[]
-            };
+            // Phobos `GetSuperWeaponCount` always includes Ares'
+            // `SuperWeapons=` list; Phobos reads it itself when Ares is absent.
+            let additional: &[String] = object.additional_super_weapons();
             // `getSuperTimer`: an index within `GetSuperWeaponCount()` (the two
             // stock slots plus the list) selects that slot, even an empty one;
             // zero or an index past the end falls back to the first set slot.
@@ -487,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn tiberium_sums_whole_bale_values_by_type() {
+    fn tiberium_counts_whole_bales_by_type() {
         use crate::rules::tiberium_type::TiberiumTypeId;
         use crate::sim::miner::{CargoBale, ResourceType};
 
@@ -524,8 +537,8 @@ mod tests {
                 0,
                 None
             ),
-            Some((100, 100)),
-            "two ore bales plus one gem bale"
+            Some((3, 100)),
+            "two ore bales plus one gem bale are three Storage units"
         );
         assert_eq!(
             values_for_display(
@@ -537,8 +550,8 @@ mod tests {
                 1,
                 None
             ),
-            Some((50, 100)),
-            "the first Tiberium slot sums only its own bales"
+            Some((2, 100)),
+            "the first Tiberium slot counts only its own bales"
         );
         assert_eq!(
             values_for_display(
@@ -550,8 +563,68 @@ mod tests {
                 2,
                 None
             ),
-            Some((50, 100)),
-            "the second Tiberium slot sums only its own bales"
+            Some((1, 100)),
+            "the second Tiberium slot counts only its own bale"
         );
+    }
+
+    #[test]
+    fn building_tiberium_reads_storage_float_slots_and_truncates_totals() {
+        use crate::map::entities::EntityCategory;
+        use crate::util::native_x87::NativeF32Bits;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Tiberiums]\n0=ORE\n1=GEM\n\
+             [BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\nStorage=100\n",
+        ))
+        .expect("fixture rules");
+        let mut sim = Simulation::with_seed(1);
+        let owner = sim.interner.intern("Neutral");
+        let type_ref = sim.interner.intern("TEST");
+        let mut entity = GameEntity::test_default_of_category(
+            1,
+            "TEST",
+            "Neutral",
+            10,
+            10,
+            EntityCategory::Structure,
+        );
+        entity.set_owner_for_test(owner);
+        entity.set_type_ref_for_test(type_ref);
+        sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .building_art
+            .storage_mut_for_test()
+            .set_amounts_for_test([
+                NativeF32Bits::from_bits(1.9f32.to_bits()),
+                NativeF32Bits::from_bits(2.5f32.to_bits()),
+                NativeF32Bits::POSITIVE_ZERO,
+                NativeF32Bits::POSITIVE_ZERO,
+            ]);
+        let type_ref = sim.entities().get(1).unwrap().type_ref();
+        let object = sim
+            .interner()
+            .object_type(type_ref, &rules)
+            .unwrap()
+            .clone();
+        let entity = sim.entities().get(1).unwrap();
+        for (index, expected) in [(0, Some((3, 100))), (1, Some((1, 100))), (2, Some((2, 100)))] {
+            assert_eq!(
+                values_for_display(
+                    &sim,
+                    entity,
+                    &object,
+                    &rules,
+                    DigitalInfoType::Tiberium,
+                    index,
+                    None
+                ),
+                expected,
+                "Tiberium index {index}"
+            );
+        }
     }
 }

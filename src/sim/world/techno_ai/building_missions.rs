@@ -737,6 +737,11 @@ fn mission_building_deploy_fire(
     let weapon_index = if deploy_fire_weapon >= 0 {
         deploy_fire_weapon
     } else {
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: &sim.houses,
+            bombs: &sim.bombs,
+            occupancy: Some(&sim.substrate.occupancy),
+        };
         select_weapon(
             &sim.substrate.entities,
             &sim.interner,
@@ -748,6 +753,7 @@ fn mission_building_deploy_fire(
             rules,
             id,
             Some(target),
+            Some(&selection_world),
         )
     };
     let code = fire_error_at(
@@ -1700,6 +1706,7 @@ fn mission_attack(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
+        &sim.bombs,
         &sim.map,
         &mut sim.planning,
         id,
@@ -1781,6 +1788,7 @@ pub fn attack_prelude(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &crate::sim::bomb::BombList,
     map: &WorldMap,
     planning: &mut PlanningState,
     id: u64,
@@ -1844,6 +1852,13 @@ pub fn attack_prelude(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(&substrate.occupancy),
+            },
+        ),
     );
     if let Some(entity) = substrate.entities.get_mut(id) {
         entity.mission_leaf.set_building_ready_latch(1);
@@ -2286,9 +2301,25 @@ pub fn gattling_idle(
         let since = now.wrapping_sub(last_fire_frame as i32);
         let mut post_positive = pre_decay_positive;
         if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
-            post_positive = substrate
+            let ammo = substrate
                 .entities
-                .idle_decay_gattling(id, &obj.gattling_stages, elite);
+                .get(id)
+                .map(|entity| entity.ammo_current())
+                .unwrap_or(-1);
+            post_positive = if rules.phobos() {
+                let settings = obj.phobos_rate_down;
+                substrate.entities.idle_decay_gattling_phobos(
+                    id,
+                    &obj.gattling_stages,
+                    elite,
+                    &settings,
+                    ammo,
+                )
+            } else {
+                substrate
+                    .entities
+                    .idle_decay_gattling(id, &obj.gattling_stages, elite)
+            };
         }
         if post_positive {
             advance_anim_steps += 1;
@@ -3118,6 +3149,13 @@ pub fn range_drop(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            },
+        ),
     );
     if can_fire_at(
         occupancy,
@@ -3240,6 +3278,13 @@ pub fn building_admits_target(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            },
+        ),
     );
     can_fire_at(
         occupancy,

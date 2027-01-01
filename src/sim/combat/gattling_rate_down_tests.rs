@@ -1,0 +1,300 @@
+//! Phobos extended Gattling rate-down behavior through production paths.
+
+use crate::rules::ini_parser::IniFile;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::TargetKind;
+use crate::sim::combat::gattling::{GattlingState, gattling_sound_owner};
+use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+
+fn rules_with(phobos_general: bool, extra: &str) -> RuleSet {
+    let general = if phobos_general {
+        "Phobos=yes\n"
+    } else {
+        "Phobos=no\n"
+    };
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\n{general}\
+         [VehicleTypes]\n0=GTNK\n\
+         [InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
+         [GTNK]\nStrength=300\nArmor=light\nTurret=yes\n\
+         IsGattling=yes\nWeaponStages=3\n\
+         Stage1=20\nStage2=40\nStage3=60\n\
+         RateUp=1\nRateDown=5\nAmmo=3\n{extra}\n"
+    )))
+    .expect("gattling rate-down rules")
+}
+
+fn gattling_state(sim: &Simulation, id: u64) -> GattlingState {
+    *sim.substrate.entities.gattling(id)
+}
+
+fn set_gattling_state(sim: &mut Simulation, id: u64, state: GattlingState) {
+    sim.substrate.entities.set_gattling(id, state);
+}
+
+#[test]
+fn phobos_update_honors_delay_cover_value_and_zero_ticks() {
+    let rules = rules_with(
+        true,
+        "RateDown.Delay=2\nRateDown.Cover.Value=2\nRateDown.Cover.AmmoBelow=1\n",
+    );
+    assert!(rules.phobos());
+    let mut sim = Simulation::new();
+    let id = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .expect("spawn GTNK");
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .ammo_mut()
+        .unwrap()
+        .set_current_for_test(1);
+    set_gattling_state(&mut sim, id, GattlingState::from_fields(2, 100, false));
+    let mut effects = FrameEffects::default();
+
+    // A one-tick call is inside the delay, so the value and accumulator do
+    // not subtract yet.
+    sim.gattling_update(id, &rules, 1, &mut effects);
+    assert_eq!(
+        (
+            gattling_state(&sim, id).value(),
+            gattling_state(&sim, id).stage()
+        ),
+        (100, 2)
+    );
+    assert_eq!(
+        gattling_state(&sim, id).rate_down_state_for_test(),
+        (1, false, u32::MAX)
+    );
+
+    // Two ticks cross the two-tick delay; one tick remain is multiplied by
+    // the low-ammo cover value (2), not the stock RateDown (5).
+    sim.gattling_update(id, &rules, 2, &mut effects);
+    assert_eq!(gattling_state(&sim, id).value(), 98);
+    assert_eq!(
+        gattling_state(&sim, id).rate_down_state_for_test(),
+        (0, true, u32::MAX)
+    );
+    sim.gattling_update(id, &rules, 1, &mut effects);
+    assert_eq!(gattling_state(&sim, id).value(), 96);
+
+    // `GattlingRateDown(0)` zeroes the value even before the delay, and the
+    // native stage test still runs afterwards.
+    set_gattling_state(&mut sim, id, GattlingState::from_fields(2, 100, true));
+    sim.sound_events.clear_for_test();
+    sim.gattling_update(id, &rules, 0, &mut effects);
+    let state = gattling_state(&sim, id);
+    assert_eq!((state.value(), state.stage()), (0, 1));
+    assert_eq!(state.rate_down_state_for_test(), (0, true, u32::MAX));
+    assert!(sim.sound_events.iter().any(|event| matches!(
+        event,
+        SimSoundEvent::GattlingLoopRelease { owner } if *owner == gattling_sound_owner(id)
+    )));
+
+    // The same rules with Phobos off keep the stock subtraction and neither
+    // read nor write the Phobos accumulator.
+    let stock = rules_with(
+        false,
+        "RateDown.Delay=2\nRateDown.Cover.Value=2\nRateDown.Cover.AmmoBelow=1\n",
+    );
+    assert!(!stock.phobos());
+    let stock_id = sim
+        .spawn_object("GTNK", "Americans", 12, 10, 0, &stock)
+        .expect("spawn stock GTNK");
+    sim.substrate
+        .entities
+        .get_mut(stock_id)
+        .unwrap()
+        .ammo_mut()
+        .unwrap()
+        .set_current_for_test(1);
+    set_gattling_state(
+        &mut sim,
+        stock_id,
+        GattlingState::from_fields(2, 100, false),
+    );
+    sim.gattling_update(stock_id, &stock, 1, &mut effects);
+    assert_eq!(gattling_state(&sim, stock_id).value(), 95);
+    assert_eq!(
+        gattling_state(&sim, stock_id).rate_down_state_for_test(),
+        (0, false, u32::MAX)
+    );
+}
+
+#[test]
+fn phobos_rate_down_negative_delay_skips_value_write_and_keeps_stage_test() {
+    let rules = rules_with(true, "RateDown.Delay=-1\n");
+    assert!(rules.phobos());
+    let mut sim = Simulation::new();
+    let id = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .expect("spawn GTNK");
+    set_gattling_state(&mut sim, id, GattlingState::from_fields(2, 100, false));
+    let mut effects = FrameEffects::default();
+
+    sim.gattling_update(id, &rules, 1, &mut effects);
+    assert_eq!(
+        (
+            gattling_state(&sim, id).value(),
+            gattling_state(&sim, id).stage()
+        ),
+        (100, 2)
+    );
+    assert_eq!(
+        gattling_state(&sim, id).rate_down_state_for_test(),
+        (0, false, u32::MAX)
+    );
+
+    set_gattling_state(&mut sim, id, GattlingState::from_fields(2, 10, false));
+    sim.gattling_update(id, &rules, 1, &mut effects);
+    let state = gattling_state(&sim, id);
+    assert_eq!(
+        state.value(),
+        10,
+        "the negative delay leaves value untouched"
+    );
+    assert_eq!(state.stage(), 1, "the native stage test still steps down");
+}
+
+#[test]
+fn phobos_rate_down_reset_on_target_change_same_target_loss_and_gate() {
+    let rules = rules_with(true, "RateDown.Reset=yes\n");
+    assert!(rules.phobos());
+    let mut sim = Simulation::new();
+    let attacker = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .expect("spawn attacker");
+    let target = sim
+        .spawn_object("GTNK", "Russians", 12, 10, 0, &rules)
+        .expect("spawn target");
+    let target_unique = sim
+        .substrate
+        .entities
+        .get(target)
+        .unwrap()
+        .native_unique_id() as u32;
+    let mut effects = FrameEffects::default();
+
+    set_gattling_state(&mut sim, attacker, GattlingState::from_fields(2, 100, true));
+    sim.sound_events.clear_for_test();
+    sim.assign_target_represented(
+        attacker,
+        Some(TargetKind::Entity(target)),
+        &rules,
+        &mut effects,
+    )
+    .expect("assign target");
+    let state = gattling_state(&sim, attacker);
+    assert_eq!(
+        (state.stage(), state.value()),
+        (0, 0),
+        "a first/change target resets stage and value"
+    );
+    assert_eq!(state.rate_down_state_for_test(), (0, true, target_unique));
+    assert!(
+        sim.sound_events.iter().any(|event| matches!(
+            event,
+            SimSoundEvent::GattlingLoopRelease { owner } if *owner == gattling_sound_owner(attacker)
+        )),
+        "a non-zero old stage runs GattlingRateDown(0) and releases its loop"
+    );
+
+    let mut same_target = GattlingState::from_fields(2, 100, false);
+    same_target.set_rate_down_state_for_test(4, true, target_unique);
+    set_gattling_state(&mut sim, attacker, same_target);
+    sim.sound_events.clear_for_test();
+    sim.assign_target_represented(
+        attacker,
+        Some(TargetKind::Entity(target)),
+        &rules,
+        &mut effects,
+    )
+    .expect("reassign same target");
+    let state = gattling_state(&sim, attacker);
+    assert_eq!(
+        (state.stage(), state.value()),
+        (2, 100),
+        "assigning the same target does not reset"
+    );
+    assert_eq!(state.rate_down_state_for_test(), (4, true, target_unique));
+    assert!(
+        !sim.sound_events
+            .iter()
+            .any(|event| matches!(event, SimSoundEvent::GattlingLoopRelease { .. }))
+    );
+
+    set_gattling_state(&mut sim, attacker, GattlingState::from_fields(2, 100, true));
+    sim.sound_events.clear_for_test();
+    sim.assign_target_represented(attacker, None, &rules, &mut effects)
+        .expect("clear target");
+    let state = gattling_state(&sim, attacker);
+    assert_eq!((state.stage(), state.value()), (0, 0));
+    assert_eq!(state.rate_down_state_for_test(), (0, true, u32::MAX));
+    assert!(sim.sound_events.iter().any(|event| matches!(
+        event,
+        SimSoundEvent::GattlingLoopRelease { owner } if *owner == gattling_sound_owner(attacker)
+    )));
+
+    // With the extension switch off the same authored keys do nothing.
+    let off = rules_with(false, "RateDown.Reset=yes\n");
+    assert!(!off.phobos());
+    let off_attacker = sim
+        .spawn_object("GTNK", "Americans", 14, 10, 0, &off)
+        .expect("spawn off attacker");
+    set_gattling_state(
+        &mut sim,
+        off_attacker,
+        GattlingState::from_fields(2, 100, false),
+    );
+    sim.assign_target_represented(
+        off_attacker,
+        Some(TargetKind::Entity(target)),
+        &off,
+        &mut effects,
+    )
+    .expect("assign target with Phobos off");
+    let state = gattling_state(&sim, off_attacker);
+    assert_eq!((state.stage(), state.value()), (2, 100));
+    assert_eq!(state.rate_down_state_for_test(), (0, false, u32::MAX));
+}
+
+#[test]
+fn phobos_rate_down_increase_clears_the_delay_accumulator() {
+    let rules = rules_with(true, "RateDown.Delay=2\nRateDown.Reset=yes\n");
+    let object = rules.object("GTNK").unwrap();
+    let mut state = GattlingState::from_fields(0, 0, false);
+    state.set_rate_down_state_for_test(7, true, 42);
+    state.increase(
+        &object.gattling_stages,
+        false,
+        1,
+        true,
+        None,
+        |_| None,
+        || {},
+        || 0,
+    );
+    let (accumulated, should_update, last_target) = state.rate_down_state_for_test();
+    assert_eq!(accumulated, 0);
+    assert!(!should_update);
+    assert_eq!(last_target, 42, "charge does not forget the last target id");
+
+    let mut stock = GattlingState::from_fields(0, 0, false);
+    stock.set_rate_down_state_for_test(7, true, 42);
+    stock.increase(
+        &object.gattling_stages,
+        false,
+        1,
+        false,
+        None,
+        |_| None,
+        || {},
+        || 0,
+    );
+    assert_eq!(
+        stock.rate_down_state_for_test(),
+        (7, true, 42),
+        "with Phobos off the charge hook leaves its hidden state untouched"
+    );
+}

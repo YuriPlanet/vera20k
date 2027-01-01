@@ -50,6 +50,9 @@ use crate::sim::cell_kernel::native_cell_own_coords;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon;
 use crate::sim::combat::line_of_fire::{self, LineOfFireInputs};
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_in_query_with_world,
+};
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -142,13 +145,13 @@ fn modified_weapon_range(
     interner: &StringInterner,
     entities: Option<&crate::sim::entity_store::EntityStore>,
 ) -> i64 {
-    let source =
-        crate::sim::attach_effect::range_modifier_source(attacker, entities, rules, interner);
-    i64::from(crate::sim::attach_effect::range_with_attach_effects(
-        source,
+    i64::from(crate::sim::attach_effect::range_with_modifiers(
+        attacker,
         &weapon.id,
         weapon.range_leptons,
         rules,
+        entities,
+        interner,
     ))
 }
 
@@ -1522,10 +1525,45 @@ pub fn can_fire_at_target(
         alliances,
         los,
         &mut RangeMemo::default(),
+        None,
     )
 }
 
-/// [`can_fire_at_target`] with the caller's memo.
+/// [`can_fire_at_target`] with the live world for Phobos
+/// `MultiWeaponCanFire` target qualification.
+#[allow(clippy::too_many_arguments)]
+pub fn can_fire_at_target_with_world(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    attacker_id: u64,
+    target: &TargetKind,
+    terrain: &ResolvedTerrainGrid,
+    alliances: Option<&HouseAlliances>,
+    los: &line_of_fire::LineOfFireInputs<'_>,
+    world: Option<&WeaponSelectionWorld<'_>>,
+) -> bool {
+    can_fire_at_target_kept(
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        rules,
+        interner,
+        attacker_id,
+        target,
+        terrain,
+        alliances,
+        los,
+        &mut RangeMemo::default(),
+        world,
+    )
+}
+
+/// [`can_fire_at_target`] with the caller's memo and optional live world.
 pub(crate) fn can_fire_at_target_kept(
     entities: &crate::sim::entity_store::EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -1539,6 +1577,7 @@ pub(crate) fn can_fire_at_target_kept(
     alliances: Option<&HouseAlliances>,
     los: &line_of_fire::LineOfFireInputs<'_>,
     memo: &mut RangeMemo,
+    world: Option<&WeaponSelectionWorld<'_>>,
 ) -> bool {
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     can_fire_at_target_in_query_kept(
@@ -1555,6 +1594,7 @@ pub(crate) fn can_fire_at_target_kept(
         los,
         Some(target),
         memo,
+        world,
     )
 }
 
@@ -1574,6 +1614,7 @@ pub(crate) fn assign_target_fire_teardown(
     id: u64,
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    world: Option<&WeaponSelectionWorld<'_>>,
 ) {
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return;
@@ -1584,7 +1625,7 @@ pub(crate) fn assign_target_fire_teardown(
     let Some(target) = entities.attack_target_at(slot).target() else {
         return;
     };
-    if !techno_can_fire_at_target(
+    if !techno_can_fire_at_target_with_world(
         occupancy,
         &*entities,
         interner,
@@ -1597,6 +1638,7 @@ pub(crate) fn assign_target_fire_teardown(
         target,
         rules,
         registry,
+        world,
     ) && let Some(entity) = entities.get_mut(id)
     {
         entity.release_fire_particle_system();
@@ -1619,8 +1661,43 @@ pub fn techno_can_fire_at_target(
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> bool {
+    techno_can_fire_at_target_with_world(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        id,
+        target,
+        rules,
+        registry,
+        None,
+    )
+}
+
+/// [`techno_can_fire_at_target`] with the live world for Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn techno_can_fire_at_target_with_world(
+    occupancy: &OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    target: TargetKind,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    world: Option<&WeaponSelectionWorld<'_>>,
+) -> bool {
     resolved_terrain.is_some_and(|terrain| {
-        can_fire_at_target(
+        can_fire_at_target_with_world(
             entities,
             terrain_objects,
             overlays,
@@ -1637,6 +1714,7 @@ pub fn techno_can_fire_at_target(
                 alliances: Some(alliances),
                 buildings: Some(line_of_fire::CellBuildings::of(occupancy, entities)),
             },
+            world,
         )
     })
 }
@@ -1723,10 +1801,47 @@ pub fn can_fire_at_target_in_query(
         los,
         selection_target,
         &mut RangeMemo::default(),
+        None,
     )
 }
 
-/// [`can_fire_at_target_in_query`] with the caller's memo.
+/// [`can_fire_at_target_in_query`] with the live world for Phobos
+/// `MultiWeaponCanFire`.
+#[allow(clippy::too_many_arguments)]
+pub fn can_fire_at_target_in_query_with_world(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    attacker_id: u64,
+    target: &TargetKind,
+    cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
+    alliances: Option<&HouseAlliances>,
+    los: &line_of_fire::LineOfFireInputs<'_>,
+    selection_target: Option<&TargetKind>,
+    world: Option<&WeaponSelectionWorld<'_>>,
+) -> bool {
+    can_fire_at_target_in_query_kept(
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        rules,
+        interner,
+        attacker_id,
+        target,
+        cells,
+        alliances,
+        los,
+        selection_target,
+        &mut RangeMemo::default(),
+        world,
+    )
+}
+
+/// [`can_fire_at_target_in_query`] with the caller's memo and optional live world.
 fn can_fire_at_target_in_query_kept(
     entities: &crate::sim::entity_store::EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -1741,6 +1856,7 @@ fn can_fire_at_target_in_query_kept(
     los: &line_of_fire::LineOfFireInputs<'_>,
     selection_target: Option<&TargetKind>,
     memo: &mut RangeMemo,
+    world: Option<&WeaponSelectionWorld<'_>>,
 ) -> bool {
     let Some((attacker_slot, attacker)) = entities.get_in_hot_slot(attacker_id) else {
         return false;
@@ -1749,7 +1865,7 @@ fn can_fire_at_target_in_query_kept(
     let Some(attacker_obj) = interner.object_type(attacker.type_ref(), rules) else {
         return false;
     };
-    let Some((index, _)) = combat_weapon::select_weapon_against_in_query(
+    let Some((index, _)) = select_weapon_against_in_query_with_world(
         rules,
         attacker,
         attacker_obj,
@@ -1767,6 +1883,7 @@ fn can_fire_at_target_in_query_kept(
         interner,
         Some(cells),
         alliances,
+        world,
     ) else {
         return false;
     };

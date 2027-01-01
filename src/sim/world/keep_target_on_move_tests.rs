@@ -24,6 +24,8 @@ fn run_post_foot_ai(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         &sim.terrain_objects,
         &sim.substrate.occupancy,
         &sim.house_alliances,
+        &sim.houses,
+        &sim.bombs,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),

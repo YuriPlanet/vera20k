@@ -253,6 +253,7 @@ pub(crate) struct PreparedSave<'a> {
     tactical_view: crate::sim::snapshot::SavedTacticalView,
     local_view: crate::sim::snapshot::saved_local_view::SavedLocalView,
     resources: crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef<'a>,
+    saved_laser_trails: Option<crate::sim::snapshot::SavedLaserTrails>,
 }
 
 fn prepare_save<'a>(
@@ -378,6 +379,7 @@ fn prepare_save<'a>(
             .unwrap_or_default(),
     )
     .with_replay_start(match_state.match_diagnostics.replay_start_for_save());
+    let saved_laser_trails = presentation.effects().saved_laser_trails();
     let resources = crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef::capture(
         &runtime.resources,
         processed,
@@ -397,6 +399,7 @@ fn prepare_save<'a>(
         tactical_view,
         local_view,
         resources,
+        saved_laser_trails,
     })
 }
 
@@ -437,7 +440,7 @@ impl PreparedSave<'_> {
             .set_elapsed_buckets(clock_save.accumulated_buckets());
         let (cell_lighting, anim_intensities) = self.lighting.saved_at(sim);
         self.local_view.set_lighting(cell_lighting);
-        let bytes = crate::sim::snapshot::GameSnapshot::save_validated_with_presentation(
+        let bytes = crate::sim::snapshot::GameSnapshot::save_validated_with_presentation_and_laser_trails(
             sim,
             self.map_hash,
             self.rules_hash,
@@ -449,6 +452,7 @@ impl PreparedSave<'_> {
             Some(&self.tactical_view),
             Some(&self.local_view),
             Some(&self.resources),
+            self.saved_laser_trails.as_ref(),
         );
         let result = bytes.map_err(SaveCommandError::Encode).and_then(|bytes| {
             match destination {
@@ -473,6 +477,69 @@ impl PreparedSave<'_> {
         );
         result
     }
+}
+
+#[cfg(all(test, tests_app))]
+pub(crate) fn write_prepared_save_for_test(
+    runtime: &crate::sim::runtime::SimRuntime,
+    owner: &crate::rules::process_owner::NativeRulesProcessOwner,
+    map: &crate::sim::snapshot::scenario_resources::SavedMapMetadata,
+    name: &str,
+    lighting: crate::app::presentation::lighting::MatchLighting,
+    local_view: crate::sim::snapshot::saved_local_view::SavedLocalView,
+    saved_laser_trails: Option<crate::sim::snapshot::SavedLaserTrails>,
+    repository: &super::SaveRepository,
+) -> Result<PathBuf, SaveCommandError> {
+    let terrain = runtime
+        .resources
+        .terrain_template
+        .as_ref()
+        .ok_or(SaveCommandError::MissingResources("terrain template"))?
+        .capture_saved_template()?;
+    let processed = owner
+        .saved_scenario_rules()
+        .ok_or(SaveCommandError::MissingResources(
+            "processed scenario rules",
+        ))?;
+    let resources = crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef::capture(
+        &runtime.resources,
+        processed,
+        owner.fixed_art().content_hash(),
+        terrain,
+        map.clone(),
+    );
+    let sanitized =
+        super::SaveRepository::filename_part(name).ok_or(SaveCommandError::EmptyDescription)?;
+    let prepared = PreparedSave {
+        map_hash: map.map_hash(),
+        rules_hash: runtime.resources.rules.simulation_config_hash(),
+        description: name.to_owned(),
+        sanitized: Some(sanitized),
+        timestamp: 123,
+        sinking_waterlines: Vec::new(),
+        lighting,
+        sidebar_order: None,
+        tactical_view: crate::sim::snapshot::SavedTacticalView {
+            view_center_world_pixels: [0.0, 0.0],
+            zoom: 1.0,
+            focus_start: [0, 0],
+            focus_target: [0, 0],
+            focus_rate_bits: 0,
+            focus_progress_bits: 0.0f32.to_bits(),
+            last_ai_frame: 0,
+        },
+        local_view,
+        resources,
+        saved_laser_trails,
+    };
+    let mut clock =
+        crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::from_saved_accumulator(0, 0);
+    prepared.write(
+        &runtime.simulation,
+        repository,
+        &mut clock,
+        SaveDestination::Player(None),
+    )
 }
 
 #[cfg(feature = "dev-overlays")]

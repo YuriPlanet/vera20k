@@ -81,7 +81,7 @@ pub fn can_auto_deploy_here(
     let Some(obj) = interner.object_type(unit.type_ref(), rules) else {
         return false;
     };
-    if !obj.bunkerable || unit.parasite().eater().is_some() {
+    if !obj.bunkerable || entities.parasite(unit_id).eater().is_some() {
         return false;
     }
     if rules.phobos() {
@@ -746,6 +746,7 @@ fn queue_odd_foundation_eject(
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
     );
+    let facts = substrate.entities.parasite_facts(unit_id, binary_frame);
     let Some((unit, status)) = substrate.entities.get_mut_with_status(unit_id) else {
         return;
     };
@@ -757,6 +758,7 @@ fn queue_odd_foundation_eject(
         coord,
         resolved_terrain.as_ref(),
         binary_frame,
+        facts,
     );
     let _ = mission_queue_exact(
         &substrate.occupancy,
@@ -1613,12 +1615,7 @@ mod tests {
                 type_name,
             );
             if admission["parasite"] == true {
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .parasite_mut()
-                    .set_eater_for_test(Some(99));
+                sim.substrate.entities.set_eater_for_test(id, Some(99));
             }
             assert_eq!(
                 can_auto_deploy_here(&sim.substrate.entities, &sim.interner, id, &rules),
@@ -1688,12 +1685,7 @@ mod tests {
                 "{type_name}"
             );
         }
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .parasite_mut()
-            .set_eater_for_test(Some(99));
+        sim.substrate.entities.set_eater_for_test(1, Some(99));
         assert!(
             !can_auto_deploy_here(&sim.substrate.entities, &sim.interner, 1, &rules),
             "a parasite still refuses BunkerableAnyway="
