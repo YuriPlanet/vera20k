@@ -1462,9 +1462,7 @@ pub(crate) fn think_keeping(
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, last| view.unit(*id).is_some_and(|u| {
-        last.kind != CRUSH_MOVE || (u.mission == Some(MissionType::Move)
-            && u.cell != decode_cell_key(last.target)
-            && frame.saturating_sub(last.frame) < 90)
+        last.kind != CRUSH_MOVE || intercept::active_crush(u, last, frame)
     }));
     // A queued expansion vehicle gets first pick of unassigned landing
     // craft. A shuttle already boarding an engineer stays with that crew.
@@ -2516,6 +2514,13 @@ pub(crate) fn think_keeping(
         ));
     }
 
+    // Respond to a live attack before posting idle AA against remembered aircraft.
+    if tuning.next_gen && state.mode != Mode::Retreat {
+        let spare: Vec<_> = walkers.iter().copied()
+            .filter(|u| !defenders.iter().any(|d| d.id == u.id))
+            .collect();
+        defenders.extend(intercept::protect_miners(sim, rules, view, profiles, state, orders, &spare));
+    }
     // Anti-aircraft units keep to the base while it remembers enemy
     // aircraft (`AirGuardPercent=`); they leave the army meanwhile.
     let air_guard = post_air_guard(
@@ -2527,8 +2532,6 @@ pub(crate) fn think_keeping(
         let spare: Vec<_> = walkers.iter().copied()
             .filter(|u| !air_guard.contains(&u.id) && !defenders.iter().any(|d| d.id == u.id))
             .collect();
-        let help = intercept::protect_miners(sim, view, profiles, state, orders, &spare);
-        defenders.extend(help);
         let sent = intercept::local(sim, rules, view, profiles, state, orders, &spare);
         defenders.extend(sent);
     }

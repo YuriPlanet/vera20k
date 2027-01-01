@@ -28,6 +28,7 @@ impl Field {
              [TANK]\nCrusher=yes\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
+             [AircraftTypes]\n0=RAIDER\n[RAIDER]\nAirportBound=yes\nAmmo=1\nSpeed=12\nStrength=180\nPrimary=Gun\n\
              [InfantryTypes]\n0=RIFLE\n1=JET\n[JET]\nStrength=150\nCost=600\nSpeed=8\nConsideredAircraft=yes\nMovementZone=Fly\nCrushable=yes\nPrimary=Gun\n[RIFLE]\nCrushable=yes\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
              [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
@@ -1946,15 +1947,15 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     let mut v = huts_view(900, vec![f.tank(tank)], vec![]);
     v.enemies = vec![f.key("Russians")];
     v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
-    let decide = |v: &View, held: bool| {
+    let decide = |f: &Field, v: &View, held: bool| {
         let mut s = ArmyState::default();
         let mut o = Orders::new(v.owner, 900, 900);
         if held { o.hold(tank); }
         intercept::local(&f.sim, &f.rules, v, &f.profiles, &mut s, &mut o, &[&v.own[0]]);
         s.orders.get(&tank).map(|x| (x.kind, x.target))
     };
-    assert_eq!(decide(&v, false), Some((CRUSH_MOVE, cell_key((11,10)))));
-    assert_eq!(decide(&v, true), None);
+    assert_eq!(decide(&f, &v, false), Some((CRUSH_MOVE, cell_key((11,10)))));
+    assert_eq!(decide(&f, &v, true), None);
     let mut attack = ArmyState::default();
     attack.wave.push(tank);
     let mut orders = Orders::new(v.owner, 900, 900);
@@ -1964,27 +1965,29 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     assert_eq!(attack.orders[&tank].kind, CRUSH_MOVE);
     assert!(attack.wave.contains(&tank));
     v.seen = vec![f.enemy(flyer, "JET", (10, 12), 150)];
-    assert_eq!(decide(&v, false), None, "a flying infantry profile is not a ground victim");
+    assert_eq!(decide(&f, &v, false), None, "a flying infantry profile is not a ground victim");
     v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
     v.seen[0].invulnerable = true;
-    assert_eq!(decide(&v, false), None);
+    assert_eq!(decide(&f, &v, false), None);
     v.seen[0].invulnerable = false;
     v.seen.push(f.enemy(1000, "TOWER", (14, 10), 500));
-    assert_eq!(decide(&v, false), None);
+    assert_eq!(decide(&f, &v, false), None);
     v.seen = vec![f.enemy(miner, "MINER", (13, 10), 700)];
-    assert_eq!(decide(&v, false), Some((ATTACK, miner)));
+    assert_eq!(decide(&f, &v, false), Some((ATTACK, miner)));
     let mut chase = ArmyState::default();
     chase.orders.insert(tank, LastOrder { kind: ATTACK, target: miner, frame: v.frame });
-    let close = |v: &View| intercept::finishing_miner(
-        &f.sim, v, &f.profiles, &chase, &v.own[0], f.profiles.get(v.own[0].type_id).unwrap()
+    let close = |sim: &Simulation, v: &View| intercept::finishing_miner(
+        sim, v, &f.profiles, &chase, &v.own[0], f.profiles.get(v.own[0].type_id).unwrap()
     );
-    assert!(!close(&v));
+    assert!(!close(&f.sim,&v));
     v.seen[0].hp = 50;
-    assert!(close(&v));
+    assert!(!close(&f.sim,&v), "the last order alone cannot hold a tank");
+    assert!(f.sim.apply_command("Americans", &Command::Attack {attacker_id: tank, target_id: miner}, Some(&f.rules)));
+    assert!(close(&f.sim,&v));
     v.seen[0] = f.enemy(other, "MINER", (21, 10), 700);
-    assert_eq!(decide(&v, false), None);
+    assert_eq!(decide(&f, &v, false), None);
     v.own.push(Own { type_id: f.key("REF"), kind: Kind::Building, ..engineer_at(2,(17, 10)) });
-    assert_eq!(decide(&v, false), Some((ATTACK_MOVE, cell_key((21,10)))));
+    assert_eq!(decide(&f, &v, false), Some((ATTACK_MOVE, cell_key((21,10)))));
 }
 
 #[test]
@@ -2025,5 +2028,110 @@ fn local_intercepts_count_every_patrol_and_do_not_chase_into_a_building() {
         assert_eq!(issued, if blocked { 0 } else { 2 });
         assert_eq!(sent.len(), issued);
         assert!(sent.iter().all(|unit| orders.held(unit.id)));
+    }
+}
+
+#[test]
+fn miner_reserves_use_live_fire_and_do_not_chase_a_sortie() {
+    use crate::sim::commander_state::UnitTask;
+    for (threat, defender, opposite, cell) in [
+        ("RAIDER", "SCOUT", "TANK", (34, 10)),
+        ("TANK", "TANK", "SCOUT", (18, 10)),
+    ] {
+        let mut f = Field::new();
+        let miner = f
+            .sim
+            .spawn_object("MINER", "Americans", 21, 10, 0, &f.rules)
+            .unwrap();
+        let id = f
+            .sim
+            .spawn_object(threat, "Russians", cell.0, cell.1, 0, &f.rules)
+            .unwrap();
+        let mut own = vec![Own {
+            kind: Kind::Harvester,
+            cell: (21, 10),
+            type_id: f.key("MINER"),
+            ..f.tank(miner)
+        }];
+        for (i, kind) in [opposite, defender, defender, defender]
+            .into_iter()
+            .enumerate()
+        {
+            let pos = (15 - i as u16, 10);
+            let u = f
+                .sim
+                .spawn_object(kind, "Americans", pos.0, pos.1, 0, &f.rules)
+                .unwrap();
+            own.push(Own {
+                cell: pos,
+                type_id: f.key(kind),
+                mission: Some(MissionType::Move),
+                ..f.tank(u)
+            });
+        }
+        let mut v = huts_view(900, own, vec![]);
+        v.enemies = vec![f.key("Russians")];
+        v.seen = vec![f.enemy(id, threat, cell, 180)];
+        let mut s = ArmyState::default();
+        s.tasks.insert(
+            v.own[2].id,
+            UnitTask {
+                duty: Duty::Evade,
+                since: 880,
+                confirmed: 890,
+                resume_wave: None,
+            },
+        );
+        let mut o = Orders::new(v.owner, 900, 900);
+        o.start_tasks(&mut s, &v, false);
+        let spare = v.own.iter().skip(1).collect::<Vec<_>>();
+        assert!(
+            intercept::protect_miners(&f.sim, &f.rules, &v, &f.profiles, &mut s, &mut o, &spare)
+                .is_empty()
+        );
+        assert!(f.sim.apply_command(
+            "Russians",
+            &Command::Attack {
+                attacker_id: id,
+                target_id: miner
+            },
+            Some(&f.rules)
+        ));
+        let sent =
+            intercept::protect_miners(&f.sim, &f.rules, &v, &f.profiles, &mut s, &mut o, &spare);
+        o.finish_tasks(&mut s, &mut vec![]);
+        assert_eq!(
+            sent.iter().map(|u| u.id).collect::<Vec<_>>(),
+            [v.own[3].id, v.own[4].id],
+            "{threat} {:?}",
+            s.orders
+        );
+        let order = &s.orders[&sent[0].id];
+        if threat == "RAIDER" {
+            assert_eq!(
+                (order.kind, order.target),
+                (ATTACK_MOVE, cell_key((21, 10)))
+            );
+        } else {
+            assert_eq!((order.kind, order.target), (ATTACK, id));
+        }
+    }
+}
+
+#[test]
+fn a_crush_holds_across_thinks_without_reselection_and_expires() {
+    use crate::sim::commander_state::CommanderState;
+    let mut s = CommanderState::default();
+    let mut v = huts_view(90, vec![Field::new().tank(7)], vec![]);
+    for (frame, keep) in [(90, true), (120, true), (150, true), (180, false)] {
+        v.frame = frame;
+        let mut o = Orders::new(v.owner, u64::from(frame), frame);
+        o.start_tasks(&mut s.army, &v, false);
+        if frame == 90 {
+            o.crush_move(&mut s.army, &v.own[0], (14, 10));
+        }
+        o.finish_tasks(&mut s.army, &mut vec![]);
+        assert_eq!(s.holds_vehicle(7), keep, "frame {frame}");
+        v.own[0].mission = Some(MissionType::Move);
     }
 }

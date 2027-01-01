@@ -209,7 +209,10 @@ impl Schedule {
                     }
                     Reinforce | Recall => moving || u.mission == Some(MissionType::AttackMove),
                     PowerAssembly => !u.invulnerable && !u.docked && state.mode != Mode::Retreat,
-                    Engage => u.mission == Some(MissionType::Attack),
+                    Engage => match state.orders.get(&id) {
+                        Some(last) if last.kind == CRUSH_MOVE => intercept::active_crush(u, last, view.frame),
+                        _ => u.mission == Some(MissionType::Attack),
+                    },
                     Evade => {
                         moving
                             || (view.frame.saturating_sub(t.confirmed) <= 90
