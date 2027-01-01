@@ -196,7 +196,7 @@ pub(super) fn plan<'a>(
         let hp = i64::from(object.hp.max(1));
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
         if (short_flight || rearming) && damage < hp { continue; }
-        if short_flight && (loss > 0 || way.turns.first().is_some_and(|&at| at != object.cell)) {
+        if !tuning.next_gen && short_flight && (loss > 0 || way.turns.first().is_some_and(|&at| at != object.cell)) {
             continue;
         }
         let required = loss.saturating_mul(1 + marks.len() as i64);
@@ -252,7 +252,7 @@ pub(super) fn plan<'a>(
 /// on the way out takes, and `over`, what the fire over the target takes;
 /// the way home is counted as the way out. The gain counts only the share
 /// of the strike that gets there; the loss is the aircraft's `value` lost.
-fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64, i64) {
+pub(super) fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64, i64) {
     let lost = (there * 2 + over).min(1000);
     let arrive = 1000 - there.min(1000);
     let damage = sortie * arrive / 1000;

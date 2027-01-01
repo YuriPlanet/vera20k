@@ -208,7 +208,7 @@ pub(super) fn strike_air(
             // Strike when the cover's anti-air fire is small next to the strike.
             let odds = ratio(&air, &cover, profiles);
             let needed = 10000 * (1 + marks.len() as i64);
-            if anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
+            if !tuning.next_gen && anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
                 continue;
             }
             let raider = intruders.iter().any(|enemy| enemy.id == id);
@@ -232,6 +232,11 @@ pub(super) fn strike_air(
             let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
             let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
             let mut score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+            if tuning.next_gen {
+                let (gain,loss,damage)=sorties::weigh(worth,sortie,hp,air.value,risk*5,risk*5);
+                if gain<=loss || damage==0 || (below_quota(ready.len()) && damage<hp) { continue; }
+                score=(gain-loss)*100/(60+distance);
+            }
             if tuning.multi_tactics
                 && state.mode == Mode::Advance
                 && (profile.kind == Kind::Defense || profile.power > 0)
@@ -246,7 +251,7 @@ pub(super) fn strike_air(
                 hp,
                 score,
             );
-            if tuning.next_gen && ((below_quota(ready.len()) && (anti_air != 0 || score.0 < 2))
+            if tuning.next_gen && ((below_quota(ready.len()) && score.0 < 2)
                 || (score.0 < 2 && ready.len() < strike.len()
                     && strike.iter().any(|j| !j.airborne && !j.ammo_full)))
             {
@@ -260,7 +265,7 @@ pub(super) fn strike_air(
         let Some(((_, (tier, _)), target, safe)) = best else {
             break;
         };
-        if below_quota(ready.len()) && (!safe || tier < 2) {
+        if !tuning.next_gen && below_quota(ready.len()) && (!safe || tier < 2) {
             break;
         }
         if tuning.next_gen
@@ -489,7 +494,7 @@ fn strike_by_ways(
             .turns
             .first()
             .is_none_or(|&turn| turn == plan.target.cell);
-        if below_quota(ready.len()) && (!direct || !plan.lethal || plan.loss > 0) {
+        if below_quota(ready.len()) && (!plan.lethal || (!tuning.next_gen && (!direct || plan.loss > 0))) {
             break;
         }
         if tuning.next_gen && !plan.lethal && strike.iter().any(|j| !j.airborne && !j.ammo_full) {
