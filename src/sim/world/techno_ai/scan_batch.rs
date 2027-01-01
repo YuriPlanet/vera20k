@@ -331,6 +331,7 @@ fn independent_scanner(
     rules: &RuleSet,
 ) -> bool {
     !obj.distributed_fire
+        && !obj.auto_target_own_position_enabled(rules.phobos())
         && TargetGate::independent(spawn_managers, entity)
         && (waves.is_empty() || waves.wave_of(entity.stable_id()).is_none())
         && (!rules.ares()

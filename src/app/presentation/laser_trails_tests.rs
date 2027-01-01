@@ -1147,11 +1147,9 @@ fn limbo_and_uncloaking_reset_trail_history() {
     let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
     assert!(lasers.is_empty());
 
-    sim.entities_mut_for_test()
-        .get_mut(id)
-        .unwrap()
-        .cloak_or_insert_for_test(0)
-        .set_state_for_test(3);
+    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+    cloak.set_state_for_test(3);
+    sim.entities_mut_for_test().install_cloak_record(id, cloak);
     move_vehicle(&mut sim, id, 25300, 25000, 0);
     let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
     assert!(lasers.is_empty());
@@ -1169,11 +1167,9 @@ fn detected_only_cloak_visible_checks_viewer_ally_sensor_and_observer() {
     let viewer = sim.intern("Russians");
     sim.session_mut_for_test()
         .set_current_house_for_test(Some(viewer));
-    sim.entities_mut_for_test()
-        .get_mut(id)
-        .unwrap()
-        .cloak_or_insert_for_test(0)
-        .set_state_for_test(2);
+    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    sim.entities_mut_for_test().install_cloak_record(id, cloak);
     let mut trails = LaserTrails::default();
     let color = |_| [0, 0, 0];
     let empty = BTreeMap::new();
@@ -1216,11 +1212,9 @@ fn cloak_visible_false_stays_hidden_for_observer() {
     let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=NoCloak\n");
     let mut sim = simulation_with_terrain();
     let id = add_vehicle(&mut sim, 1, "MTNK");
-    sim.entities_mut_for_test()
-        .get_mut(id)
-        .unwrap()
-        .cloak_or_insert_for_test(0)
-        .set_state_for_test(2);
+    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    sim.entities_mut_for_test().install_cloak_record(id, cloak);
     let mut trails = LaserTrails::default();
     let color = |_| [0, 0, 0];
     let empty = BTreeMap::new();

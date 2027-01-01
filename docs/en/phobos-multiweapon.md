@@ -153,7 +153,10 @@ weapon exception). In `SelectMultiWeapon`, `AllowAA=yes` turns off the
 secondary-first sweep for airborne targets, scanning from slot 0 in order
 (the secondary is still tried when slot 0 cannot fire).
 
-`MultiWeapon.IsSecondary` is a zero-based weapon index list. Without it, the
+`MultiWeapon.IsSecondary` is a zero-based weapon index list. A non-empty list
+in a rules layer resizes the per-slot flag vector to the current `WeaponCount`,
+keeps flags already set within that length, ignores out-of-range indices and
+sets the listed ones; `MultiWeapon=no` clears the flags. Without flags, the
 Phobos source rule `IsSecondary(index) = index != 0` applies (slot 0 primary,
 slot 1 and up secondary); Gattling types and `TurretCount > 0 && Gunner=yes`
 keep stock selection.

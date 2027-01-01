@@ -3289,6 +3289,22 @@ pub struct ObjectType {
     /// `NoSecondaryWeaponFallback*`; the Phobos switch gates their use.
     pub phobos_weapon_selection: PhobosWeaponSelection,
 
+    /// Phobos `AutoTargetOwnPosition=` (`Valueable<bool>`, default false):
+    /// when Phobos is on and `CanPassiveAquire` allows scanning, the type's
+    /// `Retaliate_And_Scan` targets its own position instead of scanning.
+    pub auto_target_own_position: bool,
+    /// Phobos `AutoTargetOwnPosition.Self=` (`Valueable<bool>`, default
+    /// false): pass the object itself to `Assign_Target` instead of its own
+    /// cell. Native `Assign_Target` folds that self target to the object's
+    /// cell (`0x006FCEB8`).
+    pub auto_target_own_position_self: bool,
+    /// Phobos `RevengeWeapon=` (`Valueable<WeaponTypeClass*>`, default null):
+    /// weapon fired back at the direct killing source.
+    pub revenge_weapon: Option<String>,
+    /// Phobos `RevengeWeapon.AffectsHouse=` (`Valueable<AffectedHouse>`,
+    /// default All): house gate between the victim owner and attacker owner.
+    pub revenge_weapon_affects_house: crate::rules::phobos_shields::AffectedHouse,
+
     /// `NavalTargeting=` (`TechnoTypeClass+0x600`, ReadINI `0x007121CB`,
     /// ctor default 0 @ `0x00711024`). Consumed by
     /// `TechnoClass::SelectNavalTargetingWeapon @ 0x006F3820`.

@@ -756,9 +756,7 @@ mod tests {
         cloak.set_state_for_test(2);
         sim.substrate
             .entities
-            .get_mut(foe)
-            .unwrap()
-            .set_cloak_for_test(Some(Box::new(cloak)));
+            .set_cloak_for_test(foe, Some(cloak));
         sim.session.set_binary_frame_for_test(INTERVAL);
         sim.service_flight(jet, &rules, &mut FrameEffects::default());
         assert!(sim.projectiles.iter().next().is_none());

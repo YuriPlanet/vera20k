@@ -161,7 +161,7 @@ impl PreparedLoad {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &RuleSet,
         terrain_template: ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: crate::sim::snapshot::PlayerSaveCells<'_, '_>,
     ) -> Result<Self, PreparedLoadError> {
         let saved_sidebar_order = snapshot.sidebar_order().cloned();

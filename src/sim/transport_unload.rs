@@ -49,7 +49,7 @@ use crate::sim::passenger::{
     release_unloading_passenger,
 };
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::passability::LandType;
+use crate::sim::pathfinding::LandType;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;

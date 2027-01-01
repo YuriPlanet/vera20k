@@ -2216,3 +2216,128 @@ fn a_type_conversion_gives_a_dead_unit_nothing() {
     assert!(!held.contains(&"OWN".to_owned()), "{held:?}");
     assert_eq!(health(&sim, near), after_first, "no second blast");
 }
+
+/// Phobos `RevengeWeapon` type key through `ReceiveDamage`'s `0x702672`
+/// hook: the dying victim fires its weapon at the direct killer, under
+/// `RevengeWeapon.AffectsHouse`, and the killer warhead's
+/// `SuppressRevengeWeapons`/`.Types` can filter it.
+fn revenge_damage(phobos: bool, victim_extra: &str, killer_extra: &str) -> i32 {
+    let text = format!(
+        "[General]\nPhobos={}\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=ATTACKER\n1=VICTIM\n\
+         [WeaponTypes]\n0=REV\n\
+         [Projectiles]\n0=P\n[P]\nInviso=yes\n\
+         [Warheads]\n0=KILLWH\n1=REVWH\n\
+         [KILLWH]\n{killer_extra}{ALL_HIT}\
+         [REVWH]\n{ALL_HIT}\
+         [REV]\nDamage=37\nRange=5\nROF=20\nSpeed=100\nProjectile=P\nWarhead=REVWH\n\
+         [ATTACKER]\nOwner=Americans\nStrength=500\nArmor=heavy\nSpeed=6\nSight=6\n\
+         [VICTIM]\nOwner=Russians\nStrength=100\nArmor=heavy\nSpeed=6\nSight=6\n\
+         RevengeWeapon=REV\n{victim_extra}",
+        if phobos { "yes" } else { "no" }
+    );
+    let (mut sim, rules) = arena_scene(&text, 0x5A7E);
+    let attacker = spawn(&mut sim, &rules, "ATTACKER", "Americans", 10, 10);
+    let victim = spawn(&mut sim, &rules, "VICTIM", "Russians", 11, 10);
+    let coords = {
+        let (target, status) = sim.entities().get_with_status(victim).expect("victim");
+        crate::sim::movement::ground_pose::object_get_coords(
+            target,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
+    };
+    if sim.native_unique_ids.is_none() {
+        sim.native_unique_ids =
+            Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
+    }
+    let detonation = crate::sim::projectile::ProjectileDetonation {
+        projectile_id: victim,
+        source_id: attacker,
+        target: crate::sim::projectile::ProjectileTarget::Entity(victim),
+        impact: crate::sim::projectile::ProjectileCoord::new(coords.x, coords.y, coords.z),
+        payload: crate::sim::projectile::ProjectilePayload::new(
+            1000,
+            sim.interner.intern("KILLWH"),
+            None,
+            false,
+        ),
+        reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
+    };
+    let mut run = crate::sim::combat::world_receiver::ReceiverRun::default();
+    crate::sim::combat::world_receiver::commit_projectiles(
+        &mut sim,
+        &mut run,
+        &[detonation],
+        &rules,
+        None,
+    );
+    run.finish();
+    assert!(
+        !sim.substrate.entities.is_object_alive(victim),
+        "the fixture hit kills the victim"
+    );
+    500 - health(&sim, attacker)
+}
+
+#[test]
+fn autofire_revenge_weapon_fires_at_the_killer_and_respects_the_house_gate() {
+    assert_eq!(revenge_damage(true, "", ""), 37, "default AffectsHouse=all");
+    assert_eq!(
+        revenge_damage(true, "RevengeWeapon.AffectsHouse=enemies\n", ""),
+        37,
+        "enemies include the hostile killer"
+    );
+    assert_eq!(
+        revenge_damage(true, "RevengeWeapon.AffectsHouse=allies\n", ""),
+        0,
+        "an allied gate does not fire at a hostile killer"
+    );
+    assert_eq!(
+        revenge_damage(true, "RevengeWeapon.AffectsHouses=owner\n", ""),
+        0,
+        "the legacy alias is honoured by the runtime"
+    );
+    assert_eq!(
+        revenge_damage(false, "", ""),
+        0,
+        "Phobos off leaves the stock death without a revenge shot"
+    );
+}
+
+#[test]
+fn autofire_revenge_suppress_weapons_filters_all_or_named_killer_warheads() {
+    assert_eq!(
+        revenge_damage(true, "", "SuppressRevengeWeapons=yes\n"),
+        0,
+        "an empty Types list suppresses every revenge weapon"
+    );
+    assert_eq!(
+        revenge_damage(
+            true,
+            "",
+            "SuppressRevengeWeapons=yes\nSuppressRevengeWeapons.Types=OTHER\n",
+        ),
+        37,
+        "a non-matching Types list leaves REV alone"
+    );
+    assert_eq!(
+        revenge_damage(
+            true,
+            "",
+            "SuppressRevengeWeapons=yes\nSuppressRevengeWeapons.Types=REV\n",
+        ),
+        0,
+        "a matching Types entry suppresses REV"
+    );
+    assert_eq!(
+        revenge_damage(
+            true,
+            "",
+            "SuppressRevengeWeapons=no\nSuppressRevengeWeapons.Types=REV\n",
+        ),
+        37,
+        "SuppressRevengeWeapons.Types has no effect while the switch is no"
+    );
+}

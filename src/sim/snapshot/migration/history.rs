@@ -1737,6 +1737,27 @@ const HISTORY: &[Writer] = &[
         after: &[0xEA63_EA0B, 0xE15C_B71E],
         adds: &[],
     },
+    // Phobos AutoTargetOwnPosition and RevengeWeapon type keys. Older saves
+    // had none of the fields.
+    Writer {
+        layout: 0x89A5_B05D,
+        after: &[0xE15C_B71E],
+        adds: &[Fields(
+            "TechnoTypeReferences",
+            &[
+                "auto_target_own_position",
+                "auto_target_own_position_self",
+                "revenge_weapon",
+                "revenge_weapon_affects_house",
+            ],
+        )],
+    },
+    // Combine superweapon formations and Phobos target rules.
+    Writer {
+        layout: 0x86F2_4230,
+        after: &[0x9682_32E4, 0x89A5_B05D],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

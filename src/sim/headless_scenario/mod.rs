@@ -1109,8 +1109,8 @@ fn load_with_inputs(
             &mut *ext_modules,
         )
         .map_err(|error| format!("load native scenario rules: {error}"))?;
-    let (mut rules, processed_rules_ini, art_ini, native_rules_receipt) =
-        scenario_rules.into_parts();
+    let (rules, processed_rules_ini, art_ini, native_rules_receipt) = scenario_rules.into_parts();
+    let mut rules = Box::new(rules);
     // The game's later readers (ARTMD, the asset closures) follow the way its
     // Rules were read (`ares_switch::ares_way`).
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
@@ -1219,12 +1219,7 @@ fn load_with_inputs(
         game_mode,
         recorded_tiberium,
     );
-    let bootstrap_rng = ScenarioBootstrapRng::new(seed);
-    let (mut sim, scenario_prefix_projection) = bootstrap_rng
-        .into_fresh_staged_simulation(&descriptor, prefix)
-        .map_err(|error| {
-            HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}"))
-        })?;
+    let (mut sim, scenario_prefix_projection) = stage_simulation(seed, &descriptor, prefix)?;
     // CreateHouses687FCE..688092 gives WOL humans their node name; other
     // modes use "<human player>". The House owner hashes that native identity,
     // so restoring GameMode after construction cannot reconstruct a WOL start.
@@ -1448,17 +1443,51 @@ fn load_with_inputs(
     if plugins.driverless_for_test() {
         sim.run_teams_without_scripts_for_test();
     }
+    loaded_scenario(sim, rules, map, source, assets.phobos_setting())
+}
+
+/// Stage the Simulation on the heap. Unoptimized, every step that passes it by
+/// value keeps a whole copy in its frame, and the loader's frame lies below the
+/// deepest calls of the rules load.
+fn stage_simulation(
+    seed: u32,
+    descriptor: &ScenarioDescriptor,
+    prefix: FreshScenarioPrefix<'_>,
+) -> Result<
+    (
+        Box<Simulation>,
+        Option<crate::sim::scenario_bootstrap::StockOfflinePrefixProjection>,
+    ),
+    HeadlessLoadError,
+> {
+    let (simulation, projection) = ScenarioBootstrapRng::new(seed)
+        .into_fresh_staged_simulation(descriptor, prefix)
+        .map_err(|error| {
+            HeadlessLoadError::Runtime(format!("stage authored Simulation: {error}"))
+        })?;
+    Ok((Box::new(simulation), projection))
+}
+
+/// The loader's result, put together outside its frame for the same reason as
+/// [`stage_simulation`].
+fn loaded_scenario(
+    simulation: Box<Simulation>,
+    rules: Box<RuleSet>,
+    map: MapFile,
+    source: crate::map::source::LoadedMapSource,
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
+) -> Result<HeadlessScenario, HeadlessLoadError> {
     Ok(HeadlessScenario {
         runtime: crate::sim::runtime::SimRuntime {
-            simulation: sim,
+            simulation: *simulation,
             resources: std::sync::Arc::new(crate::sim::runtime::SimResources {
                 terrain_template: None,
-                rules,
+                rules: *rules,
             }),
         },
         map,
         source,
-        phobos_setting: assets.phobos_setting(),
+        phobos_setting,
     })
 }
 

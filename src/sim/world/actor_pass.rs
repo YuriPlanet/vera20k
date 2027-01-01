@@ -166,7 +166,7 @@ fn stationary_move(
         || entity.sinking().is_active()
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()
-        || entity.cloak().is_some()
+        || entities.cloak(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
         || world.spawn_managers.get(entity.stable_id()).is_some()
         || entities.invulnerability_at(slot).is_some()

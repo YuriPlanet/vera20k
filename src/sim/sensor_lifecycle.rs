@@ -1558,13 +1558,7 @@ mod tests {
             "non-Buildings prepend to FirstObject"
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(newer)
-                .unwrap()
-                .cloak()
-                .unwrap()
-                .state(),
+            sim.substrate.entities.cloak(newer).unwrap().state(),
             0,
             "no CloakGenerator field means the vt+0x420 cloak arm never fires"
         );
@@ -1702,16 +1696,7 @@ mod tests {
             ],
             Some(&rules),
         );
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .cloak()
-                .unwrap()
-                .state(),
-            0
-        );
+        assert_eq!(sim.substrate.entities.cloak(1).unwrap().state(), 0);
         // ReadScenario/FullInit keep A8E7AC nonzero through authored
         // readers, so Object5F4F1B skips the ordinary class gate. The
         // successful Techno6F6CFE tail still establishes mode-one membership.
@@ -1725,16 +1710,7 @@ mod tests {
             .unwrap();
         let outside =
             sim.spawn_object_at_height("SUB", "Soviet", outside.0, outside.1, 0, 0, &rules);
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(inside)
-                .unwrap()
-                .cloak()
-                .unwrap()
-                .state(),
-            0
-        );
+        assert_eq!(sim.substrate.entities.cloak(inside).unwrap().state(), 0);
         // No Unlimbo layer refuses on the playfield (Techno `0x006F6CA0`,
         // Object `0x005F4EC0`), so the runtime Unit places outside it like
         // the authored one. This map-less fixture skips class admission; with

@@ -252,7 +252,10 @@ impl crate::sim::world::Simulation {
             .is_some_and(|(target, status)| {
                 !status.in_playfield()
                     || crate::sim::superweapon::invulnerability::is_invulnerable(
-                        self.substrate.entities.invulnerability(target.stable_id()).as_ref(),
+                        self.substrate
+                            .entities
+                            .invulnerability(target.stable_id())
+                            .as_ref(),
                         frame,
                     )
                     || status.is_warped_out()
@@ -599,7 +602,9 @@ pub(crate) fn ares_hunter_seeker_detonate(
     call_follow_ups.damage(crate::sim::world::DamageNote::Area {
         impact: coord,
         damage,
-        affects_tiberium: true,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind::Direct {
+            affects_tiberium: true,
+        },
         origin: (id, None, warhead),
     });
 }

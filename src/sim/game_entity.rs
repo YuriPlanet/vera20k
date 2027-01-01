@@ -392,12 +392,11 @@ mod tests {
         let native = native_cloak_fixture();
         let rows = native["cloak_transition"].as_array().unwrap();
         assert_eq!(rows.len(), 256);
-        let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 20);
+        let entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 20);
         for row in rows {
             let mut cloak = CloakRuntime::new(0);
             cloak.set_state_for_test(row["state"].as_i64().unwrap() as i32);
             cloak.set_depth_for_test(row["depth"].as_i64().unwrap() as u32);
-            entity.install_cloak(Some(Box::new(cloak)));
             let owned = row["owned"].as_bool().unwrap();
             let query = if row["force"].as_bool().unwrap() {
                 crate::sim::cloak_disguise::VisualCharacterQuery::sensor(false, false, false)
@@ -407,7 +406,13 @@ mod tests {
                 )
             };
             assert_eq!(
-                entity.visual_character(row["stage"].as_i64().unwrap() as i32, false, owned, query),
+                entity.visual_character(
+                    Some(&cloak),
+                    row["stage"].as_i64().unwrap() as i32,
+                    false,
+                    owned,
+                    query
+                ),
                 row["character"].as_u64().unwrap() as u8,
                 "native control {row}"
             );
@@ -507,6 +512,7 @@ mod mission_shadow_tests {
         let wire = GameEntityWireRef::from_parts(
             &e,
             hot,
+            None,
             &crate::util::sparse::Sparse::EMPTY,
             None,
             None,
@@ -518,6 +524,8 @@ mod mission_shadow_tests {
             None,
             None,
             &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+            0,
+            false,
         );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
@@ -525,7 +533,7 @@ mod mission_shadow_tests {
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (_, restored_hot, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)
