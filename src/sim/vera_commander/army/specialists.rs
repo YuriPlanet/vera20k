@@ -542,12 +542,38 @@ pub(super) fn act(
                 Some((e.cell, range, foe.speed))
             }).collect()
         } else {Vec::new()};
+        // A building takes sustained fire to erase. A pursuer already
+        // closing on this infantryman can reach the firing tile before
+        // the next few decisions, even outside its current weapon range.
+        // Do not break a live link or flee from unrelated passers-by.
+        let pursuers: Vec<_> = if erase {
+            view.contacts().filter_map(|e| {
+                let gun = profiles.get(e.type_id)?;
+                if e.kind.building() || gun.speed <= 0 || gun.flies
+                    || distance_sq(u.cell, e.cell) > 26 * 26
+                    || sim.entities().attack_target_of(e.id).and_then(|t| t.object_id()) != Some(u.id)
+                    || !reach_at(sim, gun.zone, e.cell).is_some_and(|zone| reaches(sim, zone, u.cell, 1))
+                {
+                    return None;
+                }
+                let rate = gun.rate_vs(p);
+                (rate > 0).then_some((e.cell, gun.ground_range.clamp(1, 64), gun.speed, rate))
+            }).collect()
+        } else { Vec::new() };
         let danger = |cell| {
             debug_assert!(
                 distance_sq(u.cell, cell) <= 26 * 26,
                 "a step beyond the listed guns"
             );
             let mut r = risk(&near, cell);
+            for &(at, range, speed, rate) in &pursuers {
+                let d = distance_sq(cell, at);
+                // A shot already in reach is included in the ordinary risk.
+                if d > range * range && closes_during_jump(d, range, speed, 120) {
+                    r.shooters += 1;
+                    r.incoming += rate;
+                }
+            }
             if !moving.is_empty() && !r.armor {
                 let distance = isqrt(distance_sq(u.cell, cell));
                 let recovery = if cell == u.cell { 0 } else { warp_frames(ty,rules,distance + 1) };

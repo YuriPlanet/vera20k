@@ -701,3 +701,43 @@ fn temporal_infantry_stages_outside_a_defended_base_and_finishes_one_building() 
         "only the guarded yard remains"
     );
 }
+
+#[test]
+fn temporal_infantry_avoids_starting_a_long_beam_under_pursuit() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 37, 96);
+    sim.set_input_delay_ticks(0);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let profiles = Profiles::new(sim.interner(), rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let unit = sim.spawn_object("CLEG", "Russians", 44, 48, 0, rules).unwrap();
+    let goal = sim.spawn_object("GAPOWR", "Americans", 47, 48, 0, rules).unwrap();
+    let dog = sim.spawn_object("ADOG", "Americans", 38, 48, 0, rules).unwrap();
+    let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    h.set_difficulty_for_test(HouseDifficulty::Hard);
+    h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    sim.run_commanders_idle_for_test();
+    for pursuit in [false, true] {
+        if pursuit {
+            assert!(sim.apply_command("Americans", &Command::Attack {
+                attacker_id: dog, target_id: unit,
+            }, Some(rules)));
+            sim.advance_tick(&[], Some(rules), None, None, 67);
+            assert_eq!(sim.entities().attack_target_of(dog).and_then(|t| t.object_id()), Some(unit));
+        }
+        let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+        let mut orders = Orders::new(owner, sim.session().tick(), 120);
+        act(&sim, rules, &v, &profiles, &mut ArmyState::default(), &mut orders, &mut BTreeSet::new());
+        let commands: Vec<_> = orders.into_groups().into_iter().flatten().map(|e|e.payload).collect();
+        if pursuit {
+            assert!(commands.iter().any(|c| matches!(c,Command::Move{entity_id,target_rx,target_ry}
+                if *entity_id==unit && distance_sq((*target_rx,*target_ry),(38,48)) > 36)), "{commands:?}");
+        } else {
+            assert!(commands.iter().any(|c|matches!(c,Command::Attack{attacker_id,target_id}
+                if *attacker_id==unit && *target_id==goal)), "{commands:?}");
+        }
+    }
+}
