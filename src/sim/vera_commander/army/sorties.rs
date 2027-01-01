@@ -192,7 +192,6 @@ pub(super) fn plan<'a>(
         let meet = if tuning.next_gen {
             intercept_point(sim, view, from, object, profile)
                 .filter(|&at| !strikes::strike_spared(view, at, splash, marks))
-                .filter(|&at| dangers.lost_along(&fire, air_hp, JET_TILE_FRAMES, from, at) == Some(0))
                 .unwrap_or(object.cell)
         } else { object.cell };
         let around = || {
@@ -204,9 +203,14 @@ pub(super) fn plan<'a>(
                 None,
                 JET_TILE_FRAMES,
                 from,
-                object.cell,
+                meet,
                 &[],
-            )
+            ).map(|mut way| {
+                // The prediction is for pricing the flight. The final
+                // order must still track the unit, not attack a map cell.
+                if let Some(end) = way.turns.last_mut() { *end = object.cell; }
+                way
+            })
         };
         let way = if object.kind.building() {
             around()
@@ -222,7 +226,11 @@ pub(super) fn plan<'a>(
                     ..Way::default()
                 });
             if tuning.next_gen && straight.as_ref().is_some_and(|way| way.lost > 0) {
-                around().or(straight)
+                if meet == object.cell {
+                    around().or(straight)
+                } else {
+                    straight.into_iter().chain(around()).min_by_key(|w| w.lost)
+                }
             } else {
                 straight
             }
