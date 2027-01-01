@@ -67,6 +67,47 @@ TransactMoney.Display.Offset=0,0       ; zwei Ganzzahlen
 - `ReverseEngineer=yes` lässt die Schussfraktion den Ares-Reverse-Engineering-Typ des getroffenen Ziels aufzeichnen; `MultiplayPassive`-Fraktionen werden übersprungen.
 - `TransactMoney` bucht einmal pro Detonation Guthaben auf das Konto der Schussfraktion oder davon ab; `Display=yes` zeigt den Betrag, gefiltert über `Houses`, verankert am Schützen bei `AtFirer` und um `Offset` Pixel verschoben.
 
+## Konvertierung, Waffen, Rückzug, Sicht und weitere Präfixe
+
+```ini
+[SOMEWARHEAD]
+Convert0.From=E1,INIT             ; TechnoType-Liste, optional
+Convert0.To=ENGINEER             ; Zieltyp, Pflicht; erstes passendes Paar gewinnt
+Convert0.AffectsHouse=all        ; alter Alias .AffectedHouses
+Convert.From= / Convert.To=      ; Altform überschreibt Paar 0 oder hängt an
+NotHuman.DeathSequence=-1        ; Ganzzahl; positiv 1..5 begrenzt auf Die1..Die5
+LaunchSW=                        ; Indexliste aus [SuperWeaponTypes]
+LaunchSW.RealLaunch=no           ; boolesch
+LaunchSW.IgnoreInhibitors=no     ; boolesch
+LaunchSW.IgnoreDesignators=no    ; boolesch
+LaunchSW.DisplayMoney=no         ; boolesch
+LaunchSW.DisplayMoney.Houses=all ; AffectedHouse
+LaunchSW.DisplayMoney.Offset=0,0 ; zwei Ganzzahlen
+SpawnsCrate0.Type=               ; [Powerups]-Name; i=0 auch SpawnsCrate.Type
+SpawnsCrate0.Weight=1            ; Gewicht; i=0 auch SpawnsCrate.Weight
+KillWeapon=                      ; WeaponType, auch ohne Quelle
+KillWeapon.OnFirer=              ; WeaponType, benötigt Quelle
+KillWeapon.AffectsHouse=all       ; alter Alias .AffectsHouses
+KillWeapon.AffectsTarget=all      ; alter Alias .Affects
+KillWeapon.OnFirer.AffectsHouse=all
+KillWeapon.OnFirer.AffectsTarget=all
+AffectsUnderground=no            ; boolesch
+Reveal=0                         ; Ganzzahl; positiv Flächenaufdeckung, negativ ganze Karte
+MergeBuildingDamage=             ; Nullable-Boolean, ungesetzt erbt [CombatDamage]
+
+[CombatDamage]
+MergeBuildingDamage=no           ; boolesch
+```
+
+- `ConvertN` läuft nummerierte Paare der Reihe nach ab, prüft `From` (leer bedeutet jedes konvertierbare Infanterie-/Einheiten-/Flugzeugziel) und wandelt es an Ort und Stelle in `To` um; `AffectsHouse` filtert die Schussfraktion, die unnummerierten Altkeys überschreiben Paar 0.
+- `NotHuman.DeathSequence` wählt für `NotHuman=yes`-Infanterie die Todesanimation: positiv auf 1..5 für `Die1..Die5` begrenzt; ungesetzt oder nicht positiv bleibt `Die1`.
+- `LaunchSW` startet Superwaffen nach `[SuperWeaponTypes]`-Index bei der Detonation und prüft Guthaben, Inhibitoren und Designatoren (Ignore* umgehen sie); ohne `RealLaunch` werden Ladetimer gespeichert und wiederhergestellt, mit `RealLaunch` muss die Superwaffe aktiv, bereit und nicht pausiert sein.
+- `SpawnsCrate0.Type/Weight` wählt einen `[Powerups]`-Namen über die Phobos-Gleitkomma-Gewichtung und platziert die Kiste an der Einschlagzelle; jede Detonation zieht einen Szenario-Zufallswert.
+- `KillWeapon` detoniert eine Waffe am getroffenen Ziel, `KillWeapon.OnFirer` am Schützen. Der Opfertyp unterdrückt alles mit `SuppressKillWeapons=yes` oder filtert per `SuppressKillWeapons.Types`.
+- `AffectsUnderground` lässt Flächenschaden auch lebende, nicht unverwundbare Einheiten in der Untergrundebene im Radius treffen.
+- `Reveal` mit positivem Wert deckt das Gebiet für den aktuellen Spieler auf (wenn er die Schussfraktion kontrolliert oder verbündet ist); negativ deckt es die ganze Karte für die Schussfraktion auf.
+- `MergeBuildingDamage` fasst die mehrfachen Zelltreffer eines Gebäudes zu einem Treffer mit Distanz 0 zusammen, skaliert mit den CellSpread-Distanzfaktoren.
+
 ## Native Stellen
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit` (`Ext/WarheadType/Detonate.cpp`) führt `RemoveMindControl` und `RemoveDisguise` vor Schild-, AttachEffect- und Crit-Blöcken aus.
@@ -88,3 +129,8 @@ TransactMoney.Display.Offset=0,0       ; zwei Ganzzahlen
 - `sim/combat/receiver_death.rs`: die drei `Prevent*Escape`-Schalter.
 - `sim/combat/receiver_call.rs`: Durchdringen von Eisernem Vorhang und Kraftfeld.
 - `sim/reverse_engineering.rs`: Warhead-ausgelöstes Ares-Reverse-Engineering.
+- `sim/superweapon/phobos_launch.rs`: `LaunchSW`-Starts und -Anzeige.
+- `sim/crates.rs`: `SpawnsCrate`-Platzierung.
+- `sim/world/infantry_death.rs`: `NotHuman.DeathSequence`.
+- `sim/world/shroud_refresh.rs`: `Reveal` für Gebiet und ganze Karte.
+- `sim/combat/world_receiver.rs`, `sim/combat/combat_aoe.rs`: `KillWeapon`, `AffectsUnderground` und `MergeBuildingDamage`; `sim/game_entity/type_conversion.rs`: `ConvertN` nutzt die Typkonvertierung wieder.

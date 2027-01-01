@@ -1613,3 +1613,47 @@ fn phobos_change_owner_changes_house_and_honors_psionic_immunity() {
         "SetAsMindControl respects ImmuneToPsionics"
     );
 }
+
+/// Phobos `ConvertN`: a matching `Convert0.From` converts the target in place
+/// to `Convert0.To` before the regular damage pass.
+#[test]
+fn phobos_convert_pair_changes_target_type() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Convert0.From=TARGET\nConvert0.To=FIRER\nConvert0.AffectsHouse=all\n",
+        "",
+        "",
+        "Russians",
+    );
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let target_type = sim.entities().get(target).expect("target").type_ref();
+    let type_id = sim
+        .interner
+        .object_type(target_type, &rules)
+        .expect("target type")
+        .id
+        .clone();
+    assert_eq!(type_id, "FIRER", "Convert0 changes the target's type");
+}
+
+/// Phobos `TransactMoney`: the per-detonation prefix moves credits once into
+/// the firing house's wallet even when the warhead has no per-target effects.
+#[test]
+fn phobos_transact_money_moves_credits_for_the_firing_house() {
+    let (mut sim, rules, firer, target) = scene("", "TransactMoney=250\n", "", "", "Russians");
+    let owner = sim.entities().get(firer).expect("firer").owner();
+    let before = sim
+        .houses()
+        .get(&owner)
+        .expect("firing house")
+        .economy()
+        .available_money();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let after = sim
+        .houses()
+        .get(&owner)
+        .expect("firing house")
+        .economy()
+        .available_money();
+    assert_eq!(after - before, 250);
+}

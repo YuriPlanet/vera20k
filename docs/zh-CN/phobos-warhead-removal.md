@@ -67,6 +67,47 @@ TransactMoney.Display.Offset=0,0       ; 二维整数偏移
 - `ReverseEngineer=yes` 以开火方所属方记录被命中单位的 Ares 逆向工程类型，跳过 `MultiplayPassive` 所属方。
 - `TransactMoney` 在每次爆炸时向开火方钱包转账（可为负）；`Display=yes` 显示金额飘字，`Houses` 过滤可见所属方，`AtFirer` 锚定开火者位置，`Offset` 为屏幕像素偏移。
 
+## 转换、武器、撤退、视野与更多前缀
+
+```ini
+[SOMEWARHEAD]
+Convert0.From=E1,INIT             ; TechnoType 列表，可省略
+Convert0.To=ENGINEER             ; 目标类型，必填；转换到第一个匹配组
+Convert0.AffectsHouse=all        ; 兼容键 .AffectedHouses
+Convert.From= / Convert.To=      ; 旧版写法，覆盖第一组或追加
+NotHuman.DeathSequence=-1        ; 整数，正整数 1..5 截断后选 Die1..Die5
+LaunchSW=                        ; [SuperWeaponTypes] 索引列表
+LaunchSW.RealLaunch=no           ; 布尔
+LaunchSW.IgnoreInhibitors=no     ; 布尔
+LaunchSW.IgnoreDesignators=no    ; 布尔
+LaunchSW.DisplayMoney=no         ; 布尔
+LaunchSW.DisplayMoney.Houses=all ; AffectedHouse
+LaunchSW.DisplayMoney.Offset=0,0 ; 二维偏移
+SpawnsCrate0.Type=               ; [Powerups] 名称；i=0 兼容 SpawnsCrate.Type
+SpawnsCrate0.Weight=1            ; 权重；i=0 兼容 SpawnsCrate.Weight
+KillWeapon=                      ; WeaponType，可在无来源时触发
+KillWeapon.OnFirer=              ; WeaponType，需要来源
+KillWeapon.AffectsHouse=all       ; 兼容键 .AffectsHouses
+KillWeapon.AffectsTarget=all      ; 兼容键 .Affects
+KillWeapon.OnFirer.AffectsHouse=all
+KillWeapon.OnFirer.AffectsTarget=all
+AffectsUnderground=no            ; 布尔
+Reveal=0                         ; 整数；正数范围揭示，负数全图揭示
+MergeBuildingDamage=             ; 可空布尔，未设置取 [CombatDamage]
+
+[CombatDamage]
+MergeBuildingDamage=no           ; 布尔
+```
+
+- `ConvertN` 按编号顺序匹配 `From`（留空表示任意可转换步兵/载具/飞机）并原地转换到 `To`；`AffectsHouse` 过滤开火方所属方，旧版无编号键覆盖第一组。
+- `NotHuman.DeathSequence` 对 `NotHuman=yes` 的步兵指定死亡序列：正数截断到 1..5 选择 `Die1..Die5`，未设置或非正数保持原版 `Die1`。
+- `LaunchSW` 在爆炸时按 `[SuperWeaponTypes]` 索引依次启动超级武器，检查余额、抑制器与指引者（可用 Ignore* 跳过）；非 `RealLaunch` 模式保存并恢复充能计时器，`RealLaunch` 要求武器处于可用且未暂停状态。
+- `SpawnsCrate0.Type/Weight` 从 `[Powerups]` 名称列表按权重（Phobos 浮点累计算法）抽取并在爆炸格放置补给箱，单次爆炸消耗一次随机数。
+- `KillWeapon` 把指定武器原地引爆在被命中目标上；`KillWeapon.OnFirer` 改为引爆在开火者上。受害类型可用 `SuppressKillWeapons=yes` 全部抑制，或在 `SuppressKillWeapons.Types` 中按武器类型过滤。
+- `AffectsUnderground` 让范围伤害额外命中爆炸范围内处于地下层、非无敌且存活的单位。
+- `Reveal` 正数按半径对当前玩家（或其盟友的开火方）揭示区域；负数对开火方执行全图揭示。
+- `MergeBuildingDamage` 把同一建筑在多个格子上的范围伤害记录按 CellSpread 距离系数合并成一次距离为 0 的伤害。
+
 ## 原生位置
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit`（`Ext/WarheadType/Detonate.cpp`）在护盾、AttachEffect 与暴击之前执行 `RemoveMindControl` 和 `RemoveDisguise`。
@@ -88,3 +129,8 @@ TransactMoney.Display.Offset=0,0       ; 二维整数偏移
 - `sim/combat/receiver_death.rs`：三个 `Prevent*Escape` 开关。
 - `sim/combat/receiver_call.rs`：铁幕/力场穿透判定。
 - `sim/reverse_engineering.rs`：弹头触发的 Ares 逆向工程。
+- `sim/superweapon/phobos_launch.rs`：`LaunchSW` 启动与显示。
+- `sim/crates.rs`：`SpawnsCrate` 放置。
+- `sim/world/infantry_death.rs`：`NotHuman.DeathSequence`。
+- `sim/world/shroud_refresh.rs`：`Reveal` 区域与全图揭示。
+- `sim/combat/world_receiver.rs`、`sim/combat/combat_aoe.rs`：`KillWeapon`、`AffectsUnderground`、`MergeBuildingDamage`；`sim/game_entity/type_conversion.rs`：`ConvertN` 复用类型转换。

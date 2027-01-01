@@ -1236,6 +1236,33 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
     assert!(!wh.transact_money_display);
     assert!(!wh.transact_money_display_at_firer);
     assert_eq!(wh.transact_money_display_offset, [0, 0]);
+    assert_eq!(wh.not_human_death_sequence, -1);
+    assert!(wh.launch_sw.is_empty());
+    assert!(!wh.launch_sw_real_launch);
+    assert!(!wh.launch_sw_ignore_inhibitors);
+    assert!(!wh.launch_sw_ignore_designators);
+    assert!(!wh.launch_sw_display_money);
+    assert_eq!(wh.launch_sw_display_money_offset, [0, 0]);
+    assert!(wh.spawns_crate_types.is_empty());
+    assert!(wh.spawns_crate_weights.is_empty());
+    assert_eq!(wh.kill_weapon, None);
+    assert_eq!(wh.kill_weapon_on_firer, None);
+    assert_eq!(
+        wh.kill_weapon_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::ALL
+    );
+    assert_eq!(
+        wh.kill_weapon_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::ALL
+    );
+    assert_eq!(
+        wh.kill_weapon_on_firer_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::ALL
+    );
+    assert!(!wh.affects_underground);
+    assert!(wh.convert_pairs.is_empty());
+    assert_eq!(wh.reveal, 0);
+    assert_eq!(wh.merge_building_damage, None);
     assert!(!stock.mind_control.remove_mind_control_silent);
     assert!(!stock.mind_control.mind_control_permanent_replace_silent);
 
@@ -1253,7 +1280,19 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
          PreventCrewEscape=yes\nPreventPassengerEscape=yes\nPreventOccupantEscape=yes\n\
          PenetratesIronCurtain=yes\nPenetratesForceShield=no\nTaunt=yes\nReverseEngineer=yes\n\
          TransactMoney=250\nTransactMoney.Display=yes\nTransactMoney.Display.Houses=enemies\n\
-         TransactMoney.Display.AtFirer=yes\nTransactMoney.Display.Offset=3,4\n",
+         TransactMoney.Display.AtFirer=yes\nTransactMoney.Display.Offset=3,4\n\
+         NotHuman.DeathSequence=4\nLaunchSW=2,5\nLaunchSW.RealLaunch=yes\n\
+         LaunchSW.IgnoreInhibitors=yes\nLaunchSW.IgnoreDesignators=yes\n\
+         LaunchSW.DisplayMoney=yes\nLaunchSW.DisplayMoney.Houses=allies\n\
+         LaunchSW.DisplayMoney.Offset=-2,6\n\
+         SpawnsCrate0.Type=MONEY\nSpawnsCrate0.Weight=3\n\
+         SpawnsCrate1.Type=Unit\nSpawnsCrate1.Weight=7\n\
+         KillWeapon=KW1\nKillWeapon.OnFirer=KW2\n\
+         KillWeapon.AffectsHouse=enemies\nKillWeapon.AffectsTarget=infantry,units\n\
+         KillWeapon.OnFirer.AffectsHouse=allies\nKillWeapon.OnFirer.AffectsTarget=buildings\n\
+         AffectsUnderground=yes\n\
+         Convert0.From=E1,INIT\nConvert0.To=ENGINEER\nConvert0.AffectsHouse=enemies\n\
+         Convert1.To=GHOST\nConvert1.AffectsHouse=allies\nReveal=3\nMergeBuildingDamage=yes\n",
     );
     assert!(configured.phobos());
     let wh = configured.warhead("WH").expect("phobos warhead");
@@ -1282,6 +1321,41 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
     assert!(wh.transact_money_display);
     assert!(wh.transact_money_display_at_firer);
     assert_eq!(wh.transact_money_display_offset, [3, 4]);
+    assert_eq!(wh.not_human_death_sequence, 4);
+    assert_eq!(wh.launch_sw, vec![2, 5]);
+    assert!(wh.launch_sw_real_launch);
+    assert!(wh.launch_sw_ignore_inhibitors);
+    assert!(wh.launch_sw_ignore_designators);
+    assert!(wh.launch_sw_display_money);
+    assert_eq!(wh.launch_sw_display_money_offset, [-2, 6]);
+    assert_eq!(wh.spawns_crate_types, vec![0, 1]);
+    assert_eq!(wh.spawns_crate_weights, vec![3, 7]);
+    assert_eq!(wh.kill_weapon.as_deref(), Some("KW1"));
+    assert_eq!(wh.kill_weapon_on_firer.as_deref(), Some("KW2"));
+    assert_eq!(
+        wh.kill_weapon_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("enemies").unwrap()
+    );
+    assert_eq!(
+        wh.kill_weapon_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("infantry,units").unwrap()
+    );
+    assert_eq!(
+        wh.kill_weapon_on_firer_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("allies").unwrap()
+    );
+    assert_eq!(
+        wh.kill_weapon_on_firer_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("buildings").unwrap()
+    );
+    assert!(wh.affects_underground);
+    assert_eq!(wh.convert_pairs.len(), 2);
+    assert_eq!(wh.convert_pairs[0].from_types, vec!["E1", "INIT"]);
+    assert_eq!(wh.convert_pairs[0].to_type, "ENGINEER");
+    assert_eq!(wh.convert_pairs[1].to_type, "GHOST");
+    assert!(wh.convert_pairs[1].from_types.is_empty());
+    assert_eq!(wh.reveal, 3);
+    assert_eq!(wh.merge_building_damage, Some(true));
     assert_eq!(wh.remove_mind_control_silent, None);
     assert!(configured.mind_control.remove_mind_control_silent);
     assert!(

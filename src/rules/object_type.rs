@@ -929,6 +929,9 @@ pub struct ObjectType {
     /// constructor 0 at `0x0052375A`): a death completion with no own
     /// `DeadBodies=` leaves no `[General] DeadBodies=` corpse (`0x00520C42`).
     pub not_human: bool,
+    /// Phobos `TechnoTypeExt::SuppressKillWeapons` / `SuppressKillWeapons.Types`.
+    pub suppress_kill_weapons: bool,
+    pub suppress_kill_weapon_types: Vec<String>,
     /// Hit points (health). 0 = invincible or not applicable.
     pub strength: i32,
     /// Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`): the

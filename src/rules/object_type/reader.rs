@@ -238,6 +238,13 @@ impl ObjectType {
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
             not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
+            suppress_kill_weapons: phobos_read(|| section.read_bool("SuppressKillWeapons", false)),
+            suppress_kill_weapon_types: phobos_read(|| {
+                section
+                    .read_list("SuppressKillWeapons.Types", 2048)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
             strength,
             // Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`), a
             // nullable integer clamped to `1..=Strength` when authored.
@@ -1972,9 +1979,7 @@ impl ObjectType {
                     section,
                     &crate::rules::kratos_attach_effect::KratosAeAssign::default(),
                 );
-                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(
-                    section, &assign,
-                )
+                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(section, &assign)
             }),
             weapon_count: 0,
             multi_weapon: false,

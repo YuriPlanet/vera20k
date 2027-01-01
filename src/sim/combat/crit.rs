@@ -12,14 +12,15 @@
 //! - Special impacts use the default distance rules.
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads the AttachEffect
 //!   lists, shield modifiers, `RemoveMindControl`, `RemoveDisguise`,
-//!   `CanKill`, `RemoveParasite` and `CellSpread.Cylinder`; a warhead that
-//!   sets only another unread member (`Convert.*`, `ReturnWarhead`,
-//!   `PenetratesTransport`, ...) skips the two buffer draws native makes per
-//!   detonation, shifting the scenario stream.
-//! - `Detonate`'s earlier per-house arms `CreateGap`, `Reveal`,
-//!   `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW` and `InterceptBullets`
-//!   are not ported; `TransactMoney` and its display are. `BuildingUndeploy.Leave`'s
-//!   threat-weighted retreat search is not ported.
+//!   `CanKill`, `RemoveParasite`, `CellSpread.Cylinder`, `ChangeOwner`,
+//!   building sell/undeploy, `Taunt`, `ReverseEngineer` and `ConvertN`; a
+//!   warhead that sets only `ReturnWarhead` or `PenetratesTransport` skips the
+//!   two buffer draws native makes per detonation, shifting the scenario
+//!   stream (and those members' effects are not ported).
+//! - `Detonate`'s earlier per-house arms `CreateGap` and `InterceptBullets`
+//!   are not ported; `Reveal`, `TransactMoney`, `SpawnsCrate`, `LaunchSW` and
+//!   their display keys are. `BuildingUndeploy.Leave`'s threat-weighted
+//!   retreat search is not ported.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -263,6 +264,21 @@ pub(crate) fn detonate(
             .get(source_id)
             .map(|source| source.owner())
     });
+    if let Some(firing_house) = house
+        && warhead.reveal != 0
+    {
+        if warhead.reveal < 0 {
+            let context = crate::sim::world::UninitContext::new(rules).with_effects(run.effects());
+            world.reveal_entire_map(Some(firing_house), context);
+        } else {
+            let cell = (
+                crate::util::lepton::lepton_to_cell(impact.x).clamp(0, i32::from(u16::MAX)) as u16,
+                crate::util::lepton::lepton_to_cell(impact.y).clamp(0, i32::from(u16::MAX)) as u16,
+            );
+            let radius = warhead.reveal.clamp(0, i32::from(u16::MAX)) as u16;
+            world.reveal_warhead_around(firing_house, cell, radius, rules, run.effects());
+        }
+    }
     // Phobos `WarheadTypeExt::Detonate`'s per-house prefix (`Detonate.cpp:49..154`):
     // these run once per detonation, independent of
     // `ApplyPerTargetEffectsOnDetonate`.
@@ -315,6 +331,54 @@ pub(crate) fn detonate(
             }
         }
     }
+    if let Some(firing_house) = house
+        && !warhead.launch_sw.is_empty()
+    {
+        let cell = (
+            crate::util::lepton::lepton_to_cell(impact.x).clamp(0, i32::from(u16::MAX)) as u16,
+            crate::util::lepton::lepton_to_cell(impact.y).clamp(0, i32::from(u16::MAX)) as u16,
+        );
+        crate::sim::superweapon::phobos_launch::apply_warhead_launch_sw(
+            world,
+            rules,
+            firing_house,
+            warhead,
+            cell,
+            intended_target.unwrap_or(source_id),
+            impact,
+            overlay_registry,
+            run.effects(),
+        );
+    }
+    if !warhead.spawns_crate_types.is_empty()
+        && let Some(registry) = overlay_registry
+    {
+        let dice = world.scenario_rng.random_double();
+        let mut sum = 0.0_f32;
+        for weight in &warhead.spawns_crate_weights {
+            sum += *weight as f32;
+        }
+        let mut sum2 = 0.0_f32;
+        let mut chosen = None;
+        for (index, weight) in warhead.spawns_crate_weights.iter().enumerate() {
+            sum2 += *weight as f32;
+            if dice < f64::from(sum2 / sum) {
+                chosen = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = chosen
+            && let Some(&powerup) = warhead.spawns_crate_types.get(index)
+        {
+            let cell = (
+                crate::util::lepton::lepton_to_cell(impact.x)
+                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                crate::util::lepton::lepton_to_cell(impact.y)
+                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            );
+            world.place_warhead_spawn_crate(rules, registry, cell, powerup);
+        }
+    }
     let chance = get_crit_chance(
         &world.substrate.entities,
         &world.interner,
@@ -333,6 +397,7 @@ pub(crate) fn detonate(
     let building_action = warhead.building_sell || warhead.building_undeploy;
     let taunt = warhead.taunt;
     let reverse_engineer = warhead.reverse_engineer;
+    let converts = !warhead.convert_pairs.is_empty();
     if !(attach
         || chance > 0.0
         || shield_modifiers
@@ -341,7 +406,8 @@ pub(crate) fn detonate(
         || changes_owner
         || building_action
         || taunt
-        || reverse_engineer)
+        || reverse_engineer
+        || converts)
     {
         return false;
     }
@@ -483,6 +549,51 @@ pub(crate) fn detonate(
                         overlay_registry,
                         run.effects(),
                     );
+                }
+            }
+        }
+        if !warhead.convert_pairs.is_empty()
+            && let Some(target) = world.substrate.entities.get(target_id)
+        {
+            let target_owner = target.owner();
+            let target_category = target.category();
+            let target_type_ref = target.type_ref();
+            if matches!(
+                target_category,
+                crate::map::entities::EntityCategory::Infantry
+                    | crate::map::entities::EntityCategory::Unit
+                    | crate::map::entities::EntityCategory::Aircraft
+            ) && let Some(target_object) = world.interner.object_type(target_type_ref, rules)
+            {
+                let target_type_id = target_object.id.clone();
+                let chosen = warhead
+                    .convert_pairs
+                    .iter()
+                    .find(|pair| {
+                        let house_ok = house.is_none_or(|owner| {
+                            crate::sim::combat::can_target_house(
+                                pair.affects_house,
+                                owner,
+                                target_owner,
+                                &world.houses,
+                                &world.house_alliances,
+                                &world.interner,
+                            )
+                        });
+                        let type_ok = pair.from_types.is_empty()
+                            || pair
+                                .from_types
+                                .iter()
+                                .any(|from| from.eq_ignore_ascii_case(&target_type_id));
+                        house_ok && type_ok
+                    })
+                    .cloned();
+                if let Some(pair) = chosen {
+                    let destination = crate::rules::superweapon_type::DeliveryType {
+                        category: crate::rules::object_type::ObjectCategory::from(target_category),
+                        id: pair.to_type,
+                    };
+                    world.convert_techno_type(target_id, &destination, rules, run.effects());
                 }
             }
         }

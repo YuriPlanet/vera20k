@@ -1637,6 +1637,68 @@ pub(crate) fn notify_cell_change(
 }
 
 impl Simulation {
+    /// Phobos warhead `Reveal > 0`: `MapClass::RevealArea2` around `cell`
+    /// with `radius`, for the firing house (including its ally reveal), when
+    /// the current house controls or allies it and is not defeated.
+    pub(crate) fn reveal_warhead_around(
+        &mut self,
+        owner: crate::sim::intern::InternedId,
+        cell: (u16, u16),
+        radius: u16,
+        rules: &RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        let Some(current) = self.session.current_house() else {
+            return;
+        };
+        if self
+            .houses
+            .get(&current)
+            .is_some_and(crate::sim::house_state::HouseState::is_defeated)
+        {
+            return;
+        }
+        if current != owner
+            && !self
+                .house_alliances
+                .is_allied(&self.interner, owner, current)
+        {
+            return;
+        }
+        let ground = crate::sim::projectile::cell_ground_coord(
+            self.map.resolved_terrain.as_ref(),
+            cell.0,
+            cell.1,
+        );
+        let config = sight_reveal_config(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.houses,
+            rules,
+        );
+        let viewers = vision::direct_reveal_viewers(
+            self.house_alliances.as_map(),
+            owner,
+            &config,
+            &self.interner,
+            &fog_viewers(&self.session, &self.houses, &self.reveal_viewers),
+        );
+        for final_pass in [false, true] {
+            let _ = self.reveal_area(
+                &viewers,
+                cell,
+                ground.z,
+                radius,
+                None,
+                final_pass,
+                &config,
+                UninitContext::new(rules).with_effects(effects),
+                vision::MapRevealProjection::Transient,
+                self.session.current_house(),
+            );
+        }
+    }
+
     /// `MapClass::RevealEntireMap @ 0x00577F30` for `house`. `None` is the
     /// native NULL that `Read_Scenario` passes for `Shroud=no`
     /// (`0x006849E7`); `MPlayer_Defeated` passes the defeated local house
@@ -2674,8 +2736,7 @@ pub(crate) fn fog_viewers(
         return read_fog_viewers(session, houses).into();
     };
     debug_assert!(
-        !crate::sim::live_read_check_enabled()
-            || *clients == *read_fog_viewers(session, houses),
+        !crate::sim::live_read_check_enabled() || *clients == *read_fog_viewers(session, houses),
         "the client maps changed during the object pass"
     );
     clients

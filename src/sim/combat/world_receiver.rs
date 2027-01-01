@@ -448,7 +448,7 @@ pub(crate) fn collect_area(
             }),
         );
     }
-    collector.finish(
+    let mut result = collector.finish(
         &world.substrate.entities,
         &combat_aoe::AoEReadContext {
             occupancy: Some(&world.substrate.occupancy),
@@ -457,7 +457,192 @@ pub(crate) fn collect_area(
             impact_z,
         },
         warhead,
-    )
+    );
+    if warhead.affects_underground {
+        append_underground_area_receivers(
+            &mut result,
+            world,
+            cell,
+            air_impact,
+            impact_z,
+            damage,
+            warhead,
+            origin,
+        );
+    }
+    if warhead
+        .merge_building_damage
+        .unwrap_or_else(|| rules.crit_globals().merge_building_damage())
+    {
+        merge_building_area_receivers(&mut result, world, warhead, rules);
+    }
+    result
+}
+
+/// Phobos `DamageArea_DamageBuilding_CauseMergeBuildingDamage` (hook
+/// `0x4899DA`, `Ext/WarheadType/Hooks.cpp:426..493`): each building receives
+/// one packet equal to `baseDamage` times the sum of its records' linear
+/// CellSpread multipliers, at distance 0, when the warhead/global key is on.
+fn merge_building_area_receivers(
+    result: &mut combat_aoe::AoEDamageResult,
+    world: &Simulation,
+    warhead: &WarheadType,
+    rules: &RuleSet,
+) {
+    use std::collections::{HashMap, HashSet};
+    let cell_spread = (warhead.cell_spread_f64 * 256.0) as i32;
+    let percent_difference = 1.0 - warhead.percent_at_max_f64;
+    let mut base_damage = HashMap::<u64, i32>::new();
+    let mut merged = HashMap::<u64, f64>::new();
+    for receiver in &result.receivers {
+        let combat_aoe::AreaDamageReceiver::Entity(event) = receiver else {
+            continue;
+        };
+        let Some((entity, core)) = world.substrate.entities.get_with_core(event.target_id) else {
+            continue;
+        };
+        if !entity.category().is_structure() || !core.status().is_object_alive() {
+            continue;
+        }
+        let Some(object) = world.interner.object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if object.invisible_in_game {
+            continue;
+        }
+        base_damage.entry(event.target_id).or_insert(event.damage);
+        if event.distance_leptons > cell_spread {
+            continue;
+        }
+        let multiplier = if cell_spread != 0 && percent_difference != 0.0 {
+            1.0 - percent_difference * f64::from(event.distance_leptons) / f64::from(cell_spread)
+        } else {
+            1.0
+        };
+        if multiplier > 0.0 {
+            *merged.entry(event.target_id).or_insert(0.0) += multiplier;
+        }
+    }
+    let mut emitted = HashSet::new();
+    let mut receivers = Vec::with_capacity(result.receivers.len());
+    for receiver in std::mem::take(&mut result.receivers) {
+        let combat_aoe::AreaDamageReceiver::Entity(mut event) = receiver else {
+            receivers.push(receiver);
+            continue;
+        };
+        let Some((entity, _)) = world.substrate.entities.get_with_core(event.target_id) else {
+            receivers.push(combat_aoe::AreaDamageReceiver::Entity(event));
+            continue;
+        };
+        let building = entity.category().is_structure();
+        if !building {
+            receivers.push(combat_aoe::AreaDamageReceiver::Entity(event));
+            continue;
+        }
+        let invisible = world
+            .interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.invisible_in_game);
+        if invisible || !emitted.insert(event.target_id) {
+            continue;
+        }
+        let Some(&sum) = merged.get(&event.target_id) else {
+            continue;
+        };
+        let base = base_damage
+            .get(&event.target_id)
+            .copied()
+            .unwrap_or(event.damage);
+        let mut receive_damage = (f64::from(base) * sum) as i32;
+        if receive_damage == 0 && base != 0 {
+            receive_damage = base.signum();
+        }
+        event.damage = receive_damage;
+        event.distance_leptons = 0;
+        receivers.push(combat_aoe::AreaDamageReceiver::Entity(event));
+    }
+    result.receivers = receivers;
+}
+
+/// Phobos `MapClass_DamageArea_DamageUnderGround` (`0x4899DA`, hook
+/// `Ext/Bullet/Hooks.DetonateLogics.cpp:986..1033`): after the normal area
+/// records, add every live underground techno inside the spread that is not
+/// Iron Curtained, using the same base damage with its distance.
+#[allow(clippy::too_many_arguments)]
+fn append_underground_area_receivers(
+    result: &mut combat_aoe::AoEDamageResult,
+    world: &Simulation,
+    cell: (u16, u16),
+    air_impact: Option<combat_aoe::AoEAirImpact>,
+    impact_z: i32,
+    damage: i32,
+    warhead: &WarheadType,
+    origin: (u64, Option<InternedId>, InternedId),
+) {
+    let terrain = world.map.resolved_terrain.as_ref();
+    let impact = air_impact.or_else(|| {
+        combat_aoe::air_impact_from_layer_z(
+            terrain,
+            cell.0,
+            cell.1,
+            crate::util::lepton::CELL_CENTER_LEPTON,
+            crate::util::lepton::CELL_CENTER_LEPTON,
+            impact_z,
+        )
+    });
+    let Some(impact) = impact else {
+        return;
+    };
+    let impact_point = impact.world_point(cell.0, cell.1);
+    let spread_leptons = super::cell_spread::splash_threshold_leptons(warhead.cell_spread_f64);
+    let frame = world.session.binary_frame() as i32;
+    let (source_id, source_house, warhead_ref) = origin;
+    for (_, entity, core) in world.substrate.entities.iter_with_core() {
+        if entity.movement_layer_or_ground() != crate::sim::sim_geo::MovementLayer::Underground {
+            continue;
+        }
+        let status = core.status();
+        if status.in_limbo()
+            || !status.is_object_alive()
+            || core.health().current() <= 0
+            || status.is_dying()
+            || entity.sinking().is_active()
+        {
+            continue;
+        }
+        if world
+            .substrate
+            .entities
+            .invulnerability(entity.stable_id())
+            .is_some_and(|state| state.is_active(frame))
+        {
+            continue;
+        }
+        let target =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
+        let distance = if warhead.cell_spread_cylinder {
+            crate::util::native_x87::distance_3d_leptons(
+                [impact_point.x, impact_point.y, 0],
+                [target.x, target.y, 0],
+            )
+        } else {
+            crate::util::native_x87::distance_3d_leptons(
+                [impact_point.x, impact_point.y, impact_point.z],
+                [target.x, target.y, target.z],
+            )
+        };
+        if i64::from(distance) > spread_leptons {
+            continue;
+        }
+        result.push_entity(EntityDamageEvent::area(
+            entity.stable_id(),
+            damage,
+            distance,
+            source_id,
+            source_house,
+            warhead_ref,
+        ));
+    }
 }
 
 mod area_damage;
@@ -2050,6 +2235,22 @@ fn commit_entity(
                 .entities
                 .get(event.target_id)
                 .is_some_and(entity_phases::foot_already_lost);
+        if rules.phobos()
+            && health.object_packet.is_some()
+            && let Some(warhead) = world.interner.warhead_type(event.warhead_ref, rules)
+        {
+            let spec = KillWeaponSpec {
+                target_weapon: warhead.kill_weapon.clone(),
+                on_firer_weapon: warhead.kill_weapon_on_firer.clone(),
+                target_house: warhead.kill_weapon_affects_house,
+                on_firer_house: warhead.kill_weapon_on_firer_affects_house,
+                target_allowed: warhead.kill_weapon_affects_target,
+                on_firer_allowed: warhead.kill_weapon_on_firer_affects_target,
+            };
+            if spec.target_weapon.is_some() || spec.on_firer_weapon.is_some() {
+                apply_kill_weapons(world, event, &spec, rules, overlay_registry, run.effects());
+            }
+        }
         if health.entered_techno_death {
             let fatal_category = health.fatal_category;
             let c4_alarm_ran = {
@@ -4171,6 +4372,167 @@ pub(crate) fn commit_projectiles(
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "ifv_area_receipt_tests.rs"]
 mod ifv_area_receipt_tests;
+
+struct KillWeaponSpec {
+    target_weapon: Option<String>,
+    on_firer_weapon: Option<String>,
+    target_house: crate::rules::phobos_shields::AffectedHouse,
+    on_firer_house: crate::rules::phobos_shields::AffectedHouse,
+    target_allowed: crate::rules::phobos_crit::AffectedTarget,
+    on_firer_allowed: crate::rules::phobos_crit::AffectedTarget,
+}
+
+/// Phobos `TechnoExt::ApplyKillWeapon` (`Ext/Techno/WeaponHelpers.cpp:232..254`,
+/// hook `0x702672`): detonate `KillWeapon` at the damaged target and
+/// `KillWeapon.OnFirer` at its attacker, honoring house/target filters and the
+/// victim type's `SuppressKillWeapons` list.
+fn apply_kill_weapons(
+    world: &mut Simulation,
+    event: &EntityDamageEvent,
+    spec: &KillWeaponSpec,
+    rules: &RuleSet,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) {
+    let target_id = event.target_id;
+    let source_id = (event.attacker_id != RAD_NO_ATTACKER
+        && world.substrate.entities.get(event.attacker_id).is_some())
+    .then_some(event.attacker_id);
+    let Some((
+        target_owner,
+        target_category,
+        target_is_strange,
+        target_coord,
+        suppress,
+        has_filters,
+        filter_names,
+        source_owner,
+        source_coord,
+    )) = world.substrate.entities.get(target_id).map(|target| {
+        let target_type = world.interner.object_type(target.type_ref(), rules);
+        let target_category = target.category();
+        let target_is_strange = target_category.is_structure()
+            && target_type.is_some_and(|object| object.is_1x1_with_undeploy());
+        let target_coord =
+            crate::sim::movement::ground_pose::position_world_coord(&target.position);
+        let suppress = target_type.is_some_and(|object| object.suppress_kill_weapons);
+        let filter_names = target_type
+            .map(|object| object.suppress_kill_weapon_types.clone())
+            .unwrap_or_default();
+        let has_filters = !filter_names.is_empty();
+        let source_owner = source_id.and_then(|id| {
+            world
+                .substrate
+                .entities
+                .get(id)
+                .map(|source| source.owner())
+        });
+        let source_coord = source_id.and_then(|id| {
+            world.substrate.entities.get(id).map(|source| {
+                crate::sim::movement::ground_pose::position_world_coord(&source.position)
+            })
+        });
+        (
+            target.owner(),
+            target_category,
+            target_is_strange,
+            target_coord,
+            suppress,
+            has_filters,
+            filter_names,
+            source_owner,
+            source_coord,
+        )
+    })
+    else {
+        return;
+    };
+    let source_house = source_owner.or(event.source_house);
+    let suppressed = |name: &str| {
+        suppress
+            && !(has_filters
+                && filter_names
+                    .iter()
+                    .any(|filter| filter.eq_ignore_ascii_case(name)))
+    };
+    let mut shots: Vec<(
+        &crate::rules::weapon_type::WeaponType,
+        u64,
+        Option<u64>,
+        Option<InternedId>,
+        ProjectileCoord,
+    )> = Vec::new();
+    if let Some(name) = spec.target_weapon.as_deref()
+        && let Some(weapon) = rules.weapon(name)
+        && !suppressed(name)
+        && source_house.is_none_or(|house| {
+            crate::sim::combat::can_target_house(
+                spec.target_house,
+                house,
+                target_owner,
+                &world.houses,
+                &world.house_alliances,
+                &world.interner,
+            )
+        })
+        && super::crit::techno_eligible(target_category, target_is_strange, spec.target_allowed)
+    {
+        shots.push((
+            weapon,
+            target_id,
+            source_id,
+            source_house,
+            ProjectileCoord::new(target_coord.x, target_coord.y, target_coord.z),
+        ));
+    }
+    if let Some(name) = spec.on_firer_weapon.as_deref()
+        && let Some(weapon) = rules.weapon(name)
+        && let Some(source_id) = source_id
+        && let Some(source_owner) = source_owner
+        && let Some(source_coord) = source_coord
+        && !suppressed(name)
+        && crate::sim::combat::can_target_house(
+            spec.on_firer_house,
+            source_owner,
+            target_owner,
+            &world.houses,
+            &world.house_alliances,
+            &world.interner,
+        )
+        && super::crit::techno_eligible(target_category, target_is_strange, spec.on_firer_allowed)
+    {
+        shots.push((
+            weapon,
+            source_id,
+            Some(source_id),
+            None,
+            ProjectileCoord::new(source_coord.x, source_coord.y, source_coord.z),
+        ));
+    }
+    for (weapon, target_id, source_id, firing_house, impact) in shots {
+        let cell = (
+            crate::util::lepton::lepton_to_cell(impact.x)
+                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            crate::util::lepton::lepton_to_cell(impact.y)
+                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+        );
+        world.detonate_weapon_at_cell(
+            rules,
+            overlay_registry,
+            crate::sim::world::InPlaceDetonation {
+                weapon: Some(weapon),
+                warhead: None,
+                cell,
+                target: Some(target_id),
+                source: source_id,
+                firing_house,
+                damage: None,
+                impact: Some(impact),
+            },
+            effects,
+        );
+    }
+}
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "nuke_maker_tests.rs"]

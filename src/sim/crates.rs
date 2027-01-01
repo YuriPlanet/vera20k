@@ -611,6 +611,54 @@ fn place_overlay_and_init_timer(
     Ok(Some(accepted))
 }
 
+impl crate::sim::world::Simulation {
+    /// Phobos warhead `SpawnsCrate.Types`: `MapClass::PlacePowerupCrate` at
+    /// the detonation cell with the selected `[Powerups]` slot.
+    pub(crate) fn place_warhead_spawn_crate(
+        &mut self,
+        rules: &RuleSet,
+        registry: &OverlayTypeRegistry,
+        cell: (i16, i16),
+        powerup: u8,
+    ) -> bool {
+        let bounds = self.playfield_bounds();
+        let height = self.playfield_size_height();
+        match place_crate(
+            bounds,
+            height,
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.debug_tools,
+            &mut self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.load_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            registry,
+            cell,
+            Some(powerup),
+        ) {
+            Ok(placed) => placed,
+            Err(error) => {
+                log::error!("Warhead crate placement failed: {error}");
+                false
+            }
+        }
+    }
+}
+
 /// `MapClass::Place_Crate @ 0x0056BEC0` at `cell` with a fixed powerup slot,
 /// or `None` for the random one (`0x14`). The requested cell's land type
 /// selects the snap (Float on water, else Track) through the same

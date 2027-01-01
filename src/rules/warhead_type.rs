@@ -581,6 +581,35 @@ pub struct WarheadType {
     pub transact_money_display_houses: crate::rules::phobos_shields::AffectedHouse,
     pub transact_money_display_at_firer: bool,
     pub transact_money_display_offset: [i32; 2],
+    /// Phobos `NotHuman.DeathSequence` (`Valueable<int>`, default -1).
+    pub not_human_death_sequence: i32,
+    /// Phobos `LaunchSW` and its display/mode keys.
+    pub launch_sw: Vec<i32>,
+    pub launch_sw_real_launch: bool,
+    pub launch_sw_ignore_inhibitors: bool,
+    pub launch_sw_ignore_designators: bool,
+    pub launch_sw_display_money: bool,
+    pub launch_sw_display_money_houses: crate::rules::phobos_shields::AffectedHouse,
+    pub launch_sw_display_money_offset: [i32; 2],
+    /// Phobos `SpawnsCrate.Type` / `SpawnsCrate0.Type` lists; stored as the
+    /// native `[Powerups]` slot indices and their paired weights.
+    pub spawns_crate_types: Vec<u8>,
+    pub spawns_crate_weights: Vec<i32>,
+    /// Phobos `KillWeapon` group.
+    pub kill_weapon: Option<String>,
+    pub kill_weapon_on_firer: Option<String>,
+    pub kill_weapon_affects_house: crate::rules::phobos_shields::AffectedHouse,
+    pub kill_weapon_on_firer_affects_house: crate::rules::phobos_shields::AffectedHouse,
+    pub kill_weapon_affects_target: crate::rules::phobos_crit::AffectedTarget,
+    pub kill_weapon_on_firer_affects_target: crate::rules::phobos_crit::AffectedTarget,
+    /// Phobos `AffectsUnderground`.
+    pub affects_underground: bool,
+    /// Phobos `Convert0.From` / `Convert0.To` / `Convert0.AffectsHouse` pairs.
+    pub convert_pairs: Vec<ConvertPair>,
+    /// Phobos `Reveal` (`Valueable<int>`, default 0).
+    pub reveal: i32,
+    /// Phobos `MergeBuildingDamage` (`Nullable<bool>`, default false).
+    pub merge_building_damage: Option<bool>,
     /// Phobos `EffectsRequireVerses` (`Body.cpp:522`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
     pub effects_require_verses: bool,
@@ -644,6 +673,129 @@ impl WarheadWeb {
         }
         (web != Self::CONSTRUCTED).then_some(web)
     }
+}
+
+/// Phobos `TypeConvertGroup` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvertPair {
+    pub from_types: Vec<String>,
+    pub to_type: String,
+    pub affects_house: crate::rules::phobos_shields::AffectedHouse,
+}
+
+fn read_convert_pair(
+    section: &IniSection,
+    prefix: &str,
+    default_house: crate::rules::phobos_shields::AffectedHouse,
+) -> Option<ConvertPair> {
+    let to_type = section.read_name(&format!("{prefix}.To"), 0x100)?;
+    if to_type.is_empty() {
+        return None;
+    }
+    let from_types = section
+        .read_list(&format!("{prefix}.From"), 2048)
+        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut affects_house = default_house;
+    for suffix in ["AffectedHouses", "AffectsHouse"] {
+        if let Some(raw) = section.read_name(&format!("{prefix}.{suffix}"), 0x100)
+            && let Some(parsed) = crate::rules::phobos_shields::AffectedHouse::parse(raw)
+        {
+            affects_house = parsed;
+        }
+    }
+    Some(ConvertPair {
+        from_types,
+        to_type: to_type.to_owned(),
+        affects_house,
+    })
+}
+
+/// Phobos `WarheadTypeExt::Convert_Pairs`: numbered `Convert0.*` pairs until
+/// the first one without `.To`, then legacy `Convert.From/To/AffectsHouse`
+/// overriding the first pair or appending when the list is empty.
+fn read_convert_pairs(section: &IniSection) -> Vec<ConvertPair> {
+    let default_house = crate::rules::phobos_shields::AffectedHouse::ALL;
+    let mut pairs = Vec::new();
+    for index in 0usize.. {
+        let prefix = format!("Convert{index}");
+        let Some(pair) = read_convert_pair(section, &prefix, default_house) else {
+            break;
+        };
+        pairs.push(pair);
+    }
+    if let Some(legacy) = read_convert_pair(section, "Convert", default_house) {
+        if pairs.is_empty() {
+            pairs.push(legacy);
+        } else {
+            pairs[0] = legacy;
+        }
+    }
+    pairs
+}
+
+/// Phobos `Valueable<AffectedHouse>` read over deprecated-then-current keys;
+/// a valid value replaces the previous one, invalid keeps it.
+fn read_affected_house(
+    section: &IniSection,
+    keys: &[&str],
+) -> crate::rules::phobos_shields::AffectedHouse {
+    let mut value = crate::rules::phobos_shields::AffectedHouse::ALL;
+    for key in keys {
+        if let Some(raw) = section.read_name(key, 0x100)
+            && let Some(parsed) = crate::rules::phobos_shields::AffectedHouse::parse(raw)
+        {
+            value = parsed;
+        }
+    }
+    value
+}
+
+/// Phobos `Valueable<AffectedTarget>` read over deprecated-then-current keys.
+fn read_affected_target(
+    section: &IniSection,
+    keys: &[&str],
+) -> crate::rules::phobos_crit::AffectedTarget {
+    let mut value = crate::rules::phobos_crit::AffectedTarget::ALL;
+    for key in keys {
+        if let Some(raw) = section.read_name(key, 0x100)
+            && let Some(parsed) = crate::rules::phobos_crit::AffectedTarget::parse(raw)
+        {
+            value = parsed;
+        }
+    }
+    value
+}
+
+/// Phobos `SpawnsCrate0.Type`/`SpawnsCrate.Type` paired with
+/// `SpawnsCrate0.Weight`/`SpawnsCrate.Weight`, read until the first missing
+/// type.
+fn spawns_crate_lists(section: &IniSection) -> (Vec<u8>, Vec<i32>) {
+    let mut types = Vec::new();
+    let mut weights = Vec::new();
+    for index in 0usize.. {
+        let indexed_type = format!("SpawnsCrate{index}.Type");
+        let mut raw_type = section.read_string(&indexed_type, "", 0x100);
+        if index == 0 && raw_type.is_empty() {
+            raw_type = section.read_string("SpawnsCrate.Type", "", 0x100);
+        }
+        if raw_type.is_empty() {
+            break;
+        }
+        types.push(crate::rules::powerups::powerup_from_name(&raw_type) as u8);
+        let indexed_weight = format!("SpawnsCrate{index}.Weight");
+        let mut raw_weight = section.read_string(&indexed_weight, "", 0x100);
+        if index == 0 && raw_weight.is_empty() {
+            raw_weight = section.read_string("SpawnsCrate.Weight", "", 0x100);
+        }
+        let weight = if raw_weight.is_empty() {
+            1
+        } else {
+            crt_atoi(&raw_weight)
+        };
+        weights.push(weight);
+    }
+    (types, weights)
 }
 
 impl WarheadType {
@@ -1298,6 +1450,86 @@ impl WarheadType {
             }),
             transact_money_display_offset: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_int_pair("TransactMoney.Display.Offset", [0, 0])
+            }),
+            not_human_death_sequence: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("NotHuman.DeathSequence", -1)
+            }),
+            launch_sw: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_int_list("LaunchSW").unwrap_or_default()
+            }),
+            launch_sw_real_launch: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("LaunchSW.RealLaunch", false)
+            }),
+            launch_sw_ignore_inhibitors: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("LaunchSW.IgnoreInhibitors", false)
+            }),
+            launch_sw_ignore_designators: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("LaunchSW.IgnoreDesignators", false)
+            }),
+            launch_sw_display_money: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("LaunchSW.DisplayMoney", false)
+            }),
+            launch_sw_display_money_houses: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_string_with(
+                    "LaunchSW.DisplayMoney.Houses",
+                    0x100,
+                    crate::rules::phobos_shields::AffectedHouse::ALL,
+                    |current, raw| {
+                        crate::rules::phobos_shields::AffectedHouse::parse(raw).unwrap_or(current)
+                    },
+                )
+            }),
+            launch_sw_display_money_offset: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_int_pair("LaunchSW.DisplayMoney.Offset", [0, 0])
+            }),
+            spawns_crate_types: crate::rules::phobos_switch::phobos_read(|| {
+                spawns_crate_lists(section).0
+            }),
+            spawns_crate_weights: crate::rules::phobos_switch::phobos_read(|| {
+                spawns_crate_lists(section).1
+            }),
+            kill_weapon: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_name("KillWeapon", 0x100).map(str::to_owned)
+            }),
+            kill_weapon_on_firer: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_name("KillWeapon.OnFirer", 0x100)
+                    .map(str::to_owned)
+            }),
+            kill_weapon_affects_house: crate::rules::phobos_switch::phobos_read(|| {
+                read_affected_house(
+                    section,
+                    &["KillWeapon.AffectsHouses", "KillWeapon.AffectsHouse"],
+                )
+            }),
+            kill_weapon_on_firer_affects_house: crate::rules::phobos_switch::phobos_read(|| {
+                read_affected_house(
+                    section,
+                    &[
+                        "KillWeapon.OnFirer.AffectsHouses",
+                        "KillWeapon.OnFirer.AffectsHouse",
+                    ],
+                )
+            }),
+            kill_weapon_affects_target: crate::rules::phobos_switch::phobos_read(|| {
+                read_affected_target(section, &["KillWeapon.Affects", "KillWeapon.AffectsTarget"])
+            }),
+            kill_weapon_on_firer_affects_target: crate::rules::phobos_switch::phobos_read(|| {
+                read_affected_target(
+                    section,
+                    &[
+                        "KillWeapon.OnFirer.Affects",
+                        "KillWeapon.OnFirer.AffectsTarget",
+                    ],
+                )
+            }),
+            affects_underground: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsUnderground", false)
+            }),
+            convert_pairs: crate::rules::phobos_switch::phobos_read(|| read_convert_pairs(section)),
+            reveal: crate::rules::phobos_switch::phobos_read(|| section.read_int("Reveal", 0)),
+            merge_building_damage: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("MergeBuildingDamage", None)
             }),
             effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("EffectsRequireVerses", true)

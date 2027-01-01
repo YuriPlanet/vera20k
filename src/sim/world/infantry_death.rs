@@ -71,6 +71,9 @@ use std::sync::Arc;
 pub enum InfantryDeathSequence {
     Die1,
     Die2,
+    Die3,
+    Die4,
+    Die5,
 }
 
 impl InfantryDeathSequence {
@@ -89,10 +92,24 @@ impl InfantryDeathSequence {
             _ => None,
         }
     }
+    /// Phobos `NotHuman.DeathSequence`: Die1..Die5 selected by a positive
+    /// value, clamped to Die5; non-positive keeps the vanilla Die1.
+    pub(crate) fn for_not_human(sequence: i32) -> Self {
+        match sequence.clamp(1, 5) {
+            1 => Self::Die1,
+            2 => Self::Die2,
+            3 => Self::Die3,
+            4 => Self::Die4,
+            _ => Self::Die5,
+        }
+    }
     pub(crate) fn animation(self) -> SequenceKind {
         match self {
             Self::Die1 => SequenceKind::Die1,
             Self::Die2 => SequenceKind::Die2,
+            Self::Die3 => SequenceKind::Die3,
+            Self::Die4 => SequenceKind::Die4,
+            Self::Die5 => SequenceKind::Die5,
         }
     }
 }
@@ -665,6 +682,7 @@ impl Simulation {
         inf_death: i32,
         house: Option<crate::sim::intern::InternedId>,
         inf_death_anim: Option<&str>,
+        not_human_death_sequence: i32,
         rules: &RuleSet,
         effects: &mut super::FrameEffects<'_>,
     ) -> InfantryDeathPostlude {
@@ -824,7 +842,11 @@ impl Simulation {
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
-                    InfantryDeathSequence::Die1,
+                    if not_human_death_sequence > 0 {
+                        InfantryDeathSequence::for_not_human(not_human_death_sequence)
+                    } else {
+                        InfantryDeathSequence::Die1
+                    },
                     rules,
                 );
                 self.apply_call_follow_ups(rules, effects);

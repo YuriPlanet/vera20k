@@ -280,7 +280,11 @@ pub(crate) struct AoEAirImpact {
 impl AoEAirImpact {
     /// Reconstruct the exact absolute world point from its packed cell and
     /// subcell fields. Packed negative cell coordinates remain signed.
-    fn world_point(self, impact_rx: u16, impact_ry: u16) -> crate::sim::components::DriveCoord {
+    pub(super) fn world_point(
+        self,
+        impact_rx: u16,
+        impact_ry: u16,
+    ) -> crate::sim::components::DriveCoord {
         crate::sim::components::DriveCoord {
             x: crate::util::lepton::absolute_lepton_axis(impact_rx, self.sub_x),
             y: crate::util::lepton::absolute_lepton_axis(impact_ry, self.sub_y),
@@ -360,7 +364,7 @@ pub(crate) fn area_damage_enters(
 
 /// Lift the established whole-Level impact coordinate into native absolute
 /// lepton Z while preserving the exact XY subcell sample on slopes.
-fn air_impact_from_layer_z(
+pub(super) fn air_impact_from_layer_z(
     terrain: Option<&ResolvedTerrainGrid>,
     impact_rx: u16,
     impact_ry: u16,
@@ -452,7 +456,7 @@ impl AoEDamageResult {
         }
     }
 
-    fn push_entity(&mut self, mut event: EntityDamageEvent) {
+    pub(super) fn push_entity(&mut self, mut event: EntityDamageEvent) {
         event.near_center_ic_isolation_eligible = self.isolation_frame.is_some();
         #[cfg(any(test, feature = "test-support"))]
         self.hits.push(event);

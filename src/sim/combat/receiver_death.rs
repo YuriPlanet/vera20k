@@ -817,6 +817,10 @@ fn finish_concrete_death(
             inf_death,
             anim_house,
             inf_death_anim,
+            killing_warhead
+                .as_ref()
+                .map(|(wh, _)| wh.not_human_death_sequence)
+                .unwrap_or(-1),
             rules,
             frame_effects,
         );

@@ -103,6 +103,64 @@ TransactMoney.Display.Offset=0,0       ; two-integer offset
   detonation; `Display=yes` shows the floating amount, filtered by `Houses`,
   anchored at the firer with `AtFirer` and shifted by `Offset` pixels.
 
+## Conversion, weapons, retreat, vision and more prefixes
+
+```ini
+[SOMEWARHEAD]
+Convert0.From=E1,INIT             ; TechnoType list, optional
+Convert0.To=ENGINEER             ; target type, required; first matching pair wins
+Convert0.AffectsHouse=all        ; legacy alias .AffectedHouses
+Convert.From= / Convert.To=      ; legacy form overrides pair 0 or appends
+NotHuman.DeathSequence=-1        ; integer; positive 1..5 clamps to Die1..Die5
+LaunchSW=                        ; [SuperWeaponTypes] index list
+LaunchSW.RealLaunch=no           ; boolean
+LaunchSW.IgnoreInhibitors=no     ; boolean
+LaunchSW.IgnoreDesignators=no    ; boolean
+LaunchSW.DisplayMoney=no         ; boolean
+LaunchSW.DisplayMoney.Houses=all ; AffectedHouse
+LaunchSW.DisplayMoney.Offset=0,0 ; two-integer offset
+SpawnsCrate0.Type=               ; [Powerups] name; i=0 also SpawnsCrate.Type
+SpawnsCrate0.Weight=1            ; weight; i=0 also SpawnsCrate.Weight
+KillWeapon=                      ; WeaponType, fires without a source
+KillWeapon.OnFirer=              ; WeaponType, needs a source
+KillWeapon.AffectsHouse=all       ; legacy alias .AffectsHouses
+KillWeapon.AffectsTarget=all      ; legacy alias .Affects
+KillWeapon.OnFirer.AffectsHouse=all
+KillWeapon.OnFirer.AffectsTarget=all
+AffectsUnderground=no            ; boolean
+Reveal=0                         ; integer; positive area reveal, negative whole-map
+MergeBuildingDamage=             ; nullable boolean, unset inherits [CombatDamage]
+
+[CombatDamage]
+MergeBuildingDamage=no           ; boolean
+```
+
+- `ConvertN` walks numbered pairs in order, matching `From` (omitted means
+  any convertible infantry/unit/aircraft) and converting in place to `To`;
+  `AffectsHouse` filters the firing house, and the legacy unnumbered keys
+  override pair 0.
+- `NotHuman.DeathSequence` selects the death sequence for `NotHuman=yes`
+  infantry: a positive value clamps to 1..5 for `Die1..Die5`; unset or
+  non-positive keeps the stock `Die1`.
+- `LaunchSW` launches superweapons by `[SuperWeaponTypes]` index on
+  detonation, checking funds, inhibitors and designators (Ignore* bypass them);
+  non-`RealLaunch` saves and restores the charge timer, while `RealLaunch`
+  requires an active, ready, non-suspended superweapon.
+- `SpawnsCrate0.Type/Weight` picks a `[Powerups]` name by the Phobos
+  floating-point weighted roll and places that crate at the impact cell,
+  drawing one scenario random value per detonation.
+- `KillWeapon` detonates a weapon in place on the hit target;
+  `KillWeapon.OnFirer` detonates it on the attacker. A victim type suppresses
+  all with `SuppressKillWeapons=yes`, or filters by weapon type through
+  `SuppressKillWeapons.Types`.
+- `AffectsUnderground` makes area damage also hit live, non-invulnerable
+  underground-layer units within the spread.
+- `Reveal` with a positive value reveals the area for the current player (when
+  it controls or allies the firing house); a negative value reveals the whole
+  map for the firing house.
+- `MergeBuildingDamage` merges a building's multiple cell records into one
+  distance-0 hit scaled by the CellSpread distance multipliers.
+
 ## Native sites
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit` (`Ext/WarheadType/Detonate.cpp`)
@@ -136,3 +194,10 @@ TransactMoney.Display.Offset=0,0       ; two-integer offset
 - `sim/combat/receiver_death.rs`: the three `Prevent*Escape` switches.
 - `sim/combat/receiver_call.rs`: Iron Curtain / Force Shield penetration.
 - `sim/reverse_engineering.rs`: warhead-triggered Ares reverse engineering.
+- `sim/superweapon/phobos_launch.rs`: `LaunchSW` launches and display.
+- `sim/crates.rs`: `SpawnsCrate` placement.
+- `sim/world/infantry_death.rs`: `NotHuman.DeathSequence`.
+- `sim/world/shroud_refresh.rs`: `Reveal` area and whole-map reveal.
+- `sim/combat/world_receiver.rs`, `sim/combat/combat_aoe.rs`: `KillWeapon`,
+  `AffectsUnderground` and `MergeBuildingDamage`; `sim/game_entity/type_conversion.rs`:
+  `ConvertN` reuses type conversion.
