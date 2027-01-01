@@ -1892,6 +1892,15 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::UpdateFactoryQueueTail { owner, category } => {
+                    crate::sim::production::trim_build_limit_group_queues(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &mut self.production,
+                        &self.houses,
+                        rules,
+                        owner,
+                        category,
+                    );
                     crate::sim::production::finish_factory_queue_abandon(
                         &mut self.substrate.call_follow_ups,
                         &self.interner,
@@ -1918,6 +1927,15 @@ impl Simulation {
                     category,
                     construction_order,
                 } => {
+                    crate::sim::production::trim_build_limit_group_queues(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &mut self.production,
+                        &self.houses,
+                        rules,
+                        owner,
+                        category,
+                    );
                     crate::sim::production::finish_house_abandon_note(
                         &mut self.substrate.call_follow_ups,
                         &self.interner,

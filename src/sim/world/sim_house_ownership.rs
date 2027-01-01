@@ -785,31 +785,6 @@ impl Simulation {
         self.change_owner_impl_inner(stable_id, new_owner, rules, registry, effects, mind_control);
     }
 
-    /// Change one object's owner through the inherited owner-change authority,
-    /// then run the Phobos `TechnoClass_ChangeHouse_Passenger_SyncOwner` hook
-    /// (`0x701881`, end of `TechnoClass::ChangeOwner`). Native reaches that
-    /// tail once for every object `ChangeOwner` actually changes, including
-    /// each unit in a follower chain; a same-owner call returns before it.
-    fn change_owner_inherited_with_passengers(
-        &mut self,
-        stable_id: u64,
-        new_owner: InternedId,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-        mind_control: bool,
-    ) {
-        let before = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .map(|entity| entity.owner());
-        self.change_owner_inherited(stable_id, new_owner, rules, registry, effects, mind_control);
-        if before.is_some_and(|owner| owner != new_owner) {
-            self.sync_passengers_owner_after_change(stable_id, rules, registry, effects);
-        }
-    }
-
     /// The ChangeHouse hook's cargo walk. The transport's own owner is
     /// already `new_owner`; each living passenger goes through the same
     /// owner-change chokepoint with the rules registry and effects.
@@ -931,7 +906,7 @@ impl Simulation {
             self.free_unit(controller, stable_id, rules, registry, effects);
         }
         if !category.is_unit() {
-            self.change_owner_inherited_with_passengers(
+            self.change_owner_inherited(
                 stable_id,
                 new_owner,
                 rules,
@@ -1008,14 +983,7 @@ impl Simulation {
                     .unwrap()
                     .set_is_unit_follower(true);
             }
-            self.change_owner_inherited_with_passengers(
-                id,
-                new_owner,
-                rules,
-                registry,
-                effects,
-                mind_control,
-            );
+            self.change_owner_inherited(id, new_owner, rules, registry, effects, mind_control);
         }
     }
 
@@ -1800,6 +1768,12 @@ impl Simulation {
                 UninitContext::new(rules).with_effects(effects),
             );
         }
+        // Phobos `TechnoClass_ChangeHouse_Passenger_SyncOwner` (hook
+        // `0x701881`, `Ext/Techno/Hooks.Transport.cpp:44-64`) runs at the end
+        // of `TechnoClass::ChangeOwner`: after the mission half (`0x701849`)
+        // and `UpdateReveal` (`0x70187B`), before the concrete Building/Foot
+        // tails. Every carried object then follows the transport's owner.
+        self.sync_passengers_owner_after_change(stable_id, rules, registry, effects);
         if category.is_structure() {
             // Ares ChangeOwnership_SensorArrayB10016CD0 (hook448C3E) adds the
             // array for the new owner before448C69's primary factory.

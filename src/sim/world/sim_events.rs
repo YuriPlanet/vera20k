@@ -710,6 +710,20 @@ pub enum SimSoundEvent {
         owner: InternedId,
         sw_type: InternedId,
     },
+    /// Phobos `SWTypeExt::ApplyActivatedMessage`/`ApplyActivatedEva`: every
+    /// client chooses the Owner/Allies/Enemies message and EVA group by its
+    /// relation with the firing house.
+    PhobosSuperWeaponActivated {
+        owner: InternedId,
+        sw_type: InternedId,
+    },
+    /// Phobos `SWTypeExt::ApplyLinkedSW` changed at least one linked
+    /// superweapon (granted, readied or reset): the firing house's client
+    /// prints `Message.LinkedSWAcquired` and plays `EVA.LinkedSWAcquired`.
+    PhobosSuperWeaponLinkedAcquired {
+        owner: InternedId,
+        sw_type: InternedId,
+    },
     /// An Ares Lightning Storm's countdown reached a multiple of 225 under
     /// `Lightning.PrintText` (hook 53A6CF, 10037330): every client prints
     /// the type's Message.Launch, with no EVA line.

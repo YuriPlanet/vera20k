@@ -384,6 +384,29 @@ pub(crate) fn weapon_attach_effects_allow(
     firer: Option<&crate::sim::game_entity::GameEntity>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
+    weapon_attach_effects_allow_with_view(
+        interner,
+        Some(alliances),
+        houses_owner,
+        weapon,
+        target,
+        firer,
+        rules,
+    )
+}
+
+/// [`weapon_attach_effects_allow`] for a caller whose live selection world may
+/// not carry the alliance table. Without it, only a same-house match can pass
+/// a house-narrowed gate; the gate itself is still evaluated.
+pub(crate) fn weapon_attach_effects_allow_with_view(
+    interner: &StringInterner,
+    alliances: Option<&HouseAlliances>,
+    houses_owner: &Houses,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    target: Option<&crate::sim::game_entity::GameEntity>,
+    firer: Option<&crate::sim::game_entity::GameEntity>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
     if !rules.phobos() {
         return true;
     }
@@ -440,14 +463,23 @@ pub(crate) fn weapon_attach_effects_allow(
                         instance_house
                     };
                     match (firer_owner, instance_house) {
-                        (Some(source), Some(target)) => crate::sim::combat::can_target_house(
-                            houses,
-                            source,
-                            target,
-                            houses_owner,
-                            alliances,
-                            interner,
-                        ),
+                        (Some(source), Some(target)) => match alliances {
+                            Some(alliances) => crate::sim::combat::can_target_house(
+                                houses,
+                                source,
+                                target,
+                                houses_owner,
+                                alliances,
+                                interner,
+                            ),
+                            None => crate::sim::combat::can_target_house_with_ally(
+                                houses,
+                                source,
+                                target,
+                                houses_owner,
+                                false,
+                            ),
+                        },
                         _ => false,
                     }
                 },

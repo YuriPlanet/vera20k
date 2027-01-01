@@ -665,7 +665,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         EntityCategory::Infantry | EntityCategory::Structure => return None,
     }
     if target_hot.mission().current().known() == Some(MissionType::Selling)
-        || target.parasite().eater().is_some()
+        || entities.parasite(target_id).eater().is_some()
         || target_status.is_warped_out()
         || target_type.is_train
         || target_type.balloon_hover

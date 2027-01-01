@@ -107,6 +107,7 @@ pub(super) fn hash_entity(
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
+    parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -155,7 +156,6 @@ pub(super) fn hash_entity(
     // Foot+694/+698 links, and Foot+6A0 once it has been armed.
     // `limbo_reselect` (+432) is deliberately absent: it is set
     // only for the local player's selection, so peers differ.
-    let parasite = entity.parasite();
     if let Some(class) = parasite.class() {
         b"parasite-v193".hash(hasher);
         class.hash(hasher);

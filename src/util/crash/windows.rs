@@ -27,7 +27,6 @@ const FILE_APPEND_DATA: u32 = 0x0000_0004;
 const FILE_SHARE_READ: u32 = 0x0000_0001;
 const FILE_SHARE_WRITE: u32 = 0x0000_0002;
 const FILE_SHARE_DELETE: u32 = 0x0000_0004;
-const CREATE_ALWAYS: u32 = 2;
 const OPEN_ALWAYS: u32 = 4;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -65,7 +64,7 @@ const MINIDUMP_RICH_FLAGS: u32 = MINIDUMP_NORMAL
     | MINIDUMP_WITH_PROCESS_THREAD_DATA
     | MINIDUMP_WITH_FULL_MEMORY_INFO
     | MINIDUMP_WITH_THREAD_INFO;
-/// Fallback when the richer dump exceeds the size budget.
+/// Fallback when the richer dump fails or exceeds the size budget.
 const MINIDUMP_COMPACT_FLAGS: u32 =
     MINIDUMP_NORMAL | MINIDUMP_WITH_UNLOADED_MODULES | MINIDUMP_WITH_THREAD_INFO;
 const HELPER_WAIT_MS: u32 = 10_000;
@@ -235,7 +234,9 @@ unsafe extern "system" {
         new_position: *mut i64,
         method: u32,
     ) -> i32;
+    fn SetEndOfFile(handle: *mut c_void) -> i32;
     fn GetLastError() -> u32;
+    fn SetLastError(error: u32);
     fn Sleep(milliseconds: u32);
 
     fn CreateFileMappingW(
@@ -316,10 +317,13 @@ fn wide_path(path: &Path) -> Vec<u16> {
 /// point. The returned handle has already been checked through
 /// `GetFileInformationByHandle`, so it is safe to write through even if the
 /// path is replaced after this call.
+///
+/// `truncate` empties the file only after that check: `CREATE_ALWAYS` replaces
+/// a link with a new file before anything can look at it.
 unsafe fn open_plain_file_handle(
     path: &[u16],
     access: u32,
-    creation: u32,
+    truncate: bool,
 ) -> Result<*mut c_void, u32> {
     let handle = unsafe {
         CreateFileW(
@@ -327,7 +331,7 @@ unsafe fn open_plain_file_handle(
             access,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             std::ptr::null_mut(),
-            creation,
+            OPEN_ALWAYS,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
             std::ptr::null_mut(),
         )
@@ -350,13 +354,20 @@ unsafe fn open_plain_file_handle(
         }
         return Err(ERROR_ACCESS_DENIED);
     }
+    // A new handle points at the start of the file, so this leaves it empty.
+    if truncate && unsafe { SetEndOfFile(handle) } == 0 {
+        let error = unsafe { GetLastError() };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return Err(error);
+    }
     Ok(handle)
 }
 
 fn open_append(path: &Path, truncate: bool) -> Option<*mut c_void> {
     let path = wide_path(path);
-    let creation = if truncate { CREATE_ALWAYS } else { OPEN_ALWAYS };
-    unsafe { open_plain_file_handle(&path, GENERIC_WRITE | FILE_APPEND_DATA, creation) }.ok()
+    unsafe { open_plain_file_handle(&path, GENERIC_WRITE | FILE_APPEND_DATA, truncate) }.ok()
 }
 
 fn handle_from_atomic(value: &AtomicIsize) -> Option<*mut c_void> {
@@ -446,26 +457,46 @@ unsafe fn write_minidump_to(
     process_id: u32,
     exception_param: *mut c_void,
 ) -> (i32, u32, u32, u64) {
+    unsafe {
+        write_minidump_with(
+            wide_path,
+            exception_param,
+            |file, flags, exception_param| {
+                MiniDumpWriteDump(
+                    process,
+                    process_id,
+                    file,
+                    flags,
+                    exception_param,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            },
+        )
+    }
+}
+
+/// Run the rich dump pass and fall back to compact when it fails or is too
+/// large. `write_dump` receives the open file handle, flags and exception
+/// parameter and returns whether `MiniDumpWriteDump` succeeded.
+unsafe fn write_minidump_with(
+    wide_path: &[u16],
+    exception_param: *mut c_void,
+    mut write_dump: impl FnMut(*mut c_void, u32, *mut c_void) -> i32,
+) -> (i32, u32, u32, u64) {
+    let mut rich_failure = None;
     for (pass, flags) in [MINIDUMP_RICH_FLAGS, MINIDUMP_COMPACT_FLAGS]
         .into_iter()
         .enumerate()
     {
-        let file = match unsafe { open_plain_file_handle(wide_path, GENERIC_WRITE, CREATE_ALWAYS) }
-        {
+        let file = match unsafe { open_plain_file_handle(wide_path, GENERIC_WRITE, true) } {
             Ok(file) => file,
-            Err(error) => return (-1, flags, error, 0),
+            Err(error) => {
+                let (flags, error) = rich_failure.unwrap_or((flags, error));
+                return (-1, flags, error, 0);
+            }
         };
-        let ok = unsafe {
-            MiniDumpWriteDump(
-                process,
-                process_id,
-                file,
-                flags,
-                exception_param,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
+        let ok = write_dump(file, flags, exception_param);
         let error = if ok == 0 {
             unsafe { GetLastError() }
         } else {
@@ -480,6 +511,14 @@ unsafe fn write_minidump_to(
             unsafe {
                 let _ = DeleteFileW(wide_path.as_ptr());
             }
+            // The rich pass sometimes fails with ERROR_PARTIAL_COPY. The
+            // compact pass reads much less memory, so it can still succeed; if
+            // it does not, the first error is the one worth reporting.
+            if pass == 0 {
+                rich_failure = Some((flags, error));
+                continue;
+            }
+            let (flags, error) = rich_failure.unwrap_or((flags, error));
             return (-1, flags, error, 0);
         }
         if sized && size as u64 > super::MAX_MINIDUMP_BYTES {
@@ -1951,6 +1990,97 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn write_test_dump_bytes(handle: *mut c_void, bytes: &[u8]) {
+        let mut written = 0u32;
+        let ok = unsafe {
+            WriteFile(
+                handle,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(ok != 0 && written == bytes.len() as u32);
+    }
+
+    #[test]
+    fn failed_rich_dump_is_retried_compact() {
+        let _serial = serialize_minidump_test();
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-minidump-retry-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minidump.dmp");
+        let wide = wide_path(&path);
+        let passes = std::cell::Cell::new(0u32);
+        let (status, flags, error, size) = unsafe {
+            write_minidump_with(&wide, std::ptr::null_mut(), |file, flags, _| {
+                let pass = passes.get();
+                passes.set(pass + 1);
+                match pass {
+                    0 => {
+                        assert_eq!(flags, MINIDUMP_RICH_FLAGS);
+                        write_test_dump_bytes(file, b"partial rich dump");
+                        SetLastError(0x8007_012B);
+                        0
+                    }
+                    1 => {
+                        assert_eq!(flags, MINIDUMP_COMPACT_FLAGS);
+                        write_test_dump_bytes(file, b"compact");
+                        1
+                    }
+                    _ => panic!("unexpected dump pass"),
+                }
+            })
+        };
+        assert_eq!(passes.get(), 2);
+        assert_eq!(
+            (status, flags, error, size),
+            (2, MINIDUMP_COMPACT_FLAGS, 0, 7)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"compact");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn two_failed_dump_passes_report_the_rich_error() {
+        let _serial = serialize_minidump_test();
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-minidump-both-fail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minidump.dmp");
+        let wide = wide_path(&path);
+        let passes = std::cell::Cell::new(0u32);
+        let (status, flags, error, size) = unsafe {
+            write_minidump_with(&wide, std::ptr::null_mut(), |file, _flags, _| {
+                let pass = passes.get();
+                passes.set(pass + 1);
+                write_test_dump_bytes(file, b"incomplete");
+                SetLastError(if pass == 0 { 0x8007_012B } else { 5 });
+                0
+            })
+        };
+        assert_eq!(passes.get(), 2);
+        assert_eq!(
+            (status, flags, error, size),
+            (-1, MINIDUMP_RICH_FLAGS, 0x8007_012B, 0)
+        );
+        assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn crash_helper_timeout_fallback_uses_a_separate_dump_file() {
         assert_eq!(fallback_dump_filename(false), "minidump.dmp");
@@ -2083,9 +2213,7 @@ mod tests {
         let subdir = dir.join("subdir");
         std::fs::create_dir(&subdir).unwrap();
         let wide_subdir = wide_path(&subdir);
-        assert!(
-            unsafe { open_plain_file_handle(&wide_subdir, GENERIC_WRITE, CREATE_ALWAYS) }.is_err()
-        );
+        assert!(unsafe { open_plain_file_handle(&wide_subdir, GENERIC_WRITE, true) }.is_err());
 
         let outside = dir.join("outside.txt");
         std::fs::write(&outside, b"keep me").unwrap();
@@ -2094,15 +2222,17 @@ mod tests {
             let wide_link = wide_path(&link);
             assert!(
                 unsafe {
-                    open_plain_file_handle(
-                        &wide_link,
-                        GENERIC_WRITE | FILE_APPEND_DATA,
-                        CREATE_ALWAYS,
-                    )
+                    open_plain_file_handle(&wide_link, GENERIC_WRITE | FILE_APPEND_DATA, true)
                 }
                 .is_err()
             );
             assert!(open_append(&link, false).is_none());
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
             assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
         }
 
@@ -2115,6 +2245,14 @@ mod tests {
             let _ = CloseHandle(handle);
         }
         assert_eq!(std::fs::read_to_string(&regular).unwrap(), "old+new");
+
+        let handle = open_append(&regular, true).expect("open regular file");
+        write_raw(Some(handle), b"fresh");
+        unsafe {
+            let _ = FlushFileBuffers(handle);
+            let _ = CloseHandle(handle);
+        }
+        assert_eq!(std::fs::read_to_string(&regular).unwrap(), "fresh");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

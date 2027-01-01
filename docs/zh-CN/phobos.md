@@ -78,6 +78,7 @@ lang: zh-CN
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
 - 船厂瞄准点：射向建筑的炮弹和攻击指示线瞄准其 `TargetCoordOffset=` 指定的点（原版规则中为三座船厂），而不是建筑中心
+- [激光尾迹（LaserTrail）](phobos-laser-trail.md)（`[LaserTrailTypes]`、`LaserTrailN.*`、`LaserTrail.Types`）
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
 - Jumpjet 倾斜：降落后的 Jumpjet 车辆随所在坡面倾斜，受爆炸震动时会摇晃，射击的发出点也随之变化。被击落时仍只有设置了 `TiltCrashJumpjet=yes` 的单位会翻滚
@@ -102,6 +103,7 @@ lang: zh-CN
 - [建筑部署开火](phobos-building-deploy-fire.md)（`DeployFire`、`DeployFireWeapon` 与 `DeployFireDelay` 让建筑在 `Unload` 对自身格开火）
 - [建造期间禁用 AlphaImage](phobos-building-no-alpha-image-on-buildup.md)（全局与建筑类型 `NoAlphaImageOnBuildup` 在建造动画期间隐藏 AlphaImage）
 - [自定义出售建造动画长度](phobos-sell-buildup-length.md)（`SellBuildupLength` 改变被出售的 `UndeploysInto=` 建筑播放多少帧建造动画）
+- [自定义盖特降档逻辑](phobos-rate-down.md)（`RateDown.Delay`、`RateDown.Reset` 与 `RateDown.Cover.*` 自定义盖特降档）
 - [工厂限制与 MultipleFactory](phobos-factory-plant-restrictions.md)（`ExcludeFromMultipleFactoryBonus` 与 `FactoryPlant.AllowTypes`/`DisallowTypes`/`MaxCount`）
 - [泰伯利亚藤蔓与藤蔓洞](phobos-veins-weeds.md)（`Weeder=` 采集与储存、侧边栏藤蔓总量、`UseWeeds` 超武，以及 TS 藤蔓洞的生长、收缩、嘴部状态、喷气与攻击动画）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）
@@ -138,6 +140,7 @@ lang: zh-CN
 - [火焰粒子目标与气体漂浮](phobos-particle-rotation-gas.md)（粒子系统的 `AdjustTargetCoordsOnRotation`，以及气体粒子类型上的 `Gas.MaxDriftSpeed`）
 - [武装建筑警戒重试延迟](phobos-guard-retry-delay.md)（`BuildingGuardRetryDelay` 全局与 `GuardRetryDelay` 按建筑类型替换武装 `Mission_Guard` 的 AARate 等待）
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
+- [建造上限组](phobos-build-limit-group.md)（`BuildLimitGroup.Types`、`Nums`、`Factor`、`ContentIfAnyMatch`、`NotBuildableIfQueueMatch` 与 `ExtraLimit.*`）
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）
 - [储存的矿石类型](phobos-harvester.md#储存的矿石类型)（`Storage.TiberiumIndex` 让 `Refinery.UseStorage` 建筑存入指定矿石槽）
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）
@@ -201,6 +204,7 @@ lang: zh-CN
 - [接近目标时直接追击](phobos-approach-target-pursuit.md)（`ApproachTarget.PursuitTarget` 把目标本身设为目的地，`ApproachTarget.StopWhenInRange` 在射程内立即停下，含旧别名）
 - [围墙链式伤害](phobos-adjacent-wall-damage.md)（`[CombatDamage] AdjacentWallDamage=` 决定围墙在倒数第二个受损阶段传给四个相连邻格的伤害）
 - [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay` 范围、`DiskLaser.Radius`、`Bolt.Disable1..3`/`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
+- [多武器、武器语音与传送武器](phobos-multiweapon.md)（`MultiWeapon`、`MultiWeapon.SelectCount`、`MultiWeapon.IsSecondary`、`VoiceWeaponNAttack`/`VoiceEliteWeaponNAttack`、`WarpInWeapon`、`WarpInMinRangeWeapon`、`WarpInWeapon.UseDistanceAsDamage` 与 `WarpOutWeapon`）
 - [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual]` 与按弹头的 `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`，以及 `CombatLightChance` 和 `CLIsBlack`）
 - [自定义电弧](phobos-electric-bolt.md)（`Bolt.Disable1/2/3`、`Bolt.Arcs`、`Bolt.Duration`、`Bolt.FollowFLH`，以及全局和按武器的 `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`）
 - [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）

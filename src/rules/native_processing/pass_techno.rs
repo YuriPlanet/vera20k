@@ -42,7 +42,7 @@ impl RulesPassProcessor {
                 let native_stored_id = member.native_stored_id.clone();
                 let effective = member.body.clone();
                 self.family_mut(family)[index].read_object_sound(&raw, fixed_sounds);
-                self.process_techno_base(family, index, &raw);
+                self.process_techno_base(family, index, &raw, fixed_sounds);
                 // Ares TechnoTypeClass_LoadFromINI_EarlyReader10041DC0
                 // replaces lea edi,[ebp+CB8] at715320, then resumes715326.
                 // Reading its isolated pointer in either mode also lets a
@@ -307,6 +307,13 @@ impl RulesPassProcessor {
                 if ares_way {
                     self.process_factory_owners(family, index, &raw);
                 }
+                // Phobos TechnoTypeExt reads DesignatorRange/InhibitorRange
+                // from the same TechnoType section; keep them available when
+                // Phobos plays without Ares, without letting the shared keys
+                // decide either extension switch on their own.
+                self.family_mut(family)[index]
+                    .super_weapon_techno
+                    .read_phobos_shared_pass(&raw);
                 if ares_way {
                     use crate::rules::ares_driver::OperatorRequirement;
                     let _ares = crate::rules::ares_switch::ares_reads();
@@ -437,14 +444,29 @@ impl RulesPassProcessor {
                 }
                 match family {
                     RulesTypeFamily::Building => {
-                        if ares_way
-                            && let Some(supers) = self.resolve_existing_list_from(
+                        let supers = if ares_way {
+                            self.resolve_existing_list_from(
                                 &raw,
                                 "SuperWeapons",
                                 RulesTypeFamily::SuperWeapon,
                                 2048,
                             )
-                        {
+                        } else {
+                            // Phobos `BuildingTypeExt::LoadFromINIFile`
+                            // (`Ext/BuildingType/Body.cpp:830-838`) reads Ares'
+                            // `SuperWeapons=` list even when Ares itself is not
+                            // driving the rules pass. It is a shared key: reading
+                            // it alone must not turn Phobos on.
+                            crate::rules::phobos_switch::phobos_shared_key_read(|| {
+                                self.resolve_existing_list_from(
+                                    &raw,
+                                    "SuperWeapons",
+                                    RulesTypeFamily::SuperWeapon,
+                                    2048,
+                                )
+                            })
+                        };
+                        if let Some(supers) = supers {
                             // BuildingTypeExt1000E71B ->1000EC70: ordered
                             // lookup-only ID vector, missing/empty retains,
                             // unknown tokens are skipped, registered sentinel IDs
@@ -977,7 +999,13 @@ impl RulesPassProcessor {
         self.family_mut(family)[index].factory_owners = Some(state);
     }
 
-    fn process_techno_base(&mut self, family: RulesTypeFamily, index: usize, raw: &IniSection) {
+    fn process_techno_base(
+        &mut self,
+        family: RulesTypeFamily,
+        index: usize,
+        raw: &IniSection,
+        fixed_sounds: &SoundRegistry,
+    ) {
         let ares_way = crate::rules::ares_switch::ares_way();
         // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads
         // `Grinding.Weapon=` through `Valueable<WeaponTypeClass*>`; its
@@ -1039,6 +1067,7 @@ impl RulesPassProcessor {
 
         // TechnoType ReadINI 0x0071284A..0x00712AAD. IsChargeTurret, read at
         // 0x0071287E between WeaponCount and ClearAllWeapons, is GunnerTurrets'.
+        let phobos_read_enabled = self.phobos_art_image_swap;
         let mut slots = std::mem::take(&mut self.family_mut(family)[index].weapon_slots);
         slots.turret_count = raw.read_int("TurretCount", slots.turret_count);
         // Clamped to VERA's bound (`WEAPON_COUNT_LIMIT`): the slot loop below
@@ -1047,24 +1076,47 @@ impl RulesPassProcessor {
             .read_int("WeaponCount", slots.weapon_count)
             .min(crate::rules::object_type::WEAPON_COUNT_LIMIT);
         slots.clear_all_weapons = raw.read_bool("ClearAllWeapons", slots.clear_all_weapons);
-        // Final launch and INI switches also govern the weapon key layout.
-        if self.phobos_art_image_swap {
+        let read_multi_weapon = if phobos_read_enabled {
+            // Phobos hook 0x7128B2: MultiWeapon makes ReadMultiWeapon true
+            // without a native turret; a change clears Weapon[0/1] before this
+            // pass reads either the WeaponX or Primary/Secondary path.
             slots.multi_weapon = crate::rules::phobos_switch::phobos_read(|| {
                 raw.read_phobos_bool("MultiWeapon", slots.multi_weapon)
             });
-            slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
-                raw.read_phobos_nullable_int("MultiWeapon.SelectCount", slots.multi_weapon_select_count)
-            });
-            if let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
-                raw.read_phobos_int_list("MultiWeapon.IsSecondary")
-            }) {
-                slots.multi_weapon_is_secondary = indices;
+            let read_multi_weapon = slots.turret_count > 0 || slots.multi_weapon;
+            if slots.read_multi_weapon != read_multi_weapon {
+                slots.primary_index = None;
+                slots.base[0] = None;
+                slots.base[1] = None;
+                slots.elite[0] = None;
+                slots.elite[1] = None;
+                slots.read_multi_weapon = read_multi_weapon;
             }
+            if slots.multi_weapon {
+                slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
+                    raw.read_phobos_nullable_int(
+                        "MultiWeapon.SelectCount",
+                        slots.multi_weapon_select_count,
+                    )
+                });
+                if slots.weapon_count > 0
+                    && let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
+                        raw.read_phobos_int_list("MultiWeapon.IsSecondary")
+                    })
+                {
+                    slots.multi_weapon_is_secondary = indices;
+                }
+            } else {
+                slots.multi_weapon_is_secondary.clear();
+            }
+            read_multi_weapon
         } else {
             slots.multi_weapon = false;
             slots.multi_weapon_select_count = None;
             slots.multi_weapon_is_secondary.clear();
-        }
+            slots.read_multi_weapon = false;
+            false
+        };
         let uses_numbered = slots.uses_numbered_weapons();
         let mut read_slot = |processor: &mut Self, key: &str, capacity, primary: bool| {
             let weapon =
@@ -1168,6 +1220,57 @@ impl RulesPassProcessor {
                 .primary_index
                 .is_some_and(|i| self.families[&RulesTypeFamily::Weapon][i].weapon.damage > 0),
         );
+        // Phobos `ParseVoiceWeaponAttacks` (`Body.cpp`): voice vectors persist
+        // across passes, are cleared while `ReadMultiWeapon` is false, are
+        // trimmed to WeaponCount, and only a new slot inherits the current
+        // pass's normal voice; an existing slot keeps its earlier elite voice.
+        if phobos_read_enabled {
+            let voice_count = usize::try_from(slots.weapon_count.max(0)).unwrap_or(0);
+            crate::rules::phobos_switch::phobos_read(|| {
+                let _ = raw.read_name("VoiceIFVRepair", 0x800);
+                if !read_multi_weapon {
+                    slots.phobos_voice_weapon_attacks.clear();
+                    slots.phobos_voice_elite_weapon_attacks.clear();
+                    return;
+                }
+                slots.phobos_voice_weapon_attacks.truncate(voice_count);
+                slots
+                    .phobos_voice_elite_weapon_attacks
+                    .truncate(voice_count);
+                for slot in 0..voice_count {
+                    let normal = raw
+                        .read_name(&format!("VoiceWeapon{}Attack", slot + 1), 0x800)
+                        .and_then(|name| fixed_sounds.resolve_nullable_reference(name));
+                    let elite = raw
+                        .read_name(&format!("VoiceEliteWeapon{}Attack", slot + 1), 0x800)
+                        .and_then(|name| fixed_sounds.resolve_nullable_reference(name));
+                    if slots.phobos_voice_weapon_attacks.len() > slot {
+                        if let Some(resolved) = normal {
+                            slots.phobos_voice_weapon_attacks[slot] = resolved;
+                        }
+                        if let Some(resolved) = elite {
+                            slots.phobos_voice_elite_weapon_attacks[slot] = resolved;
+                        }
+                    } else {
+                        let normal_value = normal.unwrap_or(None);
+                        slots.phobos_voice_weapon_attacks.push(normal_value.clone());
+                        slots
+                            .phobos_voice_elite_weapon_attacks
+                            .push(elite.unwrap_or(normal_value));
+                    }
+                }
+            });
+        } else {
+            slots.phobos_voice_weapon_attacks.clear();
+            slots.phobos_voice_elite_weapon_attacks.clear();
+        }
+        if phobos_read_enabled {
+            crate::rules::phobos_switch::phobos_read(|| {
+                slots.phobos_weapon_selection.read_ini(raw);
+            });
+        } else {
+            slots.phobos_weapon_selection = Default::default();
+        }
         self.family_mut(family)[index].weapon_slots = slots;
         // Phobos `TechnoTypeExt::LoadFromINIFile` reads `WeaponGroupAs1..N`
         // after the type body's `WeaponCount`; only a `Gunner` type reads
@@ -1178,6 +1281,58 @@ impl RulesPassProcessor {
                 .gunner_turrets
                 .read_weapon_group_as(raw, weapon_count)
         });
+        // Phobos `TechnoTypeExt::LoadFromINIFile` WarpIn/WarpOut weapons and
+        // their `UseDistanceAsDamage` switch (DevBuild#28 removed FireAsSelf).
+        // `WarpInWeapon`/`WarpOutWeapon` are `Valueable` (`.Read<true>`), while
+        // `WarpInMinRangeWeapon` is `Nullable`.
+        let use_distance = self.family_mut(family)[index]
+            .techno_references
+            .warp_in_weapon_use_distance_as_damage;
+        let (warp_in, warp_min, warp_out, use_distance) = if phobos_read_enabled {
+            crate::rules::phobos_switch::phobos_read(|| {
+                let warp_in = self.resolve_scalar_valueable_from(
+                    raw,
+                    "WarpInWeapon",
+                    RulesTypeFamily::Weapon,
+                    0x80,
+                );
+                let warp_min = self.resolve_scalar_clearing_from(
+                    raw,
+                    "WarpInMinRangeWeapon",
+                    RulesTypeFamily::Weapon,
+                    0x80,
+                );
+                let warp_out = self.resolve_scalar_valueable_from(
+                    raw,
+                    "WarpOutWeapon",
+                    RulesTypeFamily::Weapon,
+                    0x80,
+                );
+                let use_distance =
+                    raw.read_phobos_bool("WarpInWeapon.UseDistanceAsDamage", use_distance);
+                (warp_in, warp_min, warp_out, use_distance)
+            })
+        } else {
+            (None, None, None, use_distance)
+        };
+        let references = &mut self.family_mut(family)[index].techno_references;
+        if phobos_read_enabled {
+            if let Some(weapon) = warp_in {
+                references.warp_in_weapon = weapon;
+            }
+            if let Some(weapon) = warp_min {
+                references.warp_in_min_range_weapon = weapon;
+            }
+            if let Some(weapon) = warp_out {
+                references.warp_out_weapon = weapon;
+            }
+            references.warp_in_weapon_use_distance_as_damage = use_distance;
+        } else {
+            references.warp_in_weapon = None;
+            references.warp_in_min_range_weapon = None;
+            references.warp_out_weapon = None;
+            references.warp_in_weapon_use_distance_as_damage = false;
+        }
 
         // Ares reads Dock at 0x7125DF instead (above).
         if !ares_way

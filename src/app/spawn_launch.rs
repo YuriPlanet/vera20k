@@ -430,6 +430,8 @@ pub(super) fn unhosted_network_rules(
     let mut rules = crate::skirmish_launch::HostRules::from_own(own);
     rules.building_production_queue = false;
     rules.automation_allowed = false;
+    // A launch without a room has no host to share the economy settings.
+    rules.clear_economy_overrides();
     rules
 }
 
@@ -1176,6 +1178,17 @@ mod tests {
     use super::*;
     use crate::app::frontend::spawn_ini::{SpawnGame, SpawnRequest};
     use crate::util::time::Instant;
+
+    #[test]
+    fn unhosted_network_launch_keeps_skirmish_economy_local() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_crate_minimum(64);
+        own.set_tiberium_value_percent(0);
+        own.set_terrain_deformation(true);
+        let rules = unhosted_network_rules(&own);
+        assert!(!rules.has_economy_overrides());
+        assert!(rules.terrain_deformation);
+    }
 
     #[test]
     fn a_slow_plan_goes_linearly_between_its_points_and_holds_after() {

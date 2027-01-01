@@ -125,7 +125,7 @@ fn checked_configure(device: &wgpu::Device, configure: impl FnOnce()) -> Result<
         if invalid_surface(&error) {
             return Err(error.into());
         }
-        super::fatal_gpu_error(error);
+        super::fatal_gpu_error(error, Some(device));
     }
     Ok(())
 }

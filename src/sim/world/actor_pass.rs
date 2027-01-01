@@ -172,7 +172,7 @@ fn stationary_move(
         || entities.invulnerability_at(slot).is_some()
         || entities.berserk_is_active_at(slot)
         || entity.veterancy.rank_changed()
-        || entity.parasite().is_infested()
+        || entities.parasite_at(slot).is_infested()
         || entities.voxel_recoil_moves_at(slot)
         || entities.rocking_updates_at(slot)
     {

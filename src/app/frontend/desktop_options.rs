@@ -286,13 +286,30 @@ pub(super) fn run(
     crate::render::hd_art::refresh_pack_available();
     let window = player_launch_window_size(loaded.startup_shell_screen);
     let copilots_dirs = config.paths.copilots_dirs();
-    let devices = controls::Devices::new(
+    let mut devices = controls::Devices::new(
         &request.displays,
         window.width as u32,
         window.height as u32,
         &copilots_dirs,
     );
-    let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
+    let depends_on_maps = devices.copilots.is_empty() && !devices.other_automation;
+    if depends_on_maps && !before.automation_allowed() {
+        devices.other_automation = installed_map_ui(&config, &before, active.as_ref());
+    }
+    let (after, mut rows) = controls::edit(&before, &request.changes, &devices)?;
+    // Validate edits against what the player saw. Apply can change which map
+    // includes are active, or revoke the permission that kept the row visible.
+    if depends_on_maps && !after.automation_allowed()
+        && (before.automation_allowed() || before.ares() != after.ares()
+            || before.ra2_mode() != after.ra2_mode())
+    {
+        config.use_ra2_mode(after.ra2_mode());
+        let available = installed_map_ui(&config, &after, active.as_ref());
+        if available != devices.other_automation {
+            devices.other_automation = available;
+            rows = controls::edit(&after, &BTreeMap::new(), &devices)?.1;
+        }
+    }
     // Snapshot optional mod profile context read-only before `keyboard::edit`
     // consumes `active` (a packaged mod's prepared directory drops with it).
     let sync_profiles = before.play_profiles_enabled() && !request.changes.is_empty();
@@ -335,6 +352,38 @@ pub(super) fn run(
         "rulesChanged": rules_changed, "installed":installed, "screens":devices.screens,
     }))?;
     Ok(result)
+}
+
+/// Inspect the same map sources and root INI as the game without building
+/// the rest of its rules or writing to the player's Maps directory.
+fn installed_map_ui(
+    config: &GameConfig,
+    profile: &RetailOptionsProfile,
+    active: Option<&mods::ActiveMod>,
+) -> bool {
+    use crate::sim::ext_modules::MapUi;
+    let Ok((mut assets, _resources)) = crate::app::spawn_probe::open_probe_assets(
+        config,
+        RetailStartupOptions::default().media_archive_mode,
+        active,
+        profile.ares(),
+        profile.kratos(),
+        profile.phobos(),
+    ) else {
+        return false;
+    };
+    let Ok(root) = crate::rules::retail_sources::select_ini(&assets, assets.ini_roots().rules()) else {
+        return false;
+    };
+    if MapUi::read(&root.ini) == MapUi::No {
+        return false;
+    }
+    let _ = assets.register_neutral_archives();
+    crate::map::scenario_sources::installed_maps_have_ui(
+        &config.paths.ra2_dir,
+        &mut assets,
+        &config.paths.downloaded_maps_dir(),
+    )
 }
 
 #[cfg(all(test, tests_app_frontend))]

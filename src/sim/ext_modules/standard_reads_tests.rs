@@ -3997,9 +3997,8 @@ fn standard_parasite_and_tank_bunker_facts_are_own_only() {
         0, 0, BotSeatPolicy::StandardPlayer));
     sim.install_bunker_link_for_test(pad, unit, &rules);
     sim.entities_mut_for_test()
-        .get_mut(unit)
+        .parasite_mut(unit)
         .unwrap()
-        .parasite_mut()
         .set_eater_for_test(Some(999_999));
     let parasite = property_id("HasParasite").expect("HasParasite ABI");
     let tank_bunker = property_id("TankBunker").expect("TankBunker ABI");
@@ -7357,9 +7356,8 @@ fn standard_parasite_reach_against_is_visible_parasite_compatibility_pair() {
     // Hidden infection state on a visible foreign victim must not change the pair
     // answer: still Unknown (absent from both Eq1 and Eq0).
     sim.entities_mut_for_test()
-        .get_mut(enemy_victim)
-        .expect("visible enemy victim")
-        .parasite_mut()
+        .parasite_mut(enemy_victim)
+        .unwrap()
         .set_eater_for_test(Some(attacker));
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (p1, s1) = host.find(&query(1), 64).unwrap();
@@ -7372,9 +7370,8 @@ fn standard_parasite_reach_against_is_visible_parasite_compatibility_pair() {
     });
     // Hidden tank-bunker installation state must likewise leave the pair Unknown.
     sim.entities_mut_for_test()
-        .get_mut(enemy_victim)
-        .expect("visible enemy victim")
-        .parasite_mut()
+        .parasite_mut(enemy_victim)
+        .unwrap()
         .set_eater_for_test(None);
     sim.entities_mut_for_test()
         .get_mut(enemy_victim)
@@ -7541,9 +7538,8 @@ fn standard_can_engage_by_and_c4_plantable_by_are_own_visible_pairs() {
     // ordinary long-range non-parasitic Pistol stays public 1; short-range gun
     // stays Unknown (absent from Eq1 and Eq0).
     sim.entities_mut_for_test()
-        .get_mut(enemy_mtnk)
-        .expect("visible enemy tank")
-        .parasite_mut()
+        .parasite_mut(enemy_mtnk)
+        .unwrap()
         .set_eater_for_test(Some(seal));
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (p1, s1) = host.find(&pair_query(seal, engage_prop, 1), 64).unwrap();
@@ -7558,9 +7554,8 @@ fn standard_can_engage_by_and_c4_plantable_by_are_own_visible_pairs() {
         }
     });
     sim.entities_mut_for_test()
-        .get_mut(enemy_mtnk)
-        .expect("visible enemy tank")
-        .parasite_mut()
+        .parasite_mut(enemy_mtnk)
+        .unwrap()
         .set_eater_for_test(None);
     sim.entities_mut_for_test()
         .get_mut(enemy_mtnk)
@@ -7750,9 +7745,8 @@ fn standard_target_destination_deployed_are_own_only_and_new_pairs_visible_safe(
     // change the pair answer: long-range Pistol stays public 1; short-range gun
     // stays Unknown (absent from Eq1 and Eq0).
     sim.entities_mut_for_test()
-        .get_mut(enemy_visible)
-        .expect("visible enemy")
-        .parasite_mut()
+        .parasite_mut(enemy_visible)
+        .unwrap()
         .set_eater_for_test(Some(tank));
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         let (p1, s1) = host.find(&pair_query(turret, fire_by_prop, 1), 64).unwrap();
@@ -7767,9 +7761,8 @@ fn standard_target_destination_deployed_are_own_only_and_new_pairs_visible_safe(
         }
     });
     sim.entities_mut_for_test()
-        .get_mut(enemy_visible)
-        .expect("visible enemy")
-        .parasite_mut()
+        .parasite_mut(enemy_visible)
+        .unwrap()
         .set_eater_for_test(None);
     sim.entities_mut_for_test()
         .get_mut(enemy_visible)
@@ -10605,9 +10598,8 @@ fn round31_first_batch_contract_truthfulness_and_acl() {
             scene
                 .sim
                 .entities_mut_for_test()
-                .get_mut(own)
+                .parasite_mut(own)
                 .unwrap()
-                .parasite_mut()
                 .set_eater_for_test(eater);
             scene
                 .sim
@@ -10628,9 +10620,8 @@ fn round31_first_batch_contract_truthfulness_and_acl() {
         for (holder, named) in [(None, 0), (Some(eater), eater as i64)] {
             open.sim
                 .entities_mut_for_test()
-                .get_mut(victim)
+                .parasite_mut(victim)
                 .unwrap()
-                .parasite_mut()
                 .set_eater_for_test(holder);
             for source in [ModuleSource::Bot(0), ModuleSource::Map, ModuleSource::Mod] {
                 open.sim.with_module_host(&open.rules, source, |host| {

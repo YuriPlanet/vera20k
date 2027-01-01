@@ -94,15 +94,14 @@ use super::combat_targeting::AttackerSnapshot;
 #[cfg(test)]
 use super::combat_weapon::get_weapon;
 use super::combat_weapon::{
-    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts,
-    attacker_facts_with_gattling_stage,
+    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts_with_gattling_stage,
     controlled_transport_house,
     current_weapon, fixed_weapon_index_with_slots, get_weapon_against, is_ally_by_object, is_armed,
     is_occupied, occupied_reach_cells_upgraded, passive_scan_class_bits,
-    primary_warhead_spares_medium_and_wood, resolve_selected_weapon, resolve_weapon_index_against,
-    selected_weapon, selected_weapon_from_type, techno_target_facts, weapon_record_against,
-    what_weapon_should_i_use,
+    primary_warhead_spares_medium_and_wood, resolve_weapon_index_against, selected_weapon,
+    selected_weapon_from_type, techno_target_facts, weapon_record_against,
 };
+use super::phobos_multiweapon::{WeaponSelectionWorld, what_weapon_should_i_use_with_world};
 use super::threat_mask::{self, InfantryScanner};
 use super::threat_range::{PhobosTargetType, ScanMission, ScanRange, scan_range};
 use crate::map::cell_index::{
@@ -370,6 +369,7 @@ pub(crate) fn calculate_threat_score(
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
     alliances: Option<&HouseAlliances>,
+    world: Option<&WeaponSelectionWorld<'_>>,
     coefficients: ThreatCoefficients,
     reference: ThreatReference,
     scorer_enemy_house: Option<InternedId>,
@@ -388,6 +388,7 @@ pub(crate) fn calculate_threat_score(
         interner,
         terrain,
         alliances,
+        world,
         coefficients,
         reference,
         scorer_enemy_house,
@@ -395,6 +396,7 @@ pub(crate) fn calculate_threat_score(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn calculate_threat_score_prepared(
     entities: &EntityStore,
     scorer: &ThreatScorer<'_>,
@@ -403,6 +405,7 @@ pub(crate) fn calculate_threat_score_prepared(
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
     alliances: Option<&HouseAlliances>,
+    world: Option<&WeaponSelectionWorld<'_>>,
     coefficients: ThreatCoefficients,
     reference: ThreatReference,
     scorer_enemy_house: Option<InternedId>,
@@ -447,8 +450,9 @@ pub(crate) fn calculate_threat_score_prepared(
         frame,
         rules,
         interner,
-    );
-    let scorer_weapon = resolve_selected_weapon(
+    )
+    .with_health(candidate_health.current());
+    let scorer_weapon = crate::sim::combat::phobos_multiweapon::resolve_selected_weapon_with_world(
         rules,
         scorer.scorer,
         pair.scorer_type,
@@ -461,6 +465,9 @@ pub(crate) fn calculate_threat_score_prepared(
         Some(&candidate_as_target),
         entities,
         interner,
+        terrain,
+        alliances,
+        world,
     );
     threat_score(
         &pair,
@@ -470,10 +477,42 @@ pub(crate) fn calculate_threat_score_prepared(
         rules,
         interner,
         terrain,
+        alliances,
+        world,
         coefficients,
         reference,
         scorer_enemy_house,
     )
+}
+
+/// Scanner-as-target facts reused across a scan's candidate scores. Phobos
+/// health thresholds read the scanner's live health, so it must match
+/// [`calculate_threat_score`]'s per-candidate fallback.
+#[allow(clippy::too_many_arguments)]
+fn scanner_threat_target_facts<'a>(
+    entities: &EntityStore,
+    scanner: &'a GameEntity,
+    scanner_status: crate::sim::entity_store::HotStatus,
+    scanner_obj: &'a ObjectType,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    frame: i32,
+    rules: &'a RuleSet,
+    interner: &'a StringInterner,
+) -> TargetFacts<'a> {
+    let facts = techno_target_facts(
+        scanner,
+        scanner_status,
+        scanner_obj,
+        terrain,
+        false,
+        frame,
+        rules,
+        interner,
+    );
+    match entities.get_with_core(scanner.stable_id()) {
+        Some((_, core)) => facts.with_health(core.health().current()),
+        None => facts,
+    }
 }
 
 /// The two objects [`threat_score`] weighs, their types, and whether the
@@ -506,6 +545,8 @@ fn threat_score(
     rules: &RuleSet,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
+    alliances: Option<&HouseAlliances>,
+    world: Option<&WeaponSelectionWorld<'_>>,
     coefficients: ThreatCoefficients,
     reference: ThreatReference,
     scorer_enemy_house: Option<InternedId>,
@@ -538,31 +579,42 @@ fn threat_score(
     {
         let scorer_as_target = match scorer_as_target_base {
             Some(base) => base.with_ally(candidate_allies_scorer),
-            None => techno_target_facts(
-                scorer,
-                scorer_status,
-                scorer_type,
-                terrain,
-                candidate_allies_scorer,
-                frame,
-                rules,
-                interner,
-            ),
+            None => {
+                let mut facts = techno_target_facts(
+                    scorer,
+                    scorer_status,
+                    scorer_type,
+                    terrain,
+                    candidate_allies_scorer,
+                    frame,
+                    rules,
+                    interner,
+                );
+                if let Some((_, core)) = entities.get_with_core(scorer.stable_id()) {
+                    facts = facts.with_health(core.health().current());
+                }
+                facts
+            }
         };
-        if let Some(selected) = resolve_selected_weapon(
-            rules,
-            candidate,
-            candidate_type,
-            &attacker_facts_with_gattling_stage(
+        if let Some(selected) =
+            crate::sim::combat::phobos_multiweapon::resolve_selected_weapon_with_world(
+                rules,
                 candidate,
-                candidate_mission,
                 candidate_type,
-                entities.gattling(candidate.stable_id()).stage(),
-            ),
-            Some(&scorer_as_target),
-            entities,
-            interner,
-        ) {
+                &attacker_facts_with_gattling_stage(
+                    candidate,
+                    candidate_mission,
+                    candidate_type,
+                    entities.gattling(candidate.stable_id()).stage(),
+                ),
+                Some(&scorer_as_target),
+                entities,
+                interner,
+                terrain,
+                alliances,
+                world,
+            )
+        {
             let verses = ScoreX87::load_f64(
                 selected
                     .warhead
@@ -845,8 +897,10 @@ fn is_early_return_ring(ring: i32, radius: i32) -> bool {
 /// `GetWeaponRange(CurrentWeaponNumber)` for a non-Gattling type with
 /// `TurretCount > 0` (`0x006F9068..0x006F908E`), else `GuardRange` for an
 /// underwater, organic, self-healing type (`0x006F9090..0x006F90DC`), else
-/// the wider range of weapon slots 0/1. The selected range and AirRangeBonus
-/// each truncate to cells toward zero, then the bound adds both and one cell.
+/// Phobos' `GetMultiWeaponRange` when `MultiWeapon` is on (`0x6F90DE` hook,
+/// with no `IsGattling` guard), else the wider range of weapon slots 0/1. The
+/// selected range and AirRangeBonus each truncate to cells toward zero, then
+/// the bound adds both and one cell.
 /// This bounds the SEARCH; the candidate's own InRange still gates acceptance.
 /// An occupied building replaces that prior bound with one ring beyond its
 /// reach (`0x006F917D..0x006F91A7`; tools/garrison_oracle/weapon_range.json).
@@ -874,6 +928,13 @@ fn scan_radius_cells(
                 )
             } else if obj.underwater && obj.organic && obj.self_healing {
                 obj.guard_range.map_or(0, |range| range.to_bits() >> 8)
+            } else if rules.phobos() && obj.multi_weapon {
+                // Phobos hook `0x6F90DE` replaces the zero-radius fallback
+                // with `GetMultiWeaponRange` whenever `MultiWeapon` is on;
+                // unlike GetGuardRange's hook it has no `IsGattling` guard.
+                crate::sim::combat::threat_range::multi_weapon_range(
+                    scanner, obj, entities, rules, interner,
+                )
             } else {
                 weapon_range
             };
@@ -1158,7 +1219,12 @@ impl<'a> ScanWorld<'a> {
         alliances: Option<&HouseAlliances>,
         los: &super::line_of_fire::LineOfFireInputs<'_>,
     ) -> bool {
-        super::can_fire_at_target(
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: self.houses,
+            bombs: self.bombs,
+            occupancy: Some(self.occupancy),
+        };
+        crate::sim::combat::in_range::can_fire_at_target_with_world(
             self.entities,
             self.terrain_objects,
             self.overlays,
@@ -1170,6 +1236,7 @@ impl<'a> ScanWorld<'a> {
             terrain,
             alliances,
             los,
+            Some(&selection_world),
         )
     }
 
@@ -1864,8 +1931,16 @@ pub(crate) fn greatest_threat(
         }
     };
     let healer = super::fire_error::weapon_damage_value(
+        rules.phobos(),
+        scanner.category() == crate::map::entities::EntityCategory::Unit,
+        scanner.building_upgrades().count() > 0,
+        scanner.category() == crate::map::entities::EntityCategory::Structure
+            && attacker_obj.occupants_fire(),
         attacker_obj.turret_count,
         attacker_obj.is_gattling,
+        attacker_obj.multi_weapon,
+        attacker_obj.gunner,
+        attacker_obj.weapon_count,
         facts.current_weapon_number,
         |slot| {
             scanner_weapon_at(slot).map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
@@ -2133,12 +2208,12 @@ pub(crate) fn greatest_threat(
         })
     });
     let frame = threat_gate.map_or(0, |gate| gate.frame);
-    let scanner_as_target_base = techno_target_facts(
+    let scanner_as_target_base = scanner_threat_target_facts(
+        entities,
         scanner,
         scanner_status,
         attacker_obj,
         terrain,
-        false,
         frame,
         rules,
         interner,
@@ -2570,13 +2645,7 @@ fn phobos_greatest_threat(
             let Some(target) = target else {
                 continue;
             };
-            if !phobos_target_matches(
-                ctx,
-                candidate,
-                candidate_status.on_bridge(),
-                candidate_obj,
-                target,
-            ) {
+            if !phobos_target_matches(ctx, candidate, candidate_status, candidate_obj, target) {
                 continue;
             }
         }
@@ -2611,24 +2680,38 @@ fn phobos_greatest_threat(
             ctx.frame,
             ctx.rules,
             ctx.interner,
-        );
-        let weapon_index = what_weapon_should_i_use(
-            ctx.rules,
-            ctx.attacker_obj,
-            &ctx.scanner_facts,
-            Some(&candidate_facts),
-            |index| {
-                get_weapon_against(
-                    ctx.scanner,
-                    ctx.attacker_obj,
-                    index,
-                    ctx.entities,
-                    ctx.rules,
-                    ctx.interner,
-                    target_kind,
-                )
-            },
-        );
+        )
+        .with_health(candidate_health.current());
+        let weapon_index = {
+            let world = ctx.fire_world.map(|world| WeaponSelectionWorld {
+                houses: world.houses,
+                bombs: world.bombs,
+                occupancy: Some(world.occupancy),
+            });
+            what_weapon_should_i_use_with_world(
+                ctx.rules,
+                ctx.scanner,
+                ctx.entities,
+                ctx.terrain,
+                world.as_ref(),
+                ctx.fire_world.map(|world| world.alliances),
+                ctx.interner,
+                ctx.attacker_obj,
+                &ctx.scanner_facts,
+                Some(&candidate_facts),
+                |index| {
+                    get_weapon_against(
+                        ctx.scanner,
+                        ctx.attacker_obj,
+                        index,
+                        ctx.entities,
+                        ctx.rules,
+                        ctx.interner,
+                        target_kind,
+                    )
+                },
+            )
+        };
         let weapon = get_weapon_against(
             ctx.scanner,
             ctx.attacker_obj,
@@ -2668,7 +2751,13 @@ fn phobos_greatest_threat(
                     continue;
                 }
             }
-            let in_air = phobos_is_in_air(candidate, candidate_status.on_bridge(), ctx.terrain);
+            let in_air = phobos_is_in_air(
+                candidate,
+                candidate_status,
+                ctx.terrain,
+                ctx.rules,
+                ctx.interner,
+            );
             if !(if in_air {
                 unit_weapons_have_aa
             } else {
@@ -2837,13 +2926,7 @@ fn phobos_move_greatest_threat(ctx: &ScanContext<'_>, state: &mut ScanState) -> 
             let Some(target) = target else {
                 continue;
             };
-            if !phobos_target_matches(
-                ctx,
-                candidate,
-                candidate_status.on_bridge(),
-                candidate_obj,
-                target,
-            ) {
+            if !phobos_target_matches(ctx, candidate, candidate_status, candidate_obj, target) {
                 continue;
             }
         }
@@ -2922,13 +3005,22 @@ fn phobos_mind_controlled_by_enemy(
         .is_some_and(|controller| !ctx.is_ally_owner(state, controller.owner()))
 }
 
-/// Phobos `TechnoClass::IsInAir` for its AA/AG gate: a positive fly height.
+/// Phobos `TechnoClass::IsInAir` for its AA/AG and target-type gates:
+/// Airborne targets are marked and at least two levels above
+/// the ground or bridge deck.
 fn phobos_is_in_air(
     candidate: &GameEntity,
-    on_bridge: bool,
+    status: crate::sim::entity_store::HotStatus,
     terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    interner: &StringInterner,
 ) -> bool {
-    crate::sim::movement::air_movement::current_fly_height(candidate, on_bridge, terrain) > 0
+    crate::sim::movement::air_movement::is_high_flying(
+        candidate,
+        status,
+        terrain,
+        Some((rules, interner)),
+    )
 }
 
 fn phobos_cell_is_water(ctx: &ScanContext<'_>, candidate: &GameEntity) -> bool {
@@ -2944,7 +3036,7 @@ fn phobos_cell_is_water(ctx: &ScanContext<'_>, candidate: &GameEntity) -> bool {
 fn phobos_target_matches(
     ctx: &ScanContext<'_>,
     candidate: &GameEntity,
-    candidate_on_bridge: bool,
+    candidate_status: crate::sim::entity_store::HotStatus,
     object: &ObjectType,
     target: PhobosTargetType,
 ) -> bool {
@@ -2957,7 +3049,13 @@ fn phobos_target_matches(
     let aircraft = object.category == ObjectCategory::Aircraft;
     let is_vehicle_building = building && object.is_1x1_with_undeploy();
     let on_water = phobos_cell_is_water(ctx, candidate);
-    let in_air = phobos_is_in_air(candidate, candidate_on_bridge, ctx.terrain);
+    let in_air = phobos_is_in_air(
+        candidate,
+        candidate_status,
+        ctx.terrain,
+        ctx.rules,
+        ctx.interner,
+    );
     let non_neutral = !neutral;
     match target {
         PhobosTargetType::Anything => non_neutral,
@@ -3209,13 +3307,69 @@ fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i
     ) {
         return 0;
     }
-    let Some(weapon) = super::combat_weapon::current_weapon(
-        ctx.scanner,
-        ctx.attacker_obj,
-        ctx.entities,
-        ctx.rules,
-        ctx.interner,
-    ) else {
+    let (weapon_index, weapon) = if ctx.rules.phobos() {
+        // Phobos `Hooks.TargetEvaluation.cpp:115..140` captures the
+        // `EvaluateCell` weapon index at `0x6F8C9D` and makes `GetWeapon`
+        // (`0x6F8CE3`) and `GetWeaponRange` (`0x6F8DD2`) use it.
+        let facts = super::combat_weapon::cell_target_facts(
+            cell.0 as u16,
+            cell.1 as u16,
+            ctx.terrain,
+            overlay.overlay_id,
+            Some(overlay.overlay_data),
+            Some(ctx.rules),
+        );
+        let selection_world = ctx.fire_world.map(|world| WeaponSelectionWorld {
+            houses: world.houses,
+            bombs: world.bombs,
+            occupancy: Some(world.occupancy),
+        });
+        let index = what_weapon_should_i_use_with_world(
+            ctx.rules,
+            ctx.scanner,
+            ctx.entities,
+            ctx.terrain,
+            selection_world.as_ref(),
+            ctx.fire_world.map(|world| world.alliances),
+            ctx.interner,
+            ctx.attacker_obj,
+            &ctx.scanner_facts,
+            Some(&facts),
+            |index| {
+                get_weapon_against(
+                    ctx.scanner,
+                    ctx.attacker_obj,
+                    index,
+                    ctx.entities,
+                    ctx.rules,
+                    ctx.interner,
+                    Some(target),
+                )
+            },
+        );
+        let weapon = get_weapon_against(
+            ctx.scanner,
+            ctx.attacker_obj,
+            index,
+            ctx.entities,
+            ctx.rules,
+            ctx.interner,
+            Some(target),
+        );
+        (index, weapon)
+    } else {
+        let Some(weapon) = super::combat_weapon::current_weapon(
+            ctx.scanner,
+            ctx.attacker_obj,
+            ctx.entities,
+            ctx.rules,
+            ctx.interner,
+        ) else {
+            return 0;
+        };
+        (0, Some(weapon))
+    };
+    let Some(weapon) = weapon else {
         return 0;
     };
     let Some(warhead) = ctx.rules.weapon_warhead(weapon) else {
@@ -3245,7 +3399,7 @@ fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i
     super::combat_weapon::weapon_range(
         ctx.scanner,
         ctx.attacker_obj,
-        0,
+        weapon_index,
         ctx.entities,
         ctx.rules,
         ctx.interner,
@@ -4155,6 +4309,7 @@ fn admit_candidate<'a>(
         state,
         candidate,
         candidate_status,
+        candidate_health,
         candidate_obj,
     );
     let (candidate_xy, candidate_cell_real_present) = admit_weapon_and_state_gates(
@@ -4220,6 +4375,7 @@ fn select_candidate_weapon<'a>(
     state: &mut ScanState,
     candidate: &GameEntity,
     candidate_status: crate::sim::entity_store::HotStatus,
+    candidate_health: super::Health,
     candidate_obj: &ObjectType,
 ) -> CandidateWeaponChoice<'a> {
     let (weapon_index, selected_owned, cell_land_type) = if let Some((index, _)) = &ctx.fixed_weapon
@@ -4235,25 +4391,39 @@ fn select_candidate_weapon<'a>(
                 ctx.frame,
                 ctx.rules,
                 ctx.interner,
-            );
+            )
+            .with_health(candidate_health.current());
             let target = Some(super::TargetKind::Entity(candidate.stable_id()));
-            let check_index = what_weapon_should_i_use(
-                ctx.rules,
-                ctx.attacker_obj,
-                &ctx.scanner_facts,
-                Some(&check_facts),
-                |slot| {
-                    get_weapon_against(
-                        ctx.scanner,
-                        ctx.attacker_obj,
-                        slot,
-                        ctx.entities,
-                        ctx.rules,
-                        ctx.interner,
-                        target,
-                    )
-                },
-            );
+            let check_index = {
+                let world = ctx.fire_world.map(|world| WeaponSelectionWorld {
+                    houses: world.houses,
+                    bombs: world.bombs,
+                    occupancy: Some(world.occupancy),
+                });
+                what_weapon_should_i_use_with_world(
+                    ctx.rules,
+                    ctx.scanner,
+                    ctx.entities,
+                    ctx.terrain,
+                    world.as_ref(),
+                    ctx.fire_world.map(|world| world.alliances),
+                    ctx.interner,
+                    ctx.attacker_obj,
+                    &ctx.scanner_facts,
+                    Some(&check_facts),
+                    |slot| {
+                        get_weapon_against(
+                            ctx.scanner,
+                            ctx.attacker_obj,
+                            slot,
+                            ctx.entities,
+                            ctx.rules,
+                            ctx.interner,
+                            target,
+                        )
+                    },
+                )
+            };
             debug_assert_eq!(
                 *index, check_index,
                 "fixed_weapon_index_for_target disagreed with what_weapon_should_i_use"
@@ -4271,7 +4441,8 @@ fn select_candidate_weapon<'a>(
             ctx.frame,
             ctx.rules,
             ctx.interner,
-        );
+        )
+        .with_health(candidate_health.current());
         let cell_land = match candidate_facts {
             crate::sim::combat::combat_weapon::TargetFacts::Techno { cell_land_type, .. } => {
                 Some(cell_land_type)
@@ -4290,9 +4461,20 @@ fn select_candidate_weapon<'a>(
         // candidate's current weapon, `0x006F85D3..0x006F85DD`), so the pair can
         // diverge only on that data error.
         let target = Some(super::TargetKind::Entity(candidate.stable_id()));
+        let selection_world = ctx.fire_world.map(|world| WeaponSelectionWorld {
+            houses: world.houses,
+            bombs: world.bombs,
+            occupancy: Some(world.occupancy),
+        });
         let weapon_index = if let Some(slots) = &ctx.slot_weapons {
-            what_weapon_should_i_use(
+            what_weapon_should_i_use_with_world(
                 ctx.rules,
+                ctx.scanner,
+                ctx.entities,
+                ctx.terrain,
+                selection_world.as_ref(),
+                ctx.fire_world.map(|world| world.alliances),
+                ctx.interner,
                 ctx.attacker_obj,
                 scanner_facts,
                 Some(&candidate_facts),
@@ -4314,8 +4496,14 @@ fn select_candidate_weapon<'a>(
                 },
             )
         } else {
-            what_weapon_should_i_use(
+            what_weapon_should_i_use_with_world(
                 ctx.rules,
+                ctx.scanner,
+                ctx.entities,
+                ctx.terrain,
+                selection_world.as_ref(),
+                ctx.fire_world.map(|world| world.alliances),
+                ctx.interner,
                 ctx.attacker_obj,
                 scanner_facts,
                 Some(&candidate_facts),
@@ -5177,6 +5365,12 @@ fn score_admitted_candidate<'a>(
         candidate_coords,
         candidate_allies_scorer: ctx.allies_scanner(state, candidate.owner()),
     };
+    let fire_world = ctx.fire_world;
+    let world = fire_world.map(|world| WeaponSelectionWorld {
+        houses: world.houses,
+        bombs: world.bombs,
+        occupancy: Some(world.occupancy),
+    });
     let score = threat_score(
         &pair,
         admitted.selected(),
@@ -5185,6 +5379,8 @@ fn score_admitted_candidate<'a>(
         ctx.rules,
         ctx.interner,
         ctx.terrain,
+        ctx.alliances(),
+        world.as_ref(),
         ctx.coefficients,
         walk.reference,
         ctx.standing.enemy(),
@@ -5201,6 +5397,7 @@ fn score_admitted_candidate<'a>(
                     ctx.interner,
                     ctx.terrain,
                     ctx.alliances(),
+                    world.as_ref(),
                     ctx.coefficients,
                     walk.reference,
                     ctx.standing.enemy(),

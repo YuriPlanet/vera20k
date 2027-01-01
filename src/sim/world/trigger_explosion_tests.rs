@@ -49,10 +49,12 @@ fn a_module_weapon_detonation_leaves_radiation_and_shrapnel() {
     assert!(sim.detonate_weapon_at_cell(
         &rules,
         None,
-        weapon,
-        (CELL.0 as i16, CELL.1 as i16),
-        None,
-        Some(source),
+        crate::sim::world::InPlaceDetonation {
+            weapon: Some(weapon),
+            cell: (CELL.0 as i16, CELL.1 as i16),
+            source: Some(source),
+            ..Default::default()
+        },
         &mut FrameEffects::default(),
     ));
     assert_eq!(health(&sim, target), 900, "one blast, dealt at once");
@@ -73,10 +75,11 @@ fn a_module_weapon_detonation_needs_no_source() {
     assert!(sim.detonate_weapon_at_cell(
         &rules,
         None,
-        weapon,
-        (CELL.0 as i16, CELL.1 as i16),
-        None,
-        None,
+        crate::sim::world::InPlaceDetonation {
+            weapon: Some(weapon),
+            cell: (CELL.0 as i16, CELL.1 as i16),
+            ..Default::default()
+        },
         &mut FrameEffects::default(),
     ));
     assert_eq!(health(&sim, target), 900);
@@ -138,10 +141,13 @@ fn a_parasite_weapon_leaves_its_source_on_the_map() {
         assert!(sim.detonate_weapon_at_cell(
             &rules,
             None,
-            weapon,
-            (CELL.0 as i16, CELL.1 as i16),
-            at,
-            Some(drone),
+            crate::sim::world::InPlaceDetonation {
+                weapon: Some(weapon),
+                cell: (CELL.0 as i16, CELL.1 as i16),
+                target: at,
+                source: Some(drone),
+                ..Default::default()
+            },
             &mut FrameEffects::default(),
         ));
         assert!(sim.substrate.entities.is_object_alive(drone));
@@ -158,10 +164,13 @@ fn a_mind_control_weapon_captures_its_object_target() {
     assert!(sim.detonate_weapon_at_cell(
         &rules,
         None,
-        rules.weapon("MIND").expect("weapon"),
-        (CELL.0 as i16, CELL.1 as i16),
-        Some(target),
-        Some(yuri),
+        crate::sim::world::InPlaceDetonation {
+            weapon: Some(rules.weapon("MIND").expect("weapon")),
+            cell: (CELL.0 as i16, CELL.1 as i16),
+            target: Some(target),
+            source: Some(yuri),
+            ..Default::default()
+        },
         &mut FrameEffects::default(),
     ));
     let owner = sim.substrate.entities.get(target).expect("target").owner();
