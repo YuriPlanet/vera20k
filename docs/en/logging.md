@@ -69,11 +69,11 @@ VERA20k folder (the working directory, or the app's data folder on Android):
 ## Native crash capture
 
 On Windows, fatal hardware faults (access violation, illegal instruction, stack
-overflow, integer divide-by-zero) are caught on the main thread by the
-process's top-level exception filter (`SetUnhandledExceptionFilter`), which
-runs only after inner SEH frames decline the exception, so exceptions recovered
-by SEH are not captured. On worker threads a vectored exception handler
-installed at the end of the vectored list captures them. It runs after front
+overflow, integer divide-by-zero) are caught on the main thread by the MSVC
+UCRT's top-level `_seh_filter_exe`, which runs only after inner SEH frames
+decline the exception, so exceptions recovered by SEH are not captured. Worker
+threads do not reach that filter; a vectored exception handler installed at the
+end of the vectored list captures their fatal faults. It runs after front
 handlers installed by wasmtime and other libraries for exceptions they handle,
 and it accepts only fatal exception codes. The handler reserves main-thread
 stack space for the stack-overflow report path, while Rust panics go through
