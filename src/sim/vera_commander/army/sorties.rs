@@ -561,10 +561,6 @@ pub(super) fn fly(
                 let p = profiles.get(e.type_id)?;
                 if (p.teleport_move && p.speed > 0) || p.kind == Kind::Other || p.flies
                     || jet.rate_vs(p) <= 0 || jet.direct_load[p.armor] < e.hp
-                    || memory.objects.values().any(|aa| {
-                        profiles.get(aa.type_id).is_some_and(|gun| gun.rate_vs(jet) > 0
-                            && distance_sq(aa.cell, e.cell) <= (gun.air_range.clamp(0,64) + 1).pow(2))
-                    })
                     || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
                     || bridges::spare_site(sim, rules, view, profiles, state, e)
                     || view.own.iter().any(|u| u.id != unit.id && !u.airborne
@@ -572,12 +568,14 @@ pub(super) fn fly(
                     || view.allies.iter().any(|u| distance_sq(u.cell, e.cell) <= margin)
                     || strikes::air_marks(state, view.frame).any(|c|
                         distance_sq(c, e.cell) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS)
-                    || terminal_fire(dangers, profiles, &fire, hp, e.cell) > 0
-                    || dangers.lost_along(&fire, hp, JET_TILE_FRAMES, unit.cell, e.cell) != Some(0)
-                {
-                    return None;
-                }
-                Some((std::cmp::Reverse(p.cost), distance, e.id))
+                { return None; }
+                let outbound=dangers.lost_along(&fire,hp,JET_TILE_FRAMES,unit.cell,e.cell)?;
+                let over=terminal_fire(dangers,profiles,&fire,hp,e.cell);
+                let inbound=dangers.lost_along(&fire,hp,JET_TILE_FRAMES,e.cell,airfield(sim,view,unit))?;
+                let loss=i64::from(jet.cost.max(0))*(outbound+inbound+over).min(1000)/1000;
+                let damage=i64::from(jet.direct_load[p.armor])*(1000-outbound.min(1000))/1000;
+                if damage<i64::from(e.hp) || loss>=i64::from(p.cost) {return None;}
+                Some((std::cmp::Reverse(i64::from(p.cost)-loss), distance, e.id))
             }).min();
             if let Some((_, _, id)) = alternative {
                 if tuning.air_lessons {
