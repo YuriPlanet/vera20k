@@ -1005,19 +1005,44 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
         "default-off ForbidParallelAIQueues keys must not turn Phobos on"
     );
     assert!(!vanilla_defensive.parallel_ai_queues_act());
-    assert!(!vanilla_defensive.object("TANK").unwrap().forbid_parallel_ai_queues);
+    assert!(
+        !vanilla_defensive
+            .object("TANK")
+            .unwrap()
+            .forbid_parallel_ai_queues
+    );
 
     for (key, category, naval) in [
-        ("ForbidParallelAIQueues.Infantry", ObjectCategory::Infantry, false),
-        ("ForbidParallelAIQueues.Vehicle", ObjectCategory::Vehicle, false),
+        (
+            "ForbidParallelAIQueues.Infantry",
+            ObjectCategory::Infantry,
+            false,
+        ),
+        (
+            "ForbidParallelAIQueues.Vehicle",
+            ObjectCategory::Vehicle,
+            false,
+        ),
         ("ForbidParallelAIQueues.Navy", ObjectCategory::Vehicle, true),
-        ("ForbidParallelAIQueues.Aircraft", ObjectCategory::Aircraft, false),
-        ("ForbidParallelAIQueues.Building", ObjectCategory::Building, false),
+        (
+            "ForbidParallelAIQueues.Aircraft",
+            ObjectCategory::Aircraft,
+            false,
+        ),
+        (
+            "ForbidParallelAIQueues.Building",
+            ObjectCategory::Building,
+            false,
+        ),
     ] {
         let enabled = rules_with(&format!("[GlobalControls]\n{key}=yes\n"));
         assert!(enabled.phobos(), "{key}=yes must turn Phobos on");
         assert!(enabled.parallel_ai_queues_act());
-        assert!(enabled.parallel_ai_queues().forbids_category(category, naval));
+        assert!(
+            enabled
+                .parallel_ai_queues()
+                .forbids_category(category, naval)
+        );
     }
 
     let per_type = rules_with(
@@ -1061,13 +1086,19 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
         let off_type = rules_with(&format!(
             "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=no\n"
         ));
-        assert!(!off_type.phobos(), "{list} ForbidParallelAIQueues=no stays off");
+        assert!(
+            !off_type.phobos(),
+            "{list} ForbidParallelAIQueues=no stays off"
+        );
         assert!(!off_type.object(id).unwrap().forbid_parallel_ai_queues);
 
         let on_type = rules_with(&format!(
             "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=yes\n"
         ));
-        assert!(on_type.phobos(), "{list} ForbidParallelAIQueues=yes turns Phobos on");
+        assert!(
+            on_type.phobos(),
+            "{list} ForbidParallelAIQueues=yes turns Phobos on"
+        );
         assert!(on_type.object(id).unwrap().forbid_parallel_ai_queues);
     }
 
@@ -1081,7 +1112,12 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
     let per_type_cleared =
         RuleSet::from_processed_rules(&per_type_layers.process().unwrap()).unwrap();
     assert!(!per_type_cleared.phobos());
-    assert!(!per_type_cleared.object("TANK").unwrap().forbid_parallel_ai_queues);
+    assert!(
+        !per_type_cleared
+            .object("TANK")
+            .unwrap()
+            .forbid_parallel_ai_queues
+    );
 
     // AllowParallelAIQueues=no combined with ForbidParallelAIQueues.*=no/yes,
     // and PhobosSetting::On paired with =no.
@@ -1125,8 +1161,7 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
         crate::rules::native_processing::RulesLayerKind::Scenario,
         IniFile::from_str("[GlobalControls]\nForbidParallelAIQueues.Infantry=invalid\n"),
     );
-    let retained_yes =
-        RuleSet::from_processed_rules(&invalid_over_yes.process().unwrap()).unwrap();
+    let retained_yes = RuleSet::from_processed_rules(&invalid_over_yes.process().unwrap()).unwrap();
     assert!(retained_yes.phobos());
     assert!(
         retained_yes
@@ -1164,4 +1199,68 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
             "roundtrip category ={val}"
         );
     }
+}
+
+/// Phobos `RemoveDisguise`, `RemoveMindControl` and their global/local silent
+/// keys turn Phobos on, keep stock defaults when unset, and read the local
+/// nullable override over `[AudioVisual]`.
+#[test]
+fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
+    let types = "[Warheads]\n0=WH\n[WH]\n";
+    let stock = rules_with(types);
+    assert!(!stock.phobos());
+    let wh = stock.warhead("WH").expect("stock warhead");
+    assert!(!wh.remove_disguise);
+    assert!(!wh.remove_mind_control);
+    assert_eq!(wh.remove_mind_control_silent, None);
+    assert!(wh.can_kill);
+    assert_eq!(wh.remove_parasite, None);
+    assert!(wh.remove_parasite_allow.is_empty());
+    assert!(wh.remove_parasite_disallow.is_empty());
+    assert!(!wh.cell_spread_cylinder);
+    assert!(!stock.mind_control.remove_mind_control_silent);
+    assert!(!stock.mind_control.mind_control_permanent_replace_silent);
+
+    let configured = rules_with(
+        "[AudioVisual]\nRemoveMindControl.Silent=yes\n\
+         MindControl.Permanent.ReplaceSilent=yes\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         RemoveDisguise=yes\nRemoveMindControl=yes\nCanKill=no\n\
+         RemoveParasite=yes\nRemoveParasite.Allow=DRON, E1\n\
+         RemoveParasite.Disallow=DOG\nCellSpread.Cylinder=yes\n",
+    );
+    assert!(configured.phobos());
+    let wh = configured.warhead("WH").expect("phobos warhead");
+    assert!(wh.remove_disguise);
+    assert!(wh.remove_mind_control);
+    assert!(!wh.can_kill);
+    assert_eq!(wh.remove_parasite, Some(true));
+    assert_eq!(wh.remove_parasite_allow, vec!["DRON", "E1"]);
+    assert_eq!(wh.remove_parasite_disallow, vec!["DOG"]);
+    assert!(wh.cell_spread_cylinder);
+    assert_eq!(wh.remove_mind_control_silent, None);
+    assert!(configured.mind_control.remove_mind_control_silent);
+    assert!(
+        configured
+            .mind_control
+            .mind_control_permanent_replace_silent
+    );
+
+    let overridden = rules_with(
+        "[AudioVisual]\nRemoveMindControl.Silent=yes\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         RemoveMindControl.Silent=no\n",
+    );
+    assert_eq!(
+        overridden
+            .warhead("WH")
+            .expect("overridden warhead")
+            .remove_mind_control_silent,
+        Some(false),
+        "the warhead value overrides the [AudioVisual] default"
+    );
+    assert!(
+        overridden.mind_control.remove_mind_control_silent,
+        "the global default itself remains parsed"
+    );
 }

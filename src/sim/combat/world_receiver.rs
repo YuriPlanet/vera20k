@@ -128,10 +128,10 @@ pub(super) use receiver_fixture_gates::{
     callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
 };
 pub(crate) use receiver_radiation::radiation_reaches_building;
-pub(crate) use receiver_radiation::{radiation_hazard, radiation_names, radiation_reaches_foot};
 pub(crate) use receiver_radiation::{
     apply_radiation, building_radiation_dose, foot_radiation_dose,
 };
+pub(crate) use receiver_radiation::{radiation_hazard, radiation_names, radiation_reaches_foot};
 
 impl Simulation {
     /// `commit_entity`'s call of [`respond_to_base_attack`] (the Building
@@ -3420,9 +3420,20 @@ fn emit_detonation_receivers<'r>(
             target,
             source_house,
             warhead,
-        ) && world.ares_apply_perma_mc(target, house, rules, overlay_registry, run.effects())
-        {
-            return (None, false);
+        ) {
+            let silent = warhead
+                .remove_mind_control_silent
+                .unwrap_or(rules.mind_control.mind_control_permanent_replace_silent);
+            if world.ares_apply_perma_mc(
+                target,
+                house,
+                silent,
+                rules,
+                overlay_registry,
+                run.effects(),
+            ) {
+                return (None, false);
+            }
         }
     }
 

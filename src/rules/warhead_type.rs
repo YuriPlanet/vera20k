@@ -532,6 +532,30 @@ pub struct WarheadType {
     pub affects_invoker_only: bool,
     pub affects_invoker_only_reverse: bool,
     pub affects_invoker_only_ignore_invoker_state: Option<bool>,
+    /// Phobos `WarheadTypeExt::RemoveDisguise` (`Valueable<bool>`, default
+    /// false): strips a target's disguise when the warhead hits it.
+    pub remove_disguise: bool,
+    /// Phobos `WarheadTypeExt::RemoveMindControl` (`Valueable<bool>`, default
+    /// false): frees a normally mind-controlled target on hit.
+    pub remove_mind_control: bool,
+    /// Phobos `WarheadTypeExt::RemoveMindControl_Silent` (`Nullable<bool>`):
+    /// `None` inherits `[AudioVisual] RemoveMindControl.Silent`.
+    pub remove_mind_control_silent: Option<bool>,
+    /// Phobos `WarheadTypeExt::CanKill` (`Valueable<bool>`, default true):
+    /// when false a hit leaves the target at least 1 health, as does an
+    /// AttachEffect `Unkillable` target.
+    pub can_kill: bool,
+    /// Phobos `RemoveParasite` (`Nullable<bool>`): `None` removes parasites
+    /// only on negative raw damage; set to `no` keeps them, set to `yes`
+    /// removes them for any hit.
+    pub remove_parasite: Option<bool>,
+    /// Phobos `RemoveParasite.Allow` / `.Disallow`: parasite type names that
+    /// the removal admits or refuses.
+    pub remove_parasite_allow: Vec<String>,
+    pub remove_parasite_disallow: Vec<String>,
+    /// Phobos `CellSpread.Cylinder=`: measure CellSpread horizontally, ignoring
+    /// the target's height above the impact.
+    pub cell_spread_cylinder: bool,
     /// Phobos `EffectsRequireVerses` (`Body.cpp:522`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
     pub effects_require_verses: bool,
@@ -1162,6 +1186,30 @@ impl WarheadType {
             affects_invoker_only_ignore_invoker_state: crate::rules::phobos_switch::phobos_read(
                 || section.read_phobos_nullable_bool("AffectsInvokerOnly.IgnoreInvokerState", None),
             ),
+            remove_disguise: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("RemoveDisguise", false)
+            }),
+            remove_mind_control: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("RemoveMindControl", false)
+            }),
+            remove_mind_control_silent: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("RemoveMindControl.Silent", None)
+            }),
+            can_kill: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("CanKill", true)
+            }),
+            remove_parasite: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("RemoveParasite", None)
+            }),
+            remove_parasite_allow: crate::rules::phobos_switch::phobos_read(|| {
+                warhead_type_name_list(section, "RemoveParasite.Allow")
+            }),
+            remove_parasite_disallow: crate::rules::phobos_switch::phobos_read(|| {
+                warhead_type_name_list(section, "RemoveParasite.Disallow")
+            }),
+            cell_spread_cylinder: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("CellSpread.Cylinder", false)
+            }),
             effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("EffectsRequireVerses", true)
             }),
@@ -1178,8 +1226,7 @@ impl WarheadType {
                 section
                     .read_phobos_nullable_with("MindControl.Anim", None, |raw| Some(raw.to_owned()))
             }),
-            kratos_damage_text: kratos_damage_text_globals
-                .for_warhead(audio_visual, section),
+            kratos_damage_text: kratos_damage_text_globals.for_warhead(audio_visual, section),
         }
     }
 
@@ -1202,6 +1249,25 @@ pub(crate) fn read_verses(section: &IniSection, current: [f64; 11]) -> [f64; 11]
     section
         .read_list("Verses", 0x80)
         .map_or(current, |tokens| verses_from_tokens(&tokens))
+}
+
+/// `ValueableVector<TechnoTypeClass*>` names for warhead keys such as
+/// `RemoveParasite.Allow`: trim each comma token, drop empty and native none
+/// names, and upper-case for case-insensitive type matching.
+fn warhead_type_name_list(section: &IniSection, key: &str) -> Vec<String> {
+    section
+        .read_list(key, 0x800)
+        .map(|tokens| {
+            tokens
+                .into_iter()
+                .map(str::trim)
+                .filter(|token| {
+                    !token.is_empty() && !crate::rules::ini_parser::is_native_none_type_name(token)
+                })
+                .map(str::to_ascii_uppercase)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Original WarheadType ReadINI75DDCC..75DE5A, over the `strtok(",")`

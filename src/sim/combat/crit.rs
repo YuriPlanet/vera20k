@@ -11,11 +11,12 @@
 //! RESIDUALS:
 //! - Special impacts use the default distance rules. The optional
 //!   `CellSpread.Cylinder` setting is still unsupported.
-//! - Of `PossibleCellSpreadDetonate`'s members VERA reads only the
-//!   AttachEffect lists and shield modifiers. A warhead that sets only an unread member
-//!   (`RemoveDisguise`, `Convert.*`, `ReturnWarhead`, `Taunt`, ...)
-//!   skips the two buffer draws native makes per detonation, shifting the
-//!   scenario stream; the members' own effects are not ported.
+//! - Of `PossibleCellSpreadDetonate`'s members VERA reads the AttachEffect
+//!   lists, shield modifiers, `RemoveMindControl` and `RemoveDisguise`. A
+//!   warhead that sets only another unread member (`Convert.*`,
+//!   `ReturnWarhead`, `Taunt`, ...) skips the two buffer draws native makes
+//!   per detonation, shifting the scenario stream; the members' own effects
+//!   are not ported.
 //! - `Detonate`'s earlier per-house arms (`CreateGap`, `Reveal`,
 //!   `TransactMoney`, `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW`) and
 //!   `InterceptBullets` are not ported; a warhead with `SpawnsCrate.Types`
@@ -177,7 +178,9 @@ pub(crate) fn detonate(
     // shield attach/remove/break/respawn/self-healing members.
     let attach = !warhead.attach_effect.is_empty();
     let shield_modifiers = warhead.shield.has_per_target_modifier();
-    if !(attach || chance > 0.0 || shield_modifiers) {
+    let removes_mind_control = warhead.remove_mind_control;
+    let removes_disguise = warhead.remove_disguise;
+    if !(attach || chance > 0.0 || shield_modifiers || removes_mind_control || removes_disguise) {
         return false;
     }
     let (roll, active_chance_anim) =
@@ -227,7 +230,7 @@ pub(crate) fn detonate(
             rules,
             impact,
             warhead.cell_spread_f64,
-            false,
+            warhead.cell_spread_cylinder,
         )
     } else {
         detonation_targets(
@@ -252,6 +255,39 @@ pub(crate) fn detonate(
             invoker,
         ) {
             continue;
+        }
+        // Phobos `DetonateOnOneUnit`: RemoveMindControl and RemoveDisguise run
+        // ahead of the shield, AttachEffect and Crit blocks. Freeing a normal
+        // controller restores the victim's house, which later effects use.
+        let mut target_house = house;
+        if removes_mind_control {
+            let controller = world
+                .substrate
+                .entities
+                .get(target_id)
+                .and_then(|target| target.seldom.mind_control.controller());
+            if let Some(controller) = controller {
+                let silent = warhead
+                    .remove_mind_control_silent
+                    .unwrap_or(rules.mind_control.remove_mind_control_silent);
+                world.free_unit_with_silent(
+                    controller,
+                    target_id,
+                    rules,
+                    overlay_registry,
+                    run.effects(),
+                    silent,
+                );
+                target_house = world
+                    .substrate
+                    .entities
+                    .get(target_id)
+                    .map(|target| target.owner())
+                    .or(target_house);
+            }
+        }
+        if removes_disguise {
+            world.clear_disguise(target_id);
         }
         // `DetonateOnOneUnit`'s `ApplyShieldModifiers(pTarget)`
         // (`Detonate.cpp:240`): after the PenetratesTransport arm and before
@@ -306,7 +342,7 @@ pub(crate) fn detonate(
                 target_id,
                 warhead_ref,
                 invoker,
-                house,
+                target_house,
                 rules,
                 &mut crate::sim::attach_effect::AttachEffectAnimOwners {
                     object_placement_scope_depth: world.object_placement_scope_depth(),
@@ -354,7 +390,7 @@ pub(crate) fn detonate(
                 rules,
                 warhead,
                 warhead_ref,
-                house,
+                target_house,
                 &roll,
                 target_id,
             )
@@ -369,7 +405,7 @@ pub(crate) fn detonate(
                 warhead,
                 warhead_ref,
                 source_id,
-                house,
+                target_house,
                 target_id,
                 effects,
             );

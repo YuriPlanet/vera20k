@@ -62,6 +62,37 @@ fn health(sim: &Simulation, id: u64) -> i32 {
     sim.entities().health(id).expect("entity").current()
 }
 
+/// Like [`scene`] but binds the fixed sound list so `MindClearedSound` projects
+/// a sound ID, as the production sound registry does.
+fn scene_with_mind_cleared_sound(wh_ini: &str, sections: &str) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+        &IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+             [WeaponTypes]\n0=GUN\n\
+             [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+             [Warheads]\n0=WH\n\
+             [WH]\n{wh_ini}\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+             [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+             {sections}"
+        )),
+        &IniFile::from_str(""),
+        &["MindCleared"],
+    )
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+        .expect("target");
+    (sim, rules, firer, target)
+}
+
 fn detonation(
     sim: &mut Simulation,
     warhead: &str,
@@ -1370,4 +1401,182 @@ fn effects_require_verses_gates_phobos_per_target_effects() {
             "{warhead} leaves the native damage unchanged"
         );
     }
+}
+
+fn install_mind_control_manager(sim: &mut Simulation, controller: u64) {
+    let manager = crate::sim::capture_manager::CaptureManagerState::constructed(1, false);
+    sim.substrate
+        .entities
+        .get_mut(controller)
+        .expect("controller")
+        .set_capture_manager_for_test(Box::new(manager));
+}
+
+fn capture_for_test(sim: &mut Simulation, rules: &RuleSet, controller: u64, victim: u64) {
+    let mut effects = crate::sim::world::FrameEffects::default();
+    assert!(sim.capture_unit_for_test(controller, victim, rules, None, &mut effects));
+    assert_eq!(
+        sim.entities()
+            .get(victim)
+            .and_then(|entity| entity.seldom.mind_control.controller()),
+        Some(controller)
+    );
+}
+
+fn mind_cleared_sounds(sim: &Simulation, rules: &RuleSet) -> usize {
+    sim.sound_events
+        .iter()
+        .filter(|event| match event {
+            crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => {
+                sound_id.name_in(rules) == "MindCleared"
+            }
+            _ => false,
+        })
+        .count()
+}
+
+/// Phobos `DetonateOnOneUnit`'s `RemoveMindControl`: a normal controller is
+/// freed and the victim returns to its original house.
+#[test]
+fn phobos_remove_mind_control_frees_normal_control_and_restores_house() {
+    let (mut sim, rules, firer, target) = scene_with_mind_cleared_sound(
+        "RemoveMindControl=yes\n",
+        "[AudioVisual]\nMindClearedSound=MindCleared\n",
+    );
+    install_mind_control_manager(&mut sim, firer);
+    capture_for_test(&mut sim, &rules, firer, target);
+    let captured_owner = sim.entities().get(target).expect("target").owner();
+    assert_ne!(
+        sim.interner.resolve(captured_owner),
+        "Russians",
+        "capture changes the victim's owner"
+    );
+
+    sim.sound_events.clear_for_test();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+    let target_entity = sim.entities().get(target).expect("target");
+    assert_eq!(
+        target_entity.seldom.mind_control.controller(),
+        None,
+        "RemoveMindControl frees the victim"
+    );
+    assert_eq!(
+        sim.interner.resolve(target_entity.owner()),
+        "Russians",
+        "the victim returns to its original house"
+    );
+    assert_eq!(
+        mind_cleared_sounds(&sim, &rules),
+        1,
+        "the default silent value plays MindClearedSound"
+    );
+}
+
+/// Phobos `RemoveMindControl.Silent` is inherited from
+/// `[AudioVisual] RemoveMindControl.Silent`, and a local value overrides it.
+#[test]
+fn phobos_remove_mind_control_silent_controls_mind_cleared_sound() {
+    for (local, global, expected) in [
+        ("", "", 1),
+        ("", "RemoveMindControl.Silent=yes\n", 0),
+        ("", "RemoveMindControl.Silent=no\n", 1),
+        (
+            "RemoveMindControl.Silent=yes\n",
+            "RemoveMindControl.Silent=no\n",
+            0,
+        ),
+    ] {
+        let (mut sim, rules, firer, target) = scene_with_mind_cleared_sound(
+            &format!("RemoveMindControl=yes\n{local}"),
+            &format!("[AudioVisual]\nMindClearedSound=MindCleared\n{global}"),
+        );
+        install_mind_control_manager(&mut sim, firer);
+        capture_for_test(&mut sim, &rules, firer, target);
+        sim.sound_events.clear_for_test();
+
+        shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+        assert_eq!(
+            sim.entities()
+                .get(target)
+                .and_then(|entity| entity.seldom.mind_control.controller()),
+            None,
+            "local={local:?} global={global:?}: control is still removed"
+        );
+        assert_eq!(
+            mind_cleared_sounds(&sim, &rules),
+            expected,
+            "local={local:?} global={global:?}: silent controls MindClearedSound"
+        );
+    }
+}
+
+/// Phobos `CanKill=no`: a lethal packet leaves the target alive at 1 health;
+/// the stock default still kills it.
+#[test]
+fn phobos_can_kill_no_clamps_a_lethal_hit_to_one_health() {
+    let (mut sim, rules, firer, target) = scene("", "CanKill=no\n", "", "", "Russians");
+    shoot(&mut sim, &rules, "WH", firer, target, 600);
+    assert!(
+        sim.substrate.entities.is_object_alive(target),
+        "CanKill=no keeps the target alive"
+    );
+    assert_eq!(health(&sim, target), 1, "the target is left at 1 health");
+
+    let (mut stock_sim, stock_rules, stock_firer, stock_target) = scene("", "", "", "", "Russians");
+    shoot(
+        &mut stock_sim,
+        &stock_rules,
+        "WH",
+        stock_firer,
+        stock_target,
+        600,
+    );
+    assert!(
+        !stock_sim.substrate.entities.is_object_alive(stock_target),
+        "the default CanKill=yes lets the lethal hit kill"
+    );
+}
+
+/// Phobos `RemoveDisguise` clears the target's worn disguise, including the
+/// default look a `PermaDisguise` target carries.
+#[test]
+fn phobos_remove_disguise_clears_target_disguise() {
+    let (mut sim, rules, firer, target) = scene("", "RemoveDisguise=yes\n", "", "", "Russians");
+    let disguise: crate::sim::cloak_disguise::DisguiseRuntime =
+        serde_json::from_value(serde_json::json!({
+            "disguised": true,
+            "disguise_creation_frame": 0,
+            "disguise_type": null,
+            "disguised_as_house": null,
+            "reveal_timer": crate::sim::timer::CdTimer::default(),
+            "blink_timer": crate::sim::timer::CdTimer::default(),
+        }))
+        .expect("disguise fixture");
+    *sim.substrate
+        .entities
+        .get_mut(target)
+        .expect("target")
+        .disguise_mut_for_test() = disguise;
+    assert!(
+        sim.entities()
+            .get(target)
+            .expect("target")
+            .disguise_state()
+            .expect("unit disguise state")
+            .is_disguised()
+    );
+
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+    assert!(
+        !sim.entities()
+            .get(target)
+            .expect("target")
+            .disguise_state()
+            .expect("unit disguise state")
+            .is_disguised(),
+        "RemoveDisguise clears the worn look"
+    );
 }
