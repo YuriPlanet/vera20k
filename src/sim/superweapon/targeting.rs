@@ -104,13 +104,29 @@ pub(super) fn prepare(
         designators: Vec::new(),
         inhibitors: Vec::new(),
     };
-    if rules.super_weapon_target_policy(&sw.id).is_none() {
+    let has_policy = rules.super_weapon_target_policy(&sw.id).is_some();
+    if !has_policy && !rules.phobos() {
         return data;
     }
-    let Some(influence) = rules
-        .super_weapon_metadata(&sw.id)
-        .map(|metadata| metadata.influence())
-    else {
+    // Ares + Phobos share the two lists, but each extension reads its own
+    // keys. When Phobos plays its metadata is the authoritative projection
+    // of `SW.Designators`/`SW.Inhibitors`; Ares metadata covers a type whose
+    // Ares block was read without Phobos.
+    let influence = if rules.phobos() {
+        rules
+            .phobos_super_weapon_metadata(&sw.id)
+            .map(|metadata| &metadata.influence)
+            .or_else(|| {
+                rules
+                    .super_weapon_metadata(&sw.id)
+                    .map(|metadata| metadata.influence())
+            })
+    } else {
+        rules
+            .super_weapon_metadata(&sw.id)
+            .map(|metadata| metadata.influence())
+    };
+    let Some(influence) = influence else {
         return data;
     };
     data.needs_designator = influence.any_designator || !influence.designators.is_empty();
@@ -178,6 +194,50 @@ pub(super) fn prepare(
         }
     }
     data
+}
+
+/// Phobos `HasInhibitor`/`HasDesignator` pair (`SWHelpers.cpp`) used by
+/// `SW.Next`: the two lists are tested independently and the caller's ignore
+/// switches skip each. No policy or launch-site requirement is added.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn phobos_influence_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw: &SuperWeaponType,
+    cell: (u16, u16),
+    ignore_inhibitors: bool,
+    ignore_designators: bool,
+) -> bool {
+    let data = prepare(
+        entities,
+        interner,
+        session,
+        alliances,
+        houses,
+        terrain,
+        power_states,
+        super_weapons,
+        rules,
+        owner,
+        sw,
+    );
+    if data.needs_designator && !ignore_designators {
+        if !data.designators.iter().any(|site| site.contains(cell)) {
+            return false;
+        }
+    }
+    if !ignore_inhibitors && data.inhibitors.iter().any(|site| site.contains(cell)) {
+        return false;
+    }
+    true
 }
 
 /// Shared optional-SW target/placement bound, using the terrain owner.
@@ -291,11 +351,32 @@ pub(super) fn check(
     automatic: bool,
 ) -> Result<(), TargetReject> {
     if !rules.ares_form() {
-        return if sw.kind.is_extension() {
-            Err(TargetReject::InvalidPayload)
-        } else {
-            Ok(())
-        };
+        if !rules.phobos() {
+            return if sw.kind.is_extension() {
+                Err(TargetReject::InvalidPayload)
+            } else {
+                Ok(())
+            };
+        }
+        if sw.kind.is_extension() {
+            return Err(TargetReject::InvalidPayload);
+        }
+        // Stock types keep their retail dispatch gates, but Phobos's own
+        // designator/inhibitor lists still restrict where they may aim.
+        let data = prepare(
+            entities,
+            interner,
+            session,
+            alliances,
+            houses,
+            terrain,
+            power_states,
+            super_weapons,
+            rules,
+            owner,
+            sw,
+        );
+        return data.check_influences(cell);
     }
     // A new type without an action launches without a target: the
     // sidebar sends SPECIAL_PLACE at (0,0) (6AAF10) and Activate never asks
@@ -341,7 +422,11 @@ pub(super) fn check_with_data(
     data: &TargetingData,
 ) -> Result<(), TargetReject> {
     let Some(policy) = rules.super_weapon_target_policy(&sw.id) else {
-        return Ok(());
+        return if rules.phobos() {
+            data.check_influences(cell)
+        } else {
+            Ok(())
+        };
     };
     if sw.generic_warhead.is_some()
         && !super::generic_warhead::can_launch(resolved_terrain, rules, sw, cell)

@@ -119,7 +119,30 @@ low-frequency `startup/*`, `lifecycle/*`, `screen/*`, `loading/*`, `save/*` and
 `report.txt`, `hang-<n>.txt`, panic reports and native crash lines include up
 to the newest 16 lines as
 `breadcrumb={"age_ms":...,"label":"...","detail":...}`; signal and exception
-handlers only copy from the fixed buffer without allocating.
+handlers only copy from the fixed buffer without allocating. A fatal wgpu
+uncaptured error adds a `gpu/oom` or `gpu/error` breadcrumb.
+
+A fatal wgpu error before its panic appends a bounded `gpu_memory_snapshot:`
+block to the log and to the panic message (so it reaches `panic-*.txt` and
+the crash dialog): the wgpu error and its source, adapter identity, device
+limits, the wgpu allocator report summary when the backend provides one
+(total allocated and reserved bytes, allocation and block counts, and the
+eight largest allocations), and every HD picture stream's pages, bytes,
+budget, resident/decoding/wanted frame counts and stopped state. `frame`
+is the hook clock when the page/byte counters were published;
+`counts_frame` is the clock of the last periodic summary the frame counts
+come from. An out-of-memory while creating an HD picture page is caught in
+a wgpu `OutOfMemory` error scope: that stream releases its HD pages
+(replacing them with a 1x1 placeholder so atlas page indices stay valid),
+keeps drawing game-pixel pictures, records `gpu/hd_oom_fallback` and does
+not end the game. If placeholder creation fails too, the log says the old
+pages stay bound instead of claiming they were released; the stream still
+stops. A one-time silent in-match message tells the player that high-definition
+picture detail ran out of GPU memory and this session uses game-pixel
+pictures. The per-stream and combined HD picture budgets
+(`VERA_PICTURE_HD_BUDGET_MB`) are documented in
+[picture-model-art.md](picture-model-art.md). A fatal wgpu out-of-memory
+also requests the current-run OS GPU event query.
 
 A hang raises no exception, so the watchdog records it separately. When the
 main loop has no heartbeat for more than 10 seconds (60 seconds while loading,

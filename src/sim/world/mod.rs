@@ -686,6 +686,7 @@ pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
+pub(crate) use house_defeat::house_holds_nothing;
 pub use house_defeat::house_type_is_civilian;
 pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
@@ -900,6 +901,7 @@ pub(crate) use track_cell_recalc::{recalculate_track_cell, track_cell_recalc_is_
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;
+pub use trigger_explosion::InPlaceDetonation;
 pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use trigger_strikes::launch_nuke_payload_at_cell;
 pub use trigger_strikes::trigger_chemical_strike;

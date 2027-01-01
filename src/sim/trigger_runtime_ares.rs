@@ -196,9 +196,14 @@ pub(super) fn ares_has_occurred(
         // or KeepAlive Buildings (88) left. Native reads a missing House
         // through a null pointer; VERA answers false.
         87 | 88 => event_value_house(interner, session, houses, value, rules)
-            .and_then(|house| houses.get(&house))
-            .is_some_and(|house| {
-                let (all, buildings) = house.tracking().keep_alive_counts();
+            .and_then(|house_id| houses.get(&house_id).map(|house| (house_id, house)))
+            .is_some_and(|(house_id, house)| {
+                let (mut all, mut buildings) = house.tracking().keep_alive_counts();
+                let limbo = crate::sim::house_tracking::phobos_limbo_keep_alive_count(
+                    houses, house_id, interner, rules,
+                );
+                all = all.saturating_add(limbo);
+                buildings = buildings.saturating_add(limbo);
                 (if kind == 87 { all } else { buildings }) <= 0
             }),
         _ => return None,

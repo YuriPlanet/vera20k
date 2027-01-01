@@ -2742,6 +2742,22 @@ pub(crate) fn effective_purifier_count(
     let Some(house) = houses.get(&refinery_owner) else {
         return real;
     };
+    let real = if rules.phobos() {
+        let limbo = house
+            .phobos_limbo_buildings()
+            .iter()
+            .filter(|building| {
+                interner
+                    .object_type(building.type_id, rules)
+                    .is_some_and(|object| object.ore_purifier)
+            })
+            .count()
+            .try_into()
+            .unwrap_or(i32::MAX);
+        real.saturating_add(limbo)
+    } else {
+        real
+    };
     let policy = session.rule_policy();
     if house.is_human() || !policy.uses_ai_economy() || house.bot_uses_player_economy(policy) {
         return real;

@@ -397,6 +397,7 @@ mod tests {
                 ready_shots: 0,
                 building_shots: Vec::new(),
                 ares_show_cameo: true,
+                phobos_tab_index: 1,
             })
             .collect()
     }
