@@ -1301,3 +1301,16 @@ fn air_pass_discards_retargeted_or_lost_contacts_and_respects_a_late_hit() {
         assert!(s.air_passes.is_empty() && s.missed_strikes.is_empty());
     }
 }
+
+#[test]
+fn air_pass_remembers_a_late_diversion_before_the_pilot_switches_targets() {
+    let (mut a, mut s) = air_pass_case();
+    a.next_think(|j| j.airborne = true);
+    a.view.seen[0].cell.0 += 4;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    air_pass::diverted(&a.view, &mut s, 1, 51);
+    assert!(s.missed_strikes.is_empty());
+    air_pass::diverted(&a.view, &mut s, 1, 50);
+    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 420));
+    assert!(s.air_passes.is_empty());
+}

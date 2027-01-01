@@ -4,7 +4,7 @@ use crate::sim::commander_state::AirPass;
 
 const SETTLE: u32 = 90;
 const TRACK_LIMIT: u32 = 450;
-const MISSED: u32 = 1350;
+const MISSED: u32 = 2700;
 const ESCAPED: u32 = MISSED / 2;
 
 pub(super) fn waiting(state: &ArmyState, target: &Seen, frame: u32) -> bool {
@@ -84,6 +84,26 @@ pub(super) fn observe(
     for (id, hp, delay) in complete {
         let miss = state.missed_strikes.entry(id).or_insert((hp, now));
         miss.1 = miss.1.max(now.saturating_add(delay));
+    }
+}
+
+// The route planner can divert a loaded aircraft before the engine ever
+// enters its return mission. Account for the old target before overwriting it.
+pub(super) fn diverted(v: &View, state: &mut ArmyState, pilot: u64, target: u64) {
+    let Some(pass) = state.air_passes.get(&pilot) else {
+        return;
+    };
+    if pass.target != target || pass.released.is_some() || !pass.approached {
+        return;
+    }
+    let Some(e) = v.contact(target) else { return };
+    if e.hp > 0 && e.hp >= pass.hp && !e.invulnerable && distance_sq(e.cell, pass.cell) >= 9 {
+        let miss = state
+            .missed_strikes
+            .entry(target)
+            .or_insert((e.hp, v.frame));
+        miss.1 = miss.1.max(v.frame.saturating_add(ESCAPED));
+        state.air_passes.remove(&pilot);
     }
 }
 

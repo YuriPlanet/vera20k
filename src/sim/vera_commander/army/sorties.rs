@@ -643,6 +643,11 @@ pub(super) fn fly(
             && unit.mission == Some(MissionType::Enter)
             && (cell.is_none() || (personal.is_some()
                 && sim.entities().attack_target_of(unit.id).is_none()));
+        if tuning.next_gen && unit.ammo_full && !protected && (redirect || returning)
+            && let Some(id) = personal
+        {
+            air_pass::diverted(view, state, unit.id, id);
+        }
         if tuning.next_gen && unit.ammo_full && !protected
             && (redirect || returning)
             && let Some(jet) = profiles.get(unit.type_id)
