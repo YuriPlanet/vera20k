@@ -1689,6 +1689,7 @@ pub(crate) fn in_game_key_edge(
         ) == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::Copilot)
     {
         state.match_state.sim_runtime.stop_copilot();
+        state.match_state.refresh_network_controller_keys();
         log::info!(target: "copilot", "emergency OFF — manual control");
         return;
     }

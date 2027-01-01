@@ -246,8 +246,9 @@ impl ShellExitThen {
                 }
             }
             Self::OpenLauncherOptions => {
-                let has_map_module = state.maps.catalog().records().iter()
-                    .any(|map| !map.is_online() && map.has_ui_module);
+                let has_map_module = crate::app::ui_modules::allows_map_ui(&state.process_assets)
+                    && state.maps.catalog().records().iter()
+                        .any(|map| !map.is_online() && map.has_ui_module);
                 state.frontend.main_menu.set_options_have_map_module(has_map_module);
                 crate::app::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,

@@ -240,6 +240,17 @@ impl MatchControlState {
 }
 
 impl MatchState {
+    /// Only the local seat's approved guest uses these shortcuts. LAN starts
+    /// after UI modules load and its one-use lease can end before the match.
+    pub(crate) fn refresh_network_controller_keys(&mut self) {
+        let Some(live) = self.live_network.as_ref() else { return };
+        let available = !self.is_watching() && live.local_automation_guest().is_some();
+        if self.input.controller_keys() != available {
+            self.input.set_controller_keys(available);
+            crate::app::ui_modules::rebind_game_keys(&mut self.ui_modules, &self.input);
+        }
+    }
+
     pub(crate) fn presentation_flags(
         &self,
     ) -> crate::app::presentation::world::PresentationMatchFlags {

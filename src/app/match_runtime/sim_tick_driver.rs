@@ -2673,6 +2673,11 @@ fn advance_one_simulation_frame(
             live.retire_automation_authority();
         }
     }
+    // Faults, a disconnect or a watcher transition can retire the guest
+    // without a key press.
+    if state.match_state.input.controller_keys() {
+        state.match_state.refresh_network_controller_keys();
+    }
     let copilot_active = state.match_state.sim_runtime.copilot_active();
     let observing_commands = state.match_state.match_diagnostics.observes_commands() || copilot_active;
     // docs/en/sim-thread.md: a network frame lent to the simulation thread runs

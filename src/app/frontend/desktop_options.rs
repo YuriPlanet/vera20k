@@ -286,12 +286,15 @@ pub(super) fn run(
     crate::render::hd_art::refresh_pack_available();
     let window = player_launch_window_size(loaded.startup_shell_screen);
     let copilots_dirs = config.paths.copilots_dirs();
-    let devices = controls::Devices::new(
+    let mut devices = controls::Devices::new(
         &request.displays,
         window.width as u32,
         window.height as u32,
         &copilots_dirs,
     );
+    if devices.copilots.is_empty() && !devices.other_automation && !before.automation_allowed() {
+        devices.other_automation = installed_map_ui(&config, &before, active.as_ref());
+    }
     let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
     // Snapshot optional mod profile context read-only before `keyboard::edit`
     // consumes `active` (a packaged mod's prepared directory drops with it).
@@ -335,6 +338,31 @@ pub(super) fn run(
         "rulesChanged": rules_changed, "installed":installed, "screens":devices.screens,
     }))?;
     Ok(result)
+}
+
+/// This probe doesn't open Choose Map or install any files. Only read the
+/// active rules policy if a local map could expose the permission.
+fn installed_map_ui(
+    config: &GameConfig,
+    profile: &RetailOptionsProfile,
+    active: Option<&mods::ActiveMod>,
+) -> bool {
+    let folders = crate::map::source::game_folders(&config.paths.ra2_dir);
+    let maps = config.paths.downloaded_maps_dir();
+    if !crate::map::scenario_sources::loose_maps_have_ui(&folders, &maps) {
+        return false;
+    }
+    crate::app::spawn_probe::load_process_sources(
+        config,
+        profile.personal_rules(),
+        RetailStartupOptions::default().media_archive_mode,
+        active.cloned(),
+        profile.ares(),
+        profile.kratos(),
+        profile.phobos(),
+        false,
+    )
+    .is_ok_and(|(assets, _, _)| crate::app::ui_modules::allows_map_ui(&assets))
 }
 
 #[cfg(all(test, tests_app_frontend))]

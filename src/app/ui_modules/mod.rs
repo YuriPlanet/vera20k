@@ -798,6 +798,13 @@ fn copilot_storage_stem(file: &str) -> &str {
         .unwrap_or(file)
 }
 
+/// Match the policy used by the game when loading a map's client module.
+pub fn allows_map_ui(assets: &ProcessAssets) -> bool {
+    assets.native_rules().is_none_or(|rules| {
+        MapUi::read(rules.selected_rules_root()) != MapUi::No
+    })
+}
+
 /// Whether this match may load the local player's `[VERA] Copilot=` module
 /// (`Source::Player`). Co-pilots run only where they may give orders: in
 /// offline single-player matches with Allow Automation on, never in

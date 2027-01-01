@@ -946,6 +946,7 @@ pub(crate) fn open_keyboard(
     parent: KeyboardParent,
 ) {
     if parent == KeyboardParent::GameControls {
+        match_state.refresh_network_controller_keys();
         App::enter_in_game_menu_state(
             platform,
             config,

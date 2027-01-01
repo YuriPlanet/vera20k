@@ -1683,12 +1683,7 @@ impl OptionsDialogState {
             ),
             LauncherComboId::Copilot => {
                 let choices = self.copilot_choices();
-                let saved = self.copilot();
-                let shown = choices
-                    .iter()
-                    .find(|file| file.eq_ignore_ascii_case(saved))
-                    .cloned()
-                    .unwrap_or_else(|| saved.to_owned());
+                let shown = self.copilot().to_owned();
                 LauncherList::new(
                     choices,
                     &shown,
@@ -2511,6 +2506,9 @@ mod tests {
             assert!(contains(&dialog, permission));
             assert_eq!(dialog.copilot(), "");
             assert_eq!(dialog.copilot_choices(), ["", "Helper.wasm"]);
+            let off = LauncherOptionsEvent::CopilotSelected(String::new());
+            dialog.publish(off.clone());
+            assert_eq!(dialog.drain_output().events, [off]);
             dialog.set_copilots(vec!["Helper.wasm".into()], "HELPER.wasm".into());
             assert_eq!(dialog.copilot(), "Helper.wasm");
 

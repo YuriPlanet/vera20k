@@ -2241,11 +2241,9 @@ impl OptionsDialogState {
 
     /// What the Co-pilot list offers (`Copilots/*.wasm`), and the saved pick (empty: Off).
     pub fn set_copilots(&mut self, copilots: Vec<String>, selected: String) {
-        self.copilot = copilots
-            .iter()
-            .find(|file| file.eq_ignore_ascii_case(&selected))
-            .cloned()
-            .unwrap_or_default();
+        // Keep the saved value until a pick. Explicitly choosing Off must clear
+        // a missing file too, even though the picker already displays Off.
+        self.copilot = selected;
         self.copilots = copilots;
     }
 
@@ -2281,7 +2279,10 @@ impl OptionsDialogState {
     }
 
     pub fn copilot(&self) -> &str {
-        &self.copilot
+        self.copilots
+            .iter()
+            .find(|file| file.eq_ignore_ascii_case(&self.copilot))
+            .map_or("", String::as_str)
     }
 
     /// What the Output Device list offers: the playback devices, the name of

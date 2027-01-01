@@ -351,7 +351,8 @@ fn unexpected_keys_bad_ranges_and_runtime_actions_are_rejected() {
 #[test]
 fn copilot_options_only_offer_installed_files_and_relevant_permission() {
     let mut dev = devices();
-    let stale = read(b"[VERA]\nCopilot=Removed.wasm\n");
+    let bytes = b"[VERA]\nCopilot=Removed.wasm\n";
+    let stale = read(bytes);
     let options = |profile: &RetailOptionsProfile, devices: &controls::Devices| {
         let (_, rows) = controls::edit(profile, &BTreeMap::new(), devices).unwrap();
         rows.into_iter()
@@ -364,6 +365,9 @@ fn copilot_options_only_offer_installed_files_and_relevant_permission() {
     assert_eq!(picker["choices"].as_array().unwrap().len(), 2);
     let missing = BTreeMap::from([("Copilot".to_owned(), json!("Removed.wasm"))]);
     assert!(controls::edit(&stale, &missing, &dev).is_err());
+    let off = BTreeMap::from([("Copilot".to_owned(), json!(""))]);
+    let cleared = controls::edit(&stale, &off, &dev).unwrap().0;
+    assert!(read(&patch_options(&stale, &cleared, bytes)).copilot().is_empty());
 
     dev.copilots.clear();
     assert!(options(&stale, &dev).is_empty());
