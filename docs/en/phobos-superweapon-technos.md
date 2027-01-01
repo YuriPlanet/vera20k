@@ -4,7 +4,7 @@ title: "Superweapon techno gates"
 lang: en
 support:
   - extension: Phobos
-    state: not-ported
+    state: implemented
     optional: true
 ---
 
@@ -14,7 +14,7 @@ Phobos adds three availability keys to every `[SuperWeaponTypes]` entry. They de
 may have the superweapon at all — the sidebar grant, the charge, the command and the AI's own use —
 not what its effect does once fired.
 
-The VERA20K runtime switch does not enable these availability checks.
+VERA20K includes these checks in every build; they are active whenever Phobos plays.
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -52,7 +52,7 @@ Phobos ones wrap them. The techno vectors are
 absent key retains it. The building gates listed above — retail `AuxBuilding=` and Ares
 `SW.AuxBuildings`/`SW.NegBuildings` — stay with their existing owners.
 
-## Inactive implementation notes
+## Implementation notes
 
 The notes below describe code outside the current game. Neither a launch option nor a map can activate it.
 

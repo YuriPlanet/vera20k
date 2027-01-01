@@ -1108,13 +1108,16 @@ fn resume_player_file(
             // state and an empty rules catalog (`Some(catalog)`).
             let ae_state_default = crate::sim::snapshot::migration::KRATOS_AE_STATE_DEFAULT;
             let ae_catalog_default = crate::sim::snapshot::migration::KRATOS_AE_CATALOG_DEFAULT;
+            let superweapon_metadata_default =
+                crate::sim::snapshot::migration::PHOBOS_SUPER_WEAPON_METADATA_DEFAULT;
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
             // the stock `MissingCameo=XXICON.SHP` name, the third `[Colors]`
             // entry `TimerBlinkColorScheme=5`, the Phobos rate-down
-            // `LastTargetID=0xFFFFFFFF` sentinel, or the Kratos AttachEffect
-            // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`).
+            // `LastTargetID=0xFFFFFFFF` sentinel, the Kratos AttachEffect
+            // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`),
+            // or the Phobos superweapon metadata constructor defaults.
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
@@ -1130,6 +1133,7 @@ fn resume_player_file(
                         || fill == rate_down_no_target
                         || fill == ae_state_default
                         || fill == ae_catalog_default
+                        || fill == superweapon_metadata_default
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );
