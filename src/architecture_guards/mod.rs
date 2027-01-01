@@ -4371,6 +4371,14 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              inside the same borrow as the actor's other retained-Anim clears, \
              so separate expire_behind_anim / get_mut hand-outs would double-wake",
         ),
+        (
+            "sim/entity_store/ares_secret_lab_placed.rs",
+            "with_entity_and_ares_secret_lab_placed",
+            "the entity store owns the ares-secret-lab-placed column; the \
+             secret-lab roll takes one prepare_actor_edit hand-out and sets \
+             the flag inside the same borrow as the fallback assignment, so a \
+             separate write would double-wake",
+        ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
         ("sim/cell_map.rs", "get_or_insert_with", CELL_MAP),
