@@ -1579,6 +1579,19 @@ fn acknowledge_scenario_startup(
                     shell_rules,
                     &mut audio.sfx_player,
                 );
+                // Only this seat's approved guest owns controller shortcuts.
+                // The UI modules were initialized before the LAN session.
+                if !match_state.is_watching()
+                    && match_state.live_network.as_ref().is_some_and(|live| {
+                        live.local_automation_guest().is_some()
+                    })
+                {
+                    match_state.input.set_controller_keys(true);
+                    crate::app::ui_modules::rebind_game_keys(
+                        &mut match_state.ui_modules,
+                        &match_state.input,
+                    );
+                }
             }
             // The connection was lost while the match loaded.
             installed.map_err(|error| {

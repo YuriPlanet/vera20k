@@ -481,6 +481,12 @@ pub(crate) fn dispatch_retail_hotkey(
     settings: &mut RetailOptionsProfile,
     command: HotkeyCommand,
 ) {
+    if crate::app::input::hotkeys::is_controller_command(command)
+        && !match_state.input.controller_keys()
+        && !match_state.sim_runtime.copilot_active()
+    {
+        return;
+    }
     let mut sounds = UiSounds::default();
     if matches!(
         command,

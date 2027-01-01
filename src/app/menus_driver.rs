@@ -972,6 +972,10 @@ pub(crate) fn open_keyboard(
         rules,
         strings,
         parent,
+        match parent {
+            KeyboardParent::Launcher => crate::app::input::hotkeys::offline_controller_configured(),
+            KeyboardParent::GameControls => match_state.input.controller_keys(),
+        },
     );
     #[cfg(target_os = "horizon")]
     if !crate::app::input::controller::keyboard_present() {

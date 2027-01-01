@@ -1810,10 +1810,12 @@ pub(crate) fn in_game_key_edge(
     }
     let binding_key = hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location);
     let mut resolution = beacon_shortcut.unwrap_or_else(|| {
-        state.match_state.input.hotkey_bindings().resolve_event(
+        state.match_state.input.hotkey_bindings().resolve_play_event(
             binding_key,
             edge.location,
             state.match_state.input.hotkey_modifiers(),
+            state.match_state.input.controller_keys()
+                || state.match_state.sim_runtime.copilot_active(),
         )
     });
     // EncodeAndEnqueue54F200 admits Escape while A8ED9C is set and refuses

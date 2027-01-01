@@ -7,6 +7,7 @@ fn devices() -> controls::Devices {
         monitors: vec![("".into(), "Auto".into())],
         outputs: vec![("".into(), "Default".into())],
         copilots: vec!["autoplay_copilot.wasm".into()],
+        other_automation: false,
         max_zoom: crate::ui::main_menu_dialogs::options::Zoom::choices(1920, 1080),
     }
 }
@@ -345,6 +346,37 @@ fn unexpected_keys_bad_ranges_and_runtime_actions_are_rejected() {
             "{id}"
         );
     }
+}
+
+#[test]
+fn copilot_options_only_offer_installed_files_and_relevant_permission() {
+    let mut dev = devices();
+    let stale = read(b"[VERA]\nCopilot=Removed.wasm\n");
+    let options = |profile: &RetailOptionsProfile, devices: &controls::Devices| {
+        let (_, rows) = controls::edit(profile, &BTreeMap::new(), devices).unwrap();
+        rows.into_iter()
+            .filter(|row| row["id"] == "Copilot" || row["id"] == "AutomationAllowed")
+            .collect::<Vec<_>>()
+    };
+    let rows = options(&stale, &dev);
+    let picker = rows.iter().find(|row| row["id"] == "Copilot").unwrap();
+    assert_eq!(picker["value"], "");
+    assert_eq!(picker["choices"].as_array().unwrap().len(), 2);
+    let missing = BTreeMap::from([("Copilot".to_owned(), json!("Removed.wasm"))]);
+    assert!(controls::edit(&stale, &missing, &dev).is_err());
+
+    dev.copilots.clear();
+    assert!(options(&stale, &dev).is_empty());
+    let grant = BTreeMap::from([("AutomationAllowed".to_owned(), json!(true))]);
+    assert!(controls::edit(&stale, &grant, &dev).is_err());
+    let granted = read(b"[VERA]\nAutomationAllowed=yes\n");
+    let rows = options(&granted, &dev);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], "AutomationAllowed");
+    let revoke = BTreeMap::from([("AutomationAllowed".to_owned(), json!(false))]);
+    assert!(!controls::edit(&granted, &revoke, &dev).unwrap().0.automation_allowed());
+    dev.other_automation = true;
+    assert!(controls::edit(&stale, &grant, &dev).unwrap().0.automation_allowed());
 }
 
 #[test]

@@ -40,6 +40,14 @@ pub struct Removal {
 }
 
 impl Removal {
+    /// A bot and a co-pilot may share a filename.
+    pub fn removes_copilot(&self, directory: &Path, selected: &str) -> bool {
+        matches!(&self.place, Place::File(path)
+            if path.parent() == Some(directory)
+                && path.file_name().and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(selected)))
+    }
+
     /// The title for the question, with the folder where the title does not
     /// tell it: two mods can have the same name.
     pub fn named(&self) -> String {
@@ -357,6 +365,20 @@ mod tests {
             byte_length: 1,
             installed_length: 1,
         }
+    }
+
+    #[test]
+    fn copilot_uninstall_only_clears_the_selected_file_in_its_own_folder() {
+        let selected = "Helper 1.0.wasm";
+        let removal = |folder: &str, name: &str| Removal {
+            title: "Helper".into(),
+            place: Place::File(Path::new(folder).join(name)),
+        };
+        let dir = Path::new("Copilots");
+        assert!(removal("Copilots", "helper 1.0.WASM").removes_copilot(dir, selected));
+        assert!(!removal("Copilots", "Helper 2.0.wasm").removes_copilot(dir, selected));
+        assert!(!removal("Bots", selected).removes_copilot(dir, selected));
+        assert!(!removal("Copilots", selected).removes_copilot(dir, ""));
     }
 
     #[test]

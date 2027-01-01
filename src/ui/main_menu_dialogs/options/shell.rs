@@ -1943,6 +1943,14 @@ impl OptionsDialogState {
         layout
             .controls
             .iter()
+            .filter(|(control, _)| match control {
+                Control::Label(PageLabel::Localized("VERA:Copilot"))
+                | Control::Setting(Setting::List(LauncherComboId::Copilot)) => self.has_copilot(),
+                Control::Setting(Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)) => {
+                    self.shows_automation()
+                }
+                _ => true,
+            })
             .map(|&(control, rect)| (control, control_spec(control, rect)))
             .collect()
     }
@@ -2453,6 +2461,64 @@ mod tests {
             dialog.shell_mouse_down(sound.x + thumb + 5, sound.y + sound.h - 3, &layout);
             assert_eq!(dialog.shell_trackbar_hold(), Some((Slider::Sound, true)));
             dialog.shell_mouse_up(sound.x + thumb + 5, sound.y + sound.h - 3, &layout);
+        }
+    }
+
+    #[test]
+    fn copilot_controls_follow_installed_files_and_prior_permission() {
+        use LauncherCheckboxId::AutomationAllowed;
+        use LauncherComboId::Copilot;
+        let label = Control::Label(PageLabel::Localized("VERA:Copilot"));
+        let picker = Control::Setting(Setting::List(Copilot));
+        let permission = Control::Setting(Setting::Checkbox(AutomationAllowed));
+        for layout in [
+            page(Category::Extensions),
+            LauncherOptionsLayout::responsive(1280, 720, Category::Extensions),
+            LauncherOptionsLayout::wide(1920, 1080, Category::Extensions).unwrap(),
+        ] {
+            let mut dialog = state();
+            dialog.select_category(Category::Extensions);
+            let contains = |dialog: &OptionsDialogState, control| {
+                dialog.shell.built.iter().any(|(id, _)| *id == control)
+            };
+            let face = layout.combo_rect(Copilot).unwrap();
+            for saved in ["", "Removed.wasm"] {
+                dialog.set_copilots(vec![], saved.into());
+                dialog.shell_sync(&layout);
+                assert!(!contains(&dialog, label));
+                assert!(!contains(&dialog, picker));
+                assert!(!contains(&dialog, permission));
+                dialog.shell_mouse_down(face.x + 5, face.y + 5, &layout);
+                dialog.shell_mouse_up(face.x + 5, face.y + 5, &layout);
+                assert!(!dialog.shell_list_open());
+                assert!(dialog.drain_output().events.is_empty());
+            }
+
+            // A different module or a grant the player can revoke needs only the checkbox.
+            for (other, granted) in [(true, false), (false, true)] {
+                dialog.set_other_automation(other);
+                dialog.values[AutomationAllowed] = granted;
+                dialog.shell_sync(&layout);
+                assert!(contains(&dialog, permission));
+                assert!(!contains(&dialog, picker));
+                assert!(!contains(&dialog, label));
+            }
+            dialog.values[AutomationAllowed] = false;
+            dialog.set_copilots(vec!["Helper.wasm".into()], "Removed.wasm".into());
+            dialog.shell_sync(&layout);
+            assert!(contains(&dialog, label));
+            assert!(contains(&dialog, picker));
+            assert!(contains(&dialog, permission));
+            assert_eq!(dialog.copilot(), "");
+            assert_eq!(dialog.copilot_choices(), ["", "Helper.wasm"]);
+            dialog.set_copilots(vec!["Helper.wasm".into()], "HELPER.wasm".into());
+            assert_eq!(dialog.copilot(), "Helper.wasm");
+
+            dialog.set_copilots(vec![], "Helper.wasm".into());
+            dialog.shell_sync(&layout);
+            assert!(!contains(&dialog, label));
+            assert!(!contains(&dialog, picker));
+            assert!(!contains(&dialog, permission));
         }
     }
 
