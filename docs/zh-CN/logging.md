@@ -347,8 +347,10 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 | macOS | `vera20k.dSYM` | `atos -o vera20k.dSYM/Contents/Resources/DWARF/vera20k -arch arm64 -l LOAD_ADDRESS 0xADDRESS` |
 | Linux | `vera20k.debug`（由 `objcopy --only-keep-debug` 生成） | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
 
-Linux 归档目前只能给出函数名，没有行号：x64 版的行表在链接时被 Cargo 剥离，
-ARM64 版则不生成行表，因为构建机很可能因此内存不足。
+Linux x64 的最后一次编译还会设置 `-Cstrip=none`，否则 Cargo 会在链接游戏时剥离
+行表。如果该归档中没有游戏本身的行表，或发布程序中仍残留行表，发布构建就会失败。
+Linux ARM64 归档只能给出函数名，没有行号：带行表编译时，其 16 GB 构建机很可能
+耗尽了内存。
 
 符号作为工作流产物 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` 上传，
 保留 90 天；工作流产物的访问范围随仓库权限。本仓库是公开仓库，因此这些产物

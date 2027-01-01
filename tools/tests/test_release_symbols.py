@@ -50,6 +50,34 @@ def pdb_with_identity(guid, age=7):
     return bytes(pdb)
 
 
+def elf_with_sections(sections):
+    """Build an ELF file. `None` is a section whose contents objcopy left out."""
+    sections = {'': b'', **sections, '.shstrtab': b''}
+    names = b''.join(name.encode() + b'\0' for name in sections)
+    sections['.shstrtab'] = names
+    body, headers = b'', b''
+    for name, data in sections.items():
+        name_offset = names.index(name.encode() + b'\0')
+        section_type, size = (8, 0x1000) if data is None else (1, len(data))
+        headers += struct.pack(
+            '<IIQQQQIIQQ', name_offset, section_type, 0, 0, 64 + len(body), size, 0, 0, 1, 0
+        )
+        body += data or b''
+    header = b'\x7fELF\x02\x01\x01'.ljust(16, b'\0') + struct.pack(
+        '<HHIQQQIHHHHHH', 2, 62, 1, 0, 0, 64 + len(body), 0, 64, 0, 0, 64, len(sections), len(sections) - 1
+    )
+    return header + body + headers
+
+
+STRIPPED_GAME = elf_with_sections({'.text': b'code', '.symtab': b'names'})
+# Line tables name sources by folder (`src/sim/...`), functions by crate.
+GAME_DEBUG = elf_with_sections({
+    '.text': None,
+    '.debug_line': b'src/sim/runtime_crate\0lib.rs\0',
+    '.debug_str': b'_RNvCs1_19vera20k_sim_runtime4tick\0',
+})
+
+
 class SymbolArchiveTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -223,10 +251,10 @@ class SymbolArchiveTests(unittest.TestCase):
             self.assertTrue(check)
             if argv[0] == 'objcopy':
                 self.assertEqual(argv[1], '--only-keep-debug')
-                Path(argv[3]).write_bytes(b'dwarf debug')
+                Path(argv[3]).write_bytes(GAME_DEBUG)
             elif argv[0] == 'strip':
                 self.assertEqual(argv[1], '--strip-debug')
-                Path(argv[2]).write_bytes(b'stripped game')
+                Path(argv[2]).write_bytes(STRIPPED_GAME)
             else:
                 self.fail(f'unexpected command {argv}')
 
@@ -236,8 +264,8 @@ class SymbolArchiveTests(unittest.TestCase):
             )
         self.assertEqual([call[0] for call in calls], ['objcopy', 'strip'])
         symbols = self.root / 'symbols'
-        self.assertEqual((symbols / 'vera20k.debug').read_bytes(), b'dwarf debug')
-        self.assertEqual(shipped.read_bytes(), b'stripped game')
+        self.assertEqual((symbols / 'vera20k.debug').read_bytes(), GAME_DEBUG)
+        self.assertEqual(shipped.read_bytes(), STRIPPED_GAME)
         self.assertEqual(result['program_sha256'], sha256_file(shipped))
         self.assertIn('addr2line', (symbols / 'README.txt').read_text())
         with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
@@ -250,6 +278,41 @@ class SymbolArchiveTests(unittest.TestCase):
             (symbols / 'metadata.json').write_text(json.dumps(metadata))
             with self.assertRaisesRegex(ValueError, 'safely relative'):
                 verify_symbols('x86_64-unknown-linux-gnu', shipped, symbols)
+
+    def verify_linux(self, target, debug, shipped=STRIPPED_GAME):
+        root = Path(tempfile.mkdtemp(dir=self.root))
+        game = root / 'vera20k'
+        game.write_bytes(b'game')
+
+        def run(argv, check=True):
+            Path(argv[-1]).write_bytes(debug if argv[0] == 'objcopy' else shipped)
+
+        with patch.dict(MODULE_GLOBALS, {'_binary_identity': lambda kind, path: b'build-id'}):
+            collect_symbols(target, game, game, root / 'symbols', self.meta, run=run)
+            verify_symbols(target, game, root / 'symbols')
+        return (root / 'symbols' / 'README.txt').read_text()
+
+    def test_linux_archive_needs_line_tables_for_the_game(self):
+        x64, arm64 = 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'
+        self.assertNotIn('function names only', self.verify_linux(x64, GAME_DEBUG))
+        # What Cargo's own strip leaves, a section without contents, and the
+        # tables the standard library brings by itself.
+        stripped = elf_with_sections({'.debug_gdb_scripts': None, '.strtab': b'vera20k'})
+        empty = elf_with_sections({'.debug_line': None, '.debug_str': b'vera20k'})
+        std_only = elf_with_sections({
+            '.debug_line': b'library/std/src\0portable-simd/crates/core_simd/src/simd\0',
+            '.debug_str': b'_RNvCs1_3std4main\0',
+            '.strtab': b'vera20k',
+        })
+        for debug in (stripped, empty, std_only):
+            with self.assertRaisesRegex(ValueError, 'no line tables for the game'):
+                self.verify_linux(x64, debug)
+            self.assertIn('function names only', self.verify_linux(arm64, debug))
+
+    def test_linux_game_must_not_ship_line_tables(self):
+        for target in ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'):
+            with self.assertRaisesRegex(ValueError, 'still contains line tables'):
+                self.verify_linux(target, GAME_DEBUG, shipped=GAME_DEBUG)
 
     def test_macos_copies_dsym_and_strips_the_shipped_binary(self):
         built = self.root / 'target' / 'vera20k'
@@ -325,29 +388,23 @@ class SymbolArchiveTests(unittest.TestCase):
 
 
 class PgoDebugTests(unittest.TestCase):
-    def test_only_the_final_pass_requests_line_tables(self):
+    def test_each_final_pass_keeps_or_leaves_out_line_tables(self):
         driver = Path(__file__).resolve().parents[2] / '.github/release/pgo.py'
         build = runpy.run_path(str(driver))['build']
+        final = {
+            'x86_64-unknown-linux-gnu': ['-Cdebuginfo=1', '-Cstrip=none'],
+            'aarch64-unknown-linux-gnu': [],
+            'aarch64-apple-darwin': ['-Cdebuginfo=1', '-Csplit-debuginfo=packed'],
+            'x86_64-apple-darwin': ['-Cdebuginfo=1', '-Csplit-debuginfo=packed'],
+            'x86_64-pc-windows-msvc': ['-Cdebuginfo=1'],
+        }
         with patch('subprocess.run') as run, patch('builtins.print'):
-            build('x86_64-pc-windows-msvc', Path('target'), '-Cprofile-generate=raw')
-            flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
-            self.assertNotIn('-Cdebuginfo=1', flags)
-            build('x86_64-pc-windows-msvc', Path('target'), '-Cprofile-use=merged', debuginfo=True)
-            flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
-            self.assertIn('-Cdebuginfo=1', flags)
-            self.assertNotIn('-Csplit-debuginfo=unpacked', flags)
-            build('aarch64-apple-darwin', Path('target'), '-Cprofile-use=merged', debuginfo=True)
-            flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
-            self.assertNotIn('-Csplit-debuginfo=unpacked', flags)
-            self.assertIn('-Csplit-debuginfo=packed', flags)
-
-    def test_the_final_linux_arm64_pass_leaves_line_tables_out(self):
-        driver = Path(__file__).resolve().parents[2] / '.github/release/pgo.py'
-        build = runpy.run_path(str(driver))['build']
-        arm = 'aarch64-unknown-linux-gnu'
-        with patch('subprocess.run') as run, patch('builtins.print'):
-            for target in (arm, 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-pc-windows-msvc'):
-                with self.subTest(target=target):
-                    build(target, Path('target'), '-Cprofile-use=merged', debuginfo=True)
-                    flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
-                    self.assertEqual('-Cdebuginfo=1' in flags, target != arm)
+            for target, expected in final.items():
+                for profile_flag, debuginfo in (('-Cprofile-generate=raw', False), ('-Cprofile-use=merged', True)):
+                    with self.subTest(target=target, debuginfo=debuginfo):
+                        build(target, Path('target'), profile_flag, debuginfo=debuginfo)
+                        flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
+                        self.assertEqual(
+                            [flag for flag in flags if 'debuginfo' in flag or 'strip' in flag],
+                            expected if debuginfo else [],
+                        )

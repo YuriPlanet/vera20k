@@ -34,10 +34,7 @@ def build(target, cargo_dir, profile_flag, debuginfo=False):
     # LLD inserts long-branch thunks. Keep the same linker for both passes.
     if target == 'aarch64-unknown-linux-gnu':
         flags.append('-Clink-arg=-fuse-ld=lld')
-    # Linux ARM64 goes without line tables: with them its 16 GB runner most
-    # likely ran out of memory (exit code 137, runs 53041918112 and 53120086894),
-    # and Cargo strips them from a Linux game at the link anyway.
-    if debuginfo and target != 'aarch64-unknown-linux-gnu':
+    if debuginfo and release_symbols.has_line_tables(target):
         # The final shipping build keeps function names and line tables for
         # release symbolication. They are archived outside the installer; the
         # instrumented training build does not need them.
@@ -47,6 +44,13 @@ def build(target, cargo_dir, profile_flag, debuginfo=False):
             # dsymutil to create it for `packed` (Cargo's macOS default is
             # `unpacked`, which leaves separate .o files and no dSYM).
             flags.append('-Csplit-debuginfo=packed')
+        elif target.endswith('-linux-gnu'):
+            # Cargo doesn't count `-Cdebuginfo` as a debug setting, so it passes
+            # `-C strip=debuginfo`, which drops the line tables at the link. The
+            # last value wins. symbols.py strips the shipped game afterwards. A
+            # profile setting for this pass only would change the crates' metadata
+            # hashes, and with them the function names that match the training profile.
+            flags.append('-Cstrip=none')
     # Only the instrumented game includes the benchmark entry point.
     if profile_flag.startswith('-Cprofile-generate='):
         flags.append('--cfg=vera20k_pgo_train')
