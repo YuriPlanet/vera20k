@@ -92,6 +92,39 @@ fn legacy_aliases_still_feed_the_same_fields() {
 }
 
 #[test]
+fn a_later_layer_clears_revenge_weapon_with_none_or_angle_none() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+    for empty in ["none", "<none>"] {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n\
+             [Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=UNIT\n\
+             [WeaponTypes]\n0=W1\n1=W2\n\
+             [Projectiles]\n0=P\n[P]\nInviso=yes\n\
+             [Warheads]\n0=W\n\
+             [W]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [W1]\nDamage=1\nRange=3\nROF=10\nSpeed=100\nProjectile=P\nWarhead=W\n\
+             [W2]\nDamage=1\nRange=3\nROF=10\nSpeed=100\nProjectile=P\nWarhead=W\n\
+             [UNIT]\nOwner=Americans\nStrength=100\nArmor=heavy\nSpeed=6\nSight=5\n\
+             Primary=W1\nRevengeWeapon=W2\n"
+        )));
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(&format!("[UNIT]\nRevengeWeapon={empty}\n")),
+        );
+        let processed = layers.process().expect("layered rules process");
+        let rules = RuleSet::from_processed_rules(&processed).expect("layered revenge rules");
+        let unit = unit(&rules);
+        assert_eq!(
+            unit.revenge_weapon, None,
+            "RevengeWeapon={empty} clears the earlier layer's weapon"
+        );
+        assert_eq!(unit.revenge_weapon_name(true), None);
+    }
+}
+
+#[test]
 fn phobos_master_off_skips_the_per_type_keys() {
     let rules = parsed(
         false,

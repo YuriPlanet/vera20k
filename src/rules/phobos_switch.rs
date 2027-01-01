@@ -251,7 +251,8 @@
 //! (`Tint.Color`, `Tint.Intensity` and `Tint.VisibleToHouses`), the
 //! auto-target and revenge weapon keys (a TechnoType's
 //! `AutoFire`/`AutoTargetOwnPosition` and `.TargetSelf`/`.Self` aliases and
-//! `RevengeWeapon`/`RevengeWeapon.AffectsHouse` aliases, plus a WarheadType's
+//! `RevengeWeapon` with its `RevengeWeapon.AffectsHouse`/
+//! `RevengeWeapon.AffectsHouses` aliases, plus a WarheadType's
 //! `SuppressRevengeWeapons` and `.Types`), weapon selection and voices
 //! (`MultiWeapon`, `VoiceWeaponNAttack`, `VoiceEliteWeaponNAttack` and
 //! `VoiceIFVRepair`), warp weapons (`WarpInWeapon`, `WarpInMinRangeWeapon`,

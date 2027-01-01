@@ -1158,7 +1158,12 @@ impl RulesPassProcessor {
                 raw.read_phobos_bool("AutoTargetOwnPosition.Self", auto_self)
             });
             let revenge_weapon = crate::rules::phobos_switch::phobos_read(|| {
-                self.resolve_scalar_from(raw, "RevengeWeapon", RulesTypeFamily::Weapon, 0x80)
+                self.resolve_scalar_valueable_from(
+                    raw,
+                    "RevengeWeapon",
+                    RulesTypeFamily::Weapon,
+                    0x80,
+                )
             });
             let reference = &mut self.family_mut(family)[index].techno_references;
             reference.auto_target_own_position = auto;
