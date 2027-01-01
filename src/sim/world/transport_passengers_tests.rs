@@ -585,9 +585,7 @@ fn open_topped_passenger_silently_decloaks_transport_before_webbed_target_drop()
     cloak.establish_unlimbo_fully_cloaked();
     sim.substrate
         .entities
-        .get_mut(transport)
-        .unwrap()
-        .install_cloak(Some(Box::new(cloak)));
+        .install_cloak_record(transport, cloak);
     let target = spawn(&mut sim, &rules, "GI", "Russians", 18, 15);
     sim.substrate
         .entities
@@ -643,9 +641,7 @@ fn open_topped_passenger_silently_decloaks_transport_before_webbed_target_drop()
     assert_eq!(
         sim.substrate
             .entities
-            .get(transport)
-            .unwrap()
-            .cloak()
+            .cloak(transport)
             .unwrap()
             .state(),
         3,

@@ -3143,7 +3143,7 @@ pub(super) fn torpedoes(
             .saturating_add((i64::from(pos.y)-i64::from(current.y)).saturating_pow(2));
         if fresh_launch(sim.session().binary_frame(),round.arm_timer().start_frame(),travel,round.speed_leptons_per_frame())
             && let Some(source) = sim.entities().get(round.source_id())
-            && source.cloak().is_some_and(|c| c.state() != 0)
+            && sim.entities().cloak(round.source_id()).is_some_and(|c| c.state() != 0)
             && profiles.get(source.type_ref()).is_some_and(|p| p.underwater)
         {
             let aim = round.launch_target();

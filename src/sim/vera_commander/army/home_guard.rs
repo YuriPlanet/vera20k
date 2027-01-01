@@ -84,7 +84,7 @@ fn remembered_fliers<'a>(
 
 /// Whether `id` is already committed to a flank wing, a raid behind enemy
 /// lines, or a transport/air-drop trip.
-fn busy_with_task(state: &ArmyState, id: u64) -> bool {
+pub(super) fn busy_with_task(state: &ArmyState, id: u64) -> bool {
     out_with_attack(state, id)
         || state.hunt.as_ref().is_some_and(|hunt| hunt.units.contains(&id))
         || state.raiders.contains_key(&id)

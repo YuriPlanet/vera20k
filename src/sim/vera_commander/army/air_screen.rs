@@ -334,7 +334,7 @@ pub(super) fn cover(
                         !hull.underwater
                             || p.hits_submerged
                             || !ent.has_attachments()
-                            || !ent.cloak().is_some_and(|c| c.state() != 0)
+                            || !sim.entities().cloak(e.id).is_some_and(|c| c.state() != 0)
                     })
             })
             .min_by_key(|&&(e, _)| (distance_sq(unit.cell, e.cell), e.id));

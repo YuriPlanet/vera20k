@@ -1728,6 +1728,69 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     );
 }
 
+#[test]
+fn action_42_keeps_the_reinforcement_in_its_script_team() {
+    use crate::sim::projectile::ProjectileCoord;
+    use crate::sim::trigger_runtime::StockActionCall;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=SCOUT\n\
+         [SCOUT]\nStrength=100\nArmor=none\nSpeed=5\nPrimary=PULSE\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [Weapons]\n0=PULSE\n[PULSE]\nDamage=0\nRange=5\nWarhead=EMPWH\n\
+         [EMPWH]\nCellSpread=3\nEMP.Duration=10\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let input = serde_json::json!({"entries": [["SCOUT", 1]], "origin": [40, 20]});
+    let mut sim = reinforcement_world(&rules, &TerrainRules::from_ini(&ini), &input);
+    let team_type = sim.interner().get("TT").unwrap();
+    let mut effects = FrameEffects::default();
+    let (spawned, _) = sim.spawn_team_reinforcements(team_type, 4, &rules, None, &mut effects);
+    assert!(spawned);
+    let member = sim
+        .entities()
+        .values()
+        .find(|e| sim.interner().resolve(e.type_ref()) == "SCOUT")
+        .expect("placed scout")
+        .stable_id();
+    let team = sim
+        .team_script_vm()
+        .team_of(member)
+        .expect("original script team");
+    let index = (0..i32::try_from(rules.weapon_array_len()).unwrap())
+        .find(|&i| rules.weapon_by_array_index(i).is_some_and(|w| w.id == "PULSE"))
+        .unwrap();
+    assert!(sim.run_stock_action(
+        StockActionCall {
+            kind: 42,
+            value: Some(index),
+            waypoint: Some(4),
+            ..Default::default()
+        },
+        &rules,
+        None,
+        &mut effects,
+    ));
+    sim.apply_call_follow_ups(&rules, &mut effects);
+    assert_eq!(sim.team_script_vm().team_of(member), Some(team));
+
+    // A real EMP on the same member must still release it from the team.
+    let pos = position_world_coord(&sim.entities().get(member).unwrap().position);
+    sim.detonate_warhead_at(
+        &rules,
+        None,
+        ProjectileCoord::new(pos.x, pos.y, pos.z),
+        0,
+        rules.warhead("EMPWH").unwrap(),
+        None,
+        &mut effects,
+    );
+    assert_eq!(sim.entities().get(member).unwrap().emp_remaining(), 10);
+    assert_eq!(sim.team_script_vm().team_of(member), None);
+}
+
 /// #4974: action 107 placed a Team whose only member is a Unit with a Jumpjet
 /// locomotor and no `Speed=` (its type speed stays 0). The specific Foot
 /// constructor still creates the instance (`0x007354CE..0x00735566`), so

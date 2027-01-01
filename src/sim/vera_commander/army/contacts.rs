@@ -188,7 +188,7 @@ pub(super) fn engage(
                 let target = profiles.get(e.type_id)?;
                 let mut exposed;
                 let target = if naval && target.underwater && surface_window(gun, target,
-                    sim.entities().get(e.id)?.cloak().is_some_and(|c| c.state() != 0)) {
+                    sim.entities().cloak(e.id).is_some_and(|c| c.state() != 0)) {
                     if !ready { return None; }
                     exposed = target.clone();
                     exposed.underwater = false;

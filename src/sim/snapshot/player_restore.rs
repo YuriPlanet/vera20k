@@ -20,7 +20,7 @@ use crate::rules::native_processing::ProcessedRulesLayers;
 use crate::rules::process_owner::NativeRulesProcessOwner;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::production::FactoryRestoreError;
 use crate::sim::rng::{MainRng, SimRng};
 use crate::sim::runtime::SimResources;

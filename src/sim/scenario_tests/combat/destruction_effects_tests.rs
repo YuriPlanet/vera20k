@@ -1965,3 +1965,105 @@ fn phobos_sink_speed_changes_the_per_frame_descent() {
         "SinkSpeed=11 replaces the stock five-lepton descent"
     );
 }
+
+/// Phobos `0x737E2A` (`UnitClass_ReceiveDamage_Sinkable_BridgeOrHeight`):
+/// a Hover craft killed on a bridge deck explodes instead of sinking under
+/// `Fix Original Gameplay Bugs`, while one afloat on water still sinks.
+#[test]
+fn a_hover_craft_on_a_bridge_explodes_instead_of_sinking_when_fixed() {
+    use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
+    use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
+    let open = SpeedCostProfile {
+        foot: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        track: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        wheel: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        float: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        amphibious: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        float_beach: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        hover: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
+    };
+    let text = format!(
+        "{}\n[HOVER]\nStrength=100\nNaval=yes\nSpeed=6\nSpeedType=Float\nMovementZone=Water\n\
+         Locomotor={{4A582742-9839-11d1-B709-00A024DDAFD1}}\nWeight=4\nExplosion=EXPA,EXPB,EXPC\n",
+        RULES.replace("8=EQUALSHIP", "8=EQUALSHIP\n9=HOVER")
+    );
+    for (phobos, fixed) in [(false, false), (false, true), (true, false)] {
+        for deck in [false, true] {
+            let mut rules = rules_from(&text);
+            rules.general.fix_original_bugs = fixed;
+            rules.set_phobos_for_test(phobos);
+            let raises = phobos || fixed;
+            let mut sim = sim(9);
+            let cells = (0..20_u16)
+                .flat_map(|y| (0..20_u16).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let mut cell = test_flat_cell(x, y);
+                    cell.speed_costs = open;
+                    cell.base_speed_costs = open;
+                    if (x, y) == (12, 12) {
+                        cell.land_type = LandType::Water.as_index();
+                        if deck {
+                            cell.bridge_facts.raw_flags = 0x100;
+                            cell.has_bridge_deck = true;
+                            cell.bridge_walkable = true;
+                            cell.bridge_deck_level = 4;
+                        }
+                    }
+                    cell
+                })
+                .collect();
+            sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(20, 20, cells));
+            sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
+                base: 20,
+                off_fc: -128,
+                off_100: -128,
+                off_104: 256,
+                off_108: 256,
+            }));
+            sim.set_playfield_size_height_for_test(Some(20));
+            assert!(sim.rebuild_dynamic_navigation(&rules));
+            let craft = crate::map::entities::MapEntity {
+                owner: "Americans".to_string(),
+                type_id: "HOVER".to_string(),
+                health: 256,
+                cell_x: 12,
+                cell_y: 12,
+                facing: 0,
+                category: crate::map::entities::EntityCategory::Unit,
+                sub_cell: 0,
+                veterancy: Some(0),
+                high: deck,
+                mission: None,
+                recruitable_a: true,
+                recruitable_b: true,
+                group: -1,
+                follows: None,
+                structure_columns: Default::default(),
+                structure_ai_sellable: false,
+                structure_ai_repairable: false,
+                structure_online: true,
+                trigger_tag: None,
+            };
+            assert_eq!(sim.spawn_from_map(&[craft], Some(&rules)), 1);
+            let craft = sim.entities().keys_sorted()[0];
+            assert_eq!(
+                sim.test_parts().substrate.entities.on_bridge(craft),
+                deck,
+                "phobos {phobos} fixed {fixed} deck {deck}"
+            );
+            kill(&mut sim, &rules, craft);
+            let sinking = sim
+                .test_parts()
+                .substrate
+                .entities
+                .get(craft)
+                .is_some_and(|craft| craft.sinking().is_active());
+            assert_eq!(
+                sinking,
+                !(raises && deck),
+                "phobos {phobos} fixed {fixed} deck {deck}: only a deck hit under the fix explodes"
+            );
+        }
+    }
+}

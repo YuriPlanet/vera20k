@@ -248,10 +248,14 @@
 //! nonprovocative warheads
 //! (`Nonprovocative`), allied berserk
 //! (`[CombatDamage] AllowBerzerkOnAllies`), custom TechnoType tint
-//! (`Tint.Color`, `Tint.Intensity` and `Tint.VisibleToHouses`), weapon
-//! selection and voices (`MultiWeapon`, `VoiceWeaponNAttack`,
-//! `VoiceEliteWeaponNAttack` and `VoiceIFVRepair`), warp weapons
-//! (`WarpInWeapon`, `WarpInMinRangeWeapon`,
+//! (`Tint.Color`, `Tint.Intensity` and `Tint.VisibleToHouses`), the
+//! auto-target and revenge weapon keys (a TechnoType's
+//! `AutoFire`/`AutoTargetOwnPosition` and `.TargetSelf`/`.Self` aliases and
+//! `RevengeWeapon` with its `RevengeWeapon.AffectsHouse`/
+//! `RevengeWeapon.AffectsHouses` aliases, plus a WarheadType's
+//! `SuppressRevengeWeapons` and `.Types`), weapon selection and voices
+//! (`MultiWeapon`, `VoiceWeaponNAttack`, `VoiceEliteWeaponNAttack` and
+//! `VoiceIFVRepair`), warp weapons (`WarpInWeapon`, `WarpInMinRangeWeapon`,
 //! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`) and the dropship
 //! loadout's `[Basic] DropshipLoadout.*` keys
 //! (`rules::phobos_dropship_loadout`), whereas `AllowParallelAIQueues`, which

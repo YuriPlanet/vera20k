@@ -1612,7 +1612,8 @@ impl Simulation {
             && !crate::sim::world::object_seen_by(
                 self.interner(), self.session(), self.houses(),
                 self.fog().simulation_sight(owner), self.house_alliances(),
-                self.resolved_terrain(), rules, target_entity, target_status,
+                self.resolved_terrain(), rules, target_entity,
+                self.entities().cloak(target_entity.stable_id()), target_status,
             )
         {
             return false;

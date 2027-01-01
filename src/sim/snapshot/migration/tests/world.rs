@@ -499,8 +499,9 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // PhobosWeaponSelection defaults (13 four-byte IDs, five empty vectors,
         // four absent option tags, three flags and two four-byte NoAmmo values),
         // ReadMultiWeapon flag, two empty voice tables, and the type
-        // reference's three unset warp weapon IDs and UseDistanceAsDamage flag.
-        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus the
+        // reference's three unset warp weapon IDs and UseDistanceAsDamage flag,
+        // four Autofire/RevengeWeapon references defaulting off, to no weapon
+        // and to no AffectsHouse override, and the
         // empty transport reloader passenger list, the empty Kratos AE type
         // catalog's `Some` tag and constructor value, the empty build-version
         // string added to the snapshot header, the House's Phobos limbo
@@ -544,6 +545,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + EMPTY_MAP.len()
                 + NONE_OPTION.len()
+                + 4
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });

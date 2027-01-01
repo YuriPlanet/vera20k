@@ -74,7 +74,7 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
     );
     assert!(entity.cloak_ability_active(false));
     assert_eq!(
-        entity.cloak().unwrap().state(),
+        sim.entities().cloak(actor).unwrap().state(),
         1,
         "the existing cloak AI consumes the new ability"
     );
@@ -93,7 +93,7 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
     );
     assert!(!entity.cloak_ability_active(false));
     assert_eq!(
-        entity.cloak().unwrap().state(),
+        sim.entities().cloak(actor).unwrap().state(),
         3,
         "losing ability must continue the existing uncloak clock"
     );

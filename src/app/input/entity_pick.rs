@@ -805,6 +805,7 @@ pub fn band_rect_contains_drawn_object(
 /// derive this byte too. Tooltips retain their separately repeated gate.
 pub fn pick_admits_object(
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     status: crate::sim::entity_store::HotStatus,
     fog: Option<&FogState>,
     player: Option<InternedId>,
@@ -821,7 +822,7 @@ pub fn pick_admits_object(
     //6DA3FF reads retained Techno+41A. Its owner classifies this at
     // InitManagers6F3F43 and ChangeOwner70173B; save/load preserves the byte.
     entity.seldom.discovery.owned_by_current_house()
-        || !entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
+        || !cloak.is_some_and(|cloak| cloak.is_fully_cloaked())
         || fog.senses_object_for_house(player, entity)
 }
 
@@ -1954,7 +1955,7 @@ pub fn pick_object_at_point<'a>(
         let distance = pick_distance_sq(sx - world_x, sy - world_y) as i32;
         if distance < PICK_DISTANCE_THRESHOLD as i32
             && best.is_none_or(|(_, best_distance)| distance < best_distance)
-            && pick_admits_object(entity, status, fog, player)
+            && pick_admits_object(entity, entities.cloak(stable_id), status, fog, player)
             && !source.conceals(entity)
             && !source.invisible_in_game_building(entity)
         {
@@ -1980,7 +1981,8 @@ pub fn pick_object_at_point<'a>(
             CellObjectMember::Entity(id) => entities
                 .get_with_status(id)
                 .filter(|(entity, status)| {
-                    pick_admits_object(entity, *status, fog, player) && !source.conceals(entity)
+                    pick_admits_object(entity, entities.cloak(id), *status, fog, player)
+                        && !source.conceals(entity)
                 })
                 .map(|_| CellObjectMember::Entity(id)),
             terrain => Some(terrain),
@@ -1994,7 +1996,8 @@ pub fn pick_object_at_point<'a>(
         CellObjectMember::Entity(id) => {
             let entity = entities.get(id)?;
             (entity.seldom.discovery.owned_by_current_house()
-                || !source.type_invisible(entity) && !faded_out_unsensed(entity, fog, player))
+                || !source.type_invisible(entity)
+                    && !faded_out_unsensed(entity, entities.cloak(id), fog, player))
             .then_some(picked)
         }
         CellObjectMember::Terrain(_) => Some(picked),
@@ -2009,11 +2012,12 @@ pub fn pick_object_at_point<'a>(
 /// test on the object it returns.
 fn faded_out_unsensed(
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     fog: Option<&FogState>,
     player: Option<InternedId>,
 ) -> bool {
     entity.category().is_structure()
-        && entity.building_cloak_stage() == 15
+        && entity.building_cloak_stage(cloak) == 15
         && fog
             .zip(player)
             .is_some_and(|(fog, player)| !fog.senses_object_for_house(player, entity))

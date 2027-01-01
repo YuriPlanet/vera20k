@@ -42,6 +42,10 @@ fn rules() -> RuleSet {
 }
 
 fn expansion_rules(factory: &str, vehicle: &str) -> RuleSet {
+    arena_rules(factory, vehicle, "")
+}
+
+fn arena_rules(factory: &str, vehicle: &str, resources: &str) -> RuleSet {
     RuleSet::from_ini(&clear_ground_ini(&format!(
         "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=10\n\
          [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
@@ -55,7 +59,7 @@ fn expansion_rules(factory: &str, vehicle: &str) -> RuleSet {
          [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
          [NAWEAP]\n{factory}Strength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
          [SMCV]\n{vehicle}Strength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
-         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nOwner=Americans,Russians\nHarvester=yes\nTechLevel=1\n",
+         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nOwner=Americans,Russians\nHarvester=yes\nTechLevel=1\n{resources}",
     )))
     .unwrap()
 }
@@ -548,9 +552,11 @@ fn ore_yard_needs_room_for_a_second_foundation() {
         house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
         flood(&mut sim, &rules, SIZE, (20..40).flat_map(|x| (20..40).map(move |y| (x,y)))
             .filter(|&(x,y)| x < 29 || y < 29 || x >= 29+w as u16+rw as u16+gap || y >= 29+h.max(rh) as u16));
-        let site = |other| super::yard_site(&sim, &rules, None, None, yard, (30,30), 0..=0, other);
+        let site = |other| super::yard_site(&sim, &rules, None, None, yard, (30,30), 0..=0, other, |_|true);
         assert!(site(None).is_some());
         assert_eq!(site(Some(refinery)).is_some(), gap == 1);
+        assert_eq!(super::yard_site(&sim,&rules,None,None,yard,(30,29),1..=1,None,
+            |at| at==(30,30)),Some((30,30)));
         if gap == 1 {
             sim.spawn_object("NACNST","Russians",29,29,0,&rules).unwrap();
             crate::sim::commander_bridge::fixtures::place_ore(&mut sim, [(29+w as u16,29)]);
@@ -868,4 +874,146 @@ fn inland_mcv_ignores_a_drifting_center_after_a_short_route_turn() {
     view.frame += 30;
     run(&view, &mut state);
     assert_eq!(state.orders[&id].kind, super::super::DEPLOY_MCV);
+}
+
+#[test]
+fn first_yard_gets_the_footprint_before_starting_units_rally() {
+    for (x, speed) in [(21, 8), (24, 8), (21, 0)] {
+        let ini = clear_ground_ini(&format!(
+        "[General]\nBaseUnit=RIG\n[AI]\nBuildConst=HOME\n[Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=HOME\n[VehicleTypes]\n0=RIG\n1=SCOUT\n\
+         [RIG]\nStrength=300\nSpeed=6\nDeploysInto=HOME\n[SCOUT]\nStrength=300\nSpeed={speed}\n\
+         [HOME]\nConstructionYard=yes\nStrength=1000\nFoundation=3x3\nFactory=BuildingType\n"));
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &ini).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 9, SIZE);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let truck = sim.spawn_object("RIG", "Russians", 20, 20, 0, &rules).unwrap();
+        let scout = sim.spawn_object("SCOUT", "Russians", x, 20, 0, &rules).unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let mut state = CommanderState::default();
+        let mut out = super::Orders::new(owner, 1, 1);
+        let clear = super::open_yard(&sim, &rules, &view, &profiles, &mut state.army, &mut out);
+        assert_eq!(clear, speed > 0);
+        assert_eq!(out.held(scout), speed > 0);
+        assert_eq!(out.held(truck), speed > 0 && x == 21);
+        if speed == 0 { continue; }
+        let orders = out.into_groups().into_iter().flatten().map(|e| e.payload).collect::<Vec<_>>();
+        if x == 21 {
+            assert!(matches!(orders.as_slice(), [Command::Move { entity_id, target_rx, target_ry }]
+                if *entity_id == scout && (target_rx.abs_diff(20) > 1 || target_ry.abs_diff(20) > 1)));
+        } else {
+            assert!(orders.is_empty());
+            let tuning = BrainTuning { expand_bases: true, next_gen: true, ..Default::default() };
+            let groups = think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+            assert!(groups.iter().flatten().any(|e| matches!(e.payload,
+                Command::DeployMcv { entity_id } if entity_id == truck
+            )), "{groups:?}");
+            assert!(!groups.iter().flatten().any(|e| matches!(e.payload,
+                Command::Move { entity_id, .. } | Command::AttackMove { entity_id, .. } if entity_id == scout
+            )));
+        }
+        view.frame = 300;
+        assert!(!super::open_yard(&sim, &rules, &view, &profiles, &mut state.army,
+            &mut super::Orders::new(owner, 300, 300)));
+    }
+}
+
+#[test]
+fn a_spare_mobile_yard_waits_for_a_survey_then_drives_to_a_small_rich_field() {
+    let rules = arena_rules(
+        "",
+        "",
+        &crate::sim::tiberium::test_support::tiberium_rules_text(),
+    );
+    let (mut sim, owner, _, _) = arena(&rules, Split::Channel);
+    let truck = sim
+        .spawn_object("SMCV", "Russians", 18, 28, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut state = CommanderState::default();
+    let tuning = BrainTuning {
+        expand_bases: true,
+        next_gen: true,
+        ..Default::default()
+    };
+    let decide = |sim: &Simulation, state: &mut CommanderState, frame: u32| {
+        let mut view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        view.frame = frame;
+        let mut orders = super::Orders::new(owner, u64::from(frame), frame);
+        super::manage_mcv(
+            sim,
+            &view,
+            &state.memory,
+            &profiles,
+            &rules,
+            &tuning,
+            None,
+            &mut state.army,
+            &mut orders,
+            None,
+            true,
+            &mut Vec::new(),
+        );
+        orders
+            .into_groups()
+            .into_iter()
+            .flatten()
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    // Rebuilding after loss of the last yard cannot wait for ore.
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    view.own
+        .retain(|o| !profiles.get(o.type_id).is_some_and(|p| p.construction_yard));
+    let mut orders = super::Orders::new(owner, 3570, 3570);
+    super::manage_mcv(
+        &sim,
+        &view,
+        &state.memory,
+        &profiles,
+        &rules,
+        &tuning,
+        None,
+        &mut state.army.clone(),
+        &mut orders,
+        None,
+        true,
+        &mut Vec::new(),
+    );
+    assert!(orders.groups().iter().flatten().any(|o| matches!(o.payload,
+        Command::DeployMcv{entity_id} if entity_id==truck)));
+    // The truck was acquired with one existing yard and no production order.
+    assert!(decide(&sim, &mut state, 3600).is_empty());
+    state.army.ore.push((23, 6));
+    crate::sim::commander_bridge::fixtures::place_ore(
+        &mut sim,
+        (5..=7).flat_map(|y| (21..=25).map(move |x| (x, y))),
+    );
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let orders = decide(&sim, &mut state, 3630);
+    assert!(
+        matches!(orders.as_slice(),[Command::Move{entity_id,target_rx,target_ry}]
+        if *entity_id==truck && target_rx.abs_diff(23)<=10 && target_ry.abs_diff(6)<=10),
+        "{orders:?}"
+    );
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let yard = super::house_yard_type(&sim, &rules, &view).unwrap();
+    let reach = super::reach_at(&sim, MovementZone::Normal, (18, 28)).unwrap();
+    assert!(
+        super::expansion_ore_site(
+            &sim,
+            &view,
+            &state.memory,
+            &rules,
+            &state.army,
+            super::OreRoute::Land(Some(reach)),
+            None,
+            yard,
+            None
+        )
+        .is_none()
+    );
 }

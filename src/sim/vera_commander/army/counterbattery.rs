@@ -634,7 +634,7 @@ pub(super) fn defend_sites(
         let (site, active) = defended_site(sim, view, profiles, e, gun, radius)?;
         let ty = sim.interner().object_type(e.type_id, rules)?;
         if ty.spawned || ty.missile_spawn
-            || sim.entities().get(e.id)?.cloak().is_some_and(|c| c.state() != 0)
+            || sim.entities().cloak(e.id).is_some_and(|c| c.state() != 0)
         { return None; }
         let asset = profiles.get(site.type_id)?;
         let armed = gun.rate_vs(asset) > 0;
@@ -754,8 +754,8 @@ pub(super) fn coastal_support(
         // to reachable firing cells, never give a land unit a sea waypoint.
         // Underwater describes the hull. A surface gun can engage
         // during a launch window, but never chase the cloaked hull.
-        if p.underwater && sim.entities().get(e.id).is_none_or(|ent|
-            ent.cloak().is_some_and(|c| c.state() != 0)) {
+        if p.underwater && (sim.entities().get(e.id).is_none() ||
+            sim.entities().cloak(e.id).is_some_and(|c| c.state() != 0)) {
             continue;
         }
         let mut posts = BTreeSet::new();
