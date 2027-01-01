@@ -1362,6 +1362,10 @@ pub struct ObjectType {
     /// caps a positive limit by the house's tracked count of the type and a
     /// non-positive one by the count it has produced.
     pub build_limit: i32,
+    /// Phobos `BuildLimitGroup.*`: multiple TechnoTypes sharing one build
+    /// cap, with per-type factors, any-match/queue options and extra limits.
+    /// Inactive unless both `Types` and `Nums` are nonempty.
+    pub build_limit_group: crate::rules::build_limit_group::BuildLimitGroupRules,
     /// `[TechnoTypes] AIBuildLimit=` — the NPSE per-type cap on a computer
     /// house's production of this type. The techno reader extension chain
     /// reads it with the current field as its default into the per-type

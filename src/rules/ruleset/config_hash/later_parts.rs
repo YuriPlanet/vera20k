@@ -286,6 +286,22 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_superweapon_extensions,
     },
+    DigestPart {
+        tag: "phobos-build-limit-group-v1",
+        under: 0xC227_B025,
+        keys: &[
+            "BuildLimitGroup.Types",
+            "BuildLimitGroup.Nums",
+            "BuildLimitGroup.Factor",
+            "BuildLimitGroup.ContentIfAnyMatch",
+            "BuildLimitGroup.NotBuildableIfQueueMatch",
+            "BuildLimitGroup.ExtraLimit.Types",
+            "BuildLimitGroup.ExtraLimit.Nums",
+            "BuildLimitGroup.ExtraLimit.MaxCount",
+            "BuildLimitGroup.ExtraLimit.MaxNum",
+        ],
+        fold: fold_phobos_build_limit_group,
+    },
 ];
 
 /// Older rules with ordinary turrets can have allocated but empty voice
@@ -752,6 +768,37 @@ fn fold_phobos_superweapon_extensions(rules: &RuleSet, hasher: &mut PartHasher<'
     metadata.hash(hasher);
     ai_delay.hash(hasher);
     weed_charge.hash(hasher);
+}
+
+/// Phobos `BuildLimitGroup.*` per-type blocks and global defaults. A game that
+/// leaves every key unset folds nothing and keeps its previous digest.
+fn fold_phobos_build_limit_group(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let groups = RuleSet::by_upper_id(
+        rules
+            .object_list
+            .iter()
+            .filter(|object| object.build_limit_group.authored)
+            .map(|object| (&object.id, &object.build_limit_group)),
+    );
+    if rules.phobos_globals.build_limit_group_content_if_any_match
+        || rules
+            .phobos_globals
+            .build_limit_group_not_buildable_if_queue_match
+        || !groups.is_empty()
+    {
+        rules
+            .phobos_globals
+            .build_limit_group_content_if_any_match
+            .hash(hasher);
+        rules
+            .phobos_globals
+            .build_limit_group_not_buildable_if_queue_match
+            .hash(hasher);
+        groups.hash(hasher);
+    }
 }
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its

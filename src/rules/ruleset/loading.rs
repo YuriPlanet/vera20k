@@ -81,6 +81,10 @@ impl RuleSet {
         }
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
+            rules.phobos_globals.build_limit_group_content_if_any_match = false;
+            rules
+                .phobos_globals
+                .build_limit_group_not_buildable_if_queue_match = false;
             rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
             rules.anim_remap_use_invoker_fallback = false;
             for terrain in rules.terrain_object_types.values_mut() {
@@ -137,6 +141,7 @@ impl RuleSet {
                 // shape unless the switch plays.
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
+                object.build_limit_group = Default::default();
             }
             // `Jumpjet*=` warhead overrides only apply while Phobos is on;
             // with the switch off the target's own Jumpjet block stands.

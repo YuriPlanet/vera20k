@@ -210,7 +210,12 @@
 //! `AircraftWeapon.KickOutPassengers`), the firing-anim update
 //! (`[AudioVisual] FiringAnim.Update` and a WeaponType's `Anim.Update`),
 //! the laser Z adjust (`[AudioVisual] LaserZAdjust` and a WeaponType's
-//! `LaserZAdjust`), and the warhead combat-light rules
+//! `LaserZAdjust`), the build limit group keys (`[General]`
+//! `BuildLimitGroup.ContentIfAnyMatch`/`BuildLimitGroup.NotBuildableIfQueueMatch`
+//! and a TechnoType's `BuildLimitGroup.Types`, `Nums`, `Factor`,
+//! `ContentIfAnyMatch`, `NotBuildableIfQueueMatch`, `ExtraLimit.Types`,
+//! `ExtraLimit.Nums`, `ExtraLimit.MaxCount` and `ExtraLimit.MaxNum`), and the
+//! warhead combat-light rules
 //! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
 //! and a WarheadType's `CombatLightDetailLevel`,
 //! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`),

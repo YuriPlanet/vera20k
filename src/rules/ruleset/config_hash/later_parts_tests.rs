@@ -56,6 +56,20 @@ fn phobos_superweapons_list_part_is_droppable_for_saves_of_its_layout() {
 }
 
 #[test]
+fn phobos_build_limit_group_part_is_droppable_for_saves_of_its_layout() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=A\n[A]\nStrength=100\n\
+         BuildLimitGroup.Types=A\nBuildLimitGroup.Nums=1\n",
+    ))
+    .unwrap();
+    let part = LATER_PARTS.last().expect("later parts");
+    assert_eq!(part.tag, "phobos-build-limit-group-v1");
+    let without = rules.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
+    assert_ne!(rules.simulation_config_hash(), without);
+    assert!(rules.matches_save_without_newest_parts(part.under, without));
+}
+
+#[test]
 fn a_part_that_folds_nothing_keeps_the_digest_and_its_tag_goes_in_with_a_value() {
     let rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
     let none = rules.digest_with(&[]);

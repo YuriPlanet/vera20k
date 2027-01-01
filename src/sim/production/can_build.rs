@@ -40,6 +40,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
+use crate::sim::production::build_limit_group_reached;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameChannel;
@@ -53,6 +54,10 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 #[cfg(all(test, tests_sim_production))]
 #[path = "thief_capture_tests.rs"]
 mod thief_capture_tests;
+
+#[cfg(all(test, tests_sim_production))]
+#[path = "build_limit_group_tests.rs"]
+mod build_limit_group_tests;
 
 /// `HouseClass::CanBuild`'s answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +237,11 @@ pub fn can_build(
         return CanBuild::No;
     }
     if !rules.ares_form() && !player_rules {
+        if rules.phobos()
+            && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj)
+        {
+            return CanBuild::AtLimit;
+        }
         return CanBuild::Yes;
     }
     if !bypass_prerequisites
@@ -978,7 +988,7 @@ fn buildings_on_map(
 
 /// The shared installed-slot traversal: Specific100082B0 owns its active-host
 ///gate; CountOwned10020AF0 does not. Neither checks count/limbo/power/Selling.
-fn matching_installed_upgrades<'a>(
+pub(super) fn matching_installed_upgrades<'a>(
     entities: &'a EntityStore,
     house: &'a HouseState,
     host: InternedId,
@@ -1096,6 +1106,7 @@ fn build_limit(
     obj: &ObjectType,
     count_in_production: bool,
 ) -> CanBuild {
+    let base = (|| -> CanBuild {
     let limit = obj.build_limit;
     let ares = rules.ares_form();
     if ares
@@ -1187,6 +1198,16 @@ fn build_limit(
             CanBuild::AtLimit
         }
     }
+    })();
+    if base == CanBuild::No {
+        return base;
+    }
+    if rules.phobos()
+        && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj)
+    {
+        return CanBuild::AtLimit;
+    }
+    base
 }
 
 /// CheckBuildLimit for house `owner` and type `obj`: gamemd's own body
@@ -1206,7 +1227,7 @@ pub(crate) fn check_build_limit(
     owner: InternedId,
     obj: &ObjectType,
 ) -> bool {
-    if rules.ares_form() {
+    let base = if rules.ares_form() {
         ares_check_build_limit(
             entities,
             interner,
@@ -1223,7 +1244,9 @@ pub(crate) fn check_build_limit(
         )
     } else {
         stock_check_build_limit(entities, interner, production, houses, rules, owner, obj)
-    }
+    };
+    base || (rules.phobos()
+        && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj))
 }
 
 /// `HouseClass::CheckBuildLimit @ 0x0050B370`: whether `owner` is at its
