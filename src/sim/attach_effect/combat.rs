@@ -913,25 +913,28 @@ pub(crate) fn revenge_weapon_detonations(
     }
     let table = rules.attach_effect_types().types();
     for (instance, effect) in victim.phobos_attach_effects().active_effects(table) {
-        if effect.revenge_weapon.is_none() {
-            continue;
-        }
-        let Some(shot) = instance.revenge_weapon_shot(effect, victim_id, victim_owner) else {
+        let Some(weapon) = effect.revenge_weapon.as_deref() else {
             continue;
         };
-        if warhead.is_some_and(|warhead| warhead.suppresses_revenge_weapon(&shot.weapon)) {
+        if warhead.is_some_and(|warhead| warhead.suppresses_revenge_weapon(weapon)) {
             continue;
         }
-        if !affects_house(
-            effect.revenge_weapon_affects_house,
-            shot.house,
-            attacker_owner,
-            houses,
-            alliances,
-            interner,
-        ) {
+        let Some(shot) = instance
+            .revenge_weapon_shots(effect, victim_id, victim_owner, entities)
+            .into_iter()
+            .find(|shot| {
+                affects_house(
+                    effect.revenge_weapon_affects_house,
+                    shot.house,
+                    attacker_owner,
+                    houses,
+                    alliances,
+                    interner,
+                )
+            })
+        else {
             continue;
-        }
+        };
         shots.push(shot);
     }
     shots
@@ -988,6 +991,7 @@ pub(crate) fn attach_effect_death_detonations(
             ExpireWeaponCondition::DEATH,
             dead_id,
             owner_house,
+            entities,
         ) {
             shots.push(shot);
         }
@@ -1072,6 +1076,7 @@ fn remove_attach_effect_type(
             owner_house,
             active_count,
             ignore_cumulative_count_check,
+            &substrate.entities,
         ) {
             shots.push(shot);
         }

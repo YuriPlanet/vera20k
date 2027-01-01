@@ -2341,3 +2341,185 @@ fn autofire_revenge_suppress_weapons_filters_all_or_named_killer_warheads() {
         "SuppressRevengeWeapons.Types has no effect while the switch is no"
     );
 }
+
+fn invoker_owner_scene() -> (Simulation, crate::rules::ruleset::RuleSet) {
+    arena_scene(
+        &format!(
+            "[General]\nPhobos=yes\n\
+             [Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=ATTACKER\n1=VICTIM\n2=KILLER\n\
+             [WeaponTypes]\n0=EXPW\n1=REV\n\
+             [Projectiles]\n0=P\n[P]\nInviso=yes\n\
+             [Warheads]\n0=EXPWH\n1=REVWH\n\
+             [EXPWH]\n{ALL_HIT}\
+             [REVWH]\n{ALL_HIT}\
+             [EXPW]\nDamage=10\nRange=1\nSpeed=100\nProjectile=P\nWarhead=EXPWH\n\
+             [REV]\nDamage=37\nRange=5\nSpeed=100\nProjectile=P\nWarhead=REVWH\n\
+             [ATTACKER]\nStrength=500\nArmor=heavy\nSpeed=6\n\
+             [VICTIM]\nStrength=500\nArmor=heavy\nSpeed=6\n\
+             [KILLER]\nStrength=500\nArmor=heavy\nSpeed=6\n\
+             [AttachEffectTypes]\n0=EXPIRE\n1=REVENGE\n\
+             [EXPIRE]\nDuration=-1\nExpireWeapon=EXPW\n\
+             ExpireWeapon.TriggerOn=death\nExpireWeapon.UseInvokerAsOwner=yes\n\
+             [REVENGE]\nDuration=-1\nRevengeWeapon=REV\n\
+             RevengeWeapon.AffectsHouse=enemies\n\
+             RevengeWeapon.UseInvokerAsOwner=yes\n"
+        ),
+        0x7412,
+    )
+}
+
+fn attach_with_invoker(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    target: u64,
+    effect_name: &str,
+    invoker: u64,
+    invoker_house: crate::sim::intern::InternedId,
+) {
+    let catalog = rules.attach_effect_types();
+    let index = catalog.index_of(effect_name).expect("effect type");
+    let mut list = sim
+        .substrate
+        .entities
+        .get_mut(target)
+        .expect("target")
+        .take_phobos_attach_effects();
+    list.attach(
+        index,
+        AttachEffectParams {
+            delay: -1,
+            ..AttachEffectParams::default()
+        },
+        &catalog.types()[index],
+        AttachPolicy::default(),
+        Some(AttachSource {
+            invoker: Some(invoker),
+            source: Some(1),
+            invoker_house: Some(invoker_house),
+        }),
+        &[],
+        AttachEffectDurationFactors::default(),
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .expect("target")
+        .set_phobos_attach_effects(list);
+}
+
+/// `ExpireWeapon.UseInvokerAsOwner` resolves the live invoker's current
+/// house, not the house retained when the effect was attached.
+#[test]
+fn expire_weapon_use_invoker_as_owner_tracks_live_invoker_owner() {
+    let (mut sim, rules) = invoker_owner_scene();
+    let americans = sim.interner.intern("Americans");
+    let russians = sim.interner.intern("Russians");
+    let invoker = spawn(&mut sim, &rules, "ATTACKER", "Americans", 20, 20);
+    let victim = spawn(&mut sim, &rules, "VICTIM", "Russians", 21, 20);
+    attach_with_invoker(&mut sim, &rules, victim, "EXPIRE", invoker, americans);
+    sim.change_owner(invoker, russians);
+    let detonations = attach_effect_death_detonations(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        victim,
+        &rules,
+    );
+    assert_eq!(detonations.len(), 1);
+    assert_eq!(detonations[0].source_id, invoker);
+    assert_eq!(detonations[0].payload.source_house(), Some(russians));
+}
+
+/// `RevengeWeapon.UseInvokerAsOwner` gates on the live invoker owner first;
+/// when that fails `AffectsHouse`, it retries with null invoker and the
+/// retained `InvokerHouse`.
+#[test]
+fn revenge_weapon_use_invoker_as_owner_falls_back_to_invoker_house() {
+    let (mut sim, rules) = invoker_owner_scene();
+    let americans = sim.interner.intern("Americans");
+    let russians = sim.interner.intern("Russians");
+    let invoker = spawn(&mut sim, &rules, "ATTACKER", "Americans", 20, 20);
+    let victim = spawn(&mut sim, &rules, "VICTIM", "Russians", 21, 20);
+    let killer = spawn(&mut sim, &rules, "KILLER", "Russians", 22, 20);
+    attach_with_invoker(&mut sim, &rules, victim, "REVENGE", invoker, americans);
+    let detonations = revenge_weapon_detonations(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.houses,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        victim,
+        killer,
+        None,
+        &rules,
+    );
+    assert_eq!(detonations.len(), 1);
+    assert_eq!(detonations[0].source_id, invoker);
+    assert_eq!(detonations[0].payload.source_house(), Some(americans));
+
+    // The live invoker now belongs to the killer's house, so its current
+    // owner is rejected by AffectsHouse=enemies while InvokerHouse still
+    // passes; Phobos emits a null-invoker shot with the retained house.
+    sim.change_owner(invoker, russians);
+    let detonations = revenge_weapon_detonations(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.houses,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        victim,
+        killer,
+        None,
+        &rules,
+    );
+    assert_eq!(detonations.len(), 1);
+    assert_eq!(
+        detonations[0].source_id,
+        crate::sim::combat::RAD_NO_ATTACKER
+    );
+    assert_eq!(detonations[0].payload.source_house(), Some(americans));
+}
+
+/// Removing the invoker makes both `ExpireWeapon` and `RevengeWeapon` use
+/// `InvokerHouse` with a null source.
+#[test]
+fn removed_invoker_uses_retained_invoker_house_for_both_weapons() {
+    let (mut sim, rules) = invoker_owner_scene();
+    let americans = sim.interner.intern("Americans");
+    let invoker = spawn(&mut sim, &rules, "ATTACKER", "Americans", 20, 20);
+    let victim = spawn(&mut sim, &rules, "VICTIM", "Russians", 21, 20);
+    let killer = spawn(&mut sim, &rules, "KILLER", "Russians", 22, 20);
+    attach_with_invoker(&mut sim, &rules, victim, "EXPIRE", invoker, americans);
+    attach_with_invoker(&mut sim, &rules, victim, "REVENGE", invoker, americans);
+    assert!(
+        sim.entities_mut_for_test().remove(invoker).is_some(),
+        "invoker removed"
+    );
+
+    let expire = attach_effect_death_detonations(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        victim,
+        &rules,
+    );
+    assert_eq!(expire.len(), 1);
+    assert_eq!(expire[0].source_id, crate::sim::combat::RAD_NO_ATTACKER);
+    assert_eq!(expire[0].payload.source_house(), Some(americans));
+
+    let revenge = revenge_weapon_detonations(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.houses,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        victim,
+        killer,
+        None,
+        &rules,
+    );
+    assert_eq!(revenge.len(), 1);
+    assert_eq!(revenge[0].source_id, crate::sim::combat::RAD_NO_ATTACKER);
+    assert_eq!(revenge[0].payload.source_house(), Some(americans));
+}
