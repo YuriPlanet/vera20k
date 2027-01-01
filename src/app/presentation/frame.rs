@@ -982,7 +982,11 @@ impl ObjectRecord {
             unit_death_counter: hot.unit_death_counter(),
             foot_occupation_enabled: hot.foot_occupation_enabled_flag(),
             on_carryall: entity.is_on_carryall(),
-            parasite_infested: entity.parasite().is_infested(),
+            parasite_infested: at
+                .sim
+                .entities()
+                .parasite(entity.stable_id())
+                .is_infested(),
             turret_anim_frame: hot.turret_anim_frame(),
             health: hot.health(),
             veterancy: entity.veterancy,

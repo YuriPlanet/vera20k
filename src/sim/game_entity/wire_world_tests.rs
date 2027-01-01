@@ -22,12 +22,13 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             &Sparse::EMPTY,
             None,
             None,
+            &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
         ))
         .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }
@@ -88,7 +89,7 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
     let assert_moved_states_unstored =
         |entity: &GameEntity, entities: &EntityStore, label: &str| {
             assert!(
-                entity.parasite().is_unlinked(),
+                entities.parasite(entity.stable_id()).is_unlinked(),
                 "{label}: parasite unlinked"
             );
             assert!(

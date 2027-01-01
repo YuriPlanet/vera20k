@@ -373,6 +373,7 @@ impl ParasiteVictimFacts {
         health: super::Health,
         target_obj: &ObjectType,
         terrain: Option<&ResolvedTerrainGrid>,
+        eater: Option<u64>,
     ) -> Self {
         let on_water_set =
             terrain.is_none_or(|grid| {
@@ -388,7 +389,7 @@ impl ParasiteVictimFacts {
             ) && !status.in_limbo()
                 && status.is_object_alive()
                 && health.current() != 0
-                && target.parasite().eater().is_none()
+                && eater.is_none()
                 && target_obj.parasiteable
                 && target.bunker.link().installed_in().is_none(),
             on_water_set,

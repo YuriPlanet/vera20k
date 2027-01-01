@@ -384,11 +384,13 @@ fn validate_unit_followers(
 fn validate_parasite_grapple_anims(
     sim: &Simulation,
     entity_id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let anims = &sim.substrate.anims;
-    if let Some(anim_id) = entity
-        .parasite()
+    if let Some(anim_id) = sim
+        .substrate
+        .entities
+        .parasite(entity_id)
         .class()
         .and_then(|class| class.grapple_anim())
     {

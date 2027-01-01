@@ -1068,7 +1068,13 @@ fn authority_token_issuers_are_pinned() {
             "AirMembershipAuthority",
             &[("sim/entity_store/indexes.rs", 1)],
         ),
-        ("AnimHolderAuthority", &[("sim/entity_store/indexes.rs", 1)]),
+        (
+            "AnimHolderAuthority",
+            &[
+                ("sim/entity_store/indexes.rs", 1),
+                ("sim/entity_store/parasite.rs", 1),
+            ],
+        ),
         (
             "LiveTypeStore",
             &[("sim/game_entity/type_conversion.rs", 1)],
@@ -1133,7 +1139,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 8),
+                ("sim/game_entity/attachments.rs", 7),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity_state.rs", 4),
@@ -1597,6 +1603,55 @@ fn invulnerability_is_owned_only_by_the_entity_store_column() {
                 "fn techno_iron_curtain(",
                 "fn ares_write_curtain_timer(",
                 "fn ares_curtain_time_left(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Foot parasite state lives only in the `Columns` column
+/// (`sim/entity_store/parasite.rs`). `Attachments` no longer carries it,
+/// and no other production file defines a parasite accessor: readers
+/// and writers go through the store. `walks.rs` `LiveSlot::parasite` is
+/// a delegate to the column.
+#[test]
+fn parasite_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    parasite:")
+                    && !production.contains("FootParasite"),
+                "{} still references Attachments.parasite",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::parasite` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/parasite.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn parasite(",
+                "fn parasite_mut(",
+                "fn parasite_if_stored_mut(",
+                "fn parasite_class_mut(",
+                "fn parasite_at(",
+                "fn parasite_facts(",
+                "fn parasite_facts_at(",
+                "fn with_entity_and_parasite(",
+                "fn hot_slot_with_parasite_mut(",
             ] {
                 assert!(
                     !production.contains(accessor),

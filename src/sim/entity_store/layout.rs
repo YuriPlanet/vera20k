@@ -32,6 +32,7 @@ impl Columns {
         self.rare_links.reserve(additional);
         self.invulnerability.reserve(additional);
         self.foot_air.reserve(additional);
+        self.parasite.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -52,10 +53,18 @@ impl Columns {
         rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
         invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
         foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
+        parasite: crate::sim::combat::parasite_state::FootParasite,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
+        let old_grapple_anim = if edit.reuses_row() && i < self.parasite.len() {
+            self.parasite[i]
+                .class()
+                .and_then(|class| class.grapple_anim())
+        } else {
+            None
+        };
         if edit.reuses_row()
             && let Some(old) = &self.entities[i]
         {
@@ -66,13 +75,18 @@ impl Columns {
                 .unwrap_or_else(|| {
                     crate::sim::game_entity::foot_air_state::FootAirState::new(id)
                 });
-            self.indexes.remove(id, old, old_foot_air);
+            self.indexes.remove(id, old, old_foot_air, old_grapple_anim);
         }
         let foot_air_value = foot_air
             .as_deref()
             .copied()
             .unwrap_or_else(|| crate::sim::game_entity::foot_air_state::FootAirState::new(id));
-        self.indexes.add(id, &entity, foot_air_value);
+        self.indexes.add(
+            id,
+            &entity,
+            foot_air_value,
+            parasite.class().and_then(|class| class.grapple_anim()),
+        );
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
@@ -87,6 +101,7 @@ impl Columns {
         edit.write(&mut self.rare_links, rare_links);
         edit.write(&mut self.invulnerability, invulnerability);
         edit.write(&mut self.foot_air, foot_air);
+        edit.write(&mut self.parasite, parasite);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -96,7 +111,13 @@ impl EntityStore {
     /// Insert or replace a constructed actor. The pointer-expiry index reads
     /// all its names, including any written before it entered this store.
     pub fn insert_with_hot(&mut self, entity: GameEntity, hot: HotRow) -> u64 {
-        self.insert_with_hot_and_voxel_recoil(entity, hot, None, None)
+        self.insert_with_hot_and_voxel_recoil(
+            entity,
+            hot,
+            None,
+            None,
+            crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+        )
     }
 
     /// Insert or replace a constructed actor together with its staged
@@ -109,6 +130,7 @@ impl EntityStore {
         hot: HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
         invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+        parasite: crate::sim::combat::parasite_state::FootParasite,
     ) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
@@ -133,6 +155,7 @@ impl EntityStore {
             Sparse::EMPTY,
             invulnerability,
             None,
+            parasite,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -157,7 +180,11 @@ impl EntityStore {
             .unwrap_or_else(|| {
                 crate::sim::game_entity::foot_air_state::FootAirState::new(stable_id)
             });
-        cols.indexes.remove(stable_id, &removed, foot_air);
+        let grapple_anim = cols.parasite[slot]
+            .class()
+            .and_then(|class| class.grapple_anim());
+        cols.indexes
+            .remove(stable_id, &removed, foot_air, grapple_anim);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
         // A Sparse is not Copy: drop the taken row before any compaction
@@ -190,6 +217,9 @@ impl EntityStore {
         // Reset foot air before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored foot air state.
         let _ = std::mem::replace(&mut cols.foot_air[slot], None);
+        // Reset parasite before any compaction can shift the hole, so a
+        // deferred hole never resurrects a stored parasite state.
+        cols.parasite[slot] = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -225,6 +255,7 @@ impl EntityStore {
             cols.rare_links[dest] = std::mem::take(&mut cols.rare_links[src]);
             cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
             cols.foot_air[dest] = std::mem::take(&mut cols.foot_air[src]);
+            cols.parasite[dest] = std::mem::take(&mut cols.parasite[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -243,6 +274,7 @@ impl EntityStore {
         cols.rare_links.truncate(kept);
         cols.invulnerability.truncate(kept);
         cols.foot_air.truncate(kept);
+        cols.parasite.truncate(kept);
     }
 }
 
@@ -272,6 +304,7 @@ impl serde::Serialize for EntityStore {
                     self.rare_links_sparse_at(slot),
                     self.invulnerability_slot_at(slot).as_ref(),
                     self.foot_air_slot_at(slot).as_deref(),
+                    self.parasite_at(slot),
                 ),
             )?;
         }
@@ -298,6 +331,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 rare_links,
                 invulnerability,
                 foot_air,
+                parasite,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -313,6 +347,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 rare_links,
                 invulnerability,
                 foot_air,
+                parasite,
             );
         }
         Ok(store)

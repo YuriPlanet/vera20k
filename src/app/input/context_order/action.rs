@@ -211,7 +211,7 @@ pub(super) fn object_attack_is_admitted(
     (kind.attack_cursor_on_friendlies && !ivan_transport)
         || (weapon.as_ref().is_some_and(|weapon| weapon.warhead.sonic)
             && !target.category().is_structure()
-            && target.parasite().is_infested())
+            && sim.entities().parasite(target.stable_id()).is_infested())
 }
 
 /// What_Action_OnObject's attack rung without Ctrl (`0x00700400..0x0070043E`)
