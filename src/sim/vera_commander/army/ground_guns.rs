@@ -25,11 +25,13 @@ struct Threat {
 pub(in super::super) struct FixedFire(Vec<Threat>);
 
 impl FixedFire {
-    pub(in super::super) fn new(view: &View, profiles: &Profiles) -> Self {
+    pub(in super::super) fn new(sim:&Simulation, view: &View, profiles: &Profiles) -> Self {
         Self(
-            view.seen
-                .iter()
+            view.contacts()
                 .filter_map(|e| {
+                    if let Some(range)=emplacement(sim,profiles,e) {
+                        return Some(Threat {at:e.cell,range});
+                    }
                     if e.hp <= 0 || !e.kind.building() {
                         return None;
                     }

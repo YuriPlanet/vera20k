@@ -74,6 +74,18 @@ pub(super) mod strategy;
 mod objective;
 mod intercept;
 mod escorts;
+
+/// A deployed infantry weapon is a fixed firing position only while
+/// its crew is actually deployed and can fire on land.
+pub(super) fn emplacement(sim:&Simulation, profiles:&Profiles, e:&Seen)->Option<i32> {
+    let gun=profiles.get(e.type_id)?;
+    (e.kind==Kind::Infantry && e.hp>0 && !e.invulnerable && gun.deploys
+        && gun.hits_land && !gun.only_submerged && gun.deployed_range>0
+        && gun.deployed_vs.iter().any(|&v|v>0)
+        && sim.entities().get(e.id).is_some_and(|u|u.infantry_deploy_doing()))
+        .then_some(gun.deployed_range.min(64))
+}
+
 mod lift;
 mod jobs;
 mod orders;

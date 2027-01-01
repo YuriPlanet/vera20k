@@ -1,6 +1,10 @@
 //! Keep the screen close to mobile batteries, including during approach.
 use super::*;
 
+fn forward_into(at:(u16,u16),goal:(u16,u16),enemy:(u16,u16))->bool {
+    distance_sq(toward(at,goal,2),enemy)<distance_sq(at,enemy)
+}
+
 pub(super) fn battery(p: &Profile) -> bool {
     !p.flies
         && p.hits_land
@@ -51,6 +55,32 @@ pub(super) fn advance(
         };
         guns.push((u, p, moving, pinned));
     }
+    // Keep shorter weapons out of a defended lane even if their
+    // battery is still en route. Leave live in-range shots alone.
+    let posts:Vec<_>=view.contacts().filter_map(|e|Some((e,emplacement(sim,profiles,e)?))).collect();
+    if posts.len()>=2 {
+        let fixed=tactics::ground_guns::FixedFire::new(sim,view,profiles);
+        for &u in group {
+            if u.kind!=Kind::Vehicle || u.docked || u.invulnerable || orders.held(u.id)
+                || firing.contains_key(&u.id) {continue;}
+            let Some(g)=fighting_profile(profiles,u) else {continue};
+            if g.naval || battery(g) || g.repair_range>0 || g.speed<=0 {continue;}
+            let Some((e,_))=posts.iter().filter(|(e,r)|{
+                let d=distance_sq(e.cell,u.cell);
+                d<=(*r+2).pow(2) && d>g.ground_range.min(64).pow(2)
+                    && profiles.get(e.type_id).is_some_and(|p|p.deployed_vs[g.armor]>0)
+            }).min_by_key(|(e,_)|distance_sq(u.cell,e.cell)) else {continue};
+            if view.contacts().any(|o|distance_sq(o.cell,u.cell)<=g.ground_range.min(64).pow(2)
+                && profiles.get(o.type_id).is_some_and(|p|p.rate_vs(g)>0 && g.rate_vs(p)>0)) {continue;}
+            if let Some(back)=fixed.withdraw(sim,profiles,orders,u,state.rally) {
+                orders.move_to_exact(state,u,back);
+            } else if u.mission==Some(MissionType::Move) && forward_into(u.cell,goal,e.cell) {
+                orders.push([Command::Stop{entity_id:u.id}]);
+                state.orders.remove(&u.id);
+            }
+            orders.hold(u.id);
+        }
+    }
     if guns.is_empty() {
         return;
     }
@@ -89,7 +119,7 @@ pub(super) fn advance(
     // free. A lone escort still protects its launcher.
     let quota = |available: usize| (available * 2 / 3).max(available.min(1));
     let mut reserve = quota(line);
-    let fixed = tactics::ground_guns::FixedFire::new(view, profiles);
+    let fixed = tactics::ground_guns::FixedFire::new(sim, view, profiles);
     let contacts = super::super::view::ContactGrid::new(
         view.contacts()
             .filter(|e| e.kind.fights()

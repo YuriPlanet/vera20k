@@ -1026,6 +1026,9 @@ pub(crate) fn plan_with_roster(
         && view.army().filter(|u| striker(u.type_id)).take(9).count() < 9;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
+    let posts: Vec<_> = if tuning.next_gen && situation.land_reach && !needs_cover {
+        view.contacts().filter_map(|e|Some((e,super::army::emplacement(sim,profiles,e)?))).collect()
+    } else {Vec::new()};
     // Infantry the barracks may build for the carriers that fire with it
     // aboard, and what each costs.
     let crew: Vec<(InternedId, i32)> = if tuning.fill_carriers && factories.barracks > 0 {
@@ -1493,6 +1496,21 @@ pub(crate) fn plan_with_roster(
                 }
             }
             scored.push(entry);
+        }
+        // A line of deployed weapons can stall short-range armor even
+        // when the opponent has not built a single defensive structure.
+        if kind==UnitChoiceKind::Unit && posts.len()>=3 && siege_share<30
+            && !situation.wants_mcv && !situation.save_for_mcv && !situation.income_inactive
+            && !situation.incoming_siege && situation.approach!=Approach::LastStand {
+            let top=scored.iter().map(|e|e.0).max().unwrap_or(0);
+            for entry in &mut scored {
+                let Some(gun)=profiles.get(entry.2) else {continue};
+                if entry.0<=0 || gun.flies || gun.naval || gun.ground_range<8 || !gun.hits_land
+                    || !posts.iter().any(|(e,r)|gun.ground_range>*r
+                        && profiles.get(e.type_id).is_some_and(|p|gun.rate_vs(p)>0))
+                {continue;}
+                entry.0=entry.0.max(top.saturating_mul(if siege_share<12 {135} else {105})/100);
+            }
         }
         // An ambusher that outranges enemy armor can join the close choices
         // for a tank order. Never use crew or bombardment value as its floor.
