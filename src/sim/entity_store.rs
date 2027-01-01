@@ -58,6 +58,7 @@ mod mut_views;
 mod records;
 mod rest;
 mod rocking;
+mod should_be_dead;
 mod turn;
 mod views;
 mod voxel_recoil;
@@ -78,6 +79,7 @@ pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
+use crate::sim::auto_death_state::ShouldBeDead;
 use crate::sim::combat::BerserkState;
 use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
@@ -214,6 +216,11 @@ struct Columns {
     /// as `FootAirState::new(stable_id)`. `insert` installs `None` and a
     /// load transfers the wire's value by move.
     foot_air: Vec<Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>>,
+    /// Should-be-dead verdict, slot-aligned with `slots.ids()`. A
+    /// dense value column: the unset default is a real value, and
+    /// `insert` installs it and a load transfers the wire's value
+    /// by move.
+    should_be_dead: Vec<ShouldBeDead>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

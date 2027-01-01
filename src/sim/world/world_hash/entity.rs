@@ -107,6 +107,7 @@ pub(super) fn hash_entity(
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
+    should_be_dead: vera20k_sim_world::sim::auto_death_state::ShouldBeDead,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -270,7 +271,7 @@ pub(super) fn hash_entity(
         b"phobos-auto-death-timer-v1".hash(hasher);
         entity.auto_death_timer().hash(hasher);
     }
-    if entity.seldom.should_be_dead.is_set() {
+    if should_be_dead.is_set() {
         b"phobos-should-be-dead-v1".hash(hasher);
         true.hash(hasher);
     }

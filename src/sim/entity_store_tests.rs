@@ -412,6 +412,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // Foot air, as stored.
                     store.foot_air(id),
+                    // Should-be-dead, as stored.
+                    store.should_be_dead(id),
                 ),
             )
         })

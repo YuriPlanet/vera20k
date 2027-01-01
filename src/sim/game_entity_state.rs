@@ -708,9 +708,11 @@ pub struct Seldom {
     /// Phobos `TechnoExt::ShouldBeDead` (`Ext/Techno/Body.h`): set by the
     /// owner-change hook (`0x7015C9`) and consumed by
     /// `CheckDeathConditions`, which kills on it first
-    /// (`Ext/Techno/Body.Update.cpp:159-163`).
-    #[serde(default)]
-    pub should_be_dead: crate::sim::auto_death_state::ShouldBeDead,
+    /// (`Ext/Techno/Body.Update.cpp:159-163`). The value lives in the
+    /// `EntityStore` should-be-dead column; this slot preserves its
+    /// serialized position.
+    #[serde(default, rename = "should_be_dead")]
+    wire_should_be_dead: save_order::ShouldBeDeadSlot,
     /// Phobos `TechnoExt::PassengerDeletionTimer` (`Ext/Techno/Body.h:40`),
     /// started by `TechnoExt::EatPassengers` (`Ext/Techno/Body.Update.cpp:261`)
     /// and stopped by `FootExt::UpdateTypeData` when the new type configures no

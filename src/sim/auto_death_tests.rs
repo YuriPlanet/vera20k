@@ -298,12 +298,7 @@ fn owner_change_flag_transported(kind: &str) -> bool {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    sim.entities()
-        .get(tank)
-        .unwrap()
-        .seldom
-        .should_be_dead
-        .is_set()
+    sim.entities().should_be_dead(tank).is_set()
 }
 
 /// `TechnoClass_Captured_UpdateTracking @ 0x7015C9`

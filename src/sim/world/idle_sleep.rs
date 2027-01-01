@@ -153,6 +153,8 @@ pub(super) struct SleepCheck {
     /// The object's invulnerability column value the turn must leave.
     expected_invulnerability:
         Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    /// The object's should-be-dead column value the turn must leave.
+    expected_should_be_dead: crate::sim::auto_death_state::ShouldBeDead,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -491,6 +493,7 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_foot_air: self.substrate.entities.foot_air(id).copied(),
+            expected_should_be_dead: self.substrate.entities.should_be_dead(id),
             expected_gattling,
             expected_rare_links: *self.substrate.entities.rare_links(id),
             expected_invulnerability: self.substrate.entities.invulnerability(id),
@@ -559,6 +562,7 @@ pub(super) fn finish_sleep_check(
         &before_rare_links,
         check.expected_invulnerability.as_ref(),
         check.expected_foot_air.as_ref(),
+        check.expected_should_be_dead,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -577,6 +581,7 @@ pub(super) fn finish_sleep_check(
         &after_rare_links,
         store.invulnerability_slot_at(slot).as_ref(),
         store.foot_air_slot_at(slot).as_deref(),
+        store.should_be_dead_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

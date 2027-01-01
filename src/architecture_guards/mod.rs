@@ -1608,6 +1608,65 @@ fn invulnerability_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Should-be-dead lives only in the `Columns` column
+/// (`sim/entity_store/should_be_dead.rs`). `Seldom` no longer carries
+/// it: the `wire_should_be_dead` slot in `game_entity_state.rs` only
+/// preserves its serialized position, and `save_order`'s
+/// `ShouldBeDeadSlot` carries the value through. `walks.rs`
+/// `LiveSlot::should_be_dead` is a delegate to the column, and
+/// `auto_death_state.rs` owns the pure `ShouldBeDead` state. No other
+/// production file defines a should-be-dead accessor or reads the
+/// old `seldom.should_be_dead` field: readers and writers go through
+/// the store.
+#[test]
+fn should_be_dead_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("\n    should_be_dead:")
+                    && !production.contains(".should_be_dead"),
+                "{} still carries Seldom.should_be_dead",
+                file.rel
+            );
+        }
+        if file.rel.as_str() != "architecture_guards/mod.rs" {
+            assert!(
+                !production.contains("seldom.should_be_dead"),
+                "{} still reads Seldom.should_be_dead",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::should_be_dead` is a delegate.
+        // `auto_death_state.rs` owns the pure state's transitions.
+        // `save_order.rs` is the wire slot, and `entity_store.rs` /
+        // `layout.rs` are the column itself.
+        if file.rel.as_str() != "sim/entity_store/should_be_dead.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/auto_death_state.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "sim/entity_store.rs"
+            && file.rel.as_str() != "sim/entity_store/layout.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn should_be_dead(",
+                "fn should_be_dead_at(",
+                "fn set_should_be_dead(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

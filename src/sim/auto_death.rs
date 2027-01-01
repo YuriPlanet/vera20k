@@ -251,7 +251,7 @@ fn auto_death_verdict(
             settings.player_power_state,
             settings.player_money_max,
             settings.player_money_min,
-            entity.seldom.should_be_dead.is_set(),
+            entities.should_be_dead(id).is_set(),
         )
     };
     // `:142-143`: the type key is tested before the limbo gate.
@@ -756,9 +756,7 @@ pub(crate) fn check_auto_death_owner_change(
     // and the direction arms do not run. Native `:253-258` then clears
     // `ShouldBeDead` on a transported object unless `AllowLimboed`
     // (default `yes`) or the latch is set.
-    let already = entities
-        .get(id)
-        .is_some_and(|entity| entity.seldom.should_be_dead.is_set());
+    let already = entities.should_be_dead(id).is_set();
     let ignore_revert = revert_latch
         && ignore_revert_key.unwrap_or(
             rules
@@ -777,10 +775,8 @@ pub(crate) fn check_auto_death_owner_change(
     {
         value = false;
     }
-    if value != already
-        && let Some(entity) = entities.get_mut(id)
-    {
-        entity.seldom.should_be_dead.record_owner_change(value);
+    if value != already {
+        entities.set_should_be_dead(id, value);
     }
 }
 
