@@ -34,6 +34,7 @@ const STRIKE_NEAR: i32 = 10;
 pub(super) const JET_TILE_FRAMES: i64 = 18;
 const DWELL_FRAMES: i64 = 90;
 const ORBIT: u8 = 61;
+const RECALLED: u8 = 62;
 
 pub(super) fn waiting(state: &ArmyState, unit: &Own) -> bool {
     unit.airborne && unit.ammo_full && state.orders.get(&unit.id).is_some_and(|o| o.kind == ORBIT)
@@ -54,24 +55,28 @@ pub(super) fn stage(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &P
         let t = profiles.get(e.type_id)?;
         if e.invulnerable || !e.kind.building() || t.is_wall || t.is_insignificant
             || distance_sq(e.cell,home) < 32*32 {return None;}
-        let damage:i64 = ready.iter().filter_map(|u| profiles.get(u.type_id))
+        let damage:i64 = ready.iter().filter(|u|u.type_id==lead.type_id && u.hp>=p.hp).filter_map(|u| profiles.get(u.type_id))
             .map(|a|a.sortie_vs(t)).sum();
         (damage>=i64::from(e.hp.max(1))).then_some((t.building_worth * 100 /
-            i64::from(20+isqrt(distance_sq(e.cell,home))), e.cell))
+            i64::from(20+isqrt(distance_sq(e.cell,home))), e.cell,e.hp,p.sortie_vs(t)))
     }).max();
     let clear = |a,b| grid.lost_along(&fire, 1, JET_TILE_FRAMES, a,b)==Some(0)
         && grid.threats.iter().zip(&fire).all(|(t,&rate)| rate==0
             || distance_sq(t.cell,b)>(t.range(profiles).clamp(1,64)+6).pow(2));
-    let lane = goal.and_then(|(_,goal)| (16..=32).step_by(4).find_map(|d| {
+    let lane = goal.and_then(|(_,goal,hp,load)| (16..=32).step_by(4).find_map(|d| {
         let near = toward(goal,home,d);
         let far = toward(goal,home,d+10);
-        (distance_sq(home,far)>8*8 && clear(home,near) && clear(near,far)).then_some((near,far))
+        let pilots=ready.iter().filter(|jet| jet.type_id==lead.type_id && jet.hp>=p.hp
+            && clear(jet.cell,near) && clear(jet.cell,far)
+            && clear(near,airfield(sim,view,jet))).count() as i64;
+        (pilots*load>=i64::from(hp) && distance_sq(home,far)>8*8 && clear(home,near)
+            && clear(near,far)).then_some((near,far))
     }));
     for &jet in ready {
         let active = waiting(state,jet);
         if let Some((near,far)) = lane
             && jet.type_id == lead.type_id && jet.hp>=p.hp && clear(jet.cell,near)
-            && clear(jet.cell,far)
+            && clear(jet.cell,far) && clear(near,airfield(sim,view,jet))
         {
             let previous = state.orders.get(&jet.id).filter(|_| active).map(|o|decode_cell_key(o.target));
             let next = match previous {
@@ -81,7 +86,8 @@ pub(super) fn stage(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &P
             };
             orders.move_with_kind(state,&[jet],ORBIT,next);
         } else if active {
-            orders.move_to(state,&[jet],airfield(sim,view,jet));
+            let turn=Ways::default().next(sim,grid,profiles,jet,airfield(sim,view,jet));
+            orders.move_with_kind(state,&[jet],RECALLED,turn);
         }
     }
 }
@@ -443,7 +449,22 @@ pub(super) fn fly(
     let mut ways = Ways::default();
     let mut recalled_shared = None;
     for &unit in strike.iter().filter(|unit| unit.airborne) {
-        if tuning.next_gen && waiting(state,unit) {continue;}
+        if tuning.next_gen && let Some(last)=state.orders.get(&unit.id)
+            && matches!(last.kind,ORBIT|RECALLED) {
+            let home=airfield(sim,view,unit);
+            let safe=last.kind==ORBIT && unit.ammo_full && profiles.get(unit.type_id).is_some_and(|p| {
+                let fire=dangers.fire_at(profiles,p);
+                let next=decode_cell_key(last.target);
+                unit.hp>=p.hp && [next,home].into_iter().all(|at| dangers.lost_along(
+                    &fire,1,JET_TILE_FRAMES,unit.cell,at)==Some(0))
+            });
+            if !safe {
+                let next=ways.next(sim,dangers,profiles,unit,home);
+                orders.move_with_kind(state,&[unit],RECALLED,next);
+                orders.hold(unit.id);
+            }
+            continue;
+        }
         // Where the target is now: in sight, else where it was last seen
         // while it is not known to have moved off. It is attacked only in
         // sight or, a building, where it stands.

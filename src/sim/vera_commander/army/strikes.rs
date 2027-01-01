@@ -204,7 +204,15 @@ pub(super) fn strike_air(
                     }
                 }
             }
-            let anti_air = cover.anti_air_vs(&air, profiles);
+            let mut anti_air = cover.anti_air_vs(&air, profiles);
+            if tuning.next_gen && let Some(lead)=ready.first().and_then(|u|profiles.get(u.type_id)) {
+                let visible=view.contacts().filter(|e|profiles.get(e.type_id).is_some_and(|g|g.open_topped))
+                    .flat_map(|e|e.cargo.iter().filter_map(move |&r|
+                        profiles.part(Part::Rider(e.type_id,r)).filter(|g|
+                            distance_sq(e.cell,object.cell)<=(g.air_range.clamp(0,100)+1).pow(2))))
+                    .map(|r|r.rate_vs(lead)).sum::<i64>();
+                anti_air+=visible;
+            }
             // Strike when the cover's anti-air fire is small next to the strike.
             let odds = ratio(&air, &cover, profiles);
             let needed = 10000 * (1 + marks.len() as i64);
@@ -232,8 +240,11 @@ pub(super) fn strike_air(
             let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
             let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
             let mut score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+            let mut delivered=sortie;
             if tuning.next_gen {
-                let (gain,loss,damage)=sorties::weigh(worth,sortie,hp,air.value,risk*5,risk*5);
+                let exposure=anti_air.saturating_mul(STRIKE_EXPOSURE_FRAMES)/air.hp.max(1);
+                let (gain,loss,damage)=sorties::weigh(worth,sortie,hp,air.value,exposure/2,exposure/2);
+                delivered=damage;
                 if gain<=loss || damage==0 || (below_quota(ready.len()) && damage<hp) { continue; }
                 score=(gain-loss)*100/(60+distance);
             }
@@ -247,7 +258,7 @@ pub(super) fn strike_air(
             let score = priority(
                 profile,
                 sim.interner().object_type(object.type_id, rules),
-                sortie,
+                delivered,
                 hp,
                 score,
             );

@@ -179,6 +179,7 @@ pub(crate) struct Profile {
     pub deployed_vs: [i32; ARMORS],
     pub deployed_vs_air: [i32; ARMORS],
     pub deployed_range: i32,
+    pub mobile_range: [i32; ARMORS],
     pub walking_vs: [i32; ARMORS],
     pub walking_vs_air: [i32; ARMORS],
     /// Health per 1000 frames its weapon mends on an object of each armor
@@ -710,6 +711,7 @@ impl Profile {
             deployed_vs: [0; ARMORS],
             deployed_vs_air: [0; ARMORS],
             deployed_range: 0,
+            mobile_range: [0; ARMORS],
             walking_vs: [0; ARMORS],
             walking_vs_air: [0; ARMORS],
             repair: [0; ARMORS],
@@ -1003,6 +1005,7 @@ impl Profile {
                         (&mut profile.walking_vs, &mut profile.walking_vs_air)
                     };
                     if ag {
+                        if !deployed && ground>vs[armor] {profile.mobile_range[armor]=range;}
                         vs[armor] = vs[armor].max(ground);
                     }
                     if aa {
@@ -1420,7 +1423,8 @@ impl Profiles {
                     // An observer sees the pip. If several seats look identical,
                     // budget for the strongest plausible anti-air weapon.
                     let power = |i: u32| profiles[i as usize].vs_air.iter().copied().max().unwrap_or(0);
-                    if power(idx) > 0 {
+                    if power(idx) > 0 && crate::sim::passenger::PassengerCargo::size_fits_transport(
+                        0,member.size,carrier.passengers,carrier.size_limit) {
                         let entry = air_rider_by_pip.entry((carrier_id, member.pip())).or_insert(member_id);
                         if power(idx) > power(riders_map[&(carrier_id, *entry)]) {
                             *entry = member_id;

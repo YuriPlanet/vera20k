@@ -989,7 +989,10 @@ pub(crate) fn plan_with_roster(
     // A larger army can afford to fly against more anti-air cover.
     // Keep the broader preference for fliers under a third of army value.
     let air_defense = if tuning.next_gen {
-        situation.enemy.parts().filter_map(|(part, count, _)| {
+        let seats = view.contacts().filter(|e|profiles.get(e.type_id).is_some_and(|p|p.open_topped))
+            .flat_map(|e|e.cargo.iter().filter_map(move |&id|profiles.part(Part::Rider(e.type_id,id))))
+            .map(|r|i64::from(r.cost.max(0))).sum::<i64>();
+        seats + situation.enemy.parts().filter_map(|(part, count, _)| {
             let p = profiles.part(part)?;
             p.hits_air().then_some(count * i64::from(p.cost) / 100)
         }).sum::<i64>()
@@ -1058,12 +1061,17 @@ pub(crate) fn plan_with_roster(
     }
     let pressure = control_pressure(slots, captures);
     let aa = |p:&Profile| p.hits_air() && p.air_range>0;
+    let aa_reach = |e:&super::view::Seen| {
+        let hull=profiles.get(e.type_id).filter(|q|aa(q)).map_or(0,|q|q.air_range);
+        e.cargo.iter().filter_map(|&id|profiles.part(Part::Rider(e.type_id,id)))
+            .filter(|r|aa(r)).fold(hull,|range,r|range.max(r.air_range))
+    };
     let air_gap = pressure && view.contacts().any(|e| e.kind.building()
         && !e.invulnerable && profiles.get(e.type_id).is_some_and(|p| p.cost>=600 && !p.is_wall)
-        && !view.contacts().any(|gun| profiles.get(gun.type_id).is_some_and(|q| aa(q)
-            && distance_sq(gun.cell,e.cell)<=(q.air_range.clamp(0,100)+2).pow(2))));
+        && !view.contacts().any(|gun| {let r=aa_reach(gun);r>0
+            && distance_sq(gun.cell,e.cell)<=(r.min(100)+2).pow(2)}));
     let mobile_screen = pressure && view.contacts().filter(|e| profiles.get(e.type_id)
-        .is_some_and(|p| aa(p) && p.speed>0)).take(4).count() >= 4;
+        .is_some_and(|p| aa_reach(e)>0 && p.speed>0)).take(4).count() >= 4;
     let drones_most = if tuning.drone_percent < 0 {
         i64::MAX
     } else {

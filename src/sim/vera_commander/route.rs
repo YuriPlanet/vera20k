@@ -141,11 +141,11 @@ impl Dangers {
                 self.add(threat, reach);
             }
         }
-        for enemy in &view.seen {
+        for enemy in view.contacts() {
             // An aircraft that reloads at an airfield strikes where it is
             // sent, not where it was seen.
             if let Some(profile) = profiles.get(enemy.type_id)
-                && enemy.kind.fights()
+                && (enemy.kind.fights() || (profile.open_topped && !enemy.cargo.is_empty()))
                 && !profile.airport_bound
             {
                 self.add(

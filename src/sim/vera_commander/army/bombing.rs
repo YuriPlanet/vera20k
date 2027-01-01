@@ -130,7 +130,8 @@ pub(super) fn raid_opening(
         if rate <= 0 { return None; }
         let worth = if e.kind.building() { benefit(target,e.hp,false) } else { i64::from(target.cost) };
         let travel = isqrt(distance_sq(lead.cell, e.cell));
-        let at = toward(e.cell, lead.cell, p.ground_range.clamp(1,24).saturating_sub(1).min(travel));
+        let reach=if p.simple_deployer {p.mobile_range[target.armor]} else {p.ground_range};
+        let at = toward(e.cell, lead.cell, reach.clamp(1,24).saturating_sub(1).min(travel));
         let incoming: i64 = aa.iter().filter(|&&(cell,r,_)| distance_sq(cell,at)<=r*r)
             .map(|&(_,_,rate)|rate).sum();
         // Allow time for the rear ranks to open fire and to break contact.
@@ -142,7 +143,7 @@ pub(super) fn raid_opening(
                 .map(|p| i64::from(p.cost)).max().unwrap_or(0).min(worth) / 2
         } else { 0 };
         let value = worth + follow - cost.saturating_mul(damage) / hp;
-        if damage * 2 >= hp || value <= 0 { return None; }
+        if damage >= hp || value <= 0 { return None; }
         Some((Some(e.id) != current, Reverse(value / i64::from(12 + travel)), e.id, e, at, value, damage))
     }).collect();
     choices.sort_by_key(|&(stay, score, id, ..)| (stay, score, id));
@@ -155,7 +156,7 @@ pub(super) fn raid_opening(
         let risk = wing.iter().map(|u| danger.lost_along(&fire, i64::from(u.hp), frames, u.cell, next)
             .unwrap_or(1000)).sum::<i64>() / wing.len() as i64;
         let lost = risk.max(path.lost) * 2 / wing.len() as i64;
-        if lost * hp / 1000 + damage >= hp / 2 || cost * lost / 1000 >= value { continue; }
+        if lost * hp / 1000 + damage >= hp || cost * lost / 1000 >= value { continue; }
         if next == at {
             orders.attack(state, &wing, target);
         } else {

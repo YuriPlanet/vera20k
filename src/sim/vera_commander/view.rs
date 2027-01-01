@@ -697,7 +697,7 @@ impl View {
             }
             if relations.enemy(contact.owner) {
                 let mut enemy = contact.clone();
-                if !garrisons {
+                if !garrisons && enemy.kind.building() {
                     enemy.cargo.clear();
                 }
                 seen.push(enemy);
