@@ -295,7 +295,8 @@ fn a_ground_way_takes_a_bridge_an_engineer_just_repaired() {
 fn an_army_uses_the_distant_ramp_even_when_both_cliff_edges_share_a_zone() {
     use crate::map::resolved_terrain::{test_clear_cell, test_grid};
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::PathGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
 
     // Place the drop both inside a routing tile and on a tile boundary.
     // Every cell is walkable, but the only descent is near the top of the map.

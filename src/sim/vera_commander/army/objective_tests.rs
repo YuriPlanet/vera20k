@@ -1963,7 +1963,8 @@ fn stragglers_do_not_keep_the_rest_of_a_wave_at_a_turn() {
 /// ramp, near the top.
 fn cliff_field() -> Field {
     use crate::map::resolved_terrain::{test_clear_cell, test_grid};
-    use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::PathGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
 
     let mut field = Field::new();
     let terrain = test_grid(83, 64, |x, y| {
