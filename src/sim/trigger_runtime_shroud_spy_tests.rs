@@ -262,7 +262,7 @@ fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.map.resolved_terrain.as_ref().unwrap().clone(),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     loaded
@@ -488,7 +488,7 @@ fn agent_arrival_delivers_cell_spy_event_after_snapshot_and_cleans_up_one_shot()
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.map.resolved_terrain.as_ref().unwrap().clone(),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     loaded.resolve_type_handles(&rules);

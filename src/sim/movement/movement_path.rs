@@ -11,8 +11,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 #[path = "path_finishing.rs"]
 mod path_finishing;
 use crate::sim::pathfinding::SearchMarkerOverlay;
-use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
-use crate::sim::pathfinding::zone_search;
+use crate::sim::pathfinding::zone::{self, ThreatPrecheckMemo};
 
 use crate::sim::movement::movement_state::PathfindingContext;
 
@@ -23,7 +22,7 @@ pub enum MovePathFailure {
     /// A malformed retained direction or tube index that 429780 would read
     /// beyond the represented direction table or tube registry.
     UnrepresentedPrefix,
-    Search(zone_search::PathSearchFailure),
+    Search(zone::PathSearchFailure),
 }
 
 /// The core search of `FootClass::Find_Path` (`0x004D3920`) for every Foot
@@ -79,7 +78,7 @@ pub fn find_move_path_with<E: crate::sim::pathfinding::SearchFootEntry + ?Sized>
 ) -> Result<Vec<i32>, MovePathFailure> {
     let grid = ctx.path_grid.ok_or(MovePathFailure::MissingGrid)?;
     let zone_grid = ctx.zone_grid;
-    let path = zone_search::find_layered_path_zoned_marker_detailed_with(
+    let path = zone::find_layered_path_zoned_marker_detailed_with(
         grid,
         start,
         start_layer,
@@ -106,7 +105,7 @@ pub fn find_move_path_with<E: crate::sim::pathfinding::SearchFootEntry + ?Sized>
     // The queue owns the copy limit. A refined corridor may end on an
     // intermediate cell, leaving the original destination in place.
     path_finishing::finish(path, ctx, grid, &foot_entry, marker_overlay).map_err(|cause| {
-        MovePathFailure::Search(zone_search::PathSearchFailure::CellEntryUnavailable(cause))
+        MovePathFailure::Search(zone::PathSearchFailure::CellEntryUnavailable(cause))
     })
 }
 
