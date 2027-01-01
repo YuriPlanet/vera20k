@@ -1,6 +1,78 @@
 //! Restore the carrier's anti-air weapon during a local raid.
 use super::*;
 
+/// A promoted hull can gain a stronger missile than its anti-armor gunner.
+/// Keep specialist crews on the normal boarding path.
+pub(super) fn keep_missiles(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &Profiles,
+    view: &View,
+    car: &Own,
+    rider: InternedId,
+) -> bool {
+    use crate::sim::combat::combat_weapon::own_weapon;
+    use crate::sim::combat::veterancy::VeterancyRank;
+    let Some(live) = sim.entities().get(car.id) else {
+        return false;
+    };
+    if live.veterancy.rank_kind() != VeterancyRank::Elite
+        || !profiles.get(rider).is_some_and(|p| p.deploys)
+        || !profiles.combat_gunner(car.type_id, rider)
+    {
+        return false;
+    }
+    let Some(hull) = sim.interner().object_type(car.type_id, rules) else {
+        return false;
+    };
+    let Some(foot) = sim.interner().object_type(rider, rules) else {
+        return false;
+    };
+    let gun = |slot| {
+        let weapon = own_weapon(live, hull, slot, rules)?.weapon_id?;
+        Some(Profile::live_gun(
+            hull,
+            rules,
+            usize::try_from(slot).ok()?,
+            weapon,
+        ))
+    };
+    let (Some(empty), Some(loaded)) = (gun(0), gun(foot.ifv_mode)) else {
+        return false;
+    };
+    let heavy = crate::rules::armor::armor_index("heavy").index();
+    let soft = crate::rules::armor::ArmorId::NONE.index();
+    if !empty.hits_air()
+        || !loaded.hits_air()
+        || loaded.vs_plain[heavy] <= loaded.vs_plain[soft]
+        || empty.vs_plain[heavy] <= loaded.vs_plain[heavy]
+    {
+        return false;
+    }
+    // Extra range can be worth more than damage if it opens a shot.
+    !view.contacts().any(|enemy| {
+        let Some(target) = profiles.get(enemy.type_id) else {
+            return false;
+        };
+        if enemy.invulnerable
+            || enemy.hp <= 0
+            || (!target.flies && !matches!(enemy.kind, Kind::Vehicle | Kind::Naval))
+        {
+            return false;
+        }
+        let d = distance_sq(car.cell, enemy.cell);
+        let can_hit = |p: &Profile| {
+            let reach = if target.flies {
+                p.air_range.saturating_add(p.high_air_bonus)
+            } else {
+                p.ground_range
+            };
+            d <= reach.clamp(0, 128).pow(2) && p.rate_vs(target) > 0
+        };
+        can_hit(&loaded) && (!can_hit(&empty) || loaded.rate_vs(target) > empty.rate_vs(target))
+    })
+}
+
 pub(super) fn respond(
     sim: &Simulation,
     view: &View,
@@ -206,5 +278,97 @@ fn an_air_raid_frees_missiles_then_releases_the_car() {
         if near && gunner.is_none() {
             assert_eq!(state.orders[&50].target, 90);
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn elite_carriers_keep_a_better_empty_missile_unless_the_longer_gun_opens_fire() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::crew_plan::tests::crew_rules;
+    let text = crew_rules()
+        .replace("=FV\n", "=WAGON\n")
+        .replace("[FV]", "[WAGON]")
+        .replace("GGI", "SENTRY")
+        .replace(
+            "Weapon1=HoverMissile",
+            "Weapon1=HoverMissile\nEliteWeapon1=Salvo",
+        )
+        + "[Salvo]\nDamage=80\nROF=50\nBurst=4\nRange=6\nProjectile=AAHeatSeeker2\nWarhead=HE\n";
+    let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n{text}"
+    )))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let id = sim
+        .spawn_object("WAGON", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let [wagon, gunner, sniper, repair, tank] = ["WAGON", "SENTRY", "SNIPE", "ENGINEER", "HTNK"]
+        .map(|name| sim.interner().get(name).unwrap());
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut car = engineer_at(id, (10, 10));
+    car.type_id = wagon;
+    car.kind = Kind::Vehicle;
+    let mut view = huts_view(150, vec![], vec![]);
+    let prefer =
+        |sim: &Simulation, v: &View, rider| keep_missiles(sim, &rules, &profiles, v, &car, rider);
+    assert!(!prefer(&sim, &view, gunner));
+    sim.entity_mut_for_test(id).unwrap().veterancy.set_elite();
+    assert!(prefer(&sim, &view, gunner));
+    assert!(!prefer(&sim, &view, sniper));
+    assert!(!prefer(&sim, &view, repair));
+    view.seen.push(Seen {
+        id: 91,
+        type_id: tank,
+        owner: InternedId::default(),
+        hp: 400,
+        kind: Kind::Vehicle,
+        cell: (17, 10),
+        cargo: vec![],
+        on_bridge: false,
+        invulnerable: false,
+    });
+    assert!(!prefer(&sim, &view, gunner));
+    view.seen[0].cell = (16, 10);
+    assert!(prefer(&sim, &view, gunner));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn retail_elite_prefers_empty_missiles_only_over_the_anti_armor_crew() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 8, 48);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let id = sim
+        .spawn_object("FV", "Americans", 10, 10, 0, rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let mut car = engineer_at(id, (10, 10));
+    car.type_id = sim.interner().get("FV").unwrap();
+    car.kind = Kind::Vehicle;
+    let view = huts_view(150, vec![], vec![]);
+    let prefer = |sim: &Simulation, name| {
+        keep_missiles(
+            sim,
+            rules,
+            &profiles,
+            &view,
+            &car,
+            sim.interner().get(name).unwrap(),
+        )
+    };
+    assert!(!prefer(&sim, "GGI"));
+    sim.entity_mut_for_test(id).unwrap().veterancy.set_elite();
+    assert!(prefer(&sim, "GGI"));
+    for name in ["SNIPE", "GHOST", "ENGINEER", "CLEG"] {
+        assert!(!prefer(&sim, name), "{name}");
     }
 }

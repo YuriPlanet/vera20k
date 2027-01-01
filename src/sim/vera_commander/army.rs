@@ -5541,6 +5541,11 @@ fn fill_carriers(
                         continue;
                     }
                     tried.push(unit.type_id);
+                    if profile.gunner && tuning.next_gen && tuning.crew_plan
+                        && gunner_cover::keep_missiles(sim, rules, profiles, view, carrier, unit.type_id)
+                    {
+                        continue;
+                    }
                     if !unit_reaches(sim, profiles, unit, carrier.cell, 2) {
                         continue;
                     }
@@ -5922,6 +5927,9 @@ fn deploy_infantry(
                 let rider = Part::Rider(carrier.type_id, unit.type_id);
                 let can_man = if tuning.crew_plan {
                     profiles.combat_gunner(carrier.type_id, unit.type_id)
+                        && !(tuning.next_gen && gunner_cover::keep_missiles(
+                            sim, rules, profiles, view, carrier, unit.type_id,
+                        ))
                 } else {
                     profiles.part(gunner).is_some()
                 };

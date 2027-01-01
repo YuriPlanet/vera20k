@@ -635,6 +635,25 @@ impl Profile {
     /// `object`'s profile, armed with its weapons or only the one in `only`
     /// of its weapon list.
     fn arming(object: &ObjectType, rules: &RuleSet, only: Option<usize>) -> Self {
+        Self::arm_with(object, rules, only, None)
+    }
+
+    /// Compare the weapons an actual carrier would use before and after boarding.
+    pub(super) fn live_gun(
+        object: &ObjectType,
+        rules: &RuleSet,
+        slot: usize,
+        weapon: &str,
+    ) -> Self {
+        Self::arm_with(object, rules, Some(slot), Some(weapon))
+    }
+
+    fn arm_with(
+        object: &ObjectType,
+        rules: &RuleSet,
+        only: Option<usize>,
+        selected: Option<&str>,
+    ) -> Self {
         let mut profile = Self {
             kind: Kind::Other,
             cost: object.cost.max(0),
@@ -831,7 +850,7 @@ impl Profile {
                 .collect(),
         };
         for (slot, weapon) in arms {
-            let Some(weapon) = weapon.as_ref().and_then(|weapon| rules.weapon(weapon)) else {
+            let Some(weapon) = selected.or(weapon.as_deref()).and_then(|name| rules.weapon(name)) else {
                 continue;
             };
             // A weapon it never fires (`NeverUse=`: the scanner that lets a
