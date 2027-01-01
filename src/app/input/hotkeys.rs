@@ -12,6 +12,30 @@ use crate::rules::ini_parser::IniFile;
 
 pub mod catalog;
 
+/// The delegation commands operate an explicitly configured controller.
+/// A co-pilot from Get Mods provides its own controls in the match.
+pub fn offline_controller_configured() -> bool {
+    if !cfg!(any(windows, target_os = "macos", target_os = "linux")) {
+        return false;
+    }
+    let guest = std::env::var_os("VERA20K_COPILOT_WASM").map(std::path::PathBuf::from);
+    let bridge = std::env::var_os("VERA20K_BRIDGE_PROGRAM").map(std::path::PathBuf::from);
+    match (guest, bridge) {
+        (Some(file), None) => file.is_file(),
+        (None, Some(file)) => file.is_absolute() && file.is_file(),
+        _ => false,
+    }
+}
+
+pub fn is_controller_command(command: HotkeyCommand) -> bool {
+    use HotkeyCommand::*;
+    matches!(
+        command,
+        Copilot | CopilotBeacon | CopilotClearBeacon | CopilotBeaconPriority
+            | CopilotPause | CopilotDelegateAll | CopilotDelegateSelected
+    )
+}
+
 const SHIFT_BIT: u16 = 0x100;
 const CTRL_BIT: u16 = 0x200;
 const ALT_BIT: u16 = 0x400;
@@ -489,10 +513,12 @@ impl HotkeyBindings {
         }
     }
 
-    /// Every encoded key some command is bound to (client module hotkeys
-    /// yield to these: RFC 0001 section 10).
-    pub fn bound_keys(&self) -> impl Iterator<Item = u16> + '_ {
-        self.by_key.keys().copied()
+    /// The keys claimed by this match. Keep saved controller bindings dormant
+    /// while no controller is available, including for module hotkey registration.
+    pub fn bound_keys(&self, controller: bool) -> impl Iterator<Item = u16> + '_ {
+        self.by_key.iter().filter_map(move |(&key, &command)| {
+            (controller || !is_controller_command(command)).then_some(key)
+        })
     }
 
     pub fn command_at(&self, encoded: u16) -> Option<HotkeyCommand> {
@@ -604,6 +630,20 @@ impl HotkeyBindings {
         location: KeyLocation,
         modifiers: ModifiersState,
     ) -> HotkeyResolution {
+        self.resolve_play_event(logical_key, location, modifiers, true)
+    }
+
+    pub fn resolve_play_event(
+        &self,
+        logical_key: &Key,
+        location: KeyLocation,
+        modifiers: ModifiersState,
+        controller: bool,
+    ) -> HotkeyResolution {
+        let lookup = |key| {
+            self.command_at(key)
+                .filter(|&command| controller || !is_controller_command(command))
+        };
         // Native removes the 0x800 release bit from both lookup identities and
         // passes the raw edge only to CanExecute; ordinary receivers reject
         // releases. The app therefore resolves one edge-neutral identity and
@@ -618,16 +658,12 @@ impl HotkeyBindings {
         if let Some(command) = pad_chord_command(virtual_key) {
             return HotkeyResolution::Command(command);
         }
-        if let Some(command) = self.by_key.get(&virtual_key).copied()
+        if let Some(command) = lookup(virtual_key)
             && command.accepts_base_modifiers(modifiers)
         {
             return HotkeyResolution::Command(command);
         }
-        if let Some(command) = self
-            .by_key
-            .get(&(virtual_key | modifier_bits(modifiers)))
-            .copied()
-        {
+        if let Some(command) = lookup(virtual_key | modifier_bits(modifiers)) {
             return HotkeyResolution::Command(command);
         }
         // A block drag already holds Shift. Respect an explicit chord first.
@@ -1143,6 +1179,23 @@ fn command_from_name(name: &str) -> Option<HotkeyCommand> {
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_shortcuts_yield_to_client_modules_without_losing_saved_keys() {
+        let bindings = HotkeyBindings::from_ini_bytes(None);
+        let key = CTRL_BIT | ALT_BIT | 0x50;
+        let resolve = |controller| bindings.resolve_play_event(
+            &Key::Character("p".into()),
+            KeyLocation::Standard,
+            ModifiersState::CONTROL | ModifiersState::ALT,
+            controller,
+        );
+        assert!(!bindings.bound_keys(false).any(|k| k == key));
+        assert_eq!(resolve(false), HotkeyResolution::Unhandled);
+        assert!(bindings.bound_keys(true).any(|k| k == key));
+        assert_eq!(resolve(true), HotkeyResolution::Command(HotkeyCommand::Copilot));
+        assert_eq!(bindings.first_key(HotkeyCommand::Copilot), Some(key));
+    }
 
     #[test]
     fn copilot_hotkey_default_is_explicit_and_registered() {

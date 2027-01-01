@@ -79,6 +79,18 @@ impl ModSwitch {
 #[cfg(any(target_os = "android", test))]
 const MOD_ID_FILE: &str = ".vera20k-mod-id";
 
+/// A client module in the active mod or mix can use Allow Automation
+/// independently of player-installed co-pilots.
+pub fn has_client_module(dir: &Path) -> bool {
+    crate::util::case_insensitive_path::find(dir, "ui.wasm").is_some_and(file_system::is_file)
+        || crate::util::multi_mod_manifest::WasmOrderManifest::read_from_mod_dir(dir)
+            .is_ok_and(|order| {
+                order.is_some_and(|order| {
+                    order.ui.iter().any(|layer| file_system::is_file(dir.join(&layer.relative_path)))
+                })
+            })
+}
+
 /// Android: `dir`'s stable id, or `None` when it has none.
 #[cfg(any(target_os = "android", test))]
 pub fn mod_id(dir: &Path) -> Option<String> {
@@ -1709,6 +1721,28 @@ mod tests {
         std::fs::rename(&dir, &renamed).unwrap();
         assert_eq!(mod_id(&renamed).as_deref(), Some(id.as_str()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copilot_permission_follows_client_modules_in_a_mod_or_mix() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        std::fs::write(dir.join("rules.wasm"), []).unwrap();
+        assert!(!has_client_module(dir));
+        std::fs::write(dir.join("UI.Wasm"), []).unwrap();
+        assert!(has_client_module(dir));
+
+        let mix = dir.join("Mix");
+        std::fs::create_dir_all(mix.join("vera-multimod")).unwrap();
+        let path = "vera-multimod/00-ui.wasm";
+        std::fs::write(
+            mix.join(crate::util::multi_mod_manifest::WASM_MANIFEST),
+            format!("[UI]\n0.Path={path}\n"),
+        )
+        .unwrap();
+        assert!(!has_client_module(&mix));
+        std::fs::write(mix.join(path), []).unwrap();
+        assert!(has_client_module(&mix));
     }
 
     #[test]
