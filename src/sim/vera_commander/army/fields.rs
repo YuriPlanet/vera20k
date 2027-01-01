@@ -112,6 +112,22 @@ pub(in super::super) fn needed(
 
 // Estimate two pulses, discount distant cells and cap the gain at
 // remaining health. A destroyed unit costs more than a recoverable hit.
+// Only price the part of a friendly route that can enter a live field
+// before it can be cancelled. A distant destination is not present traffic.
+fn transit_risk(from:Tile, goal:Tile, center:Tile, radius:i32, peak:i32,hp:i32,speed:i32)->i64 {
+    let per_frame=vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+    let steps=((per_frame*120+255)/256).min(isqrt(distance_sq(from,goal)));
+    (1..=steps).map(|n|exposure(center,radius,toward(from,goal,n),peak,hp))
+        .max().unwrap_or(0)
+}
+
+#[test]
+fn price_an_imminent_crossing_but_not_a_distant_route() {
+    assert_eq!(transit_risk((1,20),(40,20),(30,20),6,100,100,4),0);
+    assert!(transit_risk((22,20),(40,20),(30,20),6,100,100,6)>0);
+    assert_eq!(transit_risk((22,20),(40,20),(30,20),6,0,100,6),0);
+}
+
 fn exposure(center: Tile, radius: i32, cell: Tile, peak: i32, hp: i32) -> i64 {
     let d = distance_sq(center, cell);
     if hp <= 0 || peak <= 0 || d > radius * radius { return 0; }
@@ -276,10 +292,14 @@ pub(super) fn guard(
                 let peak = hurts(a.type_id);
                 if peak <= 0 { continue; }
                 let inside = distance_sq(a.cell, u.cell) <= (radius+1).pow(2);
-                let crosses_field = sim.entities().get(a.id).and_then(|e| e.navigation.nav_com())
-                    .is_some_and(|goal| matches!(goal, crate::sim::components::NavTargetRef::Cell {rx,ry}
-                        if crosses(a.cell, (rx,ry), u.cell, radius+1)));
-                if !inside && !crosses_field { continue; }
+                let moving=sim.entities().get(a.id).and_then(|e|e.navigation.nav_com())
+                    .map_or(0,|goal|match goal {
+                        crate::sim::components::NavTargetRef::Cell{rx,ry} =>
+                            transit_risk(a.cell,(rx,ry),u.cell,radius,peak,a.hp,
+                                ps.get(a.type_id).map_or(0,|p|p.speed)),
+                        _=>0,
+                    });
+                if !inside && moving==0 {continue;}
                 if a.kind.building() || a.passengers > 0 {
                     return false;
                 }
@@ -292,9 +312,6 @@ pub(super) fn guard(
                     _ => 3,
                 };
                 let here = exposure(u.cell, radius, a.cell, peak, a.hp);
-                let moving = if crosses_field && !inside {
-                    i64::from(peak.min(a.hp))
-                } else { 0 };
                 loss += weight * here.max(moving);
             }
             gain > if count >= 8 { 2 * loss } else { 3 * loss }
