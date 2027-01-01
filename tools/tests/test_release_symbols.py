@@ -341,16 +341,13 @@ class PgoDebugTests(unittest.TestCase):
             self.assertNotIn('-Csplit-debuginfo=unpacked', flags)
             self.assertIn('-Csplit-debuginfo=packed', flags)
 
-    def test_only_the_linux_arm64_final_pass_compiles_one_crate_at_a_time(self):
+    def test_the_final_linux_arm64_pass_leaves_line_tables_out(self):
         driver = Path(__file__).resolve().parents[2] / '.github/release/pgo.py'
         build = runpy.run_path(str(driver))['build']
         arm = 'aarch64-unknown-linux-gnu'
         with patch('subprocess.run') as run, patch('builtins.print'):
             for target in (arm, 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-pc-windows-msvc'):
-                for flag, final in (('-Cprofile-generate=raw', False), ('-Cprofile-use=merged', True)):
-                    with self.subTest(target=target, flag=flag):
-                        build(target, Path('target'), flag, debuginfo=final)
-                        command = run.call_args.args[0]
-                        self.assertEqual('--jobs' in command, target == arm and final)
-                        if '--jobs' in command:
-                            self.assertEqual(command[command.index('--jobs') + 1], '1')
+                with self.subTest(target=target):
+                    build(target, Path('target'), '-Cprofile-use=merged', debuginfo=True)
+                    flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
+                    self.assertEqual('-Cdebuginfo=1' in flags, target != arm)

@@ -34,7 +34,10 @@ def build(target, cargo_dir, profile_flag, debuginfo=False):
     # LLD inserts long-branch thunks. Keep the same linker for both passes.
     if target == 'aarch64-unknown-linux-gnu':
         flags.append('-Clink-arg=-fuse-ld=lld')
-    if debuginfo:
+    # Linux ARM64 goes without line tables: with them its 16 GB runner most
+    # likely ran out of memory (exit code 137, runs 53041918112 and 53120086894),
+    # and Cargo strips them from a Linux game at the link anyway.
+    if debuginfo and target != 'aarch64-unknown-linux-gnu':
         # The final shipping build keeps function names and line tables for
         # release symbolication. They are archived outside the installer; the
         # instrumented training build does not need them.
@@ -50,11 +53,6 @@ def build(target, cargo_dir, profile_flag, debuginfo=False):
     command = ['cargo', 'build', '--locked', '--profile', 'shipping', '--target', target,
                '--target-dir', str(cargo_dir), '--no-default-features', '-p', 'vera20k',
                '--bin', 'vera20k']
-    if debuginfo and target == 'aarch64-unknown-linux-gnu':
-        # With line tables, the large game crates compiled side by side
-        # exhausted the 16 GB ARM64 runner, which stopped with exit code 137
-        # (runs 53041918112 and 53120086894). Compile them one at a time.
-        command += ['--jobs', '1']
     env = {**os.environ, 'CARGO_ENCODED_RUSTFLAGS': '\x1f'.join(flags)}
     if target.endswith('-apple-darwin'):
         # cc 1.2 forwards Rust's PGO flags to Apple Clang. Its profile records
