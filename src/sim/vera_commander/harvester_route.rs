@@ -815,6 +815,10 @@ pub(crate) enum Why {
     Spent,
     /// Harvesters were just lost at the field it heads for.
     Lost,
+    /// Reprice an active trip as seams and the other workers change.
+    Review,
+    /// Loaded, with no docking route since the local refinery disappeared.
+    Stranded,
 }
 
 impl Why {
@@ -823,6 +827,8 @@ impl Why {
             Self::SetsOut => "sets out",
             Self::Idle => "stood idle",
             Self::Spent => "its field is spent",
+            Self::Review => "reviews its route",
+            Self::Stranded => "has no return route",
             Self::Lost => "harvesters were lost where it was going",
         }
     }
@@ -1282,6 +1288,60 @@ fn refineries(view: &View, profiles: &Profiles, accepts: impl Fn(InternedId, (u1
         .collect()
 }
 
+/// Score the next trip *from* each free dock. A remote seam is useful
+/// only if the miner can actually leave the refinery and drive to it.
+/// Never use a dock as an arbitrary waypoint or interrupt a working return.
+#[allow(clippy::too_many_arguments)]
+fn next_dock(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    worker: &Harvester<'_>, trip: Hauler, why: Why, direct: Option<Choice>,
+    fields: &[Field], dangers: &[Option<Danger>], load: &[(i64, i64)],
+    current: Option<usize>, reserved: &std::collections::BTreeSet<u64>,
+) -> Option<(u64, Option<usize>)> {
+    let ty = sim.interner().object_type(worker.own.type_id, rules)?;
+    let zone = profiles.get(worker.own.type_id)?.zone;
+    let returning = why == Why::Stranded;
+    let mut best = None;
+    for dock in &view.own {
+        if !dock.kind.building() || reserved.contains(&dock.id)
+            || matches!(dock.mission, Some(MissionType::Construction | MissionType::Selling))
+            || !ty.dock.iter().any(|name| name.eq_ignore_ascii_case(sim.interner().resolve(dock.type_id)))
+            || !sim.entities().get(dock.id).is_some_and(|e| e.seldom.radio_contacts.has_free_or(worker.own.id))
+        { continue; }
+        let Some(profile) = profiles.get(dock.type_id) else { continue };
+        if !profile.refinery || profile.mobile_refinery {continue;}
+        let (w,h) = profile.foundation;
+        let center = (dock.cell.0.saturating_add(w/2), dock.cell.1.saturating_add(h/2));
+        let distance = distance_sq(center, trip.cell);
+        if !trip.jumps_back && trip.reach.is_none_or(|reach| !super::army::reaches(sim, reach, center, 1)) {
+            continue;
+        }
+        if !returning && distance < 8*8 {continue;}
+        let Some(reach) = reach_at(sim, zone, center) else {continue};
+        let outbound = Hauler { cell: center, reach: Some(reach), room: worker.capacity, ..trip };
+        let mut next = None;
+        let mut rate = 0;
+        for (f, field) in fields.iter().enumerate() {
+            if dangers[f].is_some() || current == Some(f) {continue;}
+            let (n, claimed) = load[f];
+            if let Some(choice) = weigh(sim, &outbound, f, field, &[center], n, claimed, &|_,_| false)
+                && distance_sq(center,choice.cell) <= 16*16 && choice.rate > rate
+            {
+                next = Some(f);
+                rate = choice.rate;
+            }
+        }
+        // Paying for another docking cycle needs a clear advantage.
+        // A stranded load is worth recovering even on a depleted map.
+        if !returning && (next.is_none() || direct.is_some_and(|c| rate * 100 <= c.rate * (100 + KEEP_PERCENT))) {
+            continue;
+        }
+        let key = (rate, std::cmp::Reverse(distance), std::cmp::Reverse(dock.id));
+        if best.is_none_or(|(old,_,_)| key > old) { best = Some((key, dock.id, next)); }
+    }
+    best.map(|(_,id,next)| (id,next))
+}
+
 /// Whether a harvester stands idle: parked by its search, out of its
 /// harvest altogether, or searching without moving.
 fn idle(harvester: &Harvester<'_>, moved: bool) -> bool {
@@ -1384,7 +1444,14 @@ pub(super) fn route(
         let id = harvester.own.id;
         let tracked = routes.harvesters.get(&id).copied();
         let moved = tracked.is_none_or(|tracked| tracked.cell != harvester.own.cell);
-        let idle_now = idle(harvester, moved);
+        // An automatic return can have no legal *ground* route. A normal
+        // Enter click can still take a teleporter to a compatible dock.
+        let stranded = adaptive && (!moved || tracked.is_none()) && harvester.cargo > 0 && !harvester.own.docked
+            && harvester.own.mission == Some(MissionType::Harvest)
+            && harvester.state == Some(MinerState::ReturnToRefinery)
+            && sim.entities().get(id).is_some_and(|e| e.navigation.nav_com().is_none()
+                && e.seldom.radio_contacts.slot(0).is_none());
+        let idle_now = stranded || idle(harvester, moved);
         let idle_since = if idle_now {
             tracked
                 .and_then(|tracked| tracked.idle_since)
@@ -1429,7 +1496,11 @@ pub(super) fn route(
             continue;
         }
         let harvesting = harvester.own.mission == Some(MissionType::Harvest);
-        if harvesting
+        if stranded && rested && has_refinery
+            && idle_since.is_some_and(|since| frame.saturating_sub(since) >= 90)
+        {
+            due.push((index, Why::Stranded));
+        } else if harvesting
             && harvester.state == Some(MinerState::SearchOre)
             && harvester.cargo == 0
             && !routes.trips.contains_key(&id)
@@ -1442,7 +1513,7 @@ pub(super) fn route(
             && idle_since.is_some_and(|since| frame.saturating_sub(since) >= IDLE_FRAMES)
         {
             due.push((index, Why::Idle));
-        } else if rested
+        } else if !adaptive && rested
             && harvesting
             && matches!(
                 harvester.state,
@@ -1461,6 +1532,10 @@ pub(super) fn route(
         {
             // Verified against the target field once fields are read.
             due.push((index, Why::Lost));
+        } else if adaptive && rested && actively_working(harvester)
+            && harvester.cargo < harvester.capacity
+        {
+            due.push((index, Why::Review));
         }
     }
     if due.is_empty() {
@@ -1518,7 +1593,7 @@ fn send(
                 .find_map(|at| field_at(cell_fields, at));
             standing.is_some_and(|field| {
                 headed.is_none_or(|target| target == field)
-                    && (adaptive || fields[field].bales < harvester.capacity - harvester.cargo)
+                    && fields[field].bales < harvester.capacity - harvester.cargo
             })
         }
         Why::Lost => {
@@ -1533,12 +1608,19 @@ fn send(
         }
         _ => true,
     });
-    if due.is_empty() || fields.is_empty() {
+    if due.is_empty() || (fields.is_empty() && !due.iter().any(|&(_,why)| why == Why::Stranded)) {
         return;
     }
     let threats = Threats::read(view, memory, profiles, &routes.losses);
     let dangers: Vec<Option<Danger>> = fields.iter().map(|field| threats.danger(field)).collect();
     let docks = refineries(view, profiles, |_, _| true);
+    let mut reserved: std::collections::BTreeSet<_> = harvesters.iter().filter_map(|h| {
+        if h.own.mission != Some(MissionType::Enter) {return None;}
+        match sim.entities().get(h.own.id)?.navigation.nav_com()? {
+            NavTargetRef::Object { id } => Some(id),
+            _ => None,
+        }
+    }).collect();
     let split = adaptive && dangers.iter().any(|d| matches!(d, Some(Danger::Doorstep | Danger::Defense)));
     // Harvesters with different Dock= lists or movement zones can share
     // the survey, but not necessarily the same end of a seam.
@@ -1606,7 +1688,7 @@ fn send(
             reach: reach_of(sim, profiles, harvester.own),
         };
         let eligible;
-        let refineries = if split {
+        let refineries = if adaptive {
             let Some(ty) = sim.interner().object_type(harvester.own.type_id, rules) else {continue};
             eligible = refineries(view, profiles, |kind, center| {
                 ty.dock.iter().any(|name| name.eq_ignore_ascii_case(sim.interner().resolve(kind)))
@@ -1623,6 +1705,14 @@ fn send(
                 } else {None}
             }).collect::<Vec<_>>()
         });
+        // Reconsider the whole fleet periodically, without issuing a
+        // new order just because it was evaluated. Count claims by other
+        // workers, including decisions already made in this pass.
+        let can_transfer = routes.harvesters[&id].sent
+            .is_none_or(|last| frame.saturating_sub(last) >= REORDER_FRAMES);
+        if adaptive && why != Why::Stranded && let Some(tracked) = routes.harvesters.get_mut(&id) {
+            tracked.sent = Some(frame);
+        }
         if why == Why::Spent && let Some(f) = field_at(cell_fields, harvester.own.cell)
             && local[f].as_ref().unwrap_or(&fields[f]).bales >= room
         {
@@ -1674,6 +1764,27 @@ fn send(
                 best = Some(choice);
             }
         }
+        if adaptive && (why == Why::Stranded || harvester.jumps_back
+            && can_transfer)
+            && let Some((dock, next)) = next_dock(
+                sim, rules, view, profiles, harvester, hauler, why, best, fields,
+                &dangers, &field_load, at, &reserved,
+            )
+        {
+            if let Some(tracked) = routes.harvesters.get_mut(&id) {tracked.sent = Some(frame);}
+            reserved.insert(dock);
+            routes.trips.remove(&id);
+            assign_working(&mut working, &mut field_load, index, room, None);
+            if let Some(f) = next {
+                field_load[f].0 += 1;
+                field_load[f].1 += harvester.capacity;
+            }
+            groups.push(vec![CommandEnvelope::new(
+                view.owner, sim.session().tick(),
+                Command::clicked_mission(id, MissionType::Enter, TargetKind::Entity(dock)),
+            )]);
+            continue;
+        }
         let Some(best) = best else {
             if why == Why::SetsOut {
                 routes.trips.insert(id, harvester.own.cell);
@@ -1696,7 +1807,7 @@ fn send(
             );
             continue;
         }
-        if why == Why::Spent && at == Some(best.field) && local[best.field].is_none() {
+        if matches!(why, Why::Review | Why::Spent) && at == Some(best.field) && local[best.field].is_none() {
             if let Some(tracked) = routes.harvesters.get_mut(&id) {
                 tracked.sent = Some(frame);
             }
@@ -1747,7 +1858,7 @@ fn send(
 /// saw a loss, does unless `best` brings `KEEP_PERCENT` more; one that stood
 /// idle or works a spent field is sent to `best`.
 pub(crate) fn keeps(why: Why, current: Choice, best: Choice) -> bool {
-    matches!(why, Why::SetsOut | Why::Lost)
+    matches!(why, Why::SetsOut | Why::Lost | Why::Review)
         && (current.field == best.field || best.rate * 100 <= current.rate * (100 + KEEP_PERCENT))
 }
 
