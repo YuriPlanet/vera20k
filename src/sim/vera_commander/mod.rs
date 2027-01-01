@@ -2477,8 +2477,12 @@ fn think_with_cache(
         // Secure the landing before a local defense fills the only foundation.
         .or_else(|| landed.and_then(|_| refinery()))
         .or_else(air_defense)
-        .or_else(first_sea)
-        .or_else(exposed_yard)
+        // A viable defense at a raided outpost outranks an optional port.
+        .or_else(|| if land_reach {
+            exposed_yard().or_else(first_sea)
+        } else {
+            first_sea().or_else(exposed_yard)
+        })
         .or_else(grinder)
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {

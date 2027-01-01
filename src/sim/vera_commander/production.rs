@@ -1185,11 +1185,7 @@ pub(crate) fn plan_with_roster(
     let mut saving_for_mcv = false;
     // Keep shore fire in the mix on both shared and separate queues.
     // A funded screen can support another launcher for each three escorts.
-    let bombardment = |p: &Profile| {
-        p.kind == Kind::Naval && p.hits_land && p.speed > 0
-            && p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
-            && p.rate_vs_buildings() > 0
-    };
+    use super::army::shipyard::{bombardment, line_ship, needs_patrol};
     let mut launchers = 0;
     let mut screen = 0;
     for u in view.army().filter(|u| u.kind == Kind::Naval) {
@@ -1257,17 +1253,13 @@ pub(crate) fn plan_with_roster(
     let mut priority_ship = None;
     // On a shared land and sea front, a transport or an AA-only hull
     // cannot hold the water. Count committed ships before requesting more.
-    let line_ship = |p: &Profile| {
-        p.kind == Kind::Naval && p.hits_ships && p.hits_ground() && !p.only_submerged
-            && p.speed > 0 && p.ground_range > 0 && !p.parasite && !bombardment(p)
-    };
     let coastal_start = tuning.next_gen && tuning.smart_macro && situation.land_reach
         && situation.naval_reach && situation.island_load.is_none() && situation.tech_shuttle.is_none()
         && !situation.save_for_mcv && !situation.wants_mcv && !situation.incoming_siege
         && !situation.income_inactive && situation.approach != Approach::LastStand
-        && !land_raid(view, profiles) && !urgent_air && screen < 2
+        && !yards.is_empty() && !urgent_air && !land_raid(view, profiles)
         && !super::supply::pending(sim, view).any(|id| profiles.get(id).is_some_and(line_ship))
-        && yards.iter().any(|&at| super::army::shipyard::interest(sim, view, profiles, at).is_some());
+        && yards.iter().any(|&at| needs_patrol(sim, view, profiles, at));
     let mobile_drain=|p:&Profile|p.flies && p.drains_buildings && !p.airport_bound
         && p.speed>0 && p.hits_ground() && p.rate_vs_buildings()>0;
     let drain_count=view.army().filter(|u|profiles.get(u.type_id).is_some_and(mobile_drain)).count();

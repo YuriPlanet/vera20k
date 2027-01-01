@@ -569,10 +569,14 @@ fn a_bombardment_ship_and_a_picket_do_not_replace_surface_hunters() {
 #[test]
 fn a_contested_coast_can_put_a_patrol_before_an_optional_ferry() {
     let (rules, mut sim, owner) = arena_with(2500,
-        "[BOAT]\nNavalTargeting=6\n[VehicleTypes]\n6=PATROL\n7=LIFT\n\
+        "[BOAT]\nNavalTargeting=2\n[VehicleTypes]\n6=PATROL\n7=LIFT\n\
          [PATROL]\nStrength=100\nCost=500\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=PeaGun\n\
          [LIFT]\nStrength=200\nCost=600\nSpeed=6\nNaval=yes\nPassengers=6\nSizeLimit=6\nMovementZone=AmphibiousCrusher\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\n"
     );
+    // A pair of submarine-only craft does not cover surface vessels.
+    for x in [13, 14] {
+        sim.spawn_object("BOAT", "Russians", x, 16, 0, &rules).unwrap();
+    }
     crate::sim::arena_fixture::flood(&mut sim, &rules, 32,
         (0..32).flat_map(|y| (12..18).map(move |x| (x,y))));
     sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
