@@ -236,6 +236,7 @@ unsafe extern "system" {
     ) -> i32;
     fn SetEndOfFile(handle: *mut c_void) -> i32;
     fn GetLastError() -> u32;
+    fn SetLastError(error: u32);
     fn Sleep(milliseconds: u32);
 
     fn CreateFileMappingW(
@@ -456,6 +457,33 @@ unsafe fn write_minidump_to(
     process_id: u32,
     exception_param: *mut c_void,
 ) -> (i32, u32, u32, u64) {
+    unsafe {
+        write_minidump_with(
+            wide_path,
+            exception_param,
+            |file, flags, exception_param| {
+                MiniDumpWriteDump(
+                    process,
+                    process_id,
+                    file,
+                    flags,
+                    exception_param,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            },
+        )
+    }
+}
+
+/// Run the rich dump pass and fall back to compact when it fails or is too
+/// large. `write_dump` receives the open file handle, flags and exception
+/// parameter and returns whether `MiniDumpWriteDump` succeeded.
+unsafe fn write_minidump_with(
+    wide_path: &[u16],
+    exception_param: *mut c_void,
+    mut write_dump: impl FnMut(*mut c_void, u32, *mut c_void) -> i32,
+) -> (i32, u32, u32, u64) {
     let mut rich_failure = None;
     for (pass, flags) in [MINIDUMP_RICH_FLAGS, MINIDUMP_COMPACT_FLAGS]
         .into_iter()
@@ -468,17 +496,7 @@ unsafe fn write_minidump_to(
                 return (-1, flags, error, 0);
             }
         };
-        let ok = unsafe {
-            MiniDumpWriteDump(
-                process,
-                process_id,
-                file,
-                flags,
-                exception_param,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
+        let ok = write_dump(file, flags, exception_param);
         let error = if ok == 0 {
             unsafe { GetLastError() }
         } else {
@@ -1969,6 +1987,97 @@ mod tests {
         assert!(size > 0);
         assert!(size <= super::super::MAX_MINIDUMP_BYTES);
         assert_eq!(size, std::fs::metadata(&path).unwrap().len());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn write_test_dump_bytes(handle: *mut c_void, bytes: &[u8]) {
+        let mut written = 0u32;
+        let ok = unsafe {
+            WriteFile(
+                handle,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(ok != 0 && written == bytes.len() as u32);
+    }
+
+    #[test]
+    fn failed_rich_dump_is_retried_compact() {
+        let _serial = serialize_minidump_test();
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-minidump-retry-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minidump.dmp");
+        let wide = wide_path(&path);
+        let passes = std::cell::Cell::new(0u32);
+        let (status, flags, error, size) = unsafe {
+            write_minidump_with(&wide, std::ptr::null_mut(), |file, flags, _| {
+                let pass = passes.get();
+                passes.set(pass + 1);
+                match pass {
+                    0 => {
+                        assert_eq!(flags, MINIDUMP_RICH_FLAGS);
+                        write_test_dump_bytes(file, b"partial rich dump");
+                        SetLastError(0x8007_012B);
+                        0
+                    }
+                    1 => {
+                        assert_eq!(flags, MINIDUMP_COMPACT_FLAGS);
+                        write_test_dump_bytes(file, b"compact");
+                        1
+                    }
+                    _ => panic!("unexpected dump pass"),
+                }
+            })
+        };
+        assert_eq!(passes.get(), 2);
+        assert_eq!(
+            (status, flags, error, size),
+            (2, MINIDUMP_COMPACT_FLAGS, 0, 7)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"compact");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn two_failed_dump_passes_report_the_rich_error() {
+        let _serial = serialize_minidump_test();
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-minidump-both-fail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minidump.dmp");
+        let wide = wide_path(&path);
+        let passes = std::cell::Cell::new(0u32);
+        let (status, flags, error, size) = unsafe {
+            write_minidump_with(&wide, std::ptr::null_mut(), |file, _flags, _| {
+                let pass = passes.get();
+                passes.set(pass + 1);
+                write_test_dump_bytes(file, b"incomplete");
+                SetLastError(if pass == 0 { 0x8007_012B } else { 5 });
+                0
+            })
+        };
+        assert_eq!(passes.get(), 2);
+        assert_eq!(
+            (status, flags, error, size),
+            (-1, MINIDUMP_RICH_FLAGS, 0x8007_012B, 0)
+        );
+        assert!(!path.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
