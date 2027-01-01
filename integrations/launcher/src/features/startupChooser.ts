@@ -48,10 +48,10 @@ type ChooserTextKey =
   | 'updateAvailable'
   | 'settings'
   | 'stockYr'
-  | 'rejoinTitle'
-  | 'rejoinDetail'
-  | 'rejoinAction'
+  | 'profileMods'
   | 'launchFailedTitle'
+  | 'launchExitedCode'
+  | 'invalidRa2Folder'
   | 'firstRunBadge'
   | 'firstRunTitle'
   | 'firstRunCopy'
@@ -483,50 +483,20 @@ const TEXT: Record<ChooserTextKey, readonly string[]> = {
     'Orijinal YR',
     'Original YR',
   ],
-  rejoinTitle: [
-    'Active online match in progress',
-    '检测到可重连的在线对局',
-    '偵測到可重連的線上對戰',
-    'Laufendes Online-Match erkannt',
-    'Partida en línea activa',
-    'Partida online em andamento',
-    'Идёт активный онлайн-матч',
-    '진행 중인 온라인 경기가 있습니다',
-    'توجد مباراة نشطة عبر الإنترنت',
-    'มีแมตช์ออนไลน์ที่กำลังดำเนินอยู่',
-    'Có trận trực tuyến đang diễn ra',
-    'Devam eden çevrimiçi maç var',
-    'Pågående onlinematch',
-  ],
-  rejoinDetail: [
-    'Open the launcher to reconnect to your seat.',
-    '进入启动器即可重新连接回对局席位。',
-    '進入啟動器即可重新連線回對戰席位。',
-    'Öffne den Launcher, um wieder beizutreten.',
-    'Abre el lanzador para volver a conectarte.',
-    'Abra o launcher para reconectar à partida.',
-    'Откройте лаунчер, чтобы вернуться в матч.',
-    '런처를 열어 경기에 다시 연결하세요.',
-    'افتح المشغّل لإعادة الاتصال بمقعدك.',
-    'เปิดตัวเปิดเกมเพื่อกลับเข้าสู่แมตช์',
-    'Mở trình khởi chạy để kết nối lại trận đấu.',
-    'Maça yeniden bağlanmak için başlatıcıyı aç.',
-    'Öppna startprogrammet för att återansluta.',
-  ],
-  rejoinAction: [
-    'Reconnect',
-    '立即重连',
-    '立即重連',
-    'Neu verbinden',
-    'Reconectar',
-    'Reconectar',
-    'Вернуться',
-    '다시 연결',
-    'إعادة الاتصال',
-    'เชื่อมต่อใหม่',
-    'Kết nối lại',
-    'Yeniden bağlan',
-    'Återanslut',
+  profileMods: [
+    'Profile mods',
+    '配置文件模组',
+    '設定檔模組',
+    'Profil-Mods',
+    'Mods del perfil',
+    'Mods do perfil',
+    'Моды профиля',
+    '프로필 모드',
+    'تعديلات الملف الشخصي',
+    'ม็อดจากโปรไฟล์',
+    'Mod theo hồ sơ',
+    'Profil modları',
+    'Profilmoddar',
   ],
   launchFailedTitle: [
     'Could not start Original RA2 UI',
@@ -542,6 +512,36 @@ const TEXT: Record<ChooserTextKey, readonly string[]> = {
     'Không thể khởi chạy giao diện RA2 gốc',
     'Orijinal RA2 arayüzü başlatılamadı',
     'Kunde inte starta originalmenyn',
+  ],
+  launchExitedCode: [
+    'VERA20K exited with code {code}.',
+    'VERA20K 已退出（退出码 {code}）。',
+    'VERA20K 已結束（結束碼 {code}）。',
+    'VERA20K wurde mit Code {code} beendet.',
+    'VERA20K se cerró con el código {code}.',
+    'VERA20K encerrou com o código {code}.',
+    'VERA20K завершился с кодом {code}.',
+    'VERA20K가 코드 {code}(으)로 종료되었습니다.',
+    'أُغلق VERA20K بالرمز {code}.',
+    'VERA20K ปิดตัวลงด้วยรหัส {code}',
+    'VERA20K đã thoát với mã {code}.',
+    'VERA20K {code} koduyla kapandı.',
+    'VERA20K avslutades med kod {code}.',
+  ],
+  invalidRa2Folder: [
+    'That folder does not contain ra2.mix and ra2md.mix.',
+    '所选文件夹中未找到 ra2.mix 和 ra2md.mix。',
+    '所選資料夾中找不到 ra2.mix 與 ra2md.mix。',
+    'Dieser Ordner enthält nicht ra2.mix und ra2md.mix.',
+    'Esa carpeta no contiene ra2.mix y ra2md.mix.',
+    'Essa pasta não contém ra2.mix e ra2md.mix.',
+    'В этой папке нет файлов ra2.mix и ra2md.mix.',
+    '선택한 폴더에 ra2.mix와 ra2md.mix가 없습니다.',
+    'هذا المجلد لا يحتوي على ra2.mix وra2md.mix.',
+    'ไม่พบไฟล์ ra2.mix และ ra2md.mix ในโฟลเดอร์ที่เลือก',
+    'Thư mục đó không chứa ra2.mix và ra2md.mix.',
+    'Bu klasörde ra2.mix ve ra2md.mix bulunamadı.',
+    'Mappen saknar ra2.mix och ra2md.mix.',
   ],
   firstRunBadge: [
     'First-Time Setup',
@@ -664,19 +664,19 @@ const TEXT: Record<ChooserTextKey, readonly string[]> = {
     'Yuri’s Revenge-mappen hittades',
   ],
   skipToLauncher: [
-    'Browse Launcher anyway →',
-    '暂不安装，先进入启动器 →',
-    '暫不安裝，先進入啟動器 →',
-    'Trotzdem zum Launcher →',
-    'Explorar el lanzador →',
-    'Abrir launcher mesmo assim →',
-    'Открыть лаунчер без движка →',
-    '엔진 없이 런처 둘러보기 →',
-    'تصفّح المشغّل على أي حال →',
-    'เข้าสู่ตัวเปิดเกมไปก่อน →',
-    'Vào trình khởi chạy trước →',
-    'Yine de başlatıcıyı aç →',
-    'Öppna startprogrammet ändå →',
+    'Browse Launcher anyway',
+    '暂不安装，先进入启动器',
+    '暫不安裝，先進入啟動器',
+    'Trotzdem zum Launcher',
+    'Explorar el lanzador',
+    'Abrir launcher mesmo assim',
+    'Открыть лаунчер без движка',
+    '엔진 없이 런처 둘러보기',
+    'تصفّح المشغّل على أي حال',
+    'เข้าสู่ตัวเปิดเกมไปก่อน',
+    'Vào trình khởi chạy trước',
+    'Yine de başlatıcıyı aç',
+    'Öppna startprogrammet ändå',
   ],
 };
 
@@ -709,7 +709,6 @@ export interface StartupChooserSnapshot {
   downloadError: string | null;
   launchingClassic: boolean;
   launchError: string | null;
-  hasRejoinOffer: boolean;
 }
 
 export interface StartupChooserHandlers {
@@ -724,7 +723,6 @@ export interface StartupChooserHandlers {
   onOpenSettings: () => void;
   onOpenUpdate: () => void;
   onToggleLangMenu: (anchor: HTMLElement) => void;
-  onReconnectMatch: () => void;
 }
 
 function formatBytesMb(bytes: number): string {
@@ -794,24 +792,6 @@ function renderNoticeHtml(snap: StartupChooserSnapshot): string {
     `;
   }
 
-  if (snap.installKnown && !snap.veraBin) {
-    const installLabel = snap.latestEngineTag
-      ? chooserText(lang, 'installEngineVer', { ver: snap.latestEngineTag })
-      : chooserText(lang, 'installEngine');
-    return `
-      <div class="sc-notice sc-notice--amber">
-        <div class="sc-notice-copy">
-          <span class="sc-notice-title">${esc(chooserText(lang, 'engineMissingTitle'))}</span>
-          <span class="sc-notice-detail">${esc(snap.downloadError || chooserText(lang, 'engineMissingDetail'))}</span>
-        </div>
-        <div class="sc-notice-actions">
-          <button type="button" data-sc-action="install-engine" class="sc-notice-btn btn-amber">${esc(installLabel)}</button>
-          <button type="button" data-sc-action="locate-engine" class="sc-notice-btn btn-steel">${esc(chooserText(lang, 'locateEngine'))}</button>
-        </div>
-      </div>
-    `;
-  }
-
   if (snap.installKnown && snap.veraBin && !snap.ra2Valid) {
     return `
       <div class="sc-notice sc-notice--amber">
@@ -826,21 +806,13 @@ function renderNoticeHtml(snap: StartupChooserSnapshot): string {
     `;
   }
 
-  if (snap.hasRejoinOffer) {
-    return `
-      <div class="sc-notice sc-notice--emerald">
-        <div class="sc-notice-copy">
-          <span class="sc-notice-title">${esc(chooserText(lang, 'rejoinTitle'))}</span>
-          <span class="sc-notice-detail">${esc(chooserText(lang, 'rejoinDetail'))}</span>
-        </div>
-        <div class="sc-notice-actions">
-          <button type="button" data-sc-action="reconnect" class="sc-notice-btn btn-amber">${esc(chooserText(lang, 'rejoinAction'))}</button>
-        </div>
-      </div>
-    `;
-  }
-
   return '';
+}
+
+function formatModChipLabel(lang: UiLang, activeMod: string | null): string {
+  if (!activeMod) return chooserText(lang, 'stockYr');
+  if (activeMod === '/profile') return chooserText(lang, 'profileMods');
+  return activeMod;
 }
 
 function renderFirstRunSetupHtml(snap: StartupChooserSnapshot): string {
@@ -866,7 +838,7 @@ function renderFirstRunSetupHtml(snap: StartupChooserSnapshot): string {
     ? p && p.totalBytes > 0
       ? `${formatBytesMb(p.downloadedBytes)} / ${formatBytesMb(p.totalBytes)} (${pct}%)`
       : p?.filename || 'VERA20K'
-    : snap.downloadError || chooserText(lang, 'stepEngineDetail');
+    : snap.launchError || snap.downloadError || chooserText(lang, 'stepEngineDetail');
 
   const ra2Done = Boolean(snap.ra2Dir && snap.ra2Valid);
 
@@ -874,7 +846,7 @@ function renderFirstRunSetupHtml(snap: StartupChooserSnapshot): string {
     <main class="sc-setup" aria-label="${esc(chooserText(lang, 'firstRunTitle'))}">
       <div class="sc-setup-head">
         <span class="sc-setup-eyebrow">${esc(chooserText(lang, 'firstRunBadge'))}</span>
-        <h2 class="sc-setup-title">${esc(chooserText(lang, 'firstRunTitle'))}</h2>
+        <h1 class="sc-setup-title">${esc(chooserText(lang, 'firstRunTitle'))}</h1>
         <p class="sc-setup-copy">${esc(chooserText(lang, 'firstRunCopy'))}</p>
       </div>
 
@@ -914,7 +886,7 @@ function renderFirstRunSetupHtml(snap: StartupChooserSnapshot): string {
               <span class="sc-step-title">${esc(
                 ra2Done ? chooserText(lang, 'stepRa2Done') : chooserText(lang, 'ra2MissingTitle')
               )}</span>
-              <span class="sc-step-detail">${esc(
+              <span class="sc-step-detail"${ra2Done ? ' dir="ltr"' : ''}>${esc(
                 ra2Done ? snap.ra2Dir || '' : chooserText(lang, 'ra2MissingDetail')
               )}</span>
             </div>
@@ -939,9 +911,22 @@ export function renderStartupChooser(
 ): void {
   latestHandlers = handlers;
   const { lang } = snap;
+  const arrow = lang === 'ar' ? '←' : '→';
   const needsEngineSetup = snap.installKnown && !snap.veraBin;
-  const readyForClassic = Boolean(snap.veraBin && snap.ra2Dir && snap.ra2Valid);
+  const readyForClassic = Boolean(snap.installKnown && snap.veraBin && snap.ra2Dir && snap.ra2Valid);
   const langMeta = UI_LANG_OPTIONS.find((o) => o.code === lang) ?? UI_LANG_OPTIONS[0];
+  const langMenuOpen = Boolean(document.getElementById('lang-menu-popover'));
+
+  // Preserve keyboard focus across background re-renders (e.g., update check completion).
+  const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const focusedInChooser = Boolean(activeEl && container.contains(activeEl));
+  const prevFocusId = focusedInChooser ? activeEl?.id || null : null;
+  const prevFocusAction = focusedInChooser ? activeEl?.dataset.scAction || null : null;
+
+  container.setAttribute(
+    'aria-label',
+    chooserText(lang, needsEngineSetup ? 'firstRunTitle' : 'subtitle')
+  );
 
   const statusDotClass =
     snap.downloadingEngine || snap.installingEngine || !snap.installKnown
@@ -960,9 +945,11 @@ export function renderStartupChooser(
 
   const classicCtaLabel = snap.launchingClassic
     ? chooserText(lang, 'launchingClassic')
-    : readyForClassic
-      ? chooserText(lang, 'launchClassic')
-      : chooserText(lang, 'setupNeeded');
+    : !snap.installKnown
+      ? chooserText(lang, 'checkingInstall')
+      : readyForClassic
+        ? chooserText(lang, 'launchClassic')
+        : chooserText(lang, 'setupNeeded');
 
   const showUpdatePill =
     !needsEngineSetup &&
@@ -971,6 +958,8 @@ export function renderStartupChooser(
     Boolean(snap.veraBin) &&
     (snap.hasEngineUpdate || snap.hasLauncherUpdate) &&
     Boolean(snap.updateBadgeLabel);
+
+  const cardsDisabledForBoot = !snap.installKnown;
 
   const bodyHtml = needsEngineSetup
     ? renderFirstRunSetupHtml(snap)
@@ -983,7 +972,7 @@ export function renderStartupChooser(
         id="sc-enter-launcher-btn"
         data-sc-action="enter-launcher"
         class="sc-card sc-card--launcher"
-        ${snap.launchingClassic ? 'disabled' : ''}
+        ${cardsDisabledForBoot || snap.launchingClassic ? 'disabled' : ''}
       >
         <div class="sc-card-art">
           <img src="/assets/campaign/factions/allied.webp" alt="" />
@@ -995,7 +984,7 @@ export function renderStartupChooser(
           <div class="sc-card-cta-row">
             <span class="sc-card-cta">
               <span>${esc(chooserText(lang, 'openLauncher'))}</span>
-              <span aria-hidden="true">→</span>
+              <span aria-hidden="true">${arrow}</span>
             </span>
             <kbd class="sc-kbd" aria-hidden="true">1</kbd>
           </div>
@@ -1007,7 +996,7 @@ export function renderStartupChooser(
         id="sc-launch-classic-btn"
         data-sc-action="launch-classic"
         class="sc-card sc-card--classic${readyForClassic ? '' : ' sc-card--needs-setup'}"
-        ${snap.launchingClassic || snap.downloadingEngine || snap.installingEngine ? 'disabled' : ''}
+        ${cardsDisabledForBoot || snap.launchingClassic || snap.downloadingEngine || snap.installingEngine ? 'disabled' : ''}
       >
         <div class="sc-card-art">
           <img src="/assets/campaign/factions/soviet.webp" alt="" />
@@ -1019,7 +1008,7 @@ export function renderStartupChooser(
           <div class="sc-card-cta-row">
             <span class="sc-card-cta">
               <span>${esc(classicCtaLabel)}</span>
-              ${snap.launchingClassic ? '' : '<span aria-hidden="true">→</span>'}
+              ${snap.launchingClassic || cardsDisabledForBoot ? '' : `<span aria-hidden="true">${arrow}</span>`}
             </span>
             <kbd class="sc-kbd" aria-hidden="true">2</kbd>
           </div>
@@ -1028,12 +1017,16 @@ export function renderStartupChooser(
     </main>
   `;
 
+  const headerHeading = needsEngineSetup
+    ? `<p class="sc-subtitle">${esc(chooserText(lang, 'firstRunBadge'))}</p>`
+    : `<h1 class="sc-subtitle">${esc(chooserText(lang, 'subtitle'))}</h1>`;
+
   container.innerHTML = `
     <header class="sc-header">
       <div class="sc-brand">
         <img src="/assets/title_logo.png" alt="VERA20K" class="brand-logo-aurora" />
         <span class="sc-brand-divider" aria-hidden="true"></span>
-        <p class="sc-subtitle">${esc(chooserText(lang, needsEngineSetup ? 'firstRunBadge' : 'subtitle'))}</p>
+        ${headerHeading}
       </div>
       <div class="sc-header-actions">
         <button
@@ -1042,7 +1035,7 @@ export function renderStartupChooser(
           data-sc-action="lang"
           class="sc-lang-btn btn-steel"
           aria-haspopup="menu"
-          aria-expanded="false"
+          aria-expanded="${langMenuOpen ? 'true' : 'false'}"
           title="${esc(langMeta.nativeLabel)}"
         >
           ${renderFlagSvg(uiLangFlagCode(lang), { width: 18, height: 12 })}
@@ -1061,37 +1054,51 @@ export function renderStartupChooser(
         </span>
         ${
           readyForClassic
-            ? `<span class="sc-mod-chip">${esc(snap.activeMod || chooserText(lang, 'stockYr'))}</span>`
+            ? `<span class="sc-mod-chip">${esc(formatModChipLabel(lang, snap.activeMod))}</span>`
             : ''
         }
       </div>
       <div class="sc-footer-actions">
         ${
           needsEngineSetup
-            ? `<button type="button" data-sc-action="enter-launcher" class="sc-skip-btn">${esc(chooserText(lang, 'skipToLauncher'))}</button>`
+            ? `<button type="button" data-sc-action="enter-launcher" class="sc-skip-btn" ${snap.launchingClassic ? 'disabled' : ''}>${esc(chooserText(lang, 'skipToLauncher'))} ${arrow}</button>`
             : ''
         }
         ${
           showUpdatePill
-            ? `<button type="button" data-sc-action="update" class="sc-update-pill">${esc(
+            ? `<button type="button" data-sc-action="update" class="sc-update-pill" ${snap.launchingClassic ? 'disabled' : ''}>${esc(
                 chooserText(lang, 'updateAvailable', {
                   ver: snap.updateBadgeLabel.replace(/^↑\s*/, ''),
                 })
               )}</button>`
             : ''
         }
-        <button type="button" data-sc-action="open-settings" class="sc-settings-btn">
+        <button type="button" data-sc-action="open-settings" class="sc-settings-btn" ${snap.launchingClassic ? 'disabled' : ''}>
           ${esc(chooserText(lang, 'settings'))}
         </button>
       </div>
     </footer>
   `;
 
+  if (prevFocusId) {
+    const restored = container.querySelector<HTMLElement>(`#${CSS.escape(prevFocusId)}`);
+    if (restored && !restored.hasAttribute('disabled')) {
+      restored.focus({ preventScroll: true });
+    }
+  } else if (prevFocusAction) {
+    const restored = container.querySelector<HTMLElement>(
+      `[data-sc-action="${CSS.escape(prevFocusAction)}"]`
+    );
+    if (restored && !restored.hasAttribute('disabled')) {
+      restored.focus({ preventScroll: true });
+    }
+  }
+
   if (!wiredContainer.has(container)) {
     wiredContainer.add(container);
     container.addEventListener('click', (ev) => {
       const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-sc-action]');
-      if (!target || !latestHandlers) return;
+      if (!target || !latestHandlers || target.hasAttribute('disabled')) return;
       const action = target.dataset.scAction;
       if (action === 'enter-launcher') latestHandlers.onEnterLauncher();
       else if (action === 'launch-classic') latestHandlers.onLaunchClassic();
@@ -1104,7 +1111,6 @@ export function renderStartupChooser(
       else if (action === 'open-settings') latestHandlers.onOpenSettings();
       else if (action === 'update') latestHandlers.onOpenUpdate();
       else if (action === 'lang') latestHandlers.onToggleLangMenu(target);
-      else if (action === 'reconnect') latestHandlers.onReconnectMatch();
     });
   }
 }

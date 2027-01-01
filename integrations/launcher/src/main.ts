@@ -398,7 +398,7 @@ function leaveQuickMatchQueueIfActive(notifyServer: boolean): void {
 
 async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): Promise<void> {
   if (startupChooserCtrl.isOpen()) {
-    await startupChooserCtrl.enterFullLauncherFromChooser();
+    await startupChooserCtrl.enterFullLauncherFromChooser(undefined, { force: true });
   }
   if (!replayed) {
     audioCtrl.triggerLobbyCue(
@@ -596,6 +596,10 @@ const dropAndStartupCtrl = createFileDropAndStartupController({
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
   refreshLocalCatalogs: () => engineCtrl.refreshLocalCatalogs(),
   triggerRealReplayLaunch: (path) => engineCtrl.triggerRealReplayLaunch(path),
+  beforeMapOrReplayDrop: () =>
+    startupChooserCtrl.isOpen()
+      ? startupChooserCtrl.enterFullLauncherFromChooser(undefined, { force: true })
+      : Promise.resolve(),
   getEarthCtrl: () => earthCtrl,
   menuMusicController: audioCtrl.menuMusicController,
 });
@@ -736,6 +740,7 @@ const chromeCtx: ChromeViewContext = {
   refreshCreditsLocale: () => audioCtrl.creditsRollController.refreshLocale(),
   syncOrbitViewActionsVisibility: () => audioCtrl.syncOrbitViewActionsVisibility(),
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
+  isStartupChooserOpen: () => startupChooserCtrl.isOpen(),
 };
 
 const startupChooserCtrl = createStartupChooserController({
@@ -754,7 +759,6 @@ const startupChooserCtrl = createStartupChooserController({
   applyLobbyStatus: (s) => onlineCtrl.applyLobbyStatus(s),
   refreshRejoinOffer: () => onlineCtrl.refreshRejoinOffer(),
   refreshOnlinePublicData: () => onlineCtrl.refreshOnlinePublicData(),
-  triggerResumeOnlineMatch: () => onlineCtrl.triggerResumeOnlineMatch(),
   syncDiscordPresence: (force) => audioCtrl.syncDiscordPresence(force),
   syncMenuMusicState: (fromGesture) => audioCtrl.syncMenuMusicState(fromGesture),
   menuMusicController: audioCtrl.menuMusicController,
@@ -1667,10 +1671,9 @@ async function boot(): Promise<void> {
     renderAll();
   });
 
-  const [cfg, runningNow, coldLinks] = await Promise.all([
+  const [cfg, runningNow] = await Promise.all([
     loadConfig().catch(() => null),
     getEngineStatus().catch(() => null),
-    takePendingDeepLinks().catch(() => []),
   ]);
   state.engine.running = runningNow;
   if (runningNow) {
@@ -1692,7 +1695,7 @@ async function boot(): Promise<void> {
     audioCtrl.creditsRollController.syncMusicDisplay();
   }
 
-  if (startupChooserCtrl.isOpen() && (coldLinks.length > 0 || runningNow)) {
+  if (startupChooserCtrl.isOpen() && runningNow) {
     await startupChooserCtrl.bypassBeforeReveal();
   }
 
@@ -1722,6 +1725,13 @@ async function boot(): Promise<void> {
   startupChooserCtrl.setInstallKnown(true);
   engineCtrl.syncAchievementsNow({ notify: false });
 
+  // Drain cold-start deep links only after install detection settles so live links arriving
+  // mid-boot queue in Rust until veraBin is populated.
+  const coldLinks = await takePendingDeepLinks().catch(() => []);
+  if (startupChooserCtrl.isOpen() && coldLinks.length > 0) {
+    await startupChooserCtrl.bypassBeforeReveal();
+  }
+
   let rejoinChecked = false;
   if (startupChooserCtrl.isOpen() && isLiveOnline()) {
     rejoinChecked = true;
@@ -1734,9 +1744,11 @@ async function boot(): Promise<void> {
   if (startupChooserCtrl.isOpen()) {
     startupChooserCtrl.renderIfOpen();
     void dropAndStartupCtrl.revealWhenReady();
-    if (state.engine.autoCheckUpdates || !state.engine.veraBin) {
-      void updatesCtrl.refreshUpdates(true);
-    }
+    void startupChooserCtrl.ensureEngineVersionKnown().then(() => {
+      if (state.engine.autoCheckUpdates || !state.engine.veraBin) {
+        void updatesCtrl.refreshUpdates(true);
+      }
+    });
     return;
   }
 

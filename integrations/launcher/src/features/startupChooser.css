@@ -18,7 +18,8 @@ body.chooser-mode #launcher-shell {
     radial-gradient(ellipse 90% 55% at 50% 100%, rgba(12, 32, 64, 0.45) 0%, #02050c 72%),
     #02050c;
   color: #e8f3ff;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 #startup-chooser.hidden {
@@ -714,6 +715,13 @@ body.chooser-mode #launcher-shell {
   background: rgba(16, 36, 66, 0.45);
 }
 
+.sc-update-pill:disabled,
+.sc-settings-btn:disabled,
+.sc-skip-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 :lang(ar) #startup-chooser {
   direction: rtl;
 }
@@ -722,7 +730,7 @@ body.chooser-mode #launcher-shell {
   direction: ltr;
 }
 
-@media (max-width: 680px) {
+@media (max-width: 620px) {
   .sc-grid {
     grid-template-columns: 1fr;
   }

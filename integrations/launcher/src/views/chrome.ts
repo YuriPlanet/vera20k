@@ -42,6 +42,7 @@ export interface ChromeViewContext {
   refreshCreditsLocale: () => void;
   syncOrbitViewActionsVisibility: () => void;
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
+  isStartupChooserOpen?: () => boolean;
 }
 
 const wiredPrimaryNavs = new WeakSet<Element>();
@@ -122,6 +123,7 @@ export function setUiLang(lang: UiLang, ctx: ChromeViewContext): void {
   ctx.renderAll();
   ctx.refreshCreditsLocale();
   if (
+    !ctx.isStartupChooserOpen?.() &&
     isTauriRuntime() &&
     state.engine.veraBin &&
     (state.engine.ra2Dir || state.engine.liveProbeJson || state.engine.probing)
@@ -164,10 +166,16 @@ export function toggleLangMenu(ctx: ChromeViewContext, anchorEl?: HTMLElement | 
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
   const topPx = Math.min(Math.max(8, Math.round((rect.bottom || 56) + 6)), Math.max(8, vh - 320));
-  const rawRight = Math.round(vw - (rect.right || vw - 160));
-  const rightPx = Math.min(Math.max(8, rawRight), Math.max(8, vw - 224));
+  const menuMinW = 224;
+  if (state.lang === 'ar') {
+    const leftPx = Math.min(Math.max(8, Math.round(rect.left || 8)), Math.max(8, vw - menuMinW));
+    menu.style.left = `${leftPx}px`;
+  } else {
+    const rawRight = Math.round(vw - (rect.right || vw - 160));
+    const rightPx = Math.min(Math.max(8, rawRight), Math.max(8, vw - menuMinW));
+    menu.style.right = `${rightPx}px`;
+  }
   menu.style.top = `${topPx}px`;
-  menu.style.right = `${rightPx}px`;
   menu.innerHTML = UI_LANG_OPTIONS.map((opt) => {
     const active = state.lang === opt.code;
     return `
@@ -202,14 +210,19 @@ export function toggleLangMenu(ctx: ChromeViewContext, anchorEl?: HTMLElement | 
   activeItem?.focus?.({ preventScroll: true });
   activeItem?.scrollIntoView?.({ block: 'nearest' });
 
+  const isAnchorOrMenu = (target: Node | null): boolean =>
+    Boolean(
+      target &&
+        (menu.contains(target) ||
+          btn.contains(target) ||
+          (target instanceof Element && target.closest('#lang-toggle-btn, #chooser-lang-btn')))
+    );
   const onDocPointerDown = (ev: MouseEvent) => {
-    const target = ev.target as Node | null;
-    if (target && (menu.contains(target) || btn.contains(target))) return;
+    if (isAnchorOrMenu(ev.target as Node | null)) return;
     closeLangMenu();
   };
   const onFocusIn = (ev: FocusEvent) => {
-    const target = ev.target as Node | null;
-    if (target && (menu.contains(target) || btn.contains(target))) return;
+    if (isAnchorOrMenu(ev.target as Node | null)) return;
     closeLangMenu();
   };
   const onKeyDown = (ev: KeyboardEvent) => {

@@ -32,6 +32,7 @@ export interface FileDropAndStartupDeps {
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
   refreshLocalCatalogs: () => Promise<void>;
   triggerRealReplayLaunch: (replayPath: string) => Promise<void>;
+  beforeMapOrReplayDrop?: () => Promise<void>;
   getEarthCtrl: () => EarthController | null;
   menuMusicController: MenuMusicController;
 }
@@ -42,6 +43,7 @@ export function createFileDropAndStartupController(deps: FileDropAndStartupDeps)
     refreshEngineProbe,
     refreshLocalCatalogs,
     triggerRealReplayLaunch,
+    beforeMapOrReplayDrop,
     getEarthCtrl,
     menuMusicController,
   } = deps;
@@ -161,6 +163,9 @@ export function createFileDropAndStartupController(deps: FileDropAndStartupDeps)
     if (!paths.length) return;
     const summary = classifyDroppedPaths(paths);
     if (summary.maps.length > 0 || summary.replays.length > 0) {
+      if (beforeMapOrReplayDrop) {
+        await beforeMapOrReplayDrop();
+      }
       if (summary.maps.length > 0) {
         await importDroppedOrPickedMaps(summary.maps);
       }

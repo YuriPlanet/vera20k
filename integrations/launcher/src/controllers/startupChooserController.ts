@@ -7,16 +7,20 @@ import {
   getDiscordRpcStatus,
   isTauriRuntime,
   launchVeraDirect,
+  loadConfig,
   openExternalUrl,
   pickRa2FolderDialog,
   pickVeraBinaryDialog,
+  queryVeraVersion,
   type EngineExitEvent,
   type InstallerDownloadProgress,
 } from '../backend/tauriBridge';
 import type { EarthController } from '../earth/spinningEarth';
 import type { MenuMusicController } from '../features/menuMusic';
+import { playText } from '../features/playText';
 import type { SettingsTab } from '../features/settingsModal';
 import {
+  chooserText,
   renderStartupChooser,
   updateChooserDownloadProgressDom,
 } from '../features/startupChooser';
@@ -42,7 +46,6 @@ export interface StartupChooserControllerDeps {
   applyLobbyStatus: (status: NonNullable<Awaited<ReturnType<typeof fetchLobbyStatus>>>) => void;
   refreshRejoinOffer: () => Promise<boolean>;
   refreshOnlinePublicData: () => Promise<void>;
-  triggerResumeOnlineMatch: () => Promise<void>;
   syncDiscordPresence: (force?: boolean) => void;
   syncMenuMusicState: (fromUserGesture?: boolean) => void;
   menuMusicController: MenuMusicController;
@@ -58,7 +61,10 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
   let launchingClassic = false;
   let launchError: string | null = null;
   let fullLauncherStarted = false;
+  let probedFullVeraBin: string | null = null;
   let bootUrlView: string | null = null;
+  let pickerBusy = false;
+  let revalidating = false;
 
   function getEl(): HTMLElement | null {
     return document.getElementById('startup-chooser');
@@ -70,7 +76,10 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     launchingClassic = false;
     launchError = null;
     fullLauncherStarted = false;
+    probedFullVeraBin = null;
     bootUrlView = null;
+    pickerBusy = false;
+    revalidating = false;
     document.body.classList.remove('chooser-mode');
     getEl()?.classList.add('hidden');
     deps.menuMusicController.setPaused('chooser', false);
@@ -88,64 +97,136 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     return open;
   }
 
-  async function revalidateInstall(): Promise<void> {
+  async function ensureEngineVersionKnown(): Promise<void> {
     if (!isTauriRuntime()) return;
-    const { veraBin, ra2Dir } = state.engine;
-    const selection = programSelection();
-    const det = await detectInstall(veraBin, ra2Dir).catch(() => null);
-    if (!det || selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
-    let changed = false;
-    if (det.veraBin && det.veraBin !== state.engine.veraBin) {
-      if (await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
+    const bin = state.engine.veraBin;
+    if (!bin || state.engine.versionStr || state.engine.liveProbeJson?.version) return;
+    const report = await queryVeraVersion(bin).catch(() => null);
+    if (report?.version?.trim() && state.engine.veraBin === bin && !state.engine.versionStr) {
+      state.engine.versionStr = report.version.trim();
+      renderIfOpen();
+    }
+  }
+
+  async function hydrateProfileModIfNewlyFound(hadBinBefore: boolean): Promise<void> {
+    if (hadBinBefore || !state.engine.veraBin || state.user.originalGame || state.user.activeMod) {
+      return;
+    }
+    const freshCfg = await loadConfig().catch(() => null);
+    if (!freshCfg || !state.engine.veraBin) return;
+    if (!state.user.originalGame && !state.user.activeMod && freshCfg.activeMod) {
+      state.user.activeMod = freshCfg.activeMod;
+      renderIfOpen();
+    }
+  }
+
+  async function revalidateInstall(): Promise<void> {
+    if (!isTauriRuntime() || revalidating) return;
+    revalidating = true;
+    try {
+      const hadBinBefore = Boolean(state.engine.veraBin);
+      const { veraBin, ra2Dir } = state.engine;
+      const selection = programSelection();
+      const det = await detectInstall(veraBin, ra2Dir).catch(() => null);
+      if (!det || selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
+      let changed = false;
+      if (det.veraBin && det.veraBin !== state.engine.veraBin) {
+        if (await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
+          changed = true;
+        }
+      }
+      if (det.ra2Dir && det.ra2Dir !== state.engine.ra2Dir && (!state.engine.ra2Dir || !state.engine.ra2Valid)) {
+        state.engine.ra2Dir = det.ra2Dir;
         changed = true;
       }
+      applyManualInstallDetection(det);
+      if (changed) {
+        await persistConfig();
+        await hydrateProfileModIfNewlyFound(hadBinBefore);
+      }
+      await ensureEngineVersionKnown();
+      renderIfOpen();
+    } finally {
+      revalidating = false;
     }
-    if (det.ra2Dir && (!state.engine.ra2Dir || !state.engine.ra2Valid)) {
-      state.engine.ra2Dir = det.ra2Dir;
-      changed = true;
-    }
-    applyManualInstallDetection(det);
-    if (changed) {
-      void persistConfig();
-    }
-    renderIfOpen();
   }
 
   async function locateEngine(): Promise<void> {
-    const picked = await pickVeraBinaryDialog();
-    if (!picked) return;
-    launchError = null;
-    if (!(await selectGameProgram(picked))) {
+    if (pickerBusy) return;
+    pickerBusy = true;
+    try {
+      const hadBinBefore = Boolean(state.engine.veraBin);
+      const picked = await pickVeraBinaryDialog();
+      if (!picked) return;
+      launchError = null;
+      const accepted = await selectGameProgram(picked);
+      if (accepted === false) {
+        const msg = playText('chooseGameExe');
+        launchError = msg;
+        showToast(msg, 'warning');
+        renderIfOpen();
+        return;
+      }
+      if (!accepted) {
+        renderIfOpen();
+        return;
+      }
+      await persistConfig();
+      await hydrateProfileModIfNewlyFound(hadBinBefore);
+      await revalidateInstall();
+      if (state.engine.autoCheckUpdates) {
+        void deps.refreshUpdates(true);
+      }
       renderIfOpen();
-      return;
+    } finally {
+      pickerBusy = false;
     }
-    await persistConfig();
-    await revalidateInstall();
-    renderIfOpen();
   }
 
   async function pickRa2Folder(): Promise<void> {
-    const picked = await pickRa2FolderDialog();
-    if (!picked) return;
-    launchError = null;
-    state.engine.ra2Dir = picked;
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-    state.hdPreviewFailed.clear();
-    await persistConfig();
-    await revalidateInstall();
-    renderIfOpen();
+    if (pickerBusy) return;
+    pickerBusy = true;
+    try {
+      const picked = await pickRa2FolderDialog();
+      if (!picked) return;
+      launchError = null;
+      state.engine.ra2Dir = picked;
+      state.engine.ra2Valid = false;
+      state.engine.retailArchives = [];
+      state.hdPreviewFailed.clear();
+      await persistConfig();
+      await revalidateInstall();
+      if (!state.engine.ra2Valid) {
+        const msg = chooserText(state.lang, 'invalidRa2Folder');
+        launchError = msg;
+        showToast(msg, 'warning');
+      }
+      renderIfOpen();
+    } finally {
+      pickerBusy = false;
+    }
   }
 
   async function installEngine(): Promise<void> {
+    if (state.updates.downloading || state.updates.installing) return;
+    const hadBinBefore = Boolean(state.engine.veraBin);
     launchError = null;
     await deps.startEngineInstallerDownload();
+    await hydrateProfileModIfNewlyFound(hadBinBefore);
     await revalidateInstall();
     renderIfOpen();
   }
 
   async function launchClassic(): Promise<void> {
-    if (launchingClassic) return;
+    if (
+      !installKnown ||
+      launchingClassic ||
+      pickerBusy ||
+      state.updates.downloading ||
+      state.updates.installing
+    ) {
+      return;
+    }
     launchError = null;
 
     if (!state.engine.veraBin) {
@@ -208,9 +289,17 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
   }
 
   async function finishFullLauncherBoot(skipRejoinCheck = false): Promise<void> {
-    if (fullLauncherStarted) return;
-    fullLauncherStarted = true;
     if (!isTauriRuntime()) return;
+    if (fullLauncherStarted) {
+      // If boot() finished detecting veraBin after an early transition, hydrate probe & catalogs now.
+      if (state.engine.veraBin && probedFullVeraBin !== state.engine.veraBin) {
+        probedFullVeraBin = state.engine.veraBin;
+        await Promise.all([deps.refreshEngineProbe(true), deps.refreshLocalCatalogs()]);
+      }
+      return;
+    }
+    fullLauncherStarted = true;
+    probedFullVeraBin = state.engine.veraBin;
 
     if (isLiveOnline()) {
       state.qm.pool = null;
@@ -243,16 +332,25 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
         .catch(() => {});
     }
 
-    if (state.engine.autoCheckUpdates && !state.updates.result && !state.updates.checking) {
+    const needsVersionAwareUpdateCheck =
+      !state.updates.result ||
+      (!state.updates.result.engine.currentVersion && Boolean(deps.getInstalledEngineVersionString()));
+    if (state.engine.autoCheckUpdates && needsVersionAwareUpdateCheck && !state.updates.checking) {
       void deps.refreshUpdates(true);
     }
 
     deps.startTelemetryPoll();
   }
 
-  async function enterFullLauncherFromChooser(afterEnter?: () => void): Promise<void> {
+  async function enterFullLauncherFromChooser(
+    afterEnter?: () => void,
+    opts?: { force?: boolean }
+  ): Promise<void> {
     if (!open) {
       afterEnter?.();
+      return;
+    }
+    if (!opts?.force && (!installKnown || launchingClassic)) {
       return;
     }
     deps.closeLangMenu();
@@ -278,6 +376,7 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     launchingClassic = false;
     launchError = null;
     fullLauncherStarted = false;
+    probedFullVeraBin = null;
     document.body.classList.add('chooser-mode');
     deps.menuMusicController.setPaused('chooser', true);
     renderIfOpen();
@@ -321,7 +420,6 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
         downloadError: state.updates.downloadError,
         launchingClassic,
         launchError,
-        hasRejoinOffer: Boolean(state.online.rejoinOffer),
       },
       {
         onEnterLauncher: () => {
@@ -366,12 +464,6 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
         onToggleLangMenu: (anchor) => {
           deps.toggleLangMenu(anchor);
         },
-        onReconnectMatch: () => {
-          void enterFullLauncherFromChooser(() => {
-            deps.setTopSection('multiplayer', 'lobbies');
-            void deps.triggerResumeOnlineMatch();
-          });
-        },
       }
     );
   }
@@ -385,7 +477,8 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
         .map((l) => l.trim())
         .filter(Boolean)
         .pop();
-      launchError = lastLine || `VERA20K exited with code ${exitEvent.exitCode}.`;
+      launchError =
+        lastLine || chooserText(state.lang, 'launchExitedCode', { code: String(exitEvent.exitCode) });
     }
     state.engine.running = null;
     renderIfOpen();
@@ -399,24 +492,39 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
   }
 
   function handleWindowFocus(): void {
-    if (open && (!state.engine.veraBin || !state.engine.ra2Valid)) {
+    if (
+      open &&
+      installKnown &&
+      !pickerBusy &&
+      !state.updates.downloading &&
+      !state.updates.installing &&
+      (!state.engine.veraBin || !state.engine.ra2Valid)
+    ) {
       void revalidateInstall();
     }
   }
 
   function handleKeydown(e: KeyboardEvent, inInput: boolean): boolean {
     if (!open) return false;
+    const modalRoot = document.getElementById('modal-root');
+    if (modalRoot && !modalRoot.classList.contains('hidden')) {
+      return false;
+    }
     if (e.key === 'Escape') {
       deps.hideFileDropOverlay();
       deps.closeLangMenu();
       return true;
     }
+    if (document.getElementById('lang-menu-popover')) {
+      return true;
+    }
     if (inInput || e.metaKey || e.ctrlKey || e.altKey) return true;
-    if (installKnown && !state.engine.veraBin) return true;
+    if (!installKnown || launchingClassic || !state.engine.veraBin) return true;
     if (e.key === '1') {
       e.preventDefault();
       void enterFullLauncherFromChooser();
     } else if (e.key === '2') {
+      if (state.updates.downloading || state.updates.installing || pickerBusy) return true;
       e.preventDefault();
       void launchClassic();
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -435,6 +543,7 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     reset,
     setBootUrlView,
     setInstallKnown,
+    ensureEngineVersionKnown,
     openForBoot,
     bypassBeforeReveal,
     renderIfOpen,

@@ -72,6 +72,9 @@ fn reveal_main_window_once(app: &AppHandle) {
     if app.state::<MainWindowReveal>().claim() {
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.show();
+            if app.state::<LauncherWindowMode>().take_pending_maximize() {
+                let _ = win.maximize();
+            }
         }
     }
 }
@@ -79,17 +82,26 @@ fn reveal_main_window_once(app: &AppHandle) {
 /// Tracks whether the main window is still showing the compact startup chooser or has expanded
 /// into the full launcher workspace. Closing while in chooser mode never overwrites saved bounds.
 #[derive(Default)]
-struct LauncherWindowMode {
+pub(crate) struct LauncherWindowMode {
     full_launcher: AtomicBool,
+    pending_maximize: AtomicBool,
 }
 
 impl LauncherWindowMode {
-    fn is_full(&self) -> bool {
+    pub(crate) fn is_full(&self) -> bool {
         self.full_launcher.load(Ordering::SeqCst)
     }
 
     fn enter_full(&self) -> bool {
         !self.full_launcher.swap(true, Ordering::SeqCst)
+    }
+
+    fn set_pending_maximize(&self, value: bool) {
+        self.pending_maximize.store(value, Ordering::SeqCst);
+    }
+
+    fn take_pending_maximize(&self) -> bool {
+        self.pending_maximize.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -102,23 +114,55 @@ const FULL_DEFAULT_HEIGHT: f64 = 900.0;
 const FULL_MIN_WIDTH: f64 = 1024.0;
 const FULL_MIN_HEIGHT: f64 = 680.0;
 
+fn compute_clamped_logical_size(
+    target_w: f64,
+    target_h: f64,
+    min_w: f64,
+    min_h: f64,
+    monitor: Option<(u32, u32, f64)>,
+) -> (f64, f64) {
+    match monitor {
+        Some((phys_w, phys_h, scale)) => {
+            let s = scale.max(1.0);
+            let mon_w = (phys_w as f64 / s - 48.0).max(min_w);
+            let mon_h = (phys_h as f64 / s - 72.0).max(min_h);
+            (target_w.min(mon_w), target_h.min(mon_h))
+        }
+        None => (target_w, target_h),
+    }
+}
+
+fn current_monitor_metrics(win: &WebviewWindow) -> Option<(u32, u32, f64)> {
+    win.current_monitor()
+        .ok()
+        .flatten()
+        .map(|mon| (mon.size().width, mon.size().height, mon.scale_factor()))
+}
+
 fn apply_chooser_window_bounds(win: &WebviewWindow) {
     let _ = win.unmaximize();
     let _ = win.set_min_size(Some(LogicalSize::new(CHOOSER_MIN_WIDTH, CHOOSER_MIN_HEIGHT)));
-    let (w, h) = match win.current_monitor().ok().flatten() {
-        Some(mon) => {
-            let scale = mon.scale_factor().max(1.0);
-            let mon_w = (mon.size().width as f64 / scale - 48.0).max(CHOOSER_MIN_WIDTH);
-            let mon_h = (mon.size().height as f64 / scale - 72.0).max(CHOOSER_MIN_HEIGHT);
-            (CHOOSER_WIDTH.min(mon_w), CHOOSER_HEIGHT.min(mon_h))
-        }
-        None => (CHOOSER_WIDTH, CHOOSER_HEIGHT),
-    };
+    let (w, h) = compute_clamped_logical_size(
+        CHOOSER_WIDTH,
+        CHOOSER_HEIGHT,
+        CHOOSER_MIN_WIDTH,
+        CHOOSER_MIN_HEIGHT,
+        current_monitor_metrics(win),
+    );
     let _ = win.set_size(LogicalSize::new(w, h));
     let _ = win.center();
 }
 
-fn apply_full_window_bounds(win: &WebviewWindow, bounds: Option<&WindowBounds>) {
+fn apply_full_window_bounds(
+    win: &WebviewWindow,
+    bounds: Option<&WindowBounds>,
+    mode: &LauncherWindowMode,
+) {
+    let visible = win.is_visible().unwrap_or(false);
+    let want_maximized = bounds.is_some_and(|b| b.maximized);
+    if !want_maximized && win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+    }
     let _ = win.set_min_size(Some(LogicalSize::new(FULL_MIN_WIDTH, FULL_MIN_HEIGHT)));
     if let Some(bounds) = bounds {
         if let Ok(monitors) = win.available_monitors() {
@@ -131,24 +175,29 @@ fn apply_full_window_bounds(win: &WebviewWindow, bounds: Option<&WindowBounds>) 
                 })
                 .collect();
             if let Some((w, h, x, y)) = clamp_window_bounds_to_monitors(bounds, &rects) {
-                let _ = win.set_size(PhysicalSize::new(w, h));
+                // Position before size so moving onto a monitor with a different DPI settles
+                // before applying the exact saved physical dimensions.
                 let _ = win.set_position(PhysicalPosition::new(x, y));
+                let _ = win.set_size(PhysicalSize::new(w, h));
                 if bounds.maximized {
-                    let _ = win.maximize();
+                    if visible {
+                        let _ = win.maximize();
+                    } else {
+                        mode.set_pending_maximize(true);
+                    }
                 }
                 return;
             }
         }
     }
-    let (w, h) = match win.current_monitor().ok().flatten() {
-        Some(mon) => {
-            let scale = mon.scale_factor().max(1.0);
-            let mon_w = (mon.size().width as f64 / scale - 48.0).max(FULL_MIN_WIDTH);
-            let mon_h = (mon.size().height as f64 / scale - 72.0).max(FULL_MIN_HEIGHT);
-            (FULL_DEFAULT_WIDTH.min(mon_w), FULL_DEFAULT_HEIGHT.min(mon_h))
-        }
-        None => (FULL_DEFAULT_WIDTH, FULL_DEFAULT_HEIGHT),
-    };
+    mode.set_pending_maximize(false);
+    let (w, h) = compute_clamped_logical_size(
+        FULL_DEFAULT_WIDTH,
+        FULL_DEFAULT_HEIGHT,
+        FULL_MIN_WIDTH,
+        FULL_MIN_HEIGHT,
+        current_monitor_metrics(win),
+    );
     let _ = win.set_size(LogicalSize::new(w, h));
     let _ = win.center();
 }
@@ -160,11 +209,14 @@ fn reveal_main_window(app: AppHandle) {
 
 #[tauri::command]
 fn enter_full_launcher(app: AppHandle) {
-    if app.state::<LauncherWindowMode>().enter_full() {
+    let mode = app.state::<LauncherWindowMode>();
+    if mode.enter_full() {
         if let Some(win) = app.get_webview_window("main") {
             let cfg = config::load_config();
-            apply_full_window_bounds(&win, cfg.window_bounds.as_ref());
-            let _ = win.set_focus();
+            apply_full_window_bounds(&win, cfg.window_bounds.as_ref(), &mode);
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.set_focus();
+            }
         }
     }
 }
@@ -251,9 +303,10 @@ pub fn run() {
                 app.state::<PendingDeepLinks>().push_cold_start(action);
             }
             if let Some(win) = app.get_webview_window("main") {
+                let mode = app.state::<LauncherWindowMode>();
                 if has_cold_deep_links {
-                    app.state::<LauncherWindowMode>().enter_full();
-                    apply_full_window_bounds(&win, initial_bounds.as_ref());
+                    mode.enter_full();
+                    apply_full_window_bounds(&win, initial_bounds.as_ref(), &mode);
                 } else {
                     apply_chooser_window_bounds(&win);
                 }
@@ -386,6 +439,7 @@ pub fn run() {
             if let tauri::RunEvent::Opened { urls } = &event {
                 for url in urls {
                     if let Some(action) = deep_link::parse_deep_link(url.as_str()) {
+                        enter_full_launcher(app_handle.clone());
                         dispatch_deep_link(app_handle, action);
                     }
                 }
@@ -441,9 +495,29 @@ mod tests {
     fn launcher_window_mode_starts_in_chooser_and_enters_full_only_once() {
         let mode = LauncherWindowMode::default();
         assert!(!mode.is_full());
+        assert!(!mode.take_pending_maximize());
+        mode.set_pending_maximize(true);
+        assert!(mode.take_pending_maximize());
+        assert!(!mode.take_pending_maximize());
         assert!(mode.enter_full());
         assert!(mode.is_full());
         assert!(!mode.enter_full());
+    }
+
+    #[test]
+    fn clamped_logical_size_respects_monitor_margins_and_minimums() {
+        assert_eq!(
+            compute_clamped_logical_size(860.0, 550.0, 680.0, 440.0, Some((2560, 1440, 2.0))),
+            (860.0, 550.0)
+        );
+        assert_eq!(
+            compute_clamped_logical_size(860.0, 550.0, 680.0, 440.0, Some((800, 520, 1.0))),
+            (752.0, 448.0)
+        );
+        assert_eq!(
+            compute_clamped_logical_size(1440.0, 900.0, 1024.0, 680.0, None),
+            (1440.0, 900.0)
+        );
     }
 
     #[test]

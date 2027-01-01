@@ -190,4 +190,116 @@ describe('Two-choice startup chooser & first-time engine setup', () => {
     }
     app.setUiLang('en');
   });
+
+  it('queries engine version on macOS/Linux before checking updates and formats /profile mods cleanly', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.checkUpdates.mockClear();
+    mocks.loadConfig.mockResolvedValueOnce({
+      veraBin: '/Applications/VERA20K.app/Contents/MacOS/VERA20K',
+      ra2Dir: '/games/ra2',
+      activeMod: '/profile',
+      uiLang: 'en',
+      playerName: 'Commander',
+    });
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/Applications/VERA20K.app/Contents/MacOS/VERA20K',
+      ra2Dir: '/games/ra2',
+      ra2Valid: true,
+      platform: 'macos',
+    });
+    mocks.queryVeraVersion.mockResolvedValueOnce({ version: '0.5.4:abc123' });
+
+    await app.boot();
+    await flushAsync();
+    await flushAsync();
+
+    expect(mocks.checkUpdates).toHaveBeenCalledWith('0.5.4:abc123');
+    const chooserText = document.getElementById('startup-chooser')!.textContent || '';
+    expect(chooserText).toContain('v0.5.4');
+    expect(chooserText).toContain('Profile mods');
+    expect(chooserText).not.toContain('/profile');
+  });
+
+  it('blocks keyboard shortcuts during updates, launching, open lang menu, and invalid picks show feedback', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/game/vera20k',
+      ra2Dir: '/game/ra2',
+      ra2Valid: true,
+      platform: 'macos',
+    });
+
+    await app.boot();
+
+    // Key 2 must not launch while an engine update is downloading
+    app.state.updates.downloading = true;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
+    await flushAsync();
+    expect(mocks.launchVeraDirect).not.toHaveBeenCalled();
+    app.state.updates.downloading = false;
+
+    // Opening the language menu blocks key 1 until closed
+    document.getElementById('chooser-lang-btn')!.click();
+    expect(document.getElementById('lang-menu-popover')).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+    await flushAsync();
+    expect(app.isStartupChooserOpen()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.getElementById('lang-menu-popover')).toBeNull();
+
+    // Invalid binary pick on first-time setup surfaces feedback
+    resetLauncherState(app);
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: null,
+      ra2Dir: null,
+      ra2Valid: false,
+      platform: 'windows',
+    });
+    await app.boot();
+    mocks.pickVeraBinaryDialog.mockResolvedValueOnce('C:\\RA2\\gamemd.exe');
+    document.querySelector<HTMLButtonElement>('[data-sc-action="locate-engine"]')!.click();
+    await flushAsync();
+    expect(document.getElementById('startup-chooser')!.textContent).toContain('vera20k.exe');
+
+    // Focusing window with unchanged invalid ra2Dir must not spam saveConfig
+    mocks.saveConfig.mockClear();
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: null,
+      ra2Dir: null,
+      ra2Valid: false,
+      platform: 'windows',
+    });
+    window.dispatchEvent(new Event('focus'));
+    await flushAsync();
+    expect(mocks.saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('disables chooser cards while detectInstall is pending and enters full launcher on replay drop', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    let resolveDetect!: (val: unknown) => void;
+    mocks.detectInstall.mockReturnValueOnce(new Promise((r) => { resolveDetect = r; }));
+
+    const booting = app.boot();
+    await flushAsync();
+
+    // Cards are disabled and key 1 is ignored before install detection completes
+    expect(document.getElementById('sc-enter-launcher-btn')?.hasAttribute('disabled')).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+    await flushAsync();
+    expect(app.isStartupChooserOpen()).toBe(true);
+
+    resolveDetect({
+      veraBin: '/game/vera20k',
+      ra2Dir: '/game/ra2',
+      ra2Valid: true,
+      platform: 'macos',
+    });
+    await booting;
+    expect(document.getElementById('sc-enter-launcher-btn')?.hasAttribute('disabled')).toBe(false);
+
+    // Dropping a replay leaves the chooser cleanly before handling the replay
+    await app.handleNativeFileDrop(['/replays/match.vrep']);
+    expect(app.isStartupChooserOpen()).toBe(false);
+  });
 });

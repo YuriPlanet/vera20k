@@ -21,7 +21,10 @@ pub use process::{
     RunningEngine, ROOM_FILE,
 };
 #[cfg(test)]
-pub use process::{is_fresh_log_update, log_indicates_window_ready, parse_json_line};
+pub use process::{
+    direct_launch_work_dir, is_fresh_log_update, log_indicates_window_ready, parse_json_line,
+    read_text_file_tail,
+};
 pub use spawn_ini::{
     build_campaign_spawn_ini, build_skirmish_spawn_ini, CampaignLaunchRequest, GenerateMapRequest,
     RawSpawnLaunchRequest, SkirmishLaunchRequest,
