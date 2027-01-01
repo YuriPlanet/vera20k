@@ -14,7 +14,7 @@ use crate::rules::overlay_types::{
     NO_OVERLAY_ID, OverlayId, OverlayTypeRegistry, clears_tiberium_on_slope,
 };
 use crate::sim::intern::InternedId;
-use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
+use crate::sim::pathfinding::zone::ZoneRepairKind;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::native_x87::object_distance;
 

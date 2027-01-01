@@ -583,7 +583,7 @@ impl Simulation {
             52 | 60 | 61 | 62 | 111 => {
                 self.execute_building_tag_action(input, effects, frame_effects)
             }
-            91 | 81..=84 | 32 => self.execute_unit_tag_action(input, effects, frame_effects),
+            91 | 81..=84 | 32 => self.execute_unit_tag_action(input, frame_effects),
             31
             | 51
             | 118
@@ -599,7 +599,7 @@ impl Simulation {
                 self.execute_map_action(input, effects, frame_effects)
             }
             88 | 89 | 8 | 41 | 43 | 58 | 42 | ACTION_DAMAGE_AT_WAYPOINT => {
-                self.execute_waypoint_spawn_action(input, effects, frame_effects)
+                self.execute_waypoint_spawn_action(input, frame_effects)
             }
             103
             | 20
@@ -1166,9 +1166,13 @@ impl Simulation {
                     })
                     .unwrap_or_default();
                 for id in ids {
-                    let matches = self.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
-                        self.resolve(entity.type_ref()) == action.inline_type_name()
-                    });
+                    let matches =
+                        self.substrate
+                            .entities
+                            .get_if_object_alive(id)
+                            .is_some_and(|entity| {
+                                self.resolve(entity.type_ref()) == action.inline_type_name()
+                            });
                     if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
                         flashing.start(value.unwrap_or(0));
                     }
@@ -1679,7 +1683,6 @@ impl Simulation {
     fn execute_unit_tag_action(
         &mut self,
         input: TriggerActionInput<'_>,
-        effects: &mut Vec<TriggerEffect>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> TriggerActionOutcome {
         let TriggerActionInput {
@@ -1917,9 +1920,6 @@ impl Simulation {
                         if driver.apply_damage_to_cell(context.input.cell) {
                             break;
                         }
-                    }
-                    if driver.collapsed {
-                        effects.push(TriggerEffect::BridgeStateChanged);
                     }
                     //6E213D..6E21AF invalidates a256px rectangle; the app's
                     //normal draw rebuilds the whole tactical scene each frame.
@@ -2190,7 +2190,6 @@ impl Simulation {
     fn execute_waypoint_spawn_action(
         &mut self,
         input: TriggerActionInput<'_>,
-        effects: &mut Vec<TriggerEffect>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> TriggerActionOutcome {
         let TriggerActionInput {
@@ -2378,7 +2377,7 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return Some(false);
                 };
-                let Some(changed) = crate::sim::world::bridge_orchestrator::damage_at_waypoint(
+                let Some(()) = crate::sim::world::bridge_orchestrator::damage_at_waypoint(
                     self,
                     rules,
                     waypoint,
@@ -2387,9 +2386,6 @@ impl Simulation {
                 ) else {
                     return Some(false);
                 };
-                if changed {
-                    effects.push(TriggerEffect::BridgeStateChanged);
-                }
             }
             _ => return Some(false), // routed only execute_waypoint_spawn_action
         }
@@ -2906,15 +2902,9 @@ impl Simulation {
                 // coordinates are positive and outside it, and picks a random
                 // cell for a negative one; neither fires here.
                 let bounds = self.playfield_bounds();
-                let Some((x, y)) = self
-                    .session
-                    .waypoint_cell(waypoint)
-                    .filter(|&(x, y)| {
-                        bounds.is_some_and(|bounds| {
-                            bounds.contains_geometry_packed(x.into(), y.into())
-                        })
-                    })
-                else {
+                let Some((x, y)) = self.session.waypoint_cell(waypoint).filter(|&(x, y)| {
+                    bounds.is_some_and(|bounds| bounds.contains_geometry_packed(x.into(), y.into()))
+                }) else {
                     return Some(true);
                 };
                 let house = phobos_super_house(

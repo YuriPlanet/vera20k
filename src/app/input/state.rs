@@ -287,6 +287,8 @@ pub struct MatchInputState {
     released_while_paused: HashSet<KeyCode>,
     camera_scroll_keys: super::hotkeys::CameraScrollKeys,
     hotkey_bindings: crate::app::input::hotkeys::HotkeyBindings,
+    // Match-local availability, separate from saved bindings and keyboard resets.
+    controller_keys: bool,
     hotkey_modifiers: ModifiersState,
     /// Local AllToCheer730F30 admission scalar84555C. The simulation owns
     /// queued events; this frame only throttles their local input producer.
@@ -521,6 +523,14 @@ impl MatchInputState {
 
     pub fn camera_scroll_keys_mut(&mut self) -> &mut super::hotkeys::CameraScrollKeys {
         &mut self.camera_scroll_keys
+    }
+
+    pub fn set_controller_keys(&mut self, available: bool) {
+        self.controller_keys = available;
+    }
+
+    pub fn controller_keys(&self) -> bool {
+        self.controller_keys
     }
 
     pub fn hotkey_bindings(&self) -> &crate::app::input::hotkeys::HotkeyBindings {
@@ -1503,6 +1513,7 @@ impl MatchInputState {
             released_while_paused: HashSet::new(),
             camera_scroll_keys: Default::default(),
             hotkey_bindings,
+            controller_keys: false,
             hotkey_modifiers: ModifiersState::empty(),
             last_cheer_frame: -100,
             type_select: crate::app::types::TypeSelectInputState::default(),

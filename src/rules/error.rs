@@ -15,6 +15,11 @@ pub enum RulesError {
     #[error("Invalid saved Rules state: {0}")]
     InvalidSavedState(&'static str),
 
+    /// A saved game's Rules restore only into a game that reads its own the
+    /// same way, with Ares or without (`AssetManager::ships_ares`).
+    #[error("saved Rules are from a game {}", ares_mismatch(.saved_with_ares))]
+    SavedAresMismatch { saved_with_ares: bool },
+
     /// A building's art asks for `Foundation=Custom` with a size VERA
     /// cannot hold (`Foundation::read_custom_pass`).
     #[error(
@@ -46,4 +51,12 @@ pub enum RulesError {
         expected: String,
         value: String,
     },
+}
+
+fn ares_mismatch(saved_with_ares: &bool) -> &'static str {
+    if *saved_with_ares {
+        "with Ares, which the game now open is not"
+    } else {
+        "without Ares, and the game now open is read the Ares way"
+    }
 }

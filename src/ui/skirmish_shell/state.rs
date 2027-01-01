@@ -500,18 +500,9 @@ impl SkirmishShellState {
         &self.selected_copilot
     }
 
-    /// Discovered co-pilot files plus any saved selection whose file is currently
-    /// absent from `Copilots/`, so the dropdown still shows and can clear it.
+    /// A saved name is not an installed module.
     pub fn copilot_files(&self) -> Vec<&str> {
-        let mut files: Vec<&str> = self.copilots.iter().map(String::as_str).collect();
-        if !self.selected_copilot.is_empty()
-            && !files
-                .iter()
-                .any(|file| file.eq_ignore_ascii_case(&self.selected_copilot))
-        {
-            files.push(self.selected_copilot.as_str());
-        }
-        files
+        self.copilots.iter().map(String::as_str).collect()
     }
 
     /// Only while a co-pilot can play the next match: one is picked, still

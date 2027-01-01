@@ -1398,6 +1398,7 @@ fn negative_damage_fire_error_sees_a_damaged_unpenetrated_shield() {
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
+            &sim.bombs,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             actor,

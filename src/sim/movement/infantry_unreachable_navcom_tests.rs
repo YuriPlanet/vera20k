@@ -86,11 +86,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             sim.advance_tick(&[], Some(&rules), path.as_deref(), None, 67);
         }
     }
-    let (man, mut hot) = sim
-        .substrate
-        .entities
-        .hot_slot_mut_for_test(id)
-        .unwrap();
+    let (man, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
     assert!(
         hot.status().in_playfield(),
         "{type_id} {case:?}: spawned in the playfield"
@@ -137,7 +133,10 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
         let (man, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
         man.mission_leaf.set_infantry_doing_verified(0).unwrap();
         stage.set_value(-1);
-        crate::sim::combat::parallel_fire::plan_post_turns_for_test(&sim, &rules, &[id]).into_iter().next().unwrap()
+        crate::sim::combat::parallel_fire::plan_post_turns_for_test(&sim, &rules, &[id])
+            .into_iter()
+            .next()
+            .unwrap()
     });
     let dummy = sim.effective_shared_cell_dummy().state_words();
     sim.infantry_movement_actions(id, &rules, None, &mut FrameEffects::default());

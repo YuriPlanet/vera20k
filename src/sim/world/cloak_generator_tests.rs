@@ -39,8 +39,7 @@ fn run(sim: &mut Simulation, rules: &RuleSet, frames: usize) {
 fn cloak_state(sim: &Simulation, id: u64) -> i32 {
     sim.substrate
         .entities
-        .get(id)
-        .and_then(|entity| entity.cloak())
+        .cloak(id)
         .map_or(0, |cloak| cloak.state())
 }
 

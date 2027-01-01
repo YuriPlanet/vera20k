@@ -121,6 +121,13 @@ set music to 60% and battle zoom to 150% looks like this.
 {"version":1,"revision":"<current revision>","changes":{"Score":60,"Zoom":"150"}}
 ```
 
+A co-pilot picker appears only when there are installed choices. If the saved
+file is missing, the engine returns an empty value and `missingSelection`
+set to true. Show a placeholder until the player picks a file or chooses Off.
+An explicit Off sends the empty string and clears the old selection. Use the
+rows returned by Apply, since revoking the last automation permission can
+remove its switch.
+
 Use the types and choices returned for each row. The engine validates the
 complete draft before writing. A changed or busy profile requires a reload or
 retry. Keyboard edits use an ordered list of `{command,key}` assignments and

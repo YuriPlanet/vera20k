@@ -9,7 +9,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneMap};
+use crate::sim::pathfinding::zone::{ZONE_INVALID, ZoneMap};
 use crate::sim::skirmish_cheats::{CheatEffect, skirmish_spawn_type};
 use crate::sim::superweapon::invulnerability::{
     InvulnKind, ares_curtain_duration, is_invulnerable,

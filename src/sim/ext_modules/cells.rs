@@ -266,6 +266,7 @@ impl Reader<'_> {
             self.resolved_terrain,
             self.rules,
             entity,
+            self.entities.cloak(entity.stable_id()),
             status,
         ) {
             return false;

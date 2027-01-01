@@ -99,6 +99,9 @@ pub struct SuperWeaponView {
     /// cameo without this test (`0x100123C7`); VERA hides the type on every
     /// grant path.
     pub ares_show_cameo: bool,
+    /// Phobos `TabIndex`: 0 building, 1 defense (default), 2 infantry, 3
+    /// vehicle. Only the Phobos runtime reads it; otherwise 1.
+    pub phobos_tab_index: i32,
 }
 
 impl SuperWeaponView {
@@ -134,6 +137,7 @@ mod tests {
             ready_shots: usize::from(can_fire),
             building_shots: Vec::new(),
             ares_show_cameo: true,
+            phobos_tab_index: 1,
         }
     }
 

@@ -40,6 +40,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
+use crate::sim::production::build_limit_group_reached;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameChannel;
@@ -53,6 +54,10 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 #[cfg(all(test, tests_sim_production))]
 #[path = "thief_capture_tests.rs"]
 mod thief_capture_tests;
+
+#[cfg(all(test, tests_sim_production))]
+#[path = "build_limit_group_tests.rs"]
+mod build_limit_group_tests;
 
 /// `HouseClass::CanBuild`'s answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +237,11 @@ pub fn can_build(
         return CanBuild::No;
     }
     if !rules.ares_form() && !player_rules {
+        if rules.phobos()
+            && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj)
+        {
+            return CanBuild::AtLimit;
+        }
         return CanBuild::Yes;
     }
     if !bypass_prerequisites
@@ -965,15 +975,20 @@ fn buildings_on_map(
         .building_type_at(index)
         .and_then(|building| interner.get(&building.id))
         .map_or(0, |type_id| {
-            house
+            let active = house
                 .tracking()
-                .active_count(EntityCategory::Structure, type_id)
+                .active_count(EntityCategory::Structure, type_id);
+            if rules.phobos() {
+                active.saturating_add(house.phobos_limbo_building_count(type_id))
+            } else {
+                active
+            }
         })
 }
 
 /// The shared installed-slot traversal: Specific100082B0 owns its active-host
 ///gate; CountOwned10020AF0 does not. Neither checks count/limbo/power/Selling.
-fn matching_installed_upgrades<'a>(
+pub(super) fn matching_installed_upgrades<'a>(
     entities: &'a EntityStore,
     house: &'a HouseState,
     host: InternedId,
@@ -1019,9 +1034,16 @@ fn ares_owned_build_limit_count(
     }
     // Ares CountOwned10020C23..10020C81 keeps the original Infantry
     // VehicleThief census. The existing Unit+338 owner supplies this count.
-    let own = tracked(EntityCategory::from(obj.category), &obj.id).wrapping_add(
-        captured_vehicle_thief_count(entities, rules, house.name(), obj),
-    );
+    let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+        interner
+            .get(&obj.id)
+            .map_or(0, |id| house.phobos_limbo_building_count(id))
+    } else {
+        0
+    };
+    let own = tracked(EntityCategory::from(obj.category), &obj.id)
+        .wrapping_add(captured_vehicle_thief_count(entities, rules, house.name(), obj))
+        .wrapping_add(limbo);
     let converted = match obj.category {
         ObjectCategory::Building => obj
             .undeploys_into
@@ -1084,6 +1106,7 @@ fn build_limit(
     obj: &ObjectType,
     count_in_production: bool,
 ) -> CanBuild {
+    let base = (|| -> CanBuild {
     let limit = obj.build_limit;
     let ares = rules.ares_form();
     if ares
@@ -1133,9 +1156,15 @@ fn build_limit(
         let owned = type_id
             .zip(houses.get(&owner))
             .map_or(0, |(type_id, house)| {
-                house
+                let tracked = house
                     .tracking()
-                    .owned_count(EntityCategory::from(obj.category), type_id)
+                    .owned_count(EntityCategory::from(obj.category), type_id);
+                let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+                    house.phobos_limbo_building_count(type_id)
+                } else {
+                    0
+                };
+                tracked.wrapping_add(limbo)
             })
             .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj));
         let produced = || {
@@ -1169,6 +1198,16 @@ fn build_limit(
             CanBuild::AtLimit
         }
     }
+    })();
+    if base == CanBuild::No {
+        return base;
+    }
+    if rules.phobos()
+        && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj)
+    {
+        return CanBuild::AtLimit;
+    }
+    base
 }
 
 /// CheckBuildLimit for house `owner` and type `obj`: gamemd's own body
@@ -1188,7 +1227,7 @@ pub(crate) fn check_build_limit(
     owner: InternedId,
     obj: &ObjectType,
 ) -> bool {
-    if rules.ares_form() {
+    let base = if rules.ares_form() {
         ares_check_build_limit(
             entities,
             interner,
@@ -1205,7 +1244,9 @@ pub(crate) fn check_build_limit(
         )
     } else {
         stock_check_build_limit(entities, interner, production, houses, rules, owner, obj)
-    }
+    };
+    base || (rules.phobos()
+        && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj))
 }
 
 /// `HouseClass::CheckBuildLimit @ 0x0050B370`: whether `owner` is at its
@@ -1252,9 +1293,15 @@ fn stock_check_build_limit(
     let owned = type_id
         .zip(houses.get(&owner))
         .map_or(0, |(type_id, house)| {
-            house
+            let tracked = house
                 .tracking()
-                .owned_count(EntityCategory::from(obj.category), type_id)
+                .owned_count(EntityCategory::from(obj.category), type_id);
+            let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+                house.phobos_limbo_building_count(type_id)
+            } else {
+                0
+            };
+            tracked.wrapping_add(limbo)
         });
     owned
         .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj))
@@ -1864,7 +1911,17 @@ impl<'a> FactoryRoster<'a> {
         }
         let mut active_building_bits: Vec<u64> = Vec::new();
         let mut nonzero_building_bits: Vec<u64> = Vec::new();
-        for (type_id, count) in house.tracking().active_type_counts(EntityCategory::Structure) {
+        let mut building_counts: std::collections::BTreeMap<InternedId, i32> = house
+            .tracking()
+            .active_type_counts(EntityCategory::Structure)
+            .collect();
+        if rules.phobos() {
+            for building in house.phobos_limbo_buildings() {
+                let count = building_counts.entry(building.type_id).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+        }
+        for (type_id, count) in building_counts {
             if count == 0 {
                 continue;
             }

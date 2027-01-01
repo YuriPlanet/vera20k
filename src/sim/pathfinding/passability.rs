@@ -19,7 +19,7 @@
 
 use crate::rules::locomotor_type::MovementZone;
 
-pub use crate::rules::terrain_rules::{LandType, tmp_terrain_to_land_type};
+pub use crate::rules::terrain_rules::LandType;
 
 /// Passability values from the matrix.
 pub const PASS_OK: u8 = 1;
@@ -279,7 +279,11 @@ mod tests {
             LandType::Rock,
         ];
         for (raw, expected) in expected.into_iter().enumerate() {
-            assert_eq!(tmp_terrain_to_land_type(raw as u8), expected, "TMP {raw}");
+            assert_eq!(
+                crate::rules::terrain_rules::tmp_terrain_to_land_type(raw as u8),
+                expected,
+                "TMP {raw}"
+            );
         }
     }
 }

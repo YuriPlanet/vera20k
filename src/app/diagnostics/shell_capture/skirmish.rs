@@ -115,7 +115,7 @@ pub(super) enum LoadingTarget {
 pub enum InGameMenuTarget {
     /// Escape opens the match actions with no settings attached.
     Menu,
-    /// Open the panel through the sidebar, optionally close it, then return with Esc.
+    /// Show the Cheat Panel checkbox in Game Controls in the requested state.
     CheatMenu(bool),
     Controls,
     Display,
@@ -134,8 +134,9 @@ impl InGameMenuTarget {
     fn state(self) -> crate::ui::pause_menu::InGameMenuState {
         use crate::ui::pause_menu::InGameMenuState;
         match self {
-            Self::Menu | Self::CheatMenu(_) => InGameMenuState::Menu,
-            Self::Controls
+            Self::Menu => InGameMenuState::Menu,
+            Self::CheatMenu(_)
+            | Self::Controls
             | Self::Display
             | Self::Gameplay
             | Self::General
@@ -283,7 +284,6 @@ pub(super) struct SkirmishCapture {
     menu_input: Option<super::movies::abort_return::AbortReturnInput>,
     /// The menu presented and the route opened its dialog.
     menu_opened: bool,
-    cheat_menu_clicks: u8,
     /// Frames that dialog has presented since.
     menu_frames: u32,
     deploy_sent: bool,
@@ -2697,33 +2697,12 @@ impl SkirmishCapture {
             ensure!(
                 host.owners().match_state.menus.options_page().is_none()
                     && layout.page_column().is_empty()
+                    && layout.button(PauseMenuButton::CheatMenu).is_none()
+                    && layout.button(PauseMenuButton::ViewerGifts).is_none()
                     && layout.internet.is_none(),
                 "settings visible on the opening pause menu"
             );
-            if let Target::CheatMenu(want_open) = target {
-                let open = self.cheat_menu_clicks == 1;
-                ensure!(
-                    host.owners().match_state.menus.pause_cheat_menu() == Some(open)
-                        && host.owners().match_state.cheat_panel.is_open() == open,
-                    "Cheat Menu does not reflect the panel after Escape"
-                );
-                let rect = layout.button(PauseMenuButton::CheatMenu).context("missing Cheat Menu")?;
-                if self.cheat_menu_clicks == 0 || open != want_open {
-                    let point = super::movies::click_in_game(host, rect);
-                    self.cheat_menu_clicks += 1;
-                    ensure!(
-                        !host.owners().match_state.menus.is_open()
-                            && host.owners().match_state.cheat_panel.is_open() != open,
-                        "Cheat Menu did not toggle the panel and resume"
-                    );
-                    self.route.push(json!({"frame": frame, "action": "Cheat Menu", "point": point,
-                        "open": !open}));
-                    // Give the battle a frame before pressing Escape again.
-                    self.in_game_frames = 0;
-                    self.phase = Phase::Starting;
-                    return Ok(());
-                }
-            } else if target != Target::Menu {
+            if target != Target::Menu {
                 host.owners_mut()
                     .settings
                     .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
@@ -2733,6 +2712,28 @@ impl SkirmishCapture {
                 let point = super::movies::click_in_game(host, rect);
                 self.route
                     .push(json!({"frame": frame, "action": "Game Controls", "point": point}));
+            }
+            if let Target::CheatMenu(want_open) = target {
+                let layout = current_pause_layout(host).context("missing Game Controls")?;
+                let rect = layout
+                    .button(PauseMenuButton::CheatMenu)
+                    .context("missing Cheat Panel")?;
+                for open in [true, false] {
+                    let point = super::movies::click_in_game(host, rect);
+                    let owners = host.owners();
+                    ensure!(
+                        owners.match_state.menus.in_game_menu() == target.state()
+                            && owners.match_state.menus.pause_cheat_menu() == Some(open)
+                            && owners.match_state.cheat_panel.is_open() == open,
+                        "Cheat Panel did not toggle in Game Controls"
+                    );
+                    self.route.push(json!({
+                        "frame": frame, "action": "Cheat Panel", "point": point, "open": open
+                    }));
+                    if open == want_open {
+                        break;
+                    }
+                }
             }
         }
         let link = match target {
@@ -2751,7 +2752,7 @@ impl SkirmishCapture {
                 .push(json!({"frame": frame, "action": action, "point": point}));
         }
         let expected = match target {
-            Target::Controls => Some(Category::GameControls),
+            Target::Controls | Target::CheatMenu(_) => Some(Category::GameControls),
             Target::Display => Some(Category::Display),
             Target::Gameplay => Some(Category::Gameplay),
             Target::General => Some(Category::General),
@@ -2768,6 +2769,18 @@ impl SkirmishCapture {
                 == expected,
             "unexpected settings page after navigating to {target:?}"
         );
+        if let Some(category) = expected {
+            let layout = current_pause_layout(host).context("missing settings layout")?;
+            let menus = host.owners().match_state.menus;
+            let controls = category == Category::GameControls;
+            ensure!(
+                layout.button(PauseMenuButton::CheatMenu).is_some()
+                    == (controls && menus.pause_cheat_menu().is_some())
+                    && layout.button(PauseMenuButton::ViewerGifts).is_some()
+                        == (controls && menus.pause_menu_viewer_gifts()),
+                "unexpected panel visibility on {target:?}"
+            );
+        }
         ensure!(
             host.owners().match_state.menus.in_game_menu() == target.state(),
             "{target:?} did not open through its button (Sound needs launcher audio)"

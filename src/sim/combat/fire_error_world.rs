@@ -473,6 +473,10 @@ impl<'a> FireSubject<'a> {
         let firer_mission = self.entities.mission_at(firer_slot);
         let body_facing_now = firer_core.body_facing().current(frame);
         let firer_status = firer_core.status();
+        let cloak_state = self
+            .entities
+            .cloak(firer.stable_id())
+            .map_or(0, |cloak| cloak.state());
         let (
             emp_remaining,
             berserk,
@@ -483,7 +487,6 @@ impl<'a> FireSubject<'a> {
             transporter_weapons_disabled,
             transporter_gunner_open_topped,
             transporter_cloaked,
-            cloak_state,
             paralyzed,
             magnetron_lifted,
             locomotor_target,
@@ -526,9 +529,10 @@ impl<'a> FireSubject<'a> {
                     && transport_type.is_some_and(|object| object.gunner && object.open_topped),
                 self.rules.ares()
                     && transport.is_some_and(|transport| {
-                        transport.cloak().is_some_and(|cloak| cloak.state() != 0)
+                        self.entities
+                            .cloak(transport.stable_id())
+                            .is_some_and(|cloak| cloak.state() != 0)
                     }),
-                firer.cloak().map_or(0, |cloak| cloak.state()),
                 self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 lift.swap_active(),
                 lift.target(),
@@ -545,7 +549,6 @@ impl<'a> FireSubject<'a> {
                 false,
                 false,
                 false,
-                0,
                 self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 false,
                 None,
@@ -596,6 +599,7 @@ impl<'a> FireSubject<'a> {
             crashing: firer.crash.is_crashing(),
             sinking,
             in_open_transport,
+            building_upgraded: firer.building_upgrades().count() > 0,
             // The transport being the target is filled by `FirerPart::facts`.
             transporter,
             transporter_gunner_open_topped,
@@ -684,6 +688,9 @@ impl<'a> FireSubject<'a> {
             can_occupy_fire: obj.occupants_fire(),
             emp_pulse_cannon: obj.emp_pulse_cannon,
             turret_anim_is_voxel: obj.turret_anim_is_voxel,
+            multi_weapon: obj.multi_weapon,
+            gunner: obj.gunner,
+            weapon_count: obj.weapon_count,
             ..FirerTypeFacts::default()
         };
         FirerPart {
@@ -1231,6 +1238,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             .map(|(entity, obj)| {
                 combat_weapon::techno_target_facts(
                     entity,
+                    subject.entities.cloak(entity.stable_id()),
                     self.target.status,
                     obj,
                     subject.terrain(),
@@ -1243,7 +1251,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             .or_else(|| {
                 self.target
                     .terrain
-                    .map(|_| combat_weapon::TargetFacts::Terrain)
+                    .map(|_| combat_weapon::TargetFacts::Terrain { cell: None })
             });
         combat_weapon::select_naval_targeting_weapon(subject.obj, facts.as_ref())
     }
@@ -1261,10 +1269,10 @@ impl FireQuery for WorldQuery<'_, '_> {
         // Fast path: an ordinary visible, non-cloaking, non-tunnel target always
         // reports VisualType 0 without querying fog sensors or reading Box<Seldom>.
         if !invisible
-            && (!target.has_attachments()
-                || target
-                    .cloak()
-                    .is_none_or(|c| c.state() == 0 && c.building_stage() == 0))
+            && subject
+                .entities
+                .cloak(target.stable_id())
+                .is_none_or(|c| c.state() == 0 && c.building_stage() == 0)
             && target.locomotor.as_ref().is_none_or(|loco| {
                 loco.active_kind() != crate::rules::locomotor_type::LocomotorKind::Tunnel
             })
@@ -1272,6 +1280,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             debug_assert!(
                 !live_read_check_enabled()
                     || target.visual_character(
+                        subject.entities.cloak(target.stable_id()),
                         obj.cloaking_stages(subject.rules.general.cloaking_stages),
                         invisible,
                         shared_owned_by_current_house(subject.session, target),
@@ -1299,6 +1308,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             )
         });
         i32::from(target.visual_character(
+            subject.entities.cloak(target.stable_id()),
             obj.cloaking_stages(subject.rules.general.cloaking_stages),
             invisible,
             shared_owned_by_current_house(subject.session, target),

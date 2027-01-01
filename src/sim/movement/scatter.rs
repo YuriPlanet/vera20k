@@ -47,7 +47,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -66,8 +66,7 @@ pub(super) fn mission_permits_scatter(
     mission: crate::sim::mission::MissionCom,
     rules: &RuleSet,
 ) -> bool {
-    crate::sim::mission::control::current_control(rules, &mission)
-        .is_none_or(|entry| entry.scatter)
+    crate::sim::mission::control::current_control(rules, &mission).is_none_or(|entry| entry.scatter)
 }
 
 /// `UnitClass::Scatter` refusals before the coordinate
@@ -398,8 +397,7 @@ pub(crate) fn foot_idle_scatter(
     if binary_frame & 0x3F != 0x3F {
         return;
     }
-    let (Some((entity, status)), Some(terrain)) =
-        (entities.get_with_status(id), resolved_terrain)
+    let (Some((entity, status)), Some(terrain)) = (entities.get_with_status(id), resolved_terrain)
     else {
         return;
     };
@@ -422,8 +420,7 @@ impl Simulation {
     /// `TechnoClass::Scatter(coord, forced, no_kidding)` (vtable `+0x174`):
     /// `source` is the coordinate to scatter away from; `None`, like the
     /// all-zero coordinate the receivers test for, takes the null arms.
-    /// Answers whether an Infantry receiver's immediate Process changed bridge
-    /// state. Missing map state leaves the receiver where it stands; malformed
+    /// Missing map state leaves the receiver where it stands; malformed
     /// live class state is an error.
     pub fn scatter(
         &mut self,
@@ -433,9 +430,9 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
-            return Ok(false);
+            return Ok(());
         };
         let mission = hot.mission();
         let source = source.filter(|coord| *coord != super::foot_coordinate::NULL_COORD);
@@ -460,7 +457,7 @@ impl Simulation {
                     rules,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
-                Ok(false)
+                Ok(())
             }
             (EntityCategory::Unit, Some(source)) => {
                 let scattered = unit_scatter_from(
@@ -491,29 +488,26 @@ impl Simulation {
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
                 scattered?;
-                Ok(false)
+                Ok(())
             }
             (EntityCategory::Infantry, None) => {
                 self.infantry_scatter_null(id, flags, true, rules, registry, frame_effects)
             }
-            (EntityCategory::Infantry, Some(source)) => {
-                self.infantry_scatter_from(
-                    id,
-                    (source.x, source.y),
-                    flags,
-                    rules,
-                    registry,
-                    frame_effects,
-                )?;
-                Ok(false)
-            }
+            (EntityCategory::Infantry, Some(source)) => self.infantry_scatter_from(
+                id,
+                (source.x, source.y),
+                flags,
+                rules,
+                registry,
+                frame_effects,
+            ),
             (EntityCategory::Aircraft, _) => {
                 if mission_permits_scatter(mission, rules) {
                     crate::sim::aircraft::enter_idle_mode_for(self, id, rules, frame_effects);
                 }
-                Ok(false)
+                Ok(())
             }
-            _ => Ok(false),
+            _ => Ok(()),
         }
     }
 }
@@ -816,11 +810,8 @@ pub(crate) fn scatter_target_cell_from(
     let Some((actor, status)) = entities.get_with_status(firer) else {
         return;
     };
-    let source = super::ground_pose::object_location(
-        actor,
-        status.on_bridge(),
-        resolved_terrain.as_ref(),
-    );
+    let source =
+        super::ground_pose::object_location(actor, status.on_bridge(), resolved_terrain.as_ref());
     let cells = resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);

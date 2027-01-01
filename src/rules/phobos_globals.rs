@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::ini_value::PartialIntPair;
+use crate::util::native_x87::NativeF64Bits;
 
 /// Phobos globals consumed by shrapnel admission and targeting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,12 +79,46 @@ pub struct PhobosGlobals {
     /// ZAdjust at `0x6FD3FD` (`Misc/Hooks.LaserDraw.cpp:60`). A WeaponType's
     /// `LaserZAdjust` overrides this. Prism support beams do not read it.
     pub laser_z_adjust: i32,
+    /// `[General] BuildLimitGroup.ContentIfAnyMatch=`, default false: with
+    /// per-type group limits, any member reaching its limit blocks the whole
+    /// group. A TechnoType's `BuildLimitGroup.ContentIfAnyMatch` overrides it.
+    pub build_limit_group_content_if_any_match: bool,
+    /// `[General] BuildLimitGroup.NotBuildableIfQueueMatch=`, default false:
+    /// a group's queued orders count toward its limit and are dropped once the
+    /// group stops production. A TechnoType's own key overrides it.
+    pub build_limit_group_not_buildable_if_queue_match: bool,
     /// `[CombatDamage] AllowBerzerkOnAllies=`, constructor default **no**
     /// (`Ext/Rules/Body.h:867-868`, read at `Body.cpp:425-426`): a
     /// `Psychedelic=yes` warhead may berserk allied targets after Phobos
     /// removes vanilla's hard-coded ally rejection (`Ext/Techno/ReceiveDamage`
     /// hook `0x701D2E`). `AffectsAllies=no` still filters the target first.
     pub allow_berzerk_on_allies: bool,
+    /// `[General] ForceWeapon.InRange.TechnoOnly=`, constructor default **yes**
+    /// (`Ext/Rules/Body.cpp:233`, `Body.h:696`): InRange force-weapon lists
+    /// apply to Techno targets only unless set to `no`.
+    pub force_weapon_in_range_techno_only: bool,
+    /// `[General] ForceWeapon.InRange.ApplyRangeModifiers=`, constructor
+    /// default **no** (`Body.cpp:234`, `Body.h:697`): InRange force-weapon
+    /// range checks apply `GetRangeWithModifiers`.
+    pub force_weapon_in_range_apply_range_modifiers: bool,
+    /// `[General] ForceAAWeapon.InRange.ApplyRangeModifiers=`, constructor
+    /// default **no** (`Body.cpp:235`, `Body.h:698`).
+    pub force_aa_weapon_in_range_apply_range_modifiers: bool,
+    /// `[CombatDamage] AllowWeaponSelectAgainstWalls=`, constructor default
+    /// **no** (`Ext/Rules/Body.h:175,720`, read at `Body.cpp:259`): when on,
+    /// a type other than a non-Gattling turret (`TurretCount > 0 &&
+    /// !IsGattling`) may select its secondary weapon against an intact wall
+    /// (`Ext/Techno/WeaponHelpers.cpp:169..230`); Gattling types are not
+    /// excluded. When off, `GetWeaponIndexAgainstWall` still returns the
+    /// current weapon index. A TechnoType's `AllowWeaponSelectAgainstWalls`
+    /// overrides this.
+    pub allow_weapon_select_against_walls: bool,
+    /// `[General] VeteranRange=`, constructor default `1.0`
+    /// (`Ext/Rules/Body.h:297,830`, read at `Body.cpp:394`): the range
+    /// multiplier a veteran or elite firer applies when its Phobos rank
+    /// abilities include `RANGE` (`Ext/WeaponType/Body.cpp:424..468`). A
+    /// TechnoType's `VeteranRange` overrides this.
+    pub veteran_range: NativeF64Bits,
     /// `[General] ReloadInTransport=`, default **no**: a passenger that sets
     /// it reloads inside a transport (`Ext/Scenario/Body.cpp:112-121`).
     pub reload_in_transport: bool,
@@ -124,7 +159,14 @@ impl Default for PhobosGlobals {
             ambient_damage_ignore_target: false,
             firing_anim_update: false,
             laser_z_adjust: 0,
+            build_limit_group_content_if_any_match: false,
+            build_limit_group_not_buildable_if_queue_match: false,
             allow_berzerk_on_allies: false,
+            force_weapon_in_range_techno_only: true,
+            force_weapon_in_range_apply_range_modifiers: false,
+            force_aa_weapon_in_range_apply_range_modifiers: false,
+            allow_weapon_select_against_walls: false,
+            veteran_range: NativeF64Bits::ONE,
             reload_in_transport: false,
             open_topped_ignore_rangefinding: false,
             open_topped_allow_firing_if_deactivated: true,
@@ -252,8 +294,72 @@ impl PhobosGlobals {
             laser_z_adjust: audio.map_or(defaults.laser_z_adjust, |section| {
                 section.read_phobos_int("LaserZAdjust", defaults.laser_z_adjust)
             }),
+            build_limit_group_content_if_any_match: general.map_or(
+                defaults.build_limit_group_content_if_any_match,
+                |section| {
+                    section.read_bool(
+                        "BuildLimitGroup.ContentIfAnyMatch",
+                        defaults.build_limit_group_content_if_any_match,
+                    )
+                },
+            ),
+            build_limit_group_not_buildable_if_queue_match: general.map_or(
+                defaults.build_limit_group_not_buildable_if_queue_match,
+                |section| {
+                    section.read_bool(
+                        "BuildLimitGroup.NotBuildableIfQueueMatch",
+                        defaults.build_limit_group_not_buildable_if_queue_match,
+                    )
+                },
+            ),
             allow_berzerk_on_allies: combat.map_or(defaults.allow_berzerk_on_allies, |section| {
                 section.read_phobos_bool("AllowBerzerkOnAllies", defaults.allow_berzerk_on_allies)
+            }),
+            force_weapon_in_range_techno_only: general.map_or(
+                defaults.force_weapon_in_range_techno_only,
+                |section| {
+                    section.read_phobos_bool(
+                        "ForceWeapon.InRange.TechnoOnly",
+                        defaults.force_weapon_in_range_techno_only,
+                    )
+                },
+            ),
+            force_weapon_in_range_apply_range_modifiers: general.map_or(
+                defaults.force_weapon_in_range_apply_range_modifiers,
+                |section| {
+                    section.read_phobos_bool(
+                        "ForceWeapon.InRange.ApplyRangeModifiers",
+                        defaults.force_weapon_in_range_apply_range_modifiers,
+                    )
+                },
+            ),
+            force_aa_weapon_in_range_apply_range_modifiers: general.map_or(
+                defaults.force_aa_weapon_in_range_apply_range_modifiers,
+                |section| {
+                    section.read_phobos_bool(
+                        "ForceAAWeapon.InRange.ApplyRangeModifiers",
+                        defaults.force_aa_weapon_in_range_apply_range_modifiers,
+                    )
+                },
+            ),
+            allow_weapon_select_against_walls: combat.map_or(
+                defaults.allow_weapon_select_against_walls,
+                |section| {
+                    section.read_phobos_bool(
+                        "AllowWeaponSelectAgainstWalls",
+                        defaults.allow_weapon_select_against_walls,
+                    )
+                },
+            ),
+            veteran_range: general.map_or(defaults.veteran_range, |section| {
+                NativeF64Bits::from_bits(
+                    section
+                        .read_phobos_double(
+                            "VeteranRange",
+                            f64::from_bits(defaults.veteran_range.bits()),
+                        )
+                        .to_bits(),
+                )
             }),
             reload_in_transport: general.map_or(defaults.reload_in_transport, |section| {
                 section.read_bool("ReloadInTransport", defaults.reload_in_transport)
@@ -350,7 +456,14 @@ impl PhobosGlobals {
         gameplay.ambient_damage_ignore_target = false;
         gameplay.firing_anim_update = false;
         gameplay.laser_z_adjust = 0;
+        gameplay.build_limit_group_content_if_any_match = false;
+        gameplay.build_limit_group_not_buildable_if_queue_match = false;
         gameplay.allow_berzerk_on_allies = false;
+        gameplay.force_weapon_in_range_techno_only = false;
+        gameplay.force_weapon_in_range_apply_range_modifiers = false;
+        gameplay.force_aa_weapon_in_range_apply_range_modifiers = false;
+        gameplay.allow_weapon_select_against_walls = false;
+        gameplay.veteran_range = NativeF64Bits::ONE;
         gameplay.reload_in_transport = false;
         gameplay.open_topped_ignore_rangefinding = false;
         gameplay.open_topped_allow_firing_if_deactivated = true;
@@ -363,6 +476,9 @@ impl PhobosGlobals {
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;
         defaults.ambient_damage_ignore_target = false;
+        defaults.force_weapon_in_range_techno_only = false;
+        defaults.allow_weapon_select_against_walls = false;
+        defaults.veteran_range = NativeF64Bits::ONE;
         gameplay == defaults
     }
 

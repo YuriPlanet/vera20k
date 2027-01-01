@@ -1026,6 +1026,7 @@ mod tests {
                 ready_shots: 1,
                 building_shots: Vec::new(),
                 ares_show_cameo: true,
+                phobos_tab_index: 1,
             },
             SuperWeaponView {
                 type_id: nuke_id,
@@ -1092,6 +1093,7 @@ mod tests {
                     },
                 ],
                 ares_show_cameo: true,
+                phobos_tab_index: 1,
             },
         ];
 
@@ -1194,6 +1196,7 @@ mod tests {
                 },
             ],
             ares_show_cameo: true,
+            phobos_tab_index: 1,
         }];
         let (slots, expanded_views) =
             expand_views_one_building_per_slot(&rules, &interner, None, &views);
@@ -1237,6 +1240,7 @@ mod tests {
             ready_shots: 1,
             building_shots: Vec::new(),
             ares_show_cameo,
+            phobos_tab_index: 1,
         };
         let views = vec![
             make_view(visible_id, "VisibleShowCameoNo", true),
