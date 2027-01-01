@@ -3575,9 +3575,14 @@ fn check_grinder_priority(requirement: &str, ares: bool, alternative: bool) {
                 |order| matches!(order, Command::Move { entity_id, .. } if *entity_id == truck)
             )
         );
-        // A conventional base sharing TECH keeps its ordinary deployment.
+        // Sharing TECH alone must not trigger the mobile economy's
+        // inland extension. With no new field, keep the spare mobile.
         rules.object_mut_for_test("MOBILE").unwrap().undeploys_into = None;
-        assert!(orders(&rules).contains(&Command::DeployMcv { entity_id: truck }));
+        assert!(!orders(&rules).iter().any(|order| matches!(
+            order,
+            Command::Move { entity_id, .. } | Command::DeployMcv { entity_id }
+                if *entity_id == truck
+        )));
     }
 }
 

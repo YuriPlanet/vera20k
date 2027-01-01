@@ -225,6 +225,58 @@ pub(crate) fn count_ore_near(sim: &Simulation, center: (u16, u16), radius: u16) 
     count
 }
 
+// A spare truck needs to earn back the refinery, not a second truck.
+// Use actual remaining bales and the local resource's rules value, so a
+// small rich patch can still qualify. Do not count ore across a channel.
+fn pays_for_refinery(
+    sim: &Simulation,
+    rules: &RuleSet,
+    reach: Reach,
+    center: (u16, u16),
+    refinery: &ObjectType,
+) -> bool {
+    let (Some(grid), Some(overlays)) = (sim.zone_grid(), sim.overlay_grid()) else {
+        return false;
+    };
+    let Some(map) = grid.map_for(reach.zone()) else {
+        return false;
+    };
+    let registry = rules.overlay_registry();
+    let mut value = 0i64;
+    for y in center.1.saturating_sub(10)
+        ..=center
+            .1
+            .saturating_add(10)
+            .min(overlays.height().saturating_sub(1))
+    {
+        for x in center.0.saturating_sub(10)
+            ..=center
+                .0
+                .saturating_add(10)
+                .min(overlays.width().saturating_sub(1))
+        {
+            if distance_sq(center, (x, y)) > 100 || !reach.stands(map, x, y) {
+                continue;
+            }
+            let cell = overlays.cell(x, y);
+            let Some(id) = cell.overlay_id else { continue };
+            let Some(ore) = registry
+                .tiberium_type_for_overlay(&rules.tiberium_types, id)
+                .ok()
+                .flatten()
+                .and_then(|slot| rules.tiberium_types.get(slot))
+            else {
+                continue;
+            };
+            value += i64::from(ore.value.max(0)) * i64::from(cell.overlay_data);
+            if value >= i64::from(refinery.cost.max(1)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Resolves the Construction Yard `ObjectType` that `mcv_type` deploys into.
 pub(crate) fn mcv_deploy_building<'r>(
     sim: &Simulation,
@@ -747,7 +799,7 @@ pub(super) fn expansion_ore_site(
     let mut best: Option<(i32, u16, u16)> = None;
     // An already paid-for yard can serve a smaller gap. Keep the stricter
     // test for ordering another vehicle and never duplicate a direct site.
-    let exploring = mcv_id.is_some() && matches!(route, OreRoute::Land(_));
+    let exploring = mcv_id.is_some() && !matches!(route, OreRoute::Ferry { .. });
     let separation = if exploring { 16 } else { REMOTE_ORE_MIN_DIST };
     for &ore_cell in &state.ore {
         // Select the travel mode before ranking. A nearer mainland field
@@ -776,7 +828,11 @@ pub(super) fn expansion_ore_site(
         }) {
             continue;
         }
-        if count_ore_near(sim, ore_cell, 10) < REMOTE_ORE_MIN_CELLS {
+        if count_ore_near(sim, ore_cell, 10) < REMOTE_ORE_MIN_CELLS
+            && !(exploring && reach.zip(refinery).is_some_and(|(r, ty)| {
+                pays_for_refinery(sim, rules, r, ore_cell, ty)
+            }))
+        {
             continue;
         }
         if let Some(reach) = reach
@@ -786,7 +842,7 @@ pub(super) fn expansion_ore_site(
         }
         let enemy_near = memory.objects.values().any(|obj| {
             let distance = distance_sq(obj.cell, ore_cell);
-            obj.building
+            obj.building && (!exploring || !obj.lost)
                 && distance < EXPAND_ENEMY_CLEARANCE * EXPAND_ENEMY_CLEARANCE
                 && (matches!(route, OreRoute::Land(_))
                     || (!obj.lost && reach.is_some_and(|r| reaches(sim, r, obj.cell, 3))))
@@ -834,7 +890,8 @@ pub(super) fn expansion_ore_site(
         }
         if let Some(site) =
             yard_site(sim, rules, reach, mcv_id, building_ty, ore_cell, 4..=10, refinery, |at| {
-                !exploring || own_anchors.iter().all(|&c| distance_sq(at,c)>=12*12)
+                !exploring || own_anchors.iter().all(|&c| distance_sq(at,c)>=12*12
+                    || reach.is_some_and(|r| !reaches(sim, r, c, 3)))
             })
         {
             if !matches!(route, OreRoute::Land(_))
@@ -1295,127 +1352,43 @@ pub(super) fn manage_mcv(
                 inland_site(sim, rules, view, building_ty, reach, Some(mcv.id), yard)
             })
         };
-        let (dest, reason) = if needs_coastal_yard {
-            if yards.is_empty() && !has_buildings && can_here && here_reaches_water {
-                (Some(mcv.cell), "coastal naval yard")
-            } else {
-                let coast_radius = if yards.is_empty() && !has_buildings {
-                    START_MCV_COAST_MAX_DIST
-                } else {
-                    45
-                };
-                if let Some(site) = coastal_mcv_site(
-                    sim,
-                    view,
-                    rules,
-                    reach,
-                    Some(mcv.id),
-                    building_ty,
-                    mcv.cell,
-                    coast_radius,
-                    enemy_home,
-                    tuning.shore_check,
-                ) {
-                    (Some(site), "coastal naval yard")
-                } else if yards.is_empty() {
-                    (
-                        deployable_mcv_cell(
-                            sim,
-                            rules,
-                            reach,
-                            Some(mcv.id),
-                            building_ty,
-                            mcv.cell,
-                            0,
-                            12,
-                        )
-                        .or_else(|| {
-                            deployable_mcv_cell(
-                                sim,
-                                rules,
-                                reach,
-                                Some(mcv.id),
-                                building_ty,
-                                mcv.cell,
-                                0,
-                                28,
-                            )
-                        }),
-                        "home base rebuild",
-                    )
-                } else {
-                    ore_trip = true;
-                    (inland(), "extend build area")
-                }
-            }
-        } else if !yards.is_empty() {
-            if let Some(site) = inland() {
-                ore_trip = true;
-                (Some(site), "extend build area")
-            } else if let Some(site) = expansion_ore_site(
-                sim,
-                view,
-                memory,
-                rules,
-                state,
-                ground_route(sim, view, profiles, reach),
-                Some(mcv.id),
-                building_ty,
-                enemy_home,
-            ) {
-                ore_trip = true;
-                (Some(site), "remote ore expansion")
-            } else {
-                ore_trip = tuning.next_gen && yards.len()>=2;
-                (
-                    deployable_mcv_cell(
-                        sim,
-                        rules,
-                        reach,
-                        Some(mcv.id),
-                        building_ty,
-                        mcv.cell,
-                        0,
-                        10,
-                    ).filter(|&at| !tuning.next_gen || yards.len()<2 || yards.iter()
-                        .all(|yard| distance_sq(at,yard.cell) >= 12*12))
-                        .or_else(|| {
-                            // A redundant yard should extend usable territory.
-                            // Stay mobile if every direction is already covered.
-                            let anchor = yards.iter().min_by_key(|y|distance_sq(mcv.cell,y.cell))?;
-                            yard_site(sim,rules,reach,Some(mcv.id),building_ty,anchor.cell,14..=22,None,|at|
-                                yards.iter().all(|y|distance_sq(at,y.cell)>=12*12)
-                                && !view.contacts().any(|e|distance_sq(e.cell,at)<14*14))
-                        }),
-                    "backup construction yard",
-                )
-            }
+        // A failed naval search must not consume the truck or prevent a
+        // normal ore assignment. A new base after losing every yard is urgent.
+        let starting = yards.is_empty() && !has_buildings;
+        let coast = if !needs_coastal_yard {
+            None
+        } else if starting && can_here && here_reaches_water {
+            Some(mcv.cell)
         } else {
-            (
-                deployable_mcv_cell(
-                    sim,
-                    rules,
-                    reach,
-                    Some(mcv.id),
-                    building_ty,
-                    mcv.cell,
-                    0,
-                    12,
-                )
-                .or_else(|| {
-                    deployable_mcv_cell(
-                        sim,
-                        rules,
-                        reach,
-                        Some(mcv.id),
-                        building_ty,
-                        mcv.cell,
-                        0,
-                        28,
-                    )
-                }),
-                "home base rebuild",
+            coastal_mcv_site(
+                sim, view, rules, reach, Some(mcv.id), building_ty, mcv.cell,
+                if starting { START_MCV_COAST_MAX_DIST } else { 45 },
+                enemy_home, tuning.shore_check,
             )
+        };
+        let (dest, reason) = if let Some(site) = coast {
+            (Some(site), "coastal naval yard")
+        } else if yards.is_empty() {
+            let nearby = |radius| deployable_mcv_cell(
+                sim, rules, reach, Some(mcv.id), building_ty, mcv.cell, 0, radius,
+            );
+            (nearby(12).or_else(|| nearby(28)), "home base rebuild")
+        } else if let Some(site) = inland() {
+            ore_trip = true;
+            (Some(site), "extend build area")
+        } else if let Some(site) = expansion_ore_site(
+            sim, view, memory, rules, state, ground_route(sim, view, profiles, reach),
+            Some(mcv.id), building_ty, enemy_home,
+        ) {
+            ore_trip = true;
+            (Some(site), "remote ore expansion")
+        } else if tuning.next_gen {
+            // A crate or a finished factory can supply a vehicle between
+            // surveys. Keep it available for a fresh field or a ferry.
+            continue;
+        } else {
+            (deployable_mcv_cell(sim, rules, reach, Some(mcv.id), building_ty,
+                mcv.cell, 0, 10), "backup construction yard")
         };
 
         let Some(dest) = dest else {
@@ -1424,8 +1397,7 @@ pub(super) fn manage_mcv(
         let d_sq = distance_sq(mcv.cell, dest);
         let ready_to_deploy = can_here
             && (d_sq == 0
-                || (!ore_trip && !needs_coastal_yard && d_sq <= 6 * 6)
-                || (needs_coastal_yard && here_reaches_water && d_sq <= 6 * 6));
+                || (!ore_trip && (coast.is_none() || here_reaches_water) && d_sq <= 6 * 6));
         if ready_to_deploy {
             if super::super::logging_enabled() {
                 log.push(format!(
