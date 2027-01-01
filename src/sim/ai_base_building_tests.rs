@@ -589,14 +589,18 @@ fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {
 }
 
 #[test]
-fn only_an_opening_placement_wakes_the_adaptive_commander() {
-    for (frame, expected) in [(3599, 3599), (3600, 3620)] {
+fn opening_or_requested_placements_wake_the_adaptive_commander() {
+    for (frame, requested, expected) in [(3599, false, 3599), (3600, false, 3620), (3600, true, 3600)] {
         let (mut sim, rules, owner, yard, product) = exit_fixture();
         sim.session.set_binary_frame_for_test(frame);
         let house = sim.houses.get_mut(&owner).unwrap();
         house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
         house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
-        house.vera_commander_mut().unwrap().next_think = 3620;
+        let state = house.vera_commander_mut().unwrap();
+        state.next_think = 3620;
+        if requested {
+            state.wanted_building = rules.building_type_index("PLAIN");
+        }
         let mut effects = crate::sim::world::FrameEffects::default();
         assert_eq!(
             exit_building(&mut sim, &rules, yard, product, None, &mut effects),

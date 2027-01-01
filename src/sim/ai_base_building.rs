@@ -575,8 +575,23 @@ pub(crate) fn update_production_choices(
     let opening = opening_production(session, house, rules);
     // House production runs before the commander. A newly placed
     // structure wakes it later this frame, so wait for the fresh plan.
-    if opening && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.think_frames > 1)
-        && house.vera_commander().is_some_and(|state| state.next_think <= session.battle_frame()) {
+    if house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| {
+        t.next_gen && t.smart_macro && t.think_frames > 1
+    }) && house.vera_commander().is_some_and(|state| {
+        state.next_think <= session.battle_frame()
+            && (opening || state.wanted_building.is_some_and(|index| {
+                // An expensive opening can outlast the fast chooser. The
+                // requested structure is already on the map, but the next
+                // plan still names it until the commander runs this frame.
+                house.base_projection().buildings().iter().any(|&id| {
+                    substrate.entities.mission(id).is_some_and(|m| {
+                        m.effective().known() == Some(crate::sim::mission::MissionType::Construction)
+                    }) && substrate.entities.get(id)
+                        .and_then(|e| interner.object_type(e.type_ref(), rules))
+                        .is_some_and(|ty| ty.base_plan_type_index == index)
+                })
+            }))
+    }) {
         return;
     }
     if !opening && !rules.ra2() && (session.binary_frame() as i32) % 8 != 0 {
@@ -2497,7 +2512,10 @@ pub(crate) fn exit_building(
     let result = exit_building_placement(sim, rules, owner, ty, product, registry, effects);
     if result == BuildingExit::Placed
         && let Some(house) = sim.houses.get_mut(&owner)
-        && opening_production(&sim.session, house, rules)
+        && (opening_production(&sim.session, house, rules)
+            || (house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+                && house.vera_commander().and_then(|state| state.wanted_building)
+                    == Some(ty.base_plan_type_index)))
         && let Some(state) = house.vera_commander_mut()
     {
         state.next_think = sim.session.battle_frame();
