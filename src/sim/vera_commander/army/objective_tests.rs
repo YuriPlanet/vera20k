@@ -1953,7 +1953,7 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
         intercept::local(&f.sim, &f.rules, v, &f.profiles, &mut s, &mut o, &[&v.own[0]]);
         s.orders.get(&tank).map(|x| (x.kind, x.target))
     };
-    assert_eq!(decide(&v, false), Some((MOVE, cell_key((11,10)))));
+    assert_eq!(decide(&v, false), Some((CRUSH_MOVE, cell_key((11,10)))));
     assert_eq!(decide(&v, true), None);
     let mut attack = ArmyState::default();
     attack.wave.push(tank);
@@ -1961,7 +1961,7 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     v.seen[0].kind = Kind::Infantry;
     objective::engage(&f.sim, &f.rules, &v, &f.profiles, &mut attack, &mut orders,
         &[&v.own[0]], v.seen.iter());
-    assert_eq!(attack.orders[&tank].kind, MOVE);
+    assert_eq!(attack.orders[&tank].kind, CRUSH_MOVE);
     assert!(attack.wave.contains(&tank));
     v.seen = vec![f.enemy(flyer, "JET", (10, 12), 150)];
     assert_eq!(decide(&v, false), None, "a flying infantry profile is not a ground victim");
@@ -1973,6 +1973,14 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     assert_eq!(decide(&v, false), None);
     v.seen = vec![f.enemy(miner, "MINER", (13, 10), 700)];
     assert_eq!(decide(&v, false), Some((ATTACK, miner)));
+    let mut chase = ArmyState::default();
+    chase.orders.insert(tank, LastOrder { kind: ATTACK, target: miner, frame: v.frame });
+    let close = |v: &View| intercept::finishing_miner(
+        &f.sim, v, &f.profiles, &chase, &v.own[0], f.profiles.get(v.own[0].type_id).unwrap()
+    );
+    assert!(!close(&v));
+    v.seen[0].hp = 50;
+    assert!(close(&v));
     v.seen[0] = f.enemy(other, "MINER", (21, 10), 700);
     assert_eq!(decide(&v, false), None);
     v.own.push(Own { type_id: f.key("REF"), kind: Kind::Building, ..engineer_at(2,(17, 10)) });

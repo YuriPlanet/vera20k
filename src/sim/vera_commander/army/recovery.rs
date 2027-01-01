@@ -270,7 +270,7 @@ pub(in super::super) fn review(
         // admission threshold, but release it on full HP or lost ability.
         if *provider == id {
             return view.unit(id).is_some_and(|u| !u.in_team && !u.docked && u.hp > 0
-                && !captive(sim, id) && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp)
+                && !captive(sim, id) && profiles.get(u.type_id).is_some_and(|p| !p.deploys_into_refinery && u.hp < p.hp)
                 && rest::heals(sim, rules, id));
         }
         let Some(patient) = view.unit(id) else { return false };
@@ -540,7 +540,9 @@ pub(super) fn pull_back(
         // ordinary infantry and non-naval organic units out of repair bays.
         // A slow airborne bomber cannot disengage from anti-air fire
         // to regenerate. Preserve its run, including the staging leg.
-        if committed_bomber(p) { return None; }
+        // The refinery's own escape planner yields to the harvesting
+        // mission at shelter. Stopping for passive healing cancels deployment.
+        if committed_bomber(p) || p.deploys_into_refinery { return None; }
         if !u.docked && p.speed > 0 && rest::heals(sim, rules, u.id) {
             healers.insert(u.id);
         } else if p.flies || (p.organic && !p.naval)

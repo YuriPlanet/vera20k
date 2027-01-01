@@ -58,7 +58,7 @@ mod cooperation;
 mod formation;
 mod tasks;
 mod lifecycle;
-use crate::sim::commander_state::Duty;
+use crate::sim::commander_state::{CRUSH_MOVE, Duty};
 mod fronts;
 pub(super) mod oil_post;
 mod primary;
@@ -1461,7 +1461,11 @@ pub(crate) fn think_keeping(
     }
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
     note_strike_losses(view, memory, tuning, state, log);
-    state.orders.retain(|id, _| view.unit(*id).is_some());
+    state.orders.retain(|id, last| view.unit(*id).is_some_and(|u| {
+        last.kind != CRUSH_MOVE || (u.mission == Some(MissionType::Move)
+            && u.cell != decode_cell_key(last.target)
+            && frame.saturating_sub(last.frame) < 90)
+    }));
     // A queued expansion vehicle gets first pick of unassigned landing
     // craft. A shuttle already boarding an engineer stays with that crew.
     let mut transports: Vec<&Own> = view
@@ -2523,6 +2527,8 @@ pub(crate) fn think_keeping(
         let spare: Vec<_> = walkers.iter().copied()
             .filter(|u| !air_guard.contains(&u.id) && !defenders.iter().any(|d| d.id == u.id))
             .collect();
+        let help = intercept::protect_miners(sim, view, profiles, state, orders, &spare);
+        defenders.extend(help);
         let sent = intercept::local(sim, rules, view, profiles, state, orders, &spare);
         defenders.extend(sent);
     }

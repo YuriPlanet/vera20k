@@ -13,7 +13,7 @@ use crate::sim::intern::InternedId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lifecycle;
-use crate::sim::commander_state::Duty;
+use crate::sim::commander_state::{CRUSH_MOVE, Duty};
 type Cell = (u16, u16);
 
 // LastOrder distinguishes a dodge from a march even though both use Move.
@@ -590,6 +590,10 @@ impl<'a> Orders<'a> {
     /// the vehicle within the usual three-cell arrival tolerance.
     pub(super) fn move_to_exact(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
         self.move_exact(state, unit, cell, MOVE);
+    }
+
+    pub(super) fn crush_move(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
+        self.during(Duty::Engage, |o| o.move_exact(state, unit, cell, CRUSH_MOVE));
     }
 
     pub(super) fn dodge(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {

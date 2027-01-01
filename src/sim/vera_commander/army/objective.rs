@@ -329,9 +329,13 @@ pub(super) fn engage<'a>(
             if enemy.kind == Kind::Harvester {
                 miner_slots -= 1;
             }
+            if enemy.kind == Kind::Infantry && intercept::finishing_miner(sim, view, profiles, state, unit, p) {
+                orders.hold(unit.id);
+                continue;
+            }
             if intercept::run_over(sim, rules, view, profiles, unit, p, enemy) {
-                orders.move_to_exact(state, unit, enemy.cell);
-                if state.orders.get(&unit.id).is_some_and(|o| o.kind == MOVE && o.target == cell_key(enemy.cell)) {
+                orders.crush_move(state, unit, enemy.cell);
+                if state.orders.get(&unit.id).is_some_and(|o| o.kind == CRUSH_MOVE && o.target == cell_key(enemy.cell)) {
                     orders.assign_damage(enemy, i64::from(enemy.hp));
                     orders.hold(unit.id);
                     continue;

@@ -238,14 +238,15 @@ mod tests {
     #[test]
     fn recovery_uses_live_abilities_and_releases_at_full_health() {
         let rules = RuleSet::from_ini(&clear_ground_ini(
-            "[General]\nRepairRate=.016\n[VehicleTypes]\n0=SWIM\n1=SCOUT\n2=FLIER\n\
+            "[General]\nRepairRate=.016\n[VehicleTypes]\n0=SWIM\n1=SCOUT\n2=FLIER\n3=RIG\n\
+             [RIG]\nStrength=200\nSpeed=6\nSelfHealing=yes\nDeploysInto=WORKSITE\nResourceGatherer=yes\n\
              [SWIM]\nStrength=200\nOrganic=yes\nNaval=yes\nUnderwater=yes\nSpeed=6\nPrimary=Gun\nMovementZone=Water\nSpeedType=Float\n\
              [SCOUT]\nStrength=200\nSpeed=6\nPrimary=Gun\nEliteAbilities=SELF_HEAL\n\
              [FLIER]\nStrength=200\nSpeed=8\nPrimary=Gun\nJumpjet=yes\nSelfHealing=yes\n\
              [InfantryTypes]\n0=RANGER\n1=PLAIN\n[RANGER]\nSelfHealing=yes\nStrength=200\nSpeed=6\nPrimary=Gun\n\
              [PLAIN]\nStrength=200\nSpeed=6\nPrimary=Gun\n[Water]\nFloat=100%\n\
              [Gun]\nDamage=50\nRange=5\nROF=10\nProjectile=Shell\nWarhead=AP\n[Shell]\nAG=yes\n\
-             [BuildingTypes]\n0=PIER\n[PIER]\nNaval=yes\nUnitRepair=yes\nStrength=1000\nNumberOfDocks=1\n"
+             [BuildingTypes]\n0=PIER\n1=WORKSITE\n[WORKSITE]\nRefinery=yes\nStrength=200\n[PIER]\nNaval=yes\nUnitRepair=yes\nStrength=1000\nNumberOfDocks=1\n"
         )).unwrap();
         let mut sim = rival_arena_with_size(&rules, 7, 64);
         sim.intern_rule_type_ids(&rules);
@@ -274,6 +275,7 @@ mod tests {
             ("FLIER", 20),
             ("RANGER", 22),
             ("PLAIN", 24),
+            ("RIG", 26),
         ] {
             let id = sim
                 .spawn_object(name, "Russians", x, 21, 0, &rules)
@@ -298,6 +300,9 @@ mod tests {
         }
         let swimmer = units[1].id;
         let plain = units[5].id;
+        let rig = units[6].id;
+        assert!(heals(&sim, &rules, rig));
+        units[6].mission = Some(MissionType::Move);
         let mut view = huts_view(90, units, vec![]);
         view.owner = owner;
         let flier = &view.own[3];
@@ -314,6 +319,7 @@ mod tests {
                 Some(marker), |c| i64::from(danger && c == flier.cell)), Some(expected));
         }
         let mut state = ArmyState::default();
+        state.repair_queue.insert(rig, (rig, 60, (26, 21)));
         for (frame, hp) in [(90, 40), (120, 180), (150, 200)] {
             view.frame = frame;
             for u in &mut view.own {
@@ -341,6 +347,8 @@ mod tests {
                 }
             }
             assert!(!held.contains(&plain));
+            assert!(!held.contains(&rig) && !state.repair_queue.contains_key(&rig));
+            assert!(!state.orders.contains_key(&rig));
             assert_eq!(state.orders[&swimmer].target, yard);
             o.finish_tasks(&mut state, &mut vec![]);
         }

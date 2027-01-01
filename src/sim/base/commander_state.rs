@@ -109,6 +109,9 @@ pub struct LastOrder {
     pub frame: u32,
 }
 
+/// A short, committed vehicle move onto a crushable target.
+pub const CRUSH_MOVE: u8 = 48;
+
 /// An engineer's way to a bridge repair hut: the hut, where it stands,
 /// since when the engineer goes there, and the nearest it came to it
 /// (squared cells) and when.
@@ -898,6 +901,8 @@ impl CommanderState {
     fn held_by_task(&self, id: u64) -> bool {
         self.army.tasks.get(&id).is_some_and(|task| {
             task.duty == Duty::Service
+                || (task.duty == Duty::Engage && self.army.orders.get(&id)
+                    .is_some_and(|o| o.kind == CRUSH_MOVE))
                 || (task.duty == Duty::Crew && self.army.crew_wait.contains_key(&id))
         })
     }

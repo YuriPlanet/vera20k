@@ -97,6 +97,66 @@ pub(super) fn run_over(
         && (tank.invulnerable || !covered(view, profiles, hull, enemy))
 }
 
+// A low-health income unit already under fire is worth a few more
+// shots. A nearby infantryman must not turn that pursuit into a U-turn.
+pub(super) fn finishing_miner(
+    sim: &Simulation, v: &View, p: &Profiles, state: &ArmyState, tank: &Own, gun: &Profile,
+) -> bool {
+    let Some(last) = state.orders.get(&tank.id).filter(|o| o.kind == ATTACK) else { return false };
+    let Some(e) = v.contact(last.target) else { return false };
+    let Some(victim) = p.get(e.type_id) else { return false };
+    (e.kind == Kind::Harvester || victim.mobile_refinery || victim.deploys_into_refinery)
+        && !e.invulnerable && e.hp > 0 && i64::from(e.hp) * 4 <= i64::from(victim.hp)
+        && (0..=(gun.ground_range.clamp(0, 32) + 1).pow(2)).contains(&distance_sq(e.cell, tank.cell))
+        && gun.rate_vs(victim) > 0
+        && (sim.entities().attack_target_of(tank.id).and_then(|t| t.object_id()) == Some(e.id)
+            || v.frame.saturating_sub(last.frame) < 60)
+}
+
+// A miner can leave the base alarm radius during a chase. Use local
+// reserves against its actual pursuer, without recalling an attack wave.
+pub(super) fn protect_miners<'a>(
+    sim: &Simulation, v: &View, p: &Profiles, s: &mut ArmyState, o: &mut Orders<'_>, spare: &[&'a Own],
+) -> Vec<&'a Own> {
+    let mut sent = Vec::new();
+    let mut targets = Vec::new();
+    for e in v.contacts() {
+        let Some(id) = sim.entities().attack_target_of(e.id).and_then(|t| t.object_id()) else { continue };
+        if let Some(miner) = v.unit(id)
+            && !e.invulnerable && e.hp > 0 && !e.kind.building()
+            && (miner.kind == Kind::Harvester || p.get(miner.type_id).is_some_and(|h|
+                h.mobile_refinery || h.deploys_into_refinery))
+            && p.get(e.type_id).is_some_and(|g| distance_sq(e.cell, miner.cell)
+                <= (g.ground_range.clamp(1, 32) + 4).pow(2))
+        {
+            targets.push(e);
+        }
+    }
+    for e in targets {
+        let Some(victim) = p.get(e.type_id) else { continue };
+        let mut help: Vec<_> = spare.iter().copied().filter(|u| {
+            u.kind == Kind::Vehicle && !u.in_team && !u.docked && !u.deployed
+                && !o.held(u.id) && o.available_for(u.id, Duty::Defend)
+                && !out_with_attack(s, u.id)
+                && (s.guard.contains(&u.id) || oil_post::available(v, s, u))
+                && distance_sq(e.cell, u.cell) <= 22 * 22
+                && p.get(u.type_id).is_some_and(|gun| gun.speed > 0 && u.hp > gun.hp / 2
+                    && gun.passengers == 0 && !gun.flies && !gun.parasite && gun.rate_vs(victim) > 0
+                    && (distance_sq(e.cell, u.cell) <= gun.ground_range.clamp(1, 32).pow(2)
+                        || !covered(v, p, gun, e) && unit_reaches(sim, p, u, e.cell, 1)))
+        }).collect();
+        help.sort_by_key(|u| (distance_sq(u.cell, e.cell), u.id));
+        for unit in help.into_iter().take(2) {
+            o.during(Duty::Defend, |o| o.attack(s, &[unit], e));
+            if s.orders.get(&unit.id).is_some_and(|last| last.kind == ATTACK && last.target == e.id) {
+                o.hold(unit.id);
+                sent.push(unit);
+            }
+        }
+    }
+    sent
+}
+
 pub(super) fn local<'a>(
     sim: &Simulation,
     rules: &RuleSet,
@@ -189,10 +249,11 @@ pub(super) fn local<'a>(
             }
 
             if foot {
-                if !run_over(sim, rules, view, profiles, tank, hull, enemy) {
+                if finishing_miner(sim, view, profiles, state, tank, hull)
+                    || !run_over(sim, rules, view, profiles, tank, hull, enemy) {
                     continue;
                 }
-                orders.move_to_exact(state, tank, enemy.cell);
+                orders.crush_move(state, tank, enemy.cell);
             } else {
                 let close = tactics::can_fire_now(sim, rules, tank.id, enemy.id);
                 if (!close && (blocked || !home || d <= hull.ground_range.pow(2)))
@@ -232,7 +293,7 @@ pub(super) fn local<'a>(
                 }
             }
             if state.orders.get(&tank.id).is_some_and(|o| {
-                (foot && o.kind == MOVE && o.target == cell_key(enemy.cell))
+                (foot && o.kind == CRUSH_MOVE && o.target == cell_key(enemy.cell))
                     || (!foot
                         && ((o.kind == ATTACK && o.target == enemy.id)
                             || (o.kind == ATTACK_MOVE && o.target == cell_key(enemy.cell))))

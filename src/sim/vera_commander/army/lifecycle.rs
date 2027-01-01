@@ -367,7 +367,7 @@ pub(super) fn duty(state: &ArmyState, id: u64, kind: u8) -> Duty {
         WITHDRAW => Withdraw,
         INTERCEPT => Intercept,
         GUARD_AREA | WATCH_MOVE => Guard,
-        ATTACK | FIRE_CELL | STRIKE_ATTACK => Engage,
+        ATTACK | FIRE_CELL | STRIKE_ATTACK | CRUSH_MOVE => Engage,
         ENTER => Transport,
         CAPTURE | PLANT_C4 | DEPLOY_MCV => Objective,
         TEAM_RELIEF => Reinforce,
