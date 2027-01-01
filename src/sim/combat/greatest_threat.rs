@@ -1779,6 +1779,12 @@ pub(crate) struct ThreatScanOutcome {
 }
 
 impl ThreatScanOutcome {
+    /// Clear candidates from the previous scan as well as declining a
+    /// new target. Distributed fire can otherwise reuse those candidates.
+    pub(crate) fn on_hold() -> Self {
+        Self { collected: Some(Vec::new()), ..Self::default() }
+    }
+
     pub(crate) fn take_collected(&mut self) -> Option<Vec<DistributedFireCandidate>> {
         self.collected.take()
     }

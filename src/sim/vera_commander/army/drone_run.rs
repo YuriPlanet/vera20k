@@ -22,6 +22,7 @@ pub(super) fn valid_parasite_victim(sim: &Simulation, rules: &RuleSet, victim: &
                     core.health(),
                     ty,
                     sim.resolved_terrain(),
+                    sim.entities().parasite(victim.id).eater(),
                 )
                 .admits(false)
             })
@@ -366,7 +367,7 @@ mod tests {
             let Some(victim) = sim.entities().get(b) else {
                 break;
             };
-            if victim.parasite().eater() == Some(a) {
+            if sim.entities().parasite(b).eater() == Some(a) {
                 assert!(
                     actions
                         .iter()

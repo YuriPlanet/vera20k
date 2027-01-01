@@ -195,7 +195,7 @@ pub(crate) fn greatest_threat_for_entity(
         return super::greatest_threat::ThreatScanOutcome::default();
     };
     if fire_world.is_some_and(|w| vehicle_on_hold(w.houses, entity)) {
-        return super::greatest_threat::ThreatScanOutcome::default();
+        return super::greatest_threat::ThreatScanOutcome::on_hold();
     }
     // Dummy target: no current target when acquiring fresh.
     let snapshot = AttackerSnapshot {

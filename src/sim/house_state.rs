@@ -2009,6 +2009,21 @@ impl HouseState {
         )
     }
 
+    /// An external Forces owner takes over even between commander turns.
+    /// Replay has only the public holds, with no private tasks to cancel.
+    pub(crate) fn release_commander_holds(&mut self) {
+        if let Some(brain) = self.vera_commander_mut() {
+            let army = &mut brain.army;
+            army.insertions.clear();
+            army.tasks.retain(|id, task| {
+                use crate::sim::commander_state::Duty;
+                task.duty != Duty::Service
+                    && !(task.duty == Duty::Crew && army.crew_wait.contains_key(id))
+            });
+        }
+        self.recorded_holds.clear();
+    }
+
     pub(crate) fn recorded_holds(&self) -> &[u64] {
         &self.recorded_holds
     }

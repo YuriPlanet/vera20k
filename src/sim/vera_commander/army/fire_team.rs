@@ -690,7 +690,10 @@ mod tests {
             return;
         };
         let r = &retail.rules;
-        for (vera, seats, defend) in [(false, 0, true), (true, 0, false), (true, 4, false), (true, 5, true)] {
+        for (vera, seats, delivery, defend) in [
+            (false, 0, false, true), (true, 0, false, false), (true, 4, false, false),
+            (true, 5, false, true), (true, 5, true, false),
+        ] {
             let mut sim = rival_arena_with_size(r, 7, 96);
             sim.intern_rule_type_ids(r);
             sim.resolve_type_handles(r);
@@ -722,7 +725,15 @@ mod tests {
                 h.play_ai_profile(AiProfile::Adaptive, r, 0, 0);
                 assert!(h.plays_commander());
                 let army = &mut h.vera_commander_mut().unwrap().army;
-                if seats < 5 {
+                if delivery {
+                    let passenger = sim.entities().get(car).unwrap()
+                        .passenger_role().cargo().unwrap().passengers()[0];
+                    let army = &mut sim.houses_mut_for_test().get_mut(&owner).unwrap()
+                        .vera_commander_mut().unwrap().army;
+                    army.insertions.push(crate::sim::commander_state::Insertion {
+                        carrier: car, passenger, boarded: true, spy: true, ..Default::default()
+                    });
+                } else if seats < 5 {
                     army.crew_wait.insert(car, 0);
                     army.tasks.insert(car, crate::sim::commander_state::UnitTask {
                         duty: Duty::Crew, since: 0, confirmed: 0, resume_wave: None,

@@ -626,17 +626,24 @@ pub(super) fn manage_raids(
         let Some(u) = v.unit(r.carrier).filter(|u| !u.in_team) else {
             continue;
         };
-        // A vehicle ordered to a repair bay earlier in this update must
-        // not receive an unload or stop order from the raid as well.
-        if o.held(u.id) || o.held(r.passenger) {
-            s.insertions.push(r);
-            continue;
-        }
         let aboard = sim
             .entities()
             .get(u.id)
             .and_then(|e| e.passenger_role().cargo())
             .is_some_and(|c| c.passengers().contains(&r.passenger));
+        // Another order can own a driver's movement, but cannot keep
+        // a finished delivery alive. Check the actual cargo first.
+        if o.held(u.id) || o.held(r.passenger) {
+            if aboard {
+                r.boarded = true;
+                s.insertions.push(r);
+                continue;
+            }
+            if !r.boarded {
+                fire_team::cancel_pickup(s, o, rider, u.id);
+                continue;
+            }
+        }
         if !aboard && !r.boarded && p.get(u.type_id).is_some_and(fire_team::carrier) {
             fire_team::cancel_pickup(s, o, rider, u.id);
             continue;
@@ -647,12 +654,12 @@ pub(super) fn manage_raids(
                     // Don't pick the same pair for another failed trip on the
                     // first think after unloading. A home mechanic can form.
                     s.insertion_retry = s.insertion_retry.max(frame.saturating_add(450));
-                } else if !p.get(u.type_id).is_some_and(|p| p.flies)
-                    || transports::return_leg(v,p,u.cell,v.base_center) {
+                } else if !o.held(u.id) && (!p.get(u.type_id).is_some_and(|p| p.flies)
+                    || transports::return_leg(v,p,u.cell,v.base_center)) {
                     o.move_to(s, &[u], v.base_center);
                 }
                 o.hold(u.id);
-                if !r.spy
+                if !r.spy && !o.held(r.passenger)
                     && let Some(w) = rider
                     && v.contact(r.target).is_some_and(|e| {
                         v.enemies.contains(&e.owner)
@@ -1247,6 +1254,21 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         }],
         ..Default::default()
     };
+    let mut diverted = delayed.clone();
+    let mut diverted_orders = Orders::new(owner, 3, v.frame);
+    diverted_orders.hold(car);
+    manage_raids(&sim, &rules, &v, &p, None, &mut diverted, &mut diverted_orders, &[], &tuning, true);
+    assert_eq!(diverted.insertions.len(), 1);
+    let mut empty = sim.clone();
+    empty.entities_mut_for_test().get_mut(car).unwrap()
+        .passenger_role_mut_for_test().cargo_mut().unwrap().set_passengers_for_test(vec![]);
+    for boarded in [false, true] {
+        let mut ride = diverted.clone();
+        ride.insertions[0].boarded = boarded;
+        manage_raids(&empty, &rules, &v, &p, None, &mut ride, &mut diverted_orders, &[], &tuning, true);
+        assert!(ride.insertions.is_empty());
+        assert!(diverted_orders.groups().is_empty());
+    }
     let mut handed_off = sim.clone();
     assert_eq!(
         handed_off.claim_for_test(

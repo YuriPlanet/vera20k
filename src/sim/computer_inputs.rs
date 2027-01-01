@@ -1267,10 +1267,18 @@ mod tests {
         let mut viewer = live.clone();
         live.begin_action_capture().unwrap();
         viewer.play_computer_inputs().unwrap();
-        for (hold, changes) in [(true, 1), (true, 0), (false, 1)] {
+        for (hold, changes, ride) in [
+            (true, 1, false), (true, 0, false), (false, 1, false),
+            (true, 1, true), (true, 0, true), (false, 1, true), (true, 1, true),
+        ] {
             live.commander_turn_seed(owner);
             let mut state = live.houses[&owner].vera_commander().unwrap().clone();
-            if hold {
+            if ride {
+                state.army.insertions = vec![crate::sim::commander_state::Insertion {
+                    carrier: 7, passenger: 8, spy: true, boarded: true,
+                    released: (!hold).then_some(2), ..Default::default()
+                }];
+            } else if hold {
                 state.army.tasks.insert(7, UnitTask {
                     duty: Duty::Service, since: 1, confirmed: 1, resume_wave: None,
                 });
@@ -1292,6 +1300,12 @@ mod tests {
             assert_eq!(viewer.houses[&owner].holds_vehicle(7), hold);
             assert_eq!(live.action_world_hash(), viewer.action_world_hash());
         }
+        for sim in [&mut live, &mut viewer] {
+            assert!(sim.houses[&owner].holds_vehicle(7));
+            sim.claim_for_test("Computer1", vera20k_wasm_ext_abi::DOMAIN_FORCES as u8, &rules);
+            assert!(!sim.houses[&owner].holds_vehicle(7));
+        }
+        assert_eq!(live.action_world_hash(), viewer.action_world_hash());
     }
 
     #[test]

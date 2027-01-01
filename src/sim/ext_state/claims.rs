@@ -670,6 +670,14 @@ pub fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<Inte
     }
     // The bot seats' houses play the player's economy (RFC 0001 6j); a
     // load has only the claims to say which they are.
+    for index in claims.seat_indices() {
+        if claims.mask(index) & vera20k_wasm_ext_abi::DOMAIN_FORCES != 0
+            && let Some(&owner) = houses.order().get(index)
+            && let Some(house) = houses.get_mut(&owner)
+        {
+            house.release_commander_holds();
+        }
+    }
     houses.mark_bot_seats(claims.bot_indices());
     houses.seat_module_houses(claims.seat_indices())
 }
