@@ -199,6 +199,7 @@ fn collect_scenario_records(
             if let Some(max_players) = map.max_players {
                 record.player_capacity = record.player_capacity.min(i32::from(max_players));
             }
+            note_included_ui(&mut record, ini, Some(assets));
             records.push(record);
         }
         return Ok(records);
@@ -213,6 +214,7 @@ fn collect_scenario_records(
             &pkt,
             SkirmishScenarioSource::MissionsMdPkt,
             csf,
+            Some(assets),
             |file_name| archived_map_ini(assets, file_name, scan),
         );
     }
@@ -340,6 +342,7 @@ fn append_loose_pkt_records(
             &pkt,
             SkirmishScenarioSource::LoosePkt(file_name),
             csf,
+            Some(assets),
             |map_file| {
                 read_map_ini_for_metadata(&game_folder_file_in(ra2_dir, assets.mod_dir(), map_file))
                     .or_else(|| archived_map_ini(assets, map_file, scan))
@@ -391,6 +394,7 @@ fn append_loose_yro_records(
             &pkt,
             SkirmishScenarioSource::LooseYro(file_name),
             csf,
+            Some(manager),
             |map_file| archived_map_ini(manager, map_file, scan),
         );
     }
@@ -493,12 +497,33 @@ pub fn loose_map_record(
             return None;
         }
     }
-    Some(SkirmishScenarioRecord::concrete_from_ini(
+    let mut record = SkirmishScenarioRecord::concrete_from_ini(
         ordinal,
         SkirmishScenarioSource::LooseMap(file_name.clone()),
         &file_name,
         &ini,
-    ))
+    );
+    if !mpr {
+        note_included_ui(&mut record, ini, assets);
+    }
+    Some(record)
+}
+
+/// Only the UI marker follows includes here. Preserve the chooser's physical
+/// map title, modes, player limits and preview. MPR headers are already expanded.
+fn note_included_ui(
+    record: &mut SkirmishScenarioRecord,
+    ini: IniFile,
+    assets: Option<&AssetManager>,
+) {
+    let Some(assets) = assets else { return };
+    let options = crate::rules::ini_parser::directives::DirectiveOptions::production();
+    if !record.has_ui_module && options.expands_includes(&ini) {
+        record.has_ui_module = crate::rules::retail_sources::expand_ini_with_assets(
+            assets, ini, &record.file_name, options,
+        )
+        .is_ok_and(|(map, _)| map.ini.section(crate::map::ext_module_pack::UI_PACK).is_some());
+    }
 }
 
 /// Keep eligible map files in native enumeration order.
@@ -754,6 +779,7 @@ fn append_pkt_records<F>(
     pkt: &IniFile,
     source: SkirmishScenarioSource,
     csf: Option<&CsfFile>,
+    assets: Option<&AssetManager>,
     mut map_ini: F,
 ) where
     F: FnMut(&str) -> Option<IniFile>,
@@ -769,7 +795,9 @@ fn append_pkt_records<F>(
         let Some(map_ini) = map_ini(&entry.file_name) else {
             continue;
         };
-        records.push(entry.project(records.len(), source.clone(), &map_ini, csf));
+        let mut record = entry.project(records.len(), source.clone(), &map_ini, csf);
+        note_included_ui(&mut record, map_ini, assets);
+        records.push(record);
     }
 }
 
@@ -1044,6 +1072,26 @@ mod tests {
     }
 
     #[test]
+    fn copilot_included_ui_does_not_change_map_titles_or_player_limits() {
+        let game = TestDirectory::new("map-ui-includes");
+        let maps = TestDirectory::new("map-ui-downloaded");
+        let base = b"[Basic]\nName=Local\nMaxPlayers=4\n[Map]\nSize=0,0,64,64\n[$Include]\n0=Extra.ini\n";
+        game.write("Extra.ini", b"[Basic]\nName=Included\nMaxPlayers=8\n[VeraWasmUIPack]\n1=payload\n");
+        game.write("Local.yrm", base);
+        maps.write("Arena.map", base);
+        game.write("Pack.pkt", b"[MultiMaps]\n0=TEST\n[TEST]\nDescriptionText=Local\nMaxPlayers=4\n");
+        game.write("TEST.MAP", base);
+        let mut assets = AssetManager::from_loose_root_for_test(game.path());
+        let rows = skirmish_scenario_records_in(game.path(), &mut assets, None, Some(maps.path())).unwrap();
+        for name in ["Local.yrm", "Arena.map", "TEST.MAP"] {
+            let row = rows.iter().find(|map| map.file_name == name).unwrap();
+            assert!(row.has_ui_module, "{name}");
+            assert_eq!(row.display_name, "Local");
+            assert_eq!(row.max_players, Some(4));
+        }
+    }
+
+    #[test]
     fn copilot_probe_keeps_archive_precedence_and_reads_wrapped_maps() {
         use crate::map::source::test_support::make_new_format_mix_bytes;
         let game = TestDirectory::new("map-ui-precedence");
@@ -1184,6 +1232,7 @@ mod tests {
             &pkt,
             SkirmishScenarioSource::MissionsMdPkt,
             None,
+            None,
             bare_map_payload,
         );
         assert_eq!(records[0].display_name, "大仙防守");
@@ -1250,6 +1299,7 @@ mod tests {
             &retail_shaped_pkt(),
             SkirmishScenarioSource::MissionsMdPkt,
             None,
+            None,
             bare_map_payload,
         );
 
@@ -1274,6 +1324,7 @@ mod tests {
             &mut records,
             &pkt,
             SkirmishScenarioSource::LooseYro("long.yro".to_string()),
+            None,
             None,
             bare_map_payload,
         );
@@ -1373,6 +1424,7 @@ mod tests {
             &pkt,
             SkirmishScenarioSource::MissionsMdPkt,
             Some(&csf),
+            None,
             payloads,
         );
         let expected: [(&str, &str, Option<&str>, &[&str], Option<u8>, Option<u8>); 4] = [

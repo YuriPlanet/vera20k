@@ -292,13 +292,24 @@ pub(super) fn run(
         window.height as u32,
         &copilots_dirs,
     );
-    if devices.copilots.is_empty()
-        && !devices.other_automation
-        && (!before.automation_allowed() || request.changes.contains_key("AutomationAllowed"))
-    {
+    let depends_on_maps = devices.copilots.is_empty() && !devices.other_automation;
+    if depends_on_maps && !before.automation_allowed() {
         devices.other_automation = installed_map_ui(&config, &before, active.as_ref());
     }
-    let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
+    let (after, mut rows) = controls::edit(&before, &request.changes, &devices)?;
+    // Validate edits against what the player saw. Apply can change which map
+    // includes are active, or revoke the permission that kept the row visible.
+    if depends_on_maps && !after.automation_allowed()
+        && (before.automation_allowed() || before.ares() != after.ares()
+            || before.ra2_mode() != after.ra2_mode())
+    {
+        config.use_ra2_mode(after.ra2_mode());
+        let available = installed_map_ui(&config, &after, active.as_ref());
+        if available != devices.other_automation {
+            devices.other_automation = available;
+            rows = controls::edit(&after, &BTreeMap::new(), &devices)?.1;
+        }
+    }
     // Snapshot optional mod profile context read-only before `keyboard::edit`
     // consumes `active` (a packaged mod's prepared directory drops with it).
     let sync_profiles = before.play_profiles_enabled() && !request.changes.is_empty();
