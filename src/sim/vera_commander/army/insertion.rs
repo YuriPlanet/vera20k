@@ -28,17 +28,30 @@ pub(super) fn reserved(state: &ArmyState, id: u64) -> bool {
         .any(|r| r.passenger == id || (r.released.is_none() && r.carrier == id))
 }
 
+// Consume the last few cells of an approach as soon as the driver
+// arrives. A normal think interval can cost a stationary car its life.
+fn at_door(sim: &Simulation, owner: InternedId, s: &ArmyState, r: &Insertion) -> bool {
+    let Some(car) = sim.entities().get(r.carrier) else { return false };
+    let cell = (car.position.rx(), car.position.ry());
+    car.owner() == owner
+        && s.orders.get(&r.carrier).is_some_and(|o| o.kind == MOVE && o.target == cell_key(cell))
+        && sim.entities().get(r.target).is_some_and(|e|
+            distance_sq(cell, (e.position.rx(), e.position.ry())) <= 6 * 6)
+        && car.passenger_role().cargo().is_some_and(|c| c.passengers().contains(&r.passenger))
+}
+
 // Wake the owning commander for the first legal order after an unload.
 // The normal raid handler still validates the actual exit and the reward.
 pub(in super::super) fn just_delivered(sim: &Simulation, owner: InternedId, s: &ArmyState) -> bool {
     s.insertions.iter().any(|r| {
         r.spy && r.boarded && r.released.is_none() && r.target != 0
-            && sim.entities().get(r.passenger).is_some_and(|e| e.owner() == owner
+            && (at_door(sim, owner, s, r)
+            || sim.entities().get(r.passenger).is_some_and(|e| e.owner() == owner
                 && !sim.entities().in_limbo(r.passenger))
             && sim.entities().get(r.carrier).is_some_and(|e| e.owner() == owner
                 && e.passenger_role().cargo().is_some_and(|c| !c.passengers().contains(&r.passenger)))
             && sim.entities().mission(r.carrier)
-                .is_some_and(|m| m.current().known() == Some(MissionType::Unload))
+                .is_some_and(|m| m.current().known() == Some(MissionType::Unload)))
     })
 }
 
@@ -893,6 +906,9 @@ pub(super) fn manage_raids(
             }
             continue;
         }
+        if r.spy && r.boarded && at_door(sim, v.owner, s, &r) {
+            s.orders.remove(&r.carrier);
+        }
         let Some(u) = v.unit(r.carrier).filter(|u| !u.in_team) else {
             continue;
         };
@@ -1080,6 +1096,18 @@ pub(super) fn manage_raids(
             && let (Some(e), Some(at)) = (target, site)
         {
             if !r.spy && waiting && age < 180 && s.mode != Mode::Advance {
+                s.insertions.push(r);
+                continue;
+            }
+            // No turn is needed if the engine already prefers an exit
+            // within the last two cells and the passenger wins the race.
+            if r.spy && !air && distance_sq(u.cell, entrance(p, e, u.cell)) <= 9
+                && crate::sim::commander_bridge::passenger_exit(sim, u.id).is_some_and(|exit|
+                    distance_sq(exit, entrance(p, e, exit)) <= 4 && dash(exit, e.cell)
+                        && !o.blocks_ground_cell(exit, true)
+                        && reach_at(sim, MovementZone::Infantry, exit).is_some())
+            {
+                o.unload(u.id);
                 s.insertions.push(r);
                 continue;
             }

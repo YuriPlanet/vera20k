@@ -506,9 +506,12 @@ fn three_spies_earn_both_training_upgrades_and_research_in_parallel() {
     assert!(!h.veteran_units() && !h.veteran_infantry() && !h.has_lab_technology(side) && !can(&sim));
 
     let mut parallel = false;
+    let mut immediate = false;
     for tick in 0..1200 {
         advance(&mut sim);
         if tick % 30 == 0 || just_delivered(&sim, owner, &state) {
+            immediate |= tick % 30 != 0 && state.insertions.iter()
+                .any(|r| r.boarded && at_door(&sim, owner, &state, r));
             let out = step(&sim, &mut state);
             for c in out {
                 assert!(sim.apply_command("Americans", &c, Some(rules)));
@@ -532,6 +535,7 @@ fn three_spies_earn_both_training_upgrades_and_research_in_parallel() {
     }
     let h = &sim.houses()[&owner];
     assert!(parallel);
+    assert!(immediate, "a loaded car should wake the commander on arrival");
     assert!(h.veteran_units());
     assert!(h.veteran_infantry());
     assert!(h.has_lab_technology(side) && can(&sim));
