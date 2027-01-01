@@ -2460,19 +2460,16 @@ impl GameEntity {
 
     /// The Anims held in the fields `Simulation::notify_anim_pointer_expired`
     /// clears when an Anim expires: Object+88's parachute (the owner's
-    /// Detach710410 reaching5F6DA0), the Ares EMP sparkle, the Ares
-    /// attached-effect Anims (10058770) and its ParasiteClass's grapple Anim
-    /// (Anim4's holder announcement725A16..725A4C, PointerExpired
-    /// 62A484..62A490). A field one of those callbacks compares must be
-    /// named here and registered by [`EntityStore`](crate::sim::entity_store::EntityStore).
+    /// Detach710410 reaching5F6DA0), the Ares EMP sparkle and the Ares
+    /// attached-effect Anims (10058770). A field one of those callbacks
+    /// compares must be named here and registered by
+    /// [`EntityStore`](crate::sim::entity_store::EntityStore).
+    ///
+    /// The ParasiteClass grapple Anim (Anim4's holder announcement
+    /// 725A16..725A4C, PointerExpired 62A484..62A490) lives in the
+    /// [`EntityStore`](crate::sim::entity_store::EntityStore) parasite column
+    /// and is registered from that column, not here.
     pub fn held_anims(&self) -> impl Iterator<Item = u64> + '_ {
-        self.held_anims_except_parasite()
-    }
-
-    /// The Anims held in the fields [`Self::held_anims`] names except
-    /// the parasite grapple Anim, which lives in the parasite column
-    /// and is registered by the store from that column.
-    pub fn held_anims_except_parasite(&self) -> impl Iterator<Item = u64> + '_ {
         [
             self.parachute_animation(),
             self.emp_sparkle(),

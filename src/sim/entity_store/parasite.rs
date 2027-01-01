@@ -216,7 +216,7 @@ impl EntityStore {
                 .and_then(|class| class.grapple_anim());
             self.cols.indexes.note_anim_holders(
                 holder,
-                entity.held_anims_except_parasite(),
+                entity.held_anims(),
                 grapple_anim,
             );
         }

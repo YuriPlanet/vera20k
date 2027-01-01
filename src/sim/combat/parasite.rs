@@ -770,7 +770,6 @@ fn plan_expiry(
     expired: u64,
     rules: &RuleSet,
 ) -> Option<ReleasePlan> {
-    let owner_entity = substrate.entities.get(owner)?;
     let state = substrate.entities.parasite(owner).class()?;
     let victim = state.victim().filter(|&victim| victim == expired)?;
     // NPatch NPExt item 26 (#2957): a parasite whose victim dies in

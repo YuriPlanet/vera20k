@@ -52,7 +52,7 @@ impl Indexes {
         self.list_owned(id, entity);
         self.airborne.extend(airborne_entry(foot_air, id));
         self.anim_holders
-            .extend(entity.held_anims_except_parasite().map(|anim| (anim, id)));
+            .extend(entity.held_anims().map(|anim| (anim, id)));
         if let Some(anim) = grapple_anim {
             self.anim_holders.insert((anim, id));
         }
@@ -69,7 +69,7 @@ impl Indexes {
         if let Some(entry) = airborne_entry(foot_air, id) {
             self.airborne.remove(&entry);
         }
-        for anim in entity.held_anims_except_parasite() {
+        for anim in entity.held_anims() {
             self.anim_holders.remove(&(anim, id));
         }
         if let Some(anim) = grapple_anim {
@@ -162,7 +162,7 @@ impl EntityStore {
         self.cols
             .indexes
             .anim_holders
-            .extend(entity.held_anims_except_parasite().map(|anim| (anim, holder)));
+            .extend(entity.held_anims().map(|anim| (anim, holder)));
         Some(written)
     }
 
@@ -188,7 +188,7 @@ impl EntityStore {
             !crate::sim::live_read_check_enabled()
                 || (self
                     .par_select(|_, entity| {
-                        entity.held_anims_except_parasite().any(|held| held == anim)
+                        entity.held_anims().any(|held| held == anim)
                     })
                     .iter()
                     .all(|holder| holders.binary_search(holder).is_ok())

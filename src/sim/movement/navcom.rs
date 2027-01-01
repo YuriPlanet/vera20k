@@ -57,7 +57,7 @@ pub(crate) fn set_walk_destination_coord(
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    binary_frame: u32,
+    _binary_frame: u32,
     facts: ParasiteFacts,
 ) {
     let Some(kind @ (LocomotorKind::Walk | LocomotorKind::Mech)) =
@@ -510,7 +510,7 @@ fn set_track_destination(
     family: TrackFamily,
     destination: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    binary_frame: u32,
+    _binary_frame: u32,
     facts: ParasiteFacts,
 ) -> bool {
     // Drive4AFD5E calls FootIsParalyzed4DE770 before destination/map access,

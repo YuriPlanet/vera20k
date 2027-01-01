@@ -146,7 +146,7 @@ pub(crate) fn hover_move_to(
     on_bridge: bool,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    frame: u32,
+    _frame: u32,
     facts: crate::sim::entity_store::ParasiteFacts,
 ) -> HoverMoveTo {
     let paralyzed = facts.is_paralyzed();
