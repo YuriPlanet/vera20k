@@ -355,11 +355,11 @@ pub(crate) fn centroid(units: &[&Own]) -> Option<(u16, u16)> {
 /// reached the waypoint. Never let a lone scout tow the whole army.
 fn column_center(
     group: &[&Own],
-    step: (u16, u16),
-    target: (u16, u16),
+    state: &ArmyState,
     advancing: bool,
 ) -> Option<(u16, u16)> {
     let bulk = centroid(group)?;
+    let step = state.step;
     if !advancing || group.len() < 4 || distance_sq(bulk, step) <= 24 * 24 {
         return Some(bulk);
     }
@@ -371,7 +371,12 @@ fn column_center(
     if near.len() >= 3
         && near.len() * 4 >= group.len()
         && let Some(front) = centroid(&near)
-        && distance_sq(front, target) < distance_sq(bulk, target)
+        // On a detour the next turn can lead away from the objective. When
+        // the middle is empty, follow the column at the step instead of
+        // measuring progress from the gap between two groups.
+        && (distance_sq(front, state.target_cell) < distance_sq(bulk, state.target_cell)
+            || (!state.route.is_empty()
+                && group.iter().all(|u| distance_sq(u.cell, bulk) > 20 * 20)))
     {
         return Some(front);
     }
@@ -3592,7 +3597,7 @@ fn advance_with_team(
         .wave
         .retain(|id| group.iter().any(|unit| unit.id == *id));
     let on_route = tuning.next_gen && !new_way;
-    let Some(wave_center) = column_center(&group, state.step, target_cell, on_route) else {
+    let Some(wave_center) = column_center(&group, state, on_route) else {
         log.push("attack spent: none of its units are left, regrouping".to_owned());
         set_mode(state, Mode::Gather, frame);
         return;
@@ -3656,7 +3661,7 @@ fn advance_with_team(
         .collect();
     orders.attack_move(state, &away, state.rally);
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
-    let center = column_center(&group, state.step, target_cell, on_route).unwrap_or(wave_center);
+    let center = column_center(&group, state, on_route).unwrap_or(wave_center);
     if new_way
         && (tuning.next_gen || state.target.is_some())
         && let Some(way) = dangers

@@ -2054,3 +2054,28 @@ fn a_search_for_the_enemy_takes_the_ramp_and_keeps_its_way() {
         assert_eq!(*first.get_or_insert(state.route.clone()), state.route);
     }
 }
+
+#[test]
+fn a_split_column_takes_its_turn_even_when_the_detour_leads_away_from_the_target() {
+    let field = cliff_field();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (12, 10), 600)]);
+    let turn = (58, 42);
+    let next = (46, 10);
+    state.route = vec![turn, next];
+    state.via = Some(turn);
+    state.step = turn;
+    state.progress_distance = i32::MAX;
+    // Neither half is anywhere near the middle. The group at the turn is
+    // farther from the objective, but it has reached the path around the cliff.
+    for (i, unit) in view.own.iter_mut().enumerate() {
+        unit.cell = if i < 3 { turn } else { (6, 42) };
+    }
+    field.decide(&view, &mut state);
+    assert_eq!(state.via, Some(next));
+    assert_eq!(state.route, [next]);
+
+    // An unmoving group must still time out after the turn.
+    view.frame += STALL_FRAMES + 30;
+    field.issue_orders(&view, &mut state);
+    assert_eq!(state.mode, Mode::Retreat);
+}
