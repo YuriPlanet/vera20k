@@ -1577,6 +1577,9 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
       menuMusicVolume: 45,
     });
     await app.boot();
+    expect(app.isStartupChooserOpen()).toBe(true);
+    expect(app.menuMusicController.shouldPlay()).toBe(false);
+    await app.enterFullLauncherFromChooser();
     mocks.saveConfig.mockClear();
     expect(app.state.engine.menuMusicEnabled).toBe(true);
     expect(app.state.engine.menuMusicVolume).toBe(45);
