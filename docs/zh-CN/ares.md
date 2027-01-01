@@ -42,7 +42,7 @@ Ares=yes
 | **开启** | 每个游戏都是 Ares 游戏，如同其 mod 自带 `ares.mix`：INI 以 Ares 语法和 `[#include]` 加载，规则按 Ares 方式读取，Ares 也会作用于原版游戏。即使选择 **不使用模组**，安装中的 `ares.mix` 也会挂载，因此仅靠一张地图就能使用这一切。 |
 | **关闭** | `ares.mix` 保持不挂载，Ares 键不会开启 Ares。声明需要 Ares 的 mod 会被拒绝，并提示玩家选择自动或开启后重启。 |
 
-开启时，凡是 Ares 本身会改变的地方，原版游戏的玩法都会不同于 gamemd，例如[游戏性修复](ares-bugfixes.md)。`-SPAWN` 启动文件的 `[Settings] Ares=Auto|On|Off` 会替换该次启动的设置，`vera20k --probe --ares <setting>` 会报告此类启动对照的摘要。生效的启动策略在决定游戏时属于网络协议的一部分（[Networking](Networking.md#room-rules)）：关闭模式的玩家可与自动模式的玩家同玩原版游戏，仅当某个 Ares 键会为其开启 Ares 时才被拒绝。存档保留它启动时的答案。
+开启时，凡是 Ares 本身会改变的地方，原版游戏的玩法都会不同于 gamemd，例如[游戏性修复](ares-bugfixes.md)。`-SPAWN` 启动文件的 `[Settings] Ares=Auto|On|Off` 会替换该次启动的设置，`vera20k --probe --ares <setting>` 会报告此类启动对照的摘要。生效的启动策略在决定游戏时属于网络协议的一部分（[Networking](Networking.md#room-rules)）：关闭模式的玩家可与自动模式的玩家同玩原版游戏，仅当某个 Ares 键会为其开启 Ares 时才被拒绝。存档保留它启动时的答案。只有当游戏以相同方式（启用或不启用 Ares）读取 INI 时，存档才能载入；否则错误框会说明应改回哪个设置。
 
 存档不记录 Ares 能力；来自带已退役 `ares` 功能的旧构建的存档无法加载。
 

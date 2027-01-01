@@ -653,19 +653,19 @@ impl Simulation {
         };
         let firer_house = firer_entity.owner();
         let terrain = self.map.resolved_terrain.as_ref();
-        let held_height = self
-            .substrate
-            .entities
-            .get_with_status(held)
-            .and_then(|(entity, status)| {
-                entity.category().is_foot().then(|| {
-                    crate::sim::movement::air_movement::current_fly_height(
-                        entity,
-                        status.on_bridge(),
-                        terrain,
-                    )
-                })
-            });
+        let held_height =
+            self.substrate
+                .entities
+                .get_with_status(held)
+                .and_then(|(entity, status)| {
+                    entity.category().is_foot().then(|| {
+                        crate::sim::movement::air_movement::current_fly_height(
+                            entity,
+                            status.on_bridge(),
+                            terrain,
+                        )
+                    })
+                });
         if let Some(entity) = self.substrate.entities.get_mut(held)
             && let Some(lift) = entity.lift_if_stored_mut()
         {
@@ -871,8 +871,8 @@ impl Simulation {
     /// leaves with them, even when a tree on its own resists crush damage.
     ///
     /// Returns whether it came down on a Unit or a Building, which crashes
-    /// it. A bridge a hit changes reaches the frame's end through the damage
-    /// commit's navigation request.
+    /// it. A bridge a hit changes publishes synchronously and records the
+    /// bridge change for the tick result.
     pub(crate) fn dropped_impact(
         &mut self,
         id: u64,
