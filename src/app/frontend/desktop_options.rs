@@ -347,22 +347,40 @@ fn installed_map_ui(
     profile: &RetailOptionsProfile,
     active: Option<&mods::ActiveMod>,
 ) -> bool {
-    let folders = crate::map::source::game_folders(&config.paths.ra2_dir);
-    let maps = config.paths.downloaded_maps_dir();
-    if !crate::map::scenario_sources::loose_maps_have_ui(&folders, &maps) {
+    use crate::map::scenario_sources;
+    use crate::sim::ext_modules::MapUi;
+    let root = &config.paths.ra2_dir;
+    let loose = || {
+        let folders = crate::map::source::game_folders(root);
+        scenario_sources::loose_maps_have_ui(&folders, &config.paths.downloaded_maps_dir())
+    };
+    // Without a mod there is no imported client catalog. Avoid even opening
+    // the game archives on the common path with no client modules.
+    if active.is_none() && !loose() {
         return false;
     }
-    crate::app::spawn_probe::load_process_sources(
+    let Ok((mut assets, _resources)) = crate::app::spawn_probe::open_probe_assets(
         config,
-        profile.personal_rules(),
         RetailStartupOptions::default().media_archive_mode,
-        active.cloned(),
+        active,
         profile.ares(),
         profile.kratos(),
         profile.phobos(),
-        false,
-    )
-    .is_ok_and(|(assets, _, _)| crate::app::ui_modules::allows_map_ui(&assets))
+    ) else {
+        return false;
+    };
+    if assets.client_install().is_some() && assets.mod_dir().is_some() {
+        // The imported client has its own list, which replaces loose maps.
+        if !scenario_sources::list_skirmish_scenario_records_with_assets(root, &mut assets, None)
+            .is_ok_and(|records| records.iter().any(|map| map.has_ui_module))
+        {
+            return false;
+        }
+    } else if active.is_some() && !loose() {
+        return false;
+    }
+    crate::rules::retail_sources::select_ini(&assets, assets.ini_roots().rules())
+        .is_ok_and(|rules| MapUi::read(&rules.ini) != MapUi::No)
 }
 
 #[cfg(all(test, tests_app_frontend))]
