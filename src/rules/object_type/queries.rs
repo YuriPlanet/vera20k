@@ -2353,6 +2353,19 @@ impl ObjectType {
             self.voice_elite_weapon_attacks.clear();
             self.voice_elite_weapon_attack_suppressed.clear();
         }
+        // Rules passes store resolved cues when SOUNDMD was already fixed, and
+        // raw names when a fixture deferred sound binding. Reconcile both
+        // against the one catalog being bound now.
+        for voices in [
+            &mut self.voice_weapon_attacks,
+            &mut self.voice_elite_weapon_attacks,
+        ] {
+            for cue in voices {
+                *cue = cue
+                    .as_deref()
+                    .and_then(|name| sounds.get(name).map(|entry| entry.id.clone()));
+            }
+        }
         if crate::rules::ares_switch::ares_way() {
             self.ares_voice_repair = section
                 .and_then(|section| sounds.read_rules_reference(section, "VoiceRepair", None));
@@ -2513,6 +2526,7 @@ impl ObjectType {
             &self.voice_capture,
             &self.voice_pickup,
             &self.ares_voice_repair,
+            &self.phobos_voice_ifv_repair,
             &self.create_sound,
             &self.damage_sound,
             &self.crashing_sound,
