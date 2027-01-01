@@ -45,12 +45,18 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Zwillingsrohre feuern abwechselnd
 - Elite-Flak ist nicht mehr schwächer
 - Elite-Kraken jagen keine Flugzeuge mehr
+- Die Waffenwahl berücksichtigt eine IsLocomotor-Waffe im Sekundärslot und Panzer in Panzerbunkern
 
 ### Einheiten
 
 - Magnetron-Strahl endet außer Reichweite
 - Stopp lässt das Ziel des Magnetrons fallen
+- Der Griff des Magnetrons endet beim Zielwechsel des Schützen, nicht im Leerlauf
 - Angehobene Fahrzeuge: eigenes Tempo, kein Lärm
+- Über Wasser gehalten und zerstörte Schiffe explodieren statt zu sinken
+- Ein von der Brücke gehobenes Hover-Fahrzeug bleibt auswählbar
+- Das Anheben eines entladenden Fahrzeugs lässt es nicht mehr stecken
+- Zerstörbare Fahrzeuge, die im Magnetron-Strahl getötet werden, stürzen ab
 - Magnetrons heben keine Panzer aus Bunkern
 - Sammler finden auf Riesenkarten die nächste Raffinerie
 - Schwebe-Sammler parken nicht mehr vor der Fabrik
