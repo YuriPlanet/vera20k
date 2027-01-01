@@ -545,9 +545,10 @@ fn finish_concrete_death(
     // Phobos `0x737D57`: a `Crashable=` unit killed while a Magnetron holds
     // it is no longer lifted, so its impact crashes it. gamemd keeps `+0x6AD`,
     // and its Jumpjet lands and hands over to the hull's own locomotor with
-    // Health 0.
+    // Health 0. Phobos plays this as a vanilla fix; `fixes_original_bugs`
+    // takes the same branch.
     if category.is_unit()
-        && rules.phobos()
+        && rules.releases_lift_on_crashable_death()
         && world
             .object_type(type_id, rules)
             .is_some_and(|object| object.crashable)

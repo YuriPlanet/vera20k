@@ -66,6 +66,7 @@
 
 mod debris;
 
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::{Ability, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
@@ -892,6 +893,41 @@ pub(crate) fn dropped_bomb_water_death_location(
     })
 }
 
+/// `0x00737E2A..0x00737E32` (the warp check is the stock instruction at
+/// `0x00737E2A`, which a Phobos hook leaves in place): a unit standing on a
+/// bridge deck, or under [`RuleSet::explodes_ship_above_surface`] a Hover
+/// locomotor held by a locomotor warhead (`IsAttackedByLocomotor`, VERA's
+/// `lift().swap_active()`) or any other locomotor with `GetHeight() > 0`
+/// (`ObjectClass::GetHeight @ 0x005F5F40`), explodes instead of sinking.
+/// Phobos hook `0x737E2A` (`UnitClass_ReceiveDamage_Sinkable_BridgeOrHeight`,
+/// `src/Misc/Hooks.BugFixes.cpp`).
+fn ship_is_above_surface(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+) -> bool {
+    if !rules.explodes_ship_above_surface() {
+        return false;
+    }
+    if status.on_bridge() {
+        return true;
+    }
+    let hover = entity
+        .locomotor
+        .as_ref()
+        .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Hover);
+    if hover {
+        entity.lift().swap_active()
+    } else {
+        crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            resolved_terrain,
+        ) > 0
+    }
+}
+
 /// The ship-sinking gate of the Unit NowDead block
 /// (`UnitClass::ReceiveDamage @ 0x00737C90`, `0x00737DE2..0x00737E32`):
 /// `Naval=` (`+0xCCE`), not `Underwater=` (`+0xD69`) or `Organic=`
@@ -916,7 +952,7 @@ pub(crate) fn unit_sinks_on_death(
     rules: &RuleSet,
     unit_id: u64,
 ) -> bool {
-    let Some(entity) = entities.get(unit_id) else {
+    let Some((entity, status)) = entities.get_with_status(unit_id) else {
         return false;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -944,6 +980,7 @@ pub(crate) fn unit_sinks_on_death(
                 .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
         })
         && !entity.is_warping_in()
+        && !ship_is_above_surface(entity, status, resolved_terrain, rules)
 }
 
 /// What a dying unit shows, read before either animation is built.
