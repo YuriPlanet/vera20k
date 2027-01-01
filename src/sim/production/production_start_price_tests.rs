@@ -212,12 +212,7 @@ fn finish_history(start_before_plants: bool) {
     let early = start_before_plants.then(|| {
         let id = begin_refinery(&mut runtime, owner);
         assert_eq!(
-            runtime
-                .simulation
-                .entities()
-                .get(id)
-                .unwrap()
-                .production_start_price(),
+            runtime.simulation.entities().production_start_price(id),
             2000
         );
         let sim = &mut runtime.simulation;
@@ -234,12 +229,7 @@ fn finish_history(start_before_plants: bool) {
     let product = early.unwrap_or_else(|| begin_refinery(&mut runtime, owner));
     let price = if start_before_plants { 2000 } else { 600 };
     assert_eq!(
-        runtime
-            .simulation
-            .entities()
-            .get(product)
-            .unwrap()
-            .production_start_price(),
+        runtime.simulation.entities().production_start_price(product),
         price
     );
     if start_before_plants {
@@ -247,14 +237,7 @@ fn finish_history(start_before_plants: bool) {
         // SAV compatibility or replacing the runtime's map/resource admission.
         let saved = GameSnapshot::save(&runtime.simulation, 0, 0, "start quote", 0);
         let loaded = GameSnapshot::load(&saved).unwrap().sim;
-        assert_eq!(
-            loaded
-                .entities()
-                .get(product)
-                .unwrap()
-                .production_start_price(),
-            price
-        );
+        assert_eq!(loaded.entities().production_start_price(product), price);
         assert_eq!(
             begin_refinery(&mut runtime, owner),
             product,
@@ -329,13 +312,7 @@ fn finish_history(start_before_plants: bool) {
             .actually_placed(),
         "natural buildup must open the retained refinery"
     );
-    assert_eq!(
-        sim.entities()
-            .get(product)
-            .unwrap()
-            .production_start_price(),
-        price
-    );
+    assert_eq!(sim.entities().production_start_price(product), price);
     let miners = sim
         .entities()
         .iter_sorted()
@@ -353,9 +330,7 @@ fn finish_history(start_before_plants: bool) {
     let hash = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(product)
-        .unwrap()
-        .record_production_start_price(price + 1);
+        .set_production_start_price(product, price + 1);
     assert_ne!(
         sim.state_hash(),
         hash,
@@ -363,9 +338,7 @@ fn finish_history(start_before_plants: bool) {
     );
     sim.substrate
         .entities
-        .get_mut(product)
-        .unwrap()
-        .record_production_start_price(price);
+        .set_production_start_price(product, price);
     assert_eq!(sim.state_hash(), hash);
 }
 

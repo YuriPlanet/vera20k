@@ -76,8 +76,8 @@ pub(crate) fn building_free_unit_site(
                 house.uses_player_economy_or_combat_rules(session.rule_policy())
             });
             if human
-                && entity.production_start_price() != 0
-                && entity.production_start_price() <= rules.type_cost(object)
+                && entities.production_start_price(stable_id) != 0
+                && entities.production_start_price(stable_id) <= rules.type_cost(object)
             {
                 return None;
             }
