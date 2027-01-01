@@ -518,6 +518,22 @@ fn expect_air(v: &View, ps: &Profiles) -> bool {
         p.factory == Some(crate::rules::object_type::FactoryType::AircraftType)))
 }
 
+// Use the same threshold when ordering a vehicle and when boarding.
+// At long distance a ride saves time even before enemy aircraft arrive.
+fn road_trip(distance: i32, power: bool, air: bool) -> bool {
+    distance >= 35 * 35 || (power && air && distance > 18 * 18)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn reserve_a_vehicle_for_the_same_trip_the_engineer_will_take() {
+    assert!(!road_trip(17 * 17, true, true));
+    assert!(!road_trip(25 * 25, true, false));
+    assert!(road_trip(25 * 25, true, true));
+    assert!(!road_trip(25 * 25, false, true));
+    assert!(road_trip(40 * 40, true, false));
+}
+
 // Reserve one fast carrier for the trip. Its empty weapon may be the
 // only air cover available between unloading and capture.
 pub(in super::super) fn power_car(
@@ -526,11 +542,12 @@ pub(in super::super) fn power_car(
 ) -> Option<InternedId> {
     use super::super::supply;
     use crate::sim::ai_unit_choice::UnitChoiceKind;
-    if state.tech_ride.is_some() || !expect_air(v, ps) { return None; }
+    if state.tech_ride.is_some() { return None; }
+    let air = expect_air(v, ps);
     let foot = infantry_reach_near(sim,v.base_center)?;
     let site = v.tech.iter().filter(|&&(id,cell)| {
         let d = distance_sq(v.base_center,cell);
-        d > 18*18 && super::super::prefers_tech_power(sim,rules,v.owner,id,d)
+        road_trip(d, true, air) && super::super::prefers_tech_power(sim,rules,v.owner,id,d)
             && safe(v,cell) && !hut_given_up(state,id,v.frame)
             && !state.hut_trips.values().any(|t| t.hut==id)
             && (site_reach(sim,foot.zone(),cell)==Some(foot)
@@ -542,7 +559,7 @@ pub(in super::super) fn power_car(
         .map(|u|u.type_id).or_else(||supply::pending(sim,v)
             .find(|&id|ps.get(id).is_some_and(|p| p.kind==Kind::Engineer)))
         .or_else(||ps.production_candidates(UnitChoiceKind::Infantry).iter().find_map(|&(_,id,idx)|{
-            (ps.profile_at(idx).kind==Kind::Engineer
+            (air && ps.profile_at(idx).kind==Kind::Engineer
                 && roster.can_build(sim,rules,sim.interner().object_type(id,rules)?)).then_some(id)
         }))?;
     let fits = |id| ps.get(id).is_some_and(ground_car) && accepts(sim,rules,id,eng);
@@ -764,7 +781,7 @@ fn plan(
             let breach = (!walk).then(|| access::opening(sim, rules, view, foot, c)).flatten();
             let by_road = walk || breach.is_some();
             if (!by_road && reach::site_hut(sim, view, state, foot, c).is_some())
-                || (walk && dist < 35 * 35 && !(danger && rank == Some(0) && dist > 18 * 18))
+                || (walk && !road_trip(dist, rank == Some(0), danger))
                 || (!by_road && rank.is_none())
                 || !safe(view, c)
                 || hut_given_up(state, id, view.frame)
@@ -880,13 +897,15 @@ pub(super) fn manage_tech_ride(
         wait_for_rider(sim, rules, view, profiles, state, orders);
         // Do not walk out of boarding range when an escort is already
         // being supplied. An engineer in the field keeps the current job.
-        if expect_air(view, profiles) && let Some(foot) = infantry_reach_near(sim,view.base_center)
+        if let Some(foot) = infantry_reach_near(sim,view.base_center)
             && let Some(eng) = view.own.iter().find(|u|
                 u.kind == Kind::Engineer && !u.in_team && !u.docked && !orders.held(u.id)
                 && !state.hut_trips.contains_key(&u.id) && !state.boarding.contains_key(&u.id)
                 && !insertion::reserved(state,u.id) && !committed_to_trip(view,state,u)
                 && distance_sq(u.cell,view.base_center)<=12*12
-                && preferred_power(sim,rules,view,state,u,foot).is_some()
+                && preferred_power(sim, rules, view, state, u, foot).is_some_and(|id|
+                    view.tech.iter().any(|&(site, at)| site == id &&
+                        road_trip(distance_sq(u.cell, at), true, expect_air(view, profiles))))
                 && sim.production().factories().holders_insertion_ordered().any(|(_, f)|
                     f.owner() == view.owner && f.object().is_some_and(|obj|
                         profiles.get(obj.type_id).is_some_and(|p| ground_car(p) && p.hits_air())
