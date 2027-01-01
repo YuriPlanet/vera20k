@@ -71,7 +71,7 @@ pub(crate) struct Candidate {
     pub site: (i32, i32),
     /// The foundation's middle cell.
     pub center: (i32, i32),
-    /// The ore no refinery of the house serves within `ORE_RADIUS` of the middle.
+    /// Unserved ore near the middle, including discounted outpost trips where enabled.
     pub value: i64,
     /// Reference elevation for the open-site check. An outpost uses
     /// the site's own level. A construction yard uses its base level.
@@ -92,6 +92,7 @@ pub(crate) fn middle(cell: (u16, u16), ty: &crate::rules::object_type::ObjectTyp
 pub(crate) struct OreSites {
     /// Build anchors and the preferred base elevation, if any.
     yards: Vec<((i32, i32), Option<i32>)>,
+    refineries: Vec<(i32, i32)>,
     /// The middles of all its buildings.
     buildings: Vec<(i32, i32)>,
     /// 2D prefix sums (`(height + 1) * (width + 1)`) of ore-land cells in
@@ -325,6 +326,7 @@ impl OreSites {
         }
         Some(Self {
             yards,
+            refineries,
             buildings,
             ore_land_sums,
             total_unserved,
@@ -373,6 +375,57 @@ impl OreSites {
         total
     }
 
+    // A captured build anchor may only reach the edge of a field. Count
+    // longer trips at half value if they serve the same ground and shorten
+    // the haul. This never expands the area claimed for a future MCV.
+    fn outpost_bonus(&self, center: (i32, i32), zones: &ZoneMap) -> i64 {
+        const OUTER: i32 = 12;
+        let (cx, cy) = center;
+        let nearby = |&(x, y): &(i32, i32)| {
+            (cx - x).abs() <= BUILD_NEAR
+                && (cy - y).abs() <= BUILD_NEAR
+                && (cx - x).pow(2) + (cy - y).pow(2) <= BUILD_NEAR.pow(2)
+        };
+        if !self
+            .yards
+            .iter()
+            .any(|(pos, level)| level.is_none() && nearby(pos))
+            || self.refineries.iter().any(nearby)
+        {
+            return 0;
+        }
+        let zone_at = |x: i32, y: i32| zones.zone_at(x as u16, y as u16, MovementLayer::Ground);
+        let zone = zone_at(cx, cy);
+        if zone == ZONE_INVALID {
+            return 0;
+        }
+        let mut local = false;
+        let mut extra = 0;
+        for y in (cy - OUTER).max(self.y0)..=(cy + OUTER).min(self.y0 + self.height - 1) {
+            let row = (y - self.y0) as usize * (self.width + 1) as usize;
+            for x in (cx - OUTER).max(self.x0)..=(cx + OUTER).min(self.x0 + self.width - 1) {
+                let i = row + (x - self.x0) as usize;
+                let worth = self.sums[i + 1] - self.sums[i];
+                if worth == 0 {
+                    continue;
+                }
+                let d2 = (cx - x).pow(2) + (cy - y).pow(2);
+                if d2 > OUTER.pow(2) || zone_at(x, y) != zone {
+                    continue;
+                }
+                if d2 <= ORE_RADIUS.pow(2) {
+                    local = true;
+                } else if self.refineries.iter().all(|&(rx, ry)| {
+                    let old = i64::from(rx - x).pow(2) + i64::from(ry - y).pow(2);
+                    old.isqrt() > i64::from(d2.isqrt() + 3)
+                }) {
+                    extra += worth;
+                }
+            }
+        }
+        if local { extra / 2 } else { 0 }
+    }
+
     /// The sites for a `foundation` (width, height) whose middle lies within
     /// `SITE_REACH` of a yard on a matching level and whose worth is at least
     /// `min_value`, the best first (the most unserved ore, then the nearest
@@ -383,6 +436,7 @@ impl OreSites {
         foundation: (i32, i32),
         min_value: i64,
         goal: Option<(u16, u16)>,
+        outpost_zones: Option<&ZoneMap>,
     ) -> Vec<Candidate> {
         if self.total_unserved < min_value {
             return Vec::new();
@@ -471,7 +525,13 @@ impl OreSites {
                     }
                     let center = (cx, cy);
                     let site = (sx, sy);
-                    let value = self.value_at(center);
+                    let mut value = self.value_at(center);
+                    if value > 0
+                        && goal.is_none()
+                        && let Some(zones) = outpost_zones
+                    {
+                        value += self.outpost_bonus(center, zones);
+                    }
                     if value < min_value {
                         continue;
                     }

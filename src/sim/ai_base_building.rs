@@ -3778,6 +3778,7 @@ pub(crate) fn refinery_ore_site_and_value(
         crate::sim::ai_base_site::foundation_size(ty),
         min_value,
         goal,
+        harvest_zones.filter(|_| tuning.is_some_and(|t| t.next_gen)),
     );
     if candidates.is_empty() {
         return None;

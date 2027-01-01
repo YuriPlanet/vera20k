@@ -298,7 +298,7 @@ fn the_outpost_refinery_has_its_own_candidate_budget() {
         owner,
     )
     .unwrap();
-    let candidates = |goal| sites.candidates(terrain, (3, 3), super::SITE_MIN_VALUE, goal);
+    let candidates = |goal| sites.candidates(terrain, (3, 3), super::SITE_MIN_VALUE, goal, None);
     let global = candidates(None);
     assert_eq!(global.len(), super::MOST_TRIES);
     assert!(global.iter().all(|c| c.value > super::SPAWNER_VALUE));
@@ -444,6 +444,84 @@ fn a_distant_tech_repair_outpost_can_host_a_refinery() {
     let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(54, 32)]);
     sim.spawn_object("OUTPOST", "Russians", 47, 32, 0, &rules).unwrap();
     assert!(ore_site(&sim, &rules, owner).is_some());
+}
+
+#[test]
+fn captured_build_area_counts_only_reachable_unserved_fringe_ore() {
+    use super::{OreSites, OreWorld, ZoneMap};
+    let rules = ore_rules();
+    for kind in ["OUTPOST", "OIL"] {
+        let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(57, 32)]);
+        // A little local ore and a much larger patch just beyond seven cells.
+        place_tiberium_on_map(&mut sim, (52, 32), ResourceType::Ore, 5);
+        let center = (46, 32);
+        let ground = ZoneMap::new(vec![1; 64 * 64], None, 64, 64);
+        let read = |sim: &Simulation| {
+            OreSites::read(
+                &OreWorld {
+                    entities: &sim.substrate.entities,
+                    interner: &sim.interner,
+                    terrain: sim.map.resolved_terrain.as_ref().unwrap(),
+                    overlays: sim.map.overlay_grid.as_ref(),
+                    spawners: sim.terrain_objects.spawning_cells(),
+                    rules: &rules,
+                    harvest_zones: Some(&ground),
+                },
+                owner,
+            )
+            .unwrap()
+        };
+        assert_eq!(read(&sim).outpost_bonus(center, &ground), 0);
+        sim.spawn_object(kind, "Russians", 42, 32, 0, &rules)
+            .unwrap();
+        let legal = ore_site(&sim, &rules, owner).expect("the outpost can serve this field");
+        let sites = read(&sim);
+        assert!(
+            sites.value_at(middle(legal)) < super::SITE_MIN_VALUE,
+            "the old radius alone should not qualify {legal:?}"
+        );
+        let funded = crate::sim::commander_bridge::refinery_field_best_value(
+            &sim,
+            &rules,
+            owner,
+            rules.object("GAREFN").unwrap(),
+            super::SITE_MIN_VALUE,
+        );
+        assert!(
+            funded.is_some(),
+            "production must accept the placement opportunity"
+        );
+        assert!(sites.value_at(center) < super::SITE_MIN_VALUE);
+        let bonus = sites.outpost_bonus(center, &ground);
+        assert!(bonus >= super::SITE_MIN_VALUE);
+        let split = ZoneMap::new(
+            (0..64 * 64)
+                .map(|i| if i % 64 >= 54 { 2 } else { 1 })
+                .collect(),
+            None,
+            64,
+            64,
+        );
+        assert_eq!(sites.outpost_bonus(center, &split), 0);
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let score = |goal, zones| {
+            sites
+                .candidates(terrain, (3, 3), super::SITE_MIN_VALUE, goal, zones)
+                .into_iter()
+                .find(|c| c.center == center)
+                .map(|c| c.value)
+        };
+        assert_eq!(
+            score(None, Some(&ground)),
+            Some(sites.value_at(center) + bonus)
+        );
+        assert_eq!(score(None, None), None);
+        assert_eq!(score(Some((45, 31)), Some(&ground)), None);
+
+        sim.spawn_object("GAREFN", "Russians", 49, 28, 0, &rules)
+            .unwrap();
+        assert_eq!(read(&sim).outpost_bonus(center, &ground), 0);
+    }
 }
 
 #[test]
