@@ -2310,12 +2310,12 @@ fn a_known_gun_covers_the_nearest_edge_even_behind_the_base() {
 
 #[test]
 fn inland_power_and_labs_respect_a_remapped_carriers_actual_launch_range() {
-    for (land, reach) in [(0, true), (1, false)] {
+    for (land, child, reach) in [(0, 0, true), (1, 0, false), (0, 1, false)] {
         let rules = tech_rules_with_extra(false, &format!(
             "[VehicleTypes]\n0=DECK\n[AircraftTypes]\n0=PAYLOAD\n\
              [DECK]\nNaval=yes\nStrength=900\nPrimary=Flight\nSpawns=PAYLOAD\nSpawnsNumber=3\nLandTargeting={land}\n\
-             [PAYLOAD]\nStrength=50\nSpawned=yes\nMissileSpawn=yes\n\
-             [Flight]\nSpawner=yes\nRange=25\nProjectile=Guided\n[Guided]\nAG=yes\n"
+             [PAYLOAD]\nStrength=50\nLandTargeting={child}\nSpawned=yes\nMissileSpawn=yes\n\
+             [Flight]\nDamage=60\nWarhead=HE\nSpawner=yes\nRange=25\nProjectile=Guided\n[Guided]\nAG=yes\n"
         ));
         let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
         water_north(&mut sim, owner, 11);
@@ -2341,10 +2341,12 @@ fn a_sheltered_dock_wins_only_among_comparably_productive_sites() {
     let dock = |row, value| crate::sim::ai_ore_sites::Candidate {
         site: (30, row), center: (31, row + 1), value, yard_level: 0,
     };
-    let mut sites = [dock(15, 1000), dock(28, 980), dock(29, 900), dock(40, 899)];
-    shore.prefer_sheltered_docks(&mut sites, (3, 3));
-    assert_eq!(sites.map(|c| c.value), [900, 980, 1000, 899]);
-    let mut ties = [dock(40, 1000), dock(50, 990)];
-    shore.prefer_sheltered_docks(&mut ties, (3, 3));
-    assert_eq!(ties.map(|c| c.value), [1000, 990]);
+    let sites = [dock(12, 2000), dock(15, 1000), dock(28, 980), dock(29, 900), dock(40, 899)];
+    let admit = |c: &crate::sim::ai_ore_sites::Candidate| {
+        (c.site.1 > 12).then_some((30, c.site.1 as i16))
+    };
+    assert_eq!(shore.sheltered_dock(&sites, (3, 3), admit), Some(((30, 29), 900)));
+    let ties = [dock(40, 1000), dock(50, 990)];
+    assert_eq!(shore.sheltered_dock(&ties, (3, 3), admit), Some(((30, 40), 1000)));
+    assert_eq!(shore.sheltered_dock(&sites, (3, 3), |_| None), None);
 }

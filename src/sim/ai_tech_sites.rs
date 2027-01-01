@@ -243,16 +243,36 @@ impl Shore {
         self.range.saturating_add(1).saturating_sub(steps).max(0)
     }
 
-    /// Candidates arrive in descending order of ore value. Allow a
-    /// small loss in ore coverage to get a safer dock among eligible sites.
-    pub(crate) fn prefer_sheltered_docks(
+    /// Anchor the ore budget at the best *legal* site. Stop once a
+    /// sheltered site wins or the next site costs more than 10% of the ore.
+    pub(crate) fn sheltered_dock(
         &self,
-        sites: &mut [crate::sim::ai_ore_sites::Candidate],
+        sites: &[crate::sim::ai_ore_sites::Candidate],
         size: (i32, i32),
-    ) {
-        let Some(best) = sites.first().map(|c| c.value) else { return };
-        let end = sites.partition_point(|c| c.value >= best - best / 10);
-        sites[..end].sort_by_cached_key(|c| self.exposure(c.site, size));
+        admit: impl Fn(&crate::sim::ai_ore_sites::Candidate) -> Option<(i16, i16)>,
+    ) -> Option<((i16, i16), i64)> {
+        let mut floor = i64::MIN;
+        let mut least = i32::MAX;
+        let mut best = None;
+        for candidate in sites {
+            if candidate.value < floor {
+                break;
+            }
+            let exposure = self.exposure(candidate.site, size);
+            if exposure >= least {
+                continue;
+            }
+            let Some(site) = admit(candidate) else { continue };
+            if best.is_none() {
+                floor = candidate.value - candidate.value / 10;
+            }
+            best = Some((site, candidate.value));
+            least = exposure;
+            if least == 0 {
+                break;
+            }
+        }
+        best
     }
 
     /// The steps from cell (x, y) to the water; `u16::MAX` outside the
@@ -1102,9 +1122,7 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
                     let radius = if coordinated {
                         // The launcher may do no damage itself. Check its child
                         // and land targeting before counting a spawn weapon.
-                        crate::sim::ai_tower_caps::naval_launch(rules, kind)
-                            .map(|launch| launch.radius)
-                            .or_else(|| crate::sim::ai_tower_caps::land_fire_reach(rules, kind, ty))
+                        crate::sim::ai_tower_caps::coastal_fire_reach(rules, kind, ty)
                             .unwrap_or(0)
                     } else {
                         ship_reach(rules, kind)
@@ -1391,10 +1409,19 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     }
     let walls = tuning.tech_walls && !ty.cloning && !service && !generator;
     let scene = read_scene(test)?;
-    if generator && !strategic && !service
-        && scene.shore.as_ref().is_none_or(|shore| shore.range <= SHIP_RANGE)
-    {
-        return None;
+    if generator && !strategic && !service {
+        if scene.shore.as_ref().is_none_or(|shore| shore.range <= SHIP_RANGE) {
+            return None;
+        }
+        // A failed first yard can request a utility building specifically
+        // to extend construction range. Preserve that legal extension.
+        if crate::sim::commander_bridge::safe_shore_power(rules, ty)
+            && let Some(brain) = houses.get(&owner).and_then(|house| house.vera_commander())
+            && let Some((site, true)) =
+                crate::sim::ai_base_building::shore_yard_site(test, false, Some(&brain.memory))
+        {
+            return Some(site);
+        }
     }
     let size = foundation_size(ty);
     let build_anywhere =

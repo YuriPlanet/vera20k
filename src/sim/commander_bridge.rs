@@ -465,6 +465,7 @@ pub fn refinery_field_near(
         building,
         min_value,
         field_centers,
+        false,
     )
     .map(|(_, value)| value)
 }

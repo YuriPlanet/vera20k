@@ -3710,6 +3710,7 @@ pub(crate) fn refinery_ore_site(
         ty,
         min_value,
         None,
+        goal.is_none(),
     )
     .map(|(site, _)| site)
 }
@@ -3735,6 +3736,7 @@ pub(crate) fn refinery_ore_site_and_value(
     ty: &ObjectType,
     min_value: i64,
     mut field_centers: Option<&mut Vec<(u16, u16)>>,
+    choose_dock: bool,
 ) -> Option<((i16, i16), i64)> {
     use crate::sim::ai_ore_sites::{OreSites, OreWorld};
     if !crate::sim::commander_bridge::stationary_refinery(ty) {
@@ -3767,7 +3769,7 @@ pub(crate) fn refinery_ore_site_and_value(
         },
         owner,
     )?;
-    let mut candidates = sites.candidates(
+    let candidates = sites.candidates(
         terrain,
         crate::sim::ai_base_site::foundation_size(ty),
         min_value,
@@ -3827,25 +3829,28 @@ pub(crate) fn refinery_ore_site_and_value(
         ty,
     };
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
-    // Preserve the expansion reservation and the original
-    // ordering for ties. Prefer cover among similarly productive docks.
-    if field_centers.is_none() && tuning.is_some_and(|t| t.next_gen && t.tech_siting)
-        && let Some(shore) = crate::sim::ai_tech_sites::read_scene(&test).and_then(|s| s.shore)
-        && shore.range > crate::sim::ai_tech_sites::SHIP_RANGE
-    {
-        shore.prefer_sheltered_docks(&mut candidates, crate::sim::ai_base_site::foundation_size(ty));
-    }
-    // Normal placement stops on the first match. Expansion planning
-    // needs every field covered by an admitted candidate in this scan.
-    let mut first = None;
-    for candidate in candidates {
-        let Some(site) = test.admits_cached(
+    let admit = |candidate: &crate::sim::ai_ore_sites::Candidate| {
+        test.admits_cached(
             candidate.site.0,
             candidate.site.1,
             candidate.yard_level,
             Some(&providers),
             walls.as_ref(),
-        ) else { continue };
+        )
+    };
+    // Production estimates and explicit expansion reservations keep
+    // their original field and ore value.
+    if choose_dock && tuning.is_some_and(|t| t.next_gen && t.tech_siting)
+        && let Some(shore) = crate::sim::ai_tech_sites::read_scene(&test).and_then(|s| s.shore)
+        && shore.range > crate::sim::ai_tech_sites::SHIP_RANGE
+    {
+        let size = crate::sim::ai_base_site::foundation_size(ty);
+        return shore.sheltered_dock(&candidates, size, admit);
+    }
+    // Expansion planning needs every field covered by an admitted candidate.
+    let mut first = None;
+    for candidate in candidates {
+        let Some(site) = admit(&candidate) else { continue };
         first.get_or_insert((site, candidate.value));
         let Some(centers) = field_centers.as_deref_mut() else { break };
         centers.push(crate::sim::ai_ore_sites::middle((site.0 as u16, site.1 as u16), ty));
