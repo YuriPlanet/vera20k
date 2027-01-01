@@ -184,7 +184,7 @@ pub(super) fn strike_air(
         for object in &view.seen {
             let id = object.id;
             if claimed.contains(&id)
-                || (tuning.next_gen && air_pass::waiting(state, object, view.frame))
+                || (tuning.next_gen && air_pass::pending(state, object))
                 || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
                 || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
             {
@@ -259,6 +259,13 @@ pub(super) fn strike_air(
                 && distance_sq(object.cell, state.target_cell) <= 16 * 16
             {
                 score = score * 3 / 2;
+            }
+            if tuning.next_gen && let Some(jet) = profiles.get(ready[0].type_id) {
+                let chance = air_pass::estimate(sim, state, object, view.frame, profile, jet, ready[0].cell);
+                score = score * chance / 100;
+                if chance < 100 && (score <= 0 || i64::from(profile.cost.max(0)) * chance <= air.value * risk) {
+                    continue;
+                }
             }
             let score = priority(
                 profile,

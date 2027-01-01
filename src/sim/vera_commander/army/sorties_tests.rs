@@ -1227,7 +1227,7 @@ fn air_pass_waits_for_impact_then_offers_other_targets_to_both_planners() {
     air_pass::observe(&a.view, &a.profiles, &mut s, |jet, target| {
         (jet, target) == (1, 50)
     });
-    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame));
+    assert!(air_pass::pending(&s, &a.view.seen[0]));
     assert!(s.missed_strikes.is_empty());
     a.next_think(|j| {
         j.airborne = false;
@@ -1248,7 +1248,7 @@ fn air_pass_waits_for_impact_then_offers_other_targets_to_both_planners() {
         assert_eq!(copy.orders.get(&1).map(|o| o.target), Some(51));
     }
     let until = s.missed_strikes[&50].retry;
-    assert!(!air_pass::waiting(&s, &a.view.seen[0], until));
+    assert_eq!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], until, 0), 100);
     a.view.seen[0].hp -= 1;
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
     assert!(s.missed_strikes.is_empty());
@@ -1274,7 +1274,7 @@ fn air_pass_only_counts_a_loaded_return_after_a_real_escape() {
         a.view.seen[0].hp -= damage;
         a.view.seen[0].cell.0 += shift;
         air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
-        assert_eq!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame), expect);
+        assert_eq!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame, 0) < 100, expect);
     }
 }
 
@@ -1311,16 +1311,16 @@ fn air_pass_remembers_a_late_diversion_before_the_pilot_switches_targets() {
     air_pass::diverted(&a.view, &mut s, 1, 51);
     assert!(s.missed_strikes.is_empty());
     air_pass::diverted(&a.view, &mut s, 1, 50);
-    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 420));
+    assert!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame + 420, 0) < 100);
     a.view.seen[0].cell = (19, 12);
-    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 5000));
+    assert!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame + 5000, 0) < 100);
     // A scratch from a different fight does not slow an evasive sentry.
     a.view.seen[0].hp -= 30;
     a.view.frame += 5000;
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
-    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame));
+    assert!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame, 0) < 100);
     a.view.seen[0].cell = (40, 12);
-    assert!(!air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 5000));
+    assert_eq!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame + 5000, 0), 100);
     assert!(s.air_passes.is_empty());
 }
 
@@ -1335,7 +1335,7 @@ fn air_pass_credits_the_guided_shot_even_if_ammo_updates_later() {
     assert!(s.air_passes[&1].released.is_some());
     a.view.frame += 120;
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
-    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 1900));
+    assert!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame + 1900, 0) < 100);
 }
 
 #[test]
@@ -1352,9 +1352,54 @@ fn air_pass_a_brief_loss_of_sight_does_not_reset_a_confirmed_escape() {
     guard.cell = (19, 12);
     a.view.seen.push(guard);
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
-    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame));
+    assert!(air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame, 0) < 100);
     a.view.seen.clear();
     a.view.frame += 3000;
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
     assert!(s.missed_strikes.is_empty());
+}
+
+#[test]
+fn a_dodged_strike_lowers_expected_gain_but_can_still_be_the_best_use_of_a_jet() {
+    let (mut a, mut s) = air_pass_case();
+    a.next_think(|j| j.airborne = true);
+    a.view.seen[0].cell.0 += 4;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    air_pass::diverted(&a.view, &mut s, 1, 50);
+    s.orders.clear();
+    s.air_passes.clear();
+    a.view.seen[0].cell = (19, 12);
+    a.next_think(|j| j.airborne = false);
+    let chance = |splash| air_pass::hit_percent(&a.sim, &s, &a.view.seen[0], a.view.frame, splash);
+    assert!(0 < chance(0) && chance(0) < chance(2) && chance(2) < 100);
+    for air_routes in [false, true] {
+        let tuning = BrainTuning { next_gen: true, air_routes, ..BrainTuning::default() };
+        let mut copy = s.clone();
+        a.strike(&tuning, &mut copy);
+        assert_eq!(copy.orders.get(&1).map(|o| o.target), Some(50));
+    }
+    a.sees(51, "TANK", (28, 12));
+    for air_routes in [false, true] {
+        let tuning = BrainTuning { next_gen: true, air_routes, ..BrainTuning::default() };
+        let mut copy = s.clone();
+        a.strike(&tuning, &mut copy);
+        assert_eq!(copy.orders.get(&1).map(|o| o.target), Some(51));
+    }
+}
+
+
+#[test]
+fn a_fast_lookout_has_more_time_to_evade_a_distant_first_run() {
+    let (a, s) = air_pass_case();
+    let target = &a.view.seen[0];
+    let mut guard = a.profiles.get(target.type_id).unwrap().clone();
+    guard.detect_disguise = true;
+    guard.speed = 10;
+    let mut jet = a.profiles.get(a.view.own[0].type_id).unwrap().clone();
+    jet.splash = 0;
+    let chance = |from, p| air_pass::estimate(&a.sim, &s, target, a.view.frame, p, &jet, from);
+    assert!(chance((60, 12), &guard) < chance((18, 12), &guard));
+    let mut parked = guard.clone();
+    parked.speed = 0;
+    assert_eq!(chance((60, 12), &parked), 100);
 }

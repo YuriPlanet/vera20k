@@ -31,15 +31,51 @@ fn record(state: &mut ArmyState, pass: AirPass, frame: u32, delay: u32) {
     }
 }
 
-pub(super) fn waiting(state: &ArmyState, target: &Seen, frame: u32) -> bool {
-    state
-        .air_passes
-        .values()
+pub(super) fn pending(state: &ArmyState, target: &Seen) -> bool {
+    state.air_passes.values()
         .any(|p| p.target == target.id && p.released.is_some() && target.hp >= p.hp)
-        || state
-            .missed_strikes
-            .get(&target.id)
-            .is_some_and(|miss| unchanged(miss, target, frame))
+}
+
+/// Even on a first approach a moving unit or a free lookout may have
+/// time to clear the blast. Price only the final approach, not the full
+/// trip across the map. A point-blank diversion gives no such warning.
+pub(super) fn estimate(
+    sim: &Simulation, state: &ArmyState, target: &Seen, frame: u32,
+    victim: &Profile, jet: &Profile, from: (u16, u16),
+) -> i64 {
+    let history = hit_percent(sim, state, target, frame, jet.splash);
+    if history < 100 || victim.speed <= 0 || victim.kind.building() { return history; }
+    let moving = sim.entities().get(target.id).is_some_and(|e| e.navigation.nav_com().is_some());
+    let lookout = victim.detect_disguise && !victim.naval && !victim.flies
+        && sim.entities().attack_target_of(target.id).is_none();
+    if !moving && !lookout { return 100; }
+    let warning = (isqrt(distance_sq(from, target.cell)) - jet.ground_range.clamp(1, 64)).clamp(0, 10);
+    let ticks = i64::from(warning) * sorties::JET_TILE_FRAMES / 4;
+    let pace = super::super::harvester_route::frames_per_cell(victim.speed).max(1);
+    let clear = (ticks * 100 / pace - i64::from(jet.splash.max(0))).clamp(0, 4);
+    100 - clear * if lookout { 10 } else { 5 }
+}
+
+fn previous_miss<'a>(state: &'a ArmyState, target: &Seen, frame: u32) -> Option<&'a MissedStrike> {
+    state.missed_strikes.get(&target.id).filter(|m| unchanged(m, target, frame))
+}
+
+/// Estimated fraction of the payoff, in percent. A unit that got clear
+/// of the last run is a harder shot than one that stood still. A wider
+/// blast or a target that has stopped improves the next attempt. These
+/// are planning weights, never a roll or a change to weapon accuracy.
+pub(super) fn hit_percent(
+    sim: &Simulation, state: &ArmyState, target: &Seen, frame: u32, splash: i32,
+) -> i64 {
+    let Some(miss) = previous_miss(state, target, frame) else { return 100 };
+    let moving = sim.entities().get(target.id).is_some_and(|e| e.navigation.nav_com().is_some());
+    let base = match (miss.escaped_from.is_some(), moving) {
+        (true, true) => 15,
+        (true, false) => 25,
+        (false, true) => 40,
+        (false, false) => 55,
+    };
+    base + 10 * i64::from(splash.clamp(0, 3))
 }
 
 // Observe the final attack order, including a direct retarget, before a

@@ -110,7 +110,7 @@ pub(super) fn plan<'a>(
     let mut options = Vec::new();
     for object in &view.seen {
         if claimed.contains(&object.id)
-            || (tuning.next_gen && air_pass::waiting(state, object, view.frame))
+            || (tuning.next_gen && air_pass::pending(state, object))
             || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
             || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, object.id))
         {
@@ -158,6 +158,10 @@ pub(super) fn plan<'a>(
                 .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
             super::super::national::strike_health(sim, rules, object, first)
         } else { i64::from(object.hp.max(1)) };
+        let chance = if tuning.next_gen {
+            air_pass::estimate(sim, state, object, view.frame, profile, lead, from)
+        } else { 100 };
+        worth = worth * chance / 100;
         let whole = broken(worth, sortie, hp);
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
         let rank = strikes::priority(
@@ -171,7 +175,7 @@ pub(super) fn plan<'a>(
             && blocks_advance(view, profiles, object, profile, sortie) {
             (4, rank.1)
         } else { rank };
-        options.push((rank, object, worth, sortie, profile));
+        options.push((rank, object, worth, sortie, profile, chance));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
     // Pre-collect remembered anti-aircraft objects once instead of scanning
@@ -189,7 +193,7 @@ pub(super) fn plan<'a>(
     let mut best: Option<((u8, i64), StrikePlan<'a>)> = None;
     let mut support_strike: Option<StrikePlan<'a>> = None;
     let push = support::Push::current(view,state,profiles,tuning);
-    for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
+    for &(_, object, worth, sortie, profile, chance) in options.iter().take(PLAN_TARGETS) {
         let meet = if tuning.next_gen {
             intercept_point(sim, view, from, object, profile)
                 .filter(|&at| !strikes::strike_spared(view, at, splash, marks))
@@ -262,7 +266,7 @@ pub(super) fn plan<'a>(
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
         // A priority bonus can rank profitable strikes. It cannot pay
         // for a lost airframe, especially on a partial hit.
-        if tuning.next_gen && !pays(profile.cost, damage, hp, loss) {
+        if tuning.next_gen && !pays(profile.cost, damage, hp, loss.saturating_mul(100) / chance) {
             continue;
         }
         let required = loss.saturating_mul(1 + marks.len() as i64);
@@ -675,7 +679,7 @@ pub(super) fn fly(
                 }
                 let p = profiles.get(e.type_id)?;
                 if (p.teleport_move && p.speed > 0) || p.kind == Kind::Other || p.flies
-                    || air_pass::waiting(state, e, view.frame)
+                    || air_pass::pending(state, e)
                     || jet.rate_vs(p) <= 0 || jet.direct_load[p.armor] < e.hp
                     || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
                     || bridges::spare_site(sim, rules, view, profiles, state, e)
@@ -685,7 +689,9 @@ pub(super) fn fly(
                     || strikes::air_marks(state, view.frame).any(|c|
                         distance_sq(c, e.cell) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS)
                 { return None; }
-                Some((std::cmp::Reverse(run.net(e, p)?), distance, e.id))
+                let chance = air_pass::estimate(sim, state, e, view.frame, p, jet, unit.cell);
+                let net = run.net(e, p)? - i64::from(p.cost.max(1)) * (100 - chance) / 100;
+                (net > 0).then_some((std::cmp::Reverse(net), distance, e.id))
             }).min();
             if let Some((_, _, id)) = alternative {
                 if tuning.air_lessons {
