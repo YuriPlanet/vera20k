@@ -2702,7 +2702,7 @@ fn exit_building_placement(
                             owner,
                             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
                         );
-                        crate::sim::ai_tech_sites::tech_site(&test, control)
+                        crate::sim::ai_tech_sites::preferred_site(&test, control)
                     })
             })
         };
@@ -2783,7 +2783,11 @@ fn exit_building_placement(
             &sim.houses, &sim.house_alliances, &sim.interner, rules, owner, ty, sim.session.battle_frame(),
         );
         let exposed = |at: (i16, i16)| fire.covers((i32::from(at.0), i32::from(at.1)));
-        let needs_open_site = locked_wall_site.is_none()
+        // An admitted ore site has already been compared with other
+        // legal docks in the intended field. A general search could move
+        // a reserved refinery to the main base on a different island.
+        let ore_dock = vera_site.is_some() && crate::sim::commander_bridge::stationary_refinery(ty);
+        let needs_open_site = locked_wall_site.is_none() && !ore_dock
             && (vera_site.is_none() || exposed(site))
             && (exposed(site) || building_site_invalid || touches_tech_wall || retry_shipyard
                 || near_pending_refinery(&sim.houses, owner, sim.session.battle_frame(), rules, ty, site));
@@ -3710,7 +3714,7 @@ pub(crate) fn refinery_ore_site(
         ty,
         min_value,
         None,
-        goal.is_none(),
+        true,
     )
     .map(|(site, _)| site)
 }
@@ -3838,14 +3842,16 @@ pub(crate) fn refinery_ore_site_and_value(
             walls.as_ref(),
         )
     };
-    // Production estimates and explicit expansion reservations keep
-    // their original field and ore value.
+    // Score actual placement only. The planner needs the original
+    // unserved value and every eligible expansion center.
     if choose_dock && tuning.is_some_and(|t| t.next_gen && t.tech_siting)
-        && let Some(shore) = crate::sim::ai_tech_sites::read_scene(&test).and_then(|s| s.shore)
-        && shore.range > crate::sim::ai_tech_sites::SHIP_RANGE
+        && let Some(scene) = crate::sim::ai_tech_sites::read_scene(&test)
     {
+        let guns = crate::sim::ai_tech_sites::land_fire(
+            houses, alliances, interner, rules, owner, ty, session.battle_frame(),
+        );
         let size = crate::sim::ai_base_site::foundation_size(ty);
-        return shore.sheltered_dock(&candidates, size, admit);
+        return crate::sim::ai_tech_sites::ranked_dock(&scene, &guns, &candidates, size, admit);
     }
     // Expansion planning needs every field covered by an admitted candidate.
     let mut first = None;
@@ -3893,10 +3899,15 @@ fn safe_factory_site(
     site: (i16, i16),
 ) -> Option<(i16, i16)> {
     let named = |list: &[String]| list.iter().any(|id| id.eq_ignore_ascii_case(&ty.id));
-    if site == (0, 0) || !(named(&rules.shipyard_types) || named(&rules.build_weapons_types)) {
+    let house = houses.get(&owner)?;
+    let factory = if house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen) {
+        ty.factory_type() == Some(FactoryType::UnitType)
+    } else {
+        named(&rules.shipyard_types) || named(&rules.build_weapons_types)
+    };
+    if site == (0, 0) || !factory {
         return None;
     }
-    let house = houses.get(&owner)?;
     if !house.plays_commander()
         || !house
             .ai_rules(rules)
@@ -3991,6 +4002,9 @@ fn safe_factory_site(
         owner,
         Some(provider_bounds),
     );
+    let fire = crate::sim::ai_tech_sites::land_fire(
+        houses, alliances, interner, rules, owner, ty, session.battle_frame(),
+    );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
     let center = (i32::from(center.0), i32::from(center.1));
     let center_level = test.level(center.0, center.1);
@@ -4001,7 +4015,7 @@ fn safe_factory_site(
                     continue;
                 }
                 let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
-                if !under_fire((x, y))
+                if !under_fire((x, y)) && !fire.covers((x, y))
                     && let Some(safe) =
                         test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
                 {

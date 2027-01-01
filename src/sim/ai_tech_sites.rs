@@ -243,38 +243,6 @@ impl Shore {
         self.range.saturating_add(1).saturating_sub(steps).max(0)
     }
 
-    /// Anchor the ore budget at the best *legal* site. Stop once a
-    /// sheltered site wins or the next site costs more than 10% of the ore.
-    pub(crate) fn sheltered_dock(
-        &self,
-        sites: &[crate::sim::ai_ore_sites::Candidate],
-        size: (i32, i32),
-        admit: impl Fn(&crate::sim::ai_ore_sites::Candidate) -> Option<(i16, i16)>,
-    ) -> Option<((i16, i16), i64)> {
-        let mut floor = i64::MIN;
-        let mut least = i32::MAX;
-        let mut best = None;
-        for candidate in sites {
-            if candidate.value < floor {
-                break;
-            }
-            let exposure = self.exposure(candidate.site, size);
-            if exposure >= least {
-                continue;
-            }
-            let Some(site) = admit(candidate) else { continue };
-            if best.is_none() {
-                floor = candidate.value - candidate.value / 10;
-            }
-            best = Some((site, candidate.value));
-            least = exposure;
-            if least == 0 {
-                break;
-            }
-        }
-        best
-    }
-
     /// The steps from cell (x, y) to the water; `u16::MAX` outside the
     /// window or with no water in it.
     pub(crate) fn steps(&self, x: i32, y: i32) -> i32 {
@@ -319,6 +287,54 @@ pub(crate) fn gap_between(at: (i32, i32), size: (i32, i32), other: &Keep) -> i32
     let across = (other.at.0 - (at.0 + size.0)).max(at.0 - (other.at.0 + other.size.0));
     let down = (other.at.1 - (at.1 + size.1)).max(at.1 - (other.at.1 + other.size.1));
     across.max(down)
+}
+
+/// The shore is a possible firing position, even on a tiny island.
+/// A weapon in range now is a much greater risk. Neither makes a legal
+/// site disappear when the whole build area is exposed.
+fn placement_score(
+    scene: &Scene,
+    guns: &LandFire,
+    at: (i32, i32),
+    size: (i32, i32),
+    room: bool,
+) -> i64 {
+    let middle = (at.0 + size.0 / 2, at.1 + size.1 / 2);
+    let clearance = scene.threats.iter().chain(&scene.raids)
+        .map(|&t| distance(middle, t) - distance(scene.center, t)).min().unwrap_or(0);
+    let risk = guns.coverage(at).min(4) as i64;
+    score(scene, at, size, room)
+        + 45 * i64::from(clearance.clamp(0, 32))
+        - exposure_penalty(scene, middle).min(2400)
+        - 2400 * risk
+}
+
+/// Compare only the candidate field supplied by the ore planner. An
+/// explicit outpost destination has already restricted that search.
+/// A ten percent loss of ore costs 600 points, the shore penalty for
+/// ten cells. Keep the original order for ties.
+pub(crate) fn ranked_dock(
+    scene: &Scene,
+    guns: &LandFire,
+    sites: &[crate::sim::ai_ore_sites::Candidate],
+    size: (i32, i32),
+    admit: impl Fn(&crate::sim::ai_ore_sites::Candidate) -> Option<(i16, i16)>,
+) -> Option<((i16, i16), i64)> {
+    let mut full = None;
+    let mut best = None;
+    let mut highest = i64::MIN;
+    for candidate in sites {
+        let value = candidate.value;
+        let baseline = full.unwrap_or(value).max(1);
+        let ore = (i128::from(value) * 6000 / i128::from(baseline)) as i64;
+        let points = ore + placement_score(scene, guns, candidate.site, size, false);
+        if points > highest && let Some(site) = admit(candidate) {
+            full.get_or_insert(value);
+            best = Some((site, value));
+            highest = points;
+        }
+    }
+    best
 }
 
 /// The worth of a site at top-left `at` for a foundation of `size` in
@@ -1140,6 +1156,8 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
             } else if !remembered.lost
                 && frame.saturating_sub(remembered.seen) <= RAID_FRAMES
                 && distance(cell, center) <= RAID_NEAR
+                && (!coordinated || kind.is_none_or(|u| !u.naval ||
+                    crate::sim::ai_tower_caps::coastal_fire_reach(rules, u, ty).is_some()))
             {
                 scene.raids.push(cell);
             }
@@ -1322,13 +1340,17 @@ pub(crate) struct LandFire {
 
 impl LandFire {
     pub(crate) fn covers(&self, (left, top): (i32, i32)) -> bool {
-        self.guns.iter().any(|&((x, y), range)| {
+        self.coverage((left, top)) != 0
+    }
+
+    fn coverage(&self, (left, top): (i32, i32)) -> usize {
+        self.guns.iter().filter(|&&((x, y), range)| {
             let nearest = (
                 x.clamp(left, left + self.size.0.max(1) - 1),
                 y.clamp(top, top + self.size.1.max(1) - 1),
             );
             distance(nearest, (x, y)) <= range
-        })
+        }).take(4).count()
     }
 }
 
@@ -1355,7 +1377,11 @@ pub(crate) fn land_fire(
                 continue;
             }
             if let Some(gun) = interner.object_type(e.type_id, rules)
-                && let Some(range) = crate::sim::ai_tower_caps::land_fire_reach(rules, gun, ty)
+                && let Some(range) = if gun.naval {
+                    crate::sim::ai_tower_caps::coastal_fire_reach(rules, gun, ty)
+                } else {
+                    crate::sim::ai_tower_caps::land_fire_reach(rules, gun, ty)
+                }
             {
                 result.guns.push(((i32::from(e.cell.0), i32::from(e.cell.1)), range));
             }
@@ -1364,63 +1390,68 @@ pub(crate) fn land_fire(
     result
 }
 
-/// VERA improvement (`TechSiting=`): the site of tech building `test.ty` a
-/// house VERA AI's commander plays builds ([`read_scene`], [`score`]), the
-/// best legal site across all build areas for next-gen commanders; `None`
-/// for any other building or house, or with no such site.
-pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Option<(i16, i16)> {
+/// Most buildings need the safest legal site. A position-dependent
+/// role (ore, coverage, or a forward post) instead needs a site that can
+/// do that job. Both paths still check known fire at placement.
+pub(crate) fn preferred_site(test: &OpenSiteTest<'_>, production_control: bool) -> Option<(i16, i16)> {
+    use crate::rules::object_type::FactoryType;
     let (ty, houses, rules, owner) = (test.ty, test.houses, test.rules, test.owner);
-    // Some rules mark strategic silos as base defenses or give them a
-    // weapon. They must not fall through to the default front-line search.
-    let strategic = tuning(houses, rules, owner).is_some_and(|t|t.next_gen)
-        && !ty.wall && !ty.gate && !ty.naval && !ty.construction_yard
-        && !ty.refinery && ty.factory_type().is_none() && ty.building_upgrade().host().is_none()
-        && crate::sim::superweapon::type_super_weapons(ty)
-            .any(|name| !crate::sim::commander_bridge::commander_takes_paradrop(rules,name));
-    // The runway and repair apron need the same rearward search as a
-    // tech building, with open approaches for returning units.
-    let service = tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
-        && !ty.wall && !ty.gate && !ty.naval && !ty.construction_yard
-        && !ty.refinery && ty.building_upgrade().host().is_none()
-        && (ty.unit_repair || ty.unit_reload || (ty.helipad && ty.number_of_docks > 0)
-            || ty.factory_type() == Some(crate::rules::object_type::FactoryType::AircraftType));
-    // Ordinary generators do not need walls. Keep the construction
-    // planner's shoreline extensions when no long-range fleet is known.
-    let generator = ty.power > 0 && !explodes(ty) && ty.base_normal
-        && !ty.naval && !ty.is_base_defense && !ty.wall && !ty.gate
-        && !ty.construction_yard && !ty.refinery && ty.factory_type().is_none()
-        && ty.building_upgrade().host().is_none()
-        && tuning(houses, rules, owner).is_some_and(|t| t.next_gen);
-    if !is_tech_building(ty) && !strategic && !service && !generator {
-        if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
+    let tuning = tuning(houses, rules, owner)?;
+    let tech = is_tech_building(ty);
+    let land = tuning.next_gen && ty.category == ObjectCategory::Building
+        && !ty.wall && !ty.gate && !ty.naval && !ty.insignificant
+        && !ty.construction_yard && ty.building_upgrade().host().is_none()
+        && !ty.refinery && !ty.resource_destination;
+    // A strategic weapon can have a defense flag or its own gun.
+    let strategic = land && crate::sim::superweapon::type_super_weapons(ty)
+        .any(|name| !crate::sim::commander_bridge::commander_takes_paradrop(rules, name));
+    let factory = ty.factory_type();
+    let service = land && (ty.unit_repair || ty.unit_reload || ty.hospital || ty.grinding
+        || (ty.helipad && ty.number_of_docks > 0) || factory.is_some());
+    if !tech && !strategic {
+        if tuning.next_gen
             && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
             && let Some(site) = missile_cover(test, &brain.memory)
         {
             return Some(site);
         }
-        if ty.factory_type() == Some(crate::rules::object_type::FactoryType::InfantryType) {
-            return place_at_income_post(test, production_control);
+        // A local barracks has to serve its own income post. A home
+        // barracks uses the same rear-site search as other production.
+        if factory == Some(FactoryType::InfantryType)
+            && let Some(site) = place_at_income_post(test, production_control)
+        {
+            return Some(site);
         }
-        return forward_defense(test, production_control);
+        if !land || (!service && (ty.gap_generator || ty.cloak_generator || ty.bunker
+            || ty.can_be_occupied || ty.undeploys_into.is_some()
+            || crate::sim::ai_tower_caps::base_defense(rules, ty)
+            || ty.primary().is_some()
+            || ty.weapon_at(crate::rules::object_type::WEAPON_SLOT_SECONDARY).is_some()))
+        {
+            return forward_defense(test, production_control);
+        }
     }
-    let tuning = tuning(test.houses, test.rules, test.owner)?;
     if !tuning.tech_siting {
         return None;
     }
-    let walls = tuning.tech_walls && !ty.cloning && !service && !generator;
+    let walls = tuning.tech_walls && tech && !ty.cloning;
     let scene = read_scene(test)?;
-    if generator && !strategic && !service {
-        if scene.shore.as_ref().is_none_or(|shore| shore.range <= SHIP_RANGE) {
-            return None;
-        }
-        // A failed first yard can request a utility building specifically
-        // to extend construction range. Preserve that legal extension.
-        if crate::sim::commander_bridge::safe_shore_power(rules, ty)
+    if !tech && !strategic {
+        // Only a blocked first yard may spend a generator on extending
+        // the build area. Never substitute an exposed strategic building.
+        if ty.power > 0 && ty.base_normal && !service && !explodes(ty)
+            && crate::sim::commander_bridge::safe_shore_power(rules, ty)
             && let Some(brain) = houses.get(&owner).and_then(|house| house.vera_commander())
             && let Some((site, true)) =
                 crate::sim::ai_base_building::shore_yard_site(test, false, Some(&brain.memory))
         {
             return Some(site);
+        }
+        // There is no safer direction at an unscouted, quiet opening.
+        if scene.threats.is_empty() && scene.raids.is_empty()
+            && scene.shore.as_ref().is_none_or(|s| !s.steps.contains(&0))
+        {
+            return None;
         }
     }
     let size = foundation_size(ty);
@@ -1462,7 +1493,9 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     }
     // A distant provider can lie across water. Keep at least one
     // approach to a land depot connected to the industrial base.
-    let access = (service && ty.unit_repair && !ty.helipad).then(|| {
+    let ground_access = matches!(factory, Some(FactoryType::UnitType | FactoryType::InfantryType))
+        || (ty.unit_repair && !ty.helipad) || ty.hospital || ty.grinding;
+    let access = (service && ground_access).then(|| {
         let zones = test.map.zone_grid.as_ref()?
             .map_for(crate::rules::locomotor_type::MovementZone::Normal)?;
         let anchor = scene.industry.unwrap_or((center.0 as u16, center.1 as u16));
@@ -1476,16 +1509,12 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         let (dx, dy) = (middle.0 - center.0, middle.1 - center.1);
         let order = (dx.abs().max(dy.abs()), dy, dx);
         let room = walls && room_round(test, at, size);
-        let mut points = score(&scene, at, size, room);
-        if tuning.next_gen {
-            points -= exposure_penalty(&scene, middle);
-            // Reward real separation even beyond the old search radius.
-            points += 45 * i64::from(scene.threats.iter().chain(&scene.raids)
-                .map(|&t| distance(middle, t)).min().unwrap_or(0));
-        }
-        if !guns.covers(at) {
-            sites.push((points, order, at));
-        }
+        let points = if tuning.next_gen {
+            placement_score(&scene, &guns, at, size, room)
+        } else {
+            score(&scene, at, size, room)
+        };
+        sites.push((points, order, at));
     }
     sites.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     // Every site in reach is tried, best first: the best ones often lie

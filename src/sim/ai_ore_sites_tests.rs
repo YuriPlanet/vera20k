@@ -242,6 +242,26 @@ fn completed_outpost_refinery_waits_for_its_yard_or_yields_the_queue() {
     // The 3x3 yard must clear the ore starting at x = 47.
     sim.spawn_object("GACNST", "Russians", 44, 25, 0, &rules)
         .unwrap();
+    // Separate the expansion from a rich, legal home field. Every
+    // point on this small island lies within reach from the coast.
+    let mut island = sim.clone();
+    crate::sim::arena_fixture::flood(&mut island, &rules, 64,
+        (39..=56).flat_map(|x| [(x, 18), (x, 34)])
+            .chain((18..=34).flat_map(|y| [(39, y), (56, y)])));
+    // Installing the water grid replaces the land types. Restore both
+    // fields so the test has a real choice between the island and home.
+    for (fx, fy) in [(31, 31), goal] {
+        for y in fy - 2..=fy + 2 {
+            for x in fx - 2..=fx + 2 {
+                place_tiberium_on_map(&mut island, (x, y), ResourceType::Ore, 11);
+            }
+        }
+    }
+    island.vera_commander_mut(owner).unwrap().army.naval_reach = Some(true);
+    assert!(ore_site(&island, &rules, owner).is_some());
+    assert_eq!(exit(&mut island), BuildingExit::Placed);
+    let dock = &island.substrate.entities.get(product).unwrap().position;
+    assert!((40..=53).contains(&dock.rx()) && (19..=31).contains(&dock.ry()));
     assert_eq!(exit(sim), BuildingExit::Placed);
     let pos = &sim.substrate.entities.get(product).unwrap().position;
     assert!(distance_sq(middle((pos.rx() as i16, pos.ry() as i16)), goal) <= 100);
