@@ -1495,6 +1495,24 @@ const HISTORY: &[Writer] = &[
         after: &[0xD894_48FC, 0xA322_DF0A],
         adds: &[],
     },
+    // Phobos extended Gattling rate-down decay state: accumulated ticks,
+    // whether the first Delay wait finished, and the last reset target id.
+    // Older saves had no Phobos decay state.
+    Writer {
+        layout: 0xBF7E_BF03,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Fields(
+                "GattlingState",
+                &["rate_down_accumulated", "rate_down_should_update"],
+            ),
+            Filled(
+                "GattlingState",
+                "rate_down_last_target",
+                &[0xFF, 0xFF, 0xFF, 0xFF],
+            ),
+        ],
+    },
     // Phobos Passengers.SyncOwner original owner and the ReloadInTransport
     // passenger list. Older saves have neither.
     Writer {
@@ -1505,11 +1523,25 @@ const HISTORY: &[Writer] = &[
             Fields("Simulation", &["transport_reloaders"]),
         ],
     },
+    // The Phobos Gattling rate-down fields and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0x8606_BD7C,
+        after: &[0xB6DD_0726, 0xBF7E_BF03],
+        adds: &[],
+    },
     // The Phobos transport passenger fields and the later main branch were
     // added on separate branches.
     Writer {
         layout: 0xB73C_7FE7,
         after: &[0xB6DD_0726, 0x9EB8_81AB],
+        adds: &[],
+    },
+    // The Phobos Gattling rate-down and transport passenger branches were
+    // added on separate branches.
+    Writer {
+        layout: 0xB70D_D7B7,
+        after: &[0x8606_BD7C, 0xB73C_7FE7],
         adds: &[],
     },
 ];

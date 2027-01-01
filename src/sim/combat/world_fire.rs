@@ -3344,7 +3344,23 @@ fn commit_shot(
             &world.trigger_runtime,
             drainer_id,
         );
-        shot_phases::clear_drainer_target(&mut world.substrate, rules, drainer_id);
+        if shot_phases::clear_drainer_target(&mut world.substrate, rules, drainer_id) {
+            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                &mut world.substrate.entities,
+                &world.interner,
+                &world.session,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.sound_events,
+                &world.houses,
+                world.map.resolved_terrain.as_ref(),
+                &world.super_weapons,
+                &world.terrain_objects,
+                drainer_id,
+                rules,
+                run.effects(),
+            );
+        }
         // Wasm module `TargetChanged` (`ext_modules::control`).
         if let Some(event) = ModuleEvent::target_changed(
             &world.trigger_runtime,

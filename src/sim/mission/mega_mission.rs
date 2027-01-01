@@ -350,6 +350,21 @@ impl Simulation {
                 .unwrap();
             let note = entity.note_names();
             attack_target.set(None, note);
+            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                &self.terrain_objects,
+                id,
+                rules,
+                &mut ctx.effects,
+            );
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
                 &self.substrate.entities,
@@ -369,13 +384,29 @@ impl Simulation {
         );
         if !found {
             let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
-            if let Some(target) = fallback
-                && let Some((entity, attack_target)) =
+            if let Some(target) = fallback {
+                if let Some((entity, attack_target)) =
                     self.substrate.entities.get_mut_with_attack_target(id)
-            {
-                // `0x004DF4A5`.
-                let note = entity.note_names();
-                attack_target.set(target, note);
+                {
+                    // `0x004DF4A5`.
+                    let note = entity.note_names();
+                    attack_target.set(target, note);
+                }
+                crate::sim::combat::gattling::apply_rate_down_target_reset(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    &self.terrain_objects,
+                    id,
+                    rules,
+                    &mut ctx.effects,
+                );
             }
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
