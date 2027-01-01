@@ -1094,9 +1094,34 @@ fn army_way(
 ) -> Option<Way> {
     let force = force_of(units, profiles);
     let fire = dangers.defense_fire_at(profiles, &force);
+    let from = way_start(sim, units, from);
     army_way_with_fire(
         sim, dangers, &fire, force.hp, group_reach(sim, profiles, units), from, to,
     )
+}
+
+/// Where the way of `units` around `center` starts: at a unit, on the level
+/// most of them stand on. Their middle can be on a cliff none of them is on,
+/// and a way from there leads where they cannot follow.
+fn way_start(sim: &Simulation, units: &[&Own], center: (u16, u16)) -> (u16, u16) {
+    let level = |unit: &Own| {
+        let cell = sim.path_grid()?.cell(unit.cell.0, unit.cell.1)?;
+        Some(if unit.on_bridge {
+            i16::from(cell.bridge_deck_level)
+        } else {
+            cell.signed_level()
+        })
+    };
+    let walkers = || units.iter().filter(|unit| unit.kind != Kind::Air);
+    let mut counts: BTreeMap<Option<i16>, usize> = BTreeMap::new();
+    for unit in walkers() {
+        *counts.entry(level(unit)).or_default() += 1;
+    }
+    let most = counts.iter().max_by_key(|&(_, &count)| count).map(|(&level, _)| level);
+    walkers()
+        .filter(|unit| Some(level(unit)) == most)
+        .min_by_key(|unit| (distance_sq(unit.cell, center), unit.id))
+        .map_or(center, |unit| unit.cell)
 }
 
 fn army_way_with_fire(
@@ -3505,9 +3530,13 @@ fn advance_with_team(
                 state.target = None;
             }
             None => {
+                // A search keeps its way from think to think.
+                if !tuning.next_gen || state.target.is_some() {
+                    state.via = None;
+                    state.route.clear();
+                    new_way = tuning.next_gen;
+                }
                 state.target = None;
-                state.via = None;
-                state.route.clear();
             }
         }
     }
@@ -3529,7 +3558,11 @@ fn advance_with_team(
                     log.push(format!("army searches towards {:?}", cell));
                     // Progress counts towards the new place, from here.
                     state.progress_distance = i32::MAX;
-                    new_way = tuning.next_gen;
+                    if tuning.next_gen {
+                        state.via = None;
+                        state.route.clear();
+                        new_way = true;
+                    }
                 }
                 state.target_cell = cell;
             }
@@ -3625,7 +3658,7 @@ fn advance_with_team(
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     let center = column_center(&group, state.step, target_cell, on_route).unwrap_or(wave_center);
     if new_way
-        && state.target.is_some()
+        && (tuning.next_gen || state.target.is_some())
         && let Some(way) = dangers
             .and_then(|dangers| army_way(sim, profiles, dangers, &group, center, target_cell))
     {
@@ -3633,7 +3666,7 @@ fn advance_with_team(
         state.via = state.route.first().copied();
         if !state.route.is_empty() {
             log.push(format!(
-                "way to the next target: {} turns from {:?}, it loses {} per mille to defenses",
+                "way to the next goal: {} turns from {:?}, it loses {} per mille to defenses",
                 state.route.len(),
                 state.route[0],
                 way.lost
@@ -3643,7 +3676,11 @@ fn advance_with_team(
     if tuning.next_gen && new_way {
         // The current waypoint belongs to the old objective. Rebase the
         // column's next step on where it actually is after the fight.
-        state.step = toward(center, state.via.unwrap_or(target_cell), tuning.step_cells);
+        state.step = toward(
+            way_start(sim, &group, center),
+            state.via.unwrap_or(target_cell),
+            tuning.step_cells,
+        );
         state.step_frame = frame;
     }
     let LocalFight {

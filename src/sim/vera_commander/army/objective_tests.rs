@@ -1068,8 +1068,11 @@ fn team_approach_requires_a_route_and_keeps_the_staged_time_when_attacking() {
     // Guard selection can move the rally point. Price each actual route
     // independently on this undefended field.
     let grid = Dangers::new(&view, &memory, &field.profiles, &[]);
-    let tank = field.tank(5);
     for (column, speed) in [(all, 5), (staged, 7)] {
+        let tank = Own {
+            cell: column.rally,
+            ..field.tank(5)
+        };
         let path = army_way(
             &field.sim,
             &field.profiles,
@@ -1952,4 +1955,102 @@ fn stragglers_do_not_keep_the_rest_of_a_wave_at_a_turn() {
     field.decide(&view, &mut state);
     assert_eq!(state.route, [(48, 42)]);
     assert_eq!(state.via, Some((48, 42)));
+}
+
+/// A field with a cliff down its middle: high ground to the left, and one
+/// ramp, near the top.
+fn cliff_field() -> Field {
+    use crate::map::resolved_terrain::{test_clear_cell, test_grid};
+    use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+
+    let mut field = Field::new();
+    let terrain = test_grid(83, 64, |x, y| {
+        let mut cell = test_clear_cell(x, y);
+        cell.level = if x < 40 {
+            4
+        } else if (8..=11).contains(&y) {
+            3u16.saturating_sub(x - 40) as u8
+        } else {
+            0
+        };
+        cell
+    });
+    let paths = PathGrid::from_resolved_terrain(&terrain);
+    let zones = ZoneGrid::build_with_terrain(&paths, &terrain, &[], 83, 64);
+    *field.sim.path_grid_mut_for_test() = Some(paths.into());
+    *field.sim.zone_grid_mut_for_test() = Some(zones.into());
+    *field.sim.resolved_terrain_mut_for_test() = Some(terrain);
+    field
+}
+
+fn climbs_the_ramp(turns: &[(u16, u16)]) -> bool {
+    turns.iter().any(|&(_, y)| (8..=11).contains(&y))
+}
+
+#[test]
+fn a_way_starts_where_most_of_the_units_stand_and_not_on_the_cliff_between_them() {
+    let field = cliff_field();
+    // Four tanks are under the cliff. Two on top pull the middle up there.
+    let tanks: Vec<_> = (1..=6)
+        .map(|id| Own {
+            cell: if id <= 4 { (43, 50 + id as u16) } else { (20, 52) },
+            ..field.tank(id)
+        })
+        .collect();
+    let group: Vec<_> = tanks.iter().collect();
+    let center = centroid(&group).unwrap();
+    assert!(center.0 < 40);
+    assert_eq!(way_start(&field.sim, &group, center), (43, 52));
+    let view = huts_view(1000, tanks.clone(), Vec::new());
+    let dangers = Dangers::new(&view, &Memory::default(), &field.profiles, &[]);
+    let way = army_way(&field.sim, &field.profiles, &dangers, &group, center, (10, 52)).unwrap();
+    assert!(climbs_the_ramp(&way.turns), "{way:?}");
+}
+
+#[test]
+fn a_search_for_the_enemy_takes_the_ramp_and_keeps_its_way() {
+    let field = cliff_field();
+    let tank = field.enemy(701, "TANK", (20, 52), 300);
+    let (mut view, mut state) = field.wave(vec![tank, field.enemy(700, "PLANT", (10, 30), 600)]);
+    for own in &mut view.own {
+        own.cell = (46, 52);
+    }
+    // The only building known was given up on.
+    state.avoid = vec![(700, 90_000)];
+    state.target = None;
+    state.target_cell = (70, 20);
+    let memory = field.memory(&view.seen);
+    let dangers = Dangers::new(&view, &memory, &field.profiles, &[]);
+    let plant = &view.seen[1];
+    let sites = [(plant.id, plant.cell, plant.type_id)];
+    let mut first = None;
+    for frame in [1000, 1030] {
+        view.frame = frame;
+        let units: Vec<_> = view.own.iter().collect();
+        let mut orders = Orders::new(view.owner, u64::from(frame), frame);
+        advance(
+            &field.sim,
+            &field.rules,
+            &view,
+            &memory,
+            &field.profiles,
+            &field.tuning,
+            &mut state,
+            &mut orders,
+            &units,
+            &bands(&field.sim, &field.profiles, &units),
+            &[],
+            &sites,
+            &[],
+            Some(&dangers),
+            &mut Vec::new(),
+        );
+        assert_eq!(state.mode, Mode::Advance);
+        assert_eq!((state.target, state.target_cell), (None, (20, 52)));
+        assert!(climbs_the_ramp(&state.route), "{:?}", state.route);
+        assert_eq!(state.via, state.route.first().copied());
+        // The march counts as long as it is, not as the cliff is near.
+        assert!(state.progress_distance > 60, "{}", state.progress_distance);
+        assert_eq!(*first.get_or_insert(state.route.clone()), state.route);
+    }
 }
