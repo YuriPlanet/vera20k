@@ -623,6 +623,10 @@ fn a_raid_can_cross_fire_but_must_survive_the_drop() {
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let van = sim.spawn_object("FV", "Americans", 10, 20, 0, rules).unwrap();
+    let mechanic = sim.spawn_object("FV", "Russians", 32, 19, 0, rules).unwrap();
+    let vehicle = sim.interner().object_type(sim.interner().get("FV").unwrap(), rules).unwrap();
+    let crew = sim.interner().object_type(sim.interner().get("ENGINEER").unwrap(), rules).unwrap();
+    sim.entity_mut_for_test(mechanic).unwrap().set_gunner_weapon(crew.ifv_mode, vehicle, rules.ares());
     let p = Profiles::new(sim.interner(), rules);
     let id = |name| sim.interner().get(name).unwrap();
     let mut car = Own {
@@ -647,21 +651,33 @@ fn a_raid_can_cross_fire_but_must_survive_the_drop() {
     let fire = grid.fire_at(&p, hull);
     for who in ["SPY", "ENGINEER"] {
         car.cargo = vec![id(who)];
-        let route = |u: &Own, door| drive_way(&sim, &v, &p, &grid, &fire, u, hull, door);
+        let route = |u: &Own, door| drive_way(&sim, rules, &v, &p, &grid, &fire, u, hull, door);
         let exposed = (36, 20);
         let safe = (26, 20);
         let way = route(&car, exposed).unwrap();
         assert!((1..1000).contains(&way.lost));
-        let detour = drive_to_door(&sim, &v, &p, &grid, &fire, &car, hull,
+        let detour = drive_to_door(&sim, rules, &v, &p, &grid, &fire, &car, hull,
             [exposed, safe].into_iter()).unwrap();
         assert_eq!(detour.turns.last(), Some(&safe));
         let damaged = Own { hp: 1, ..car.clone() };
         assert!(route(&damaged, exposed).is_none());
         assert!(route(&damaged, safe).is_some());
     }
+    let mut watched = huts_view(3000, vec![car.clone()], vec![]);
+    watched.map_size = v.map_size;
+    watched.owner = v.owner;
+    watched.enemies = v.enemies.clone();
+    watched.seen.push(Seen {
+        id: mechanic, cell: (32, 19), type_id: car.type_id, kind: Kind::Vehicle,
+        cargo: vec![], ..v.seen[0].clone()
+    });
+    let check = Dangers::new(&watched, &Memory::default(), &p, &[]);
+    let index = check.threats.iter().position(|g| g.type_id == car.type_id).unwrap();
+    assert!(check.fire_at(&p, hull)[index] > 0);
+    assert_eq!(raid_fire(&sim, rules, &check, &watched, &p, hull)[index], 0);
     let walker = p.get(id("ENGINEER")).unwrap();
-    assert!(can_enter(&v, &p, walker, 1, (23, 20), (25, 20)));
-    assert!(!can_enter(&v, &p, walker, 1, (36, 20), (38, 20)));
+    assert!(can_enter(&sim, rules, &v, &p, walker, 1, (23, 20), (25, 20)));
+    assert!(!can_enter(&sim, rules, &v, &p, walker, 1, (36, 20), (38, 20)));
     let alt = alternate_drop(&sim, rules, &v, &p, &grid, &car, 902, 4, &BTreeMap::new());
     assert_eq!(alt.map(|r| r.0), Some(target.id));
 }

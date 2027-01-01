@@ -518,16 +518,52 @@ fn dash_except(
 
 // Include known passenger and garrison fire on the approach and at the ramp.
 fn exposure(p: &Profiles, e: &Seen, hull: &Profile, from: Cell, to: Cell) -> i64 {
-    let Some(ty) = p.get(e.type_id) else { return 0 };
-    let primary = e.cargo.first().filter(|_| ty.gunner)
-        .and_then(|&id| p.part(Part::Gunner(e.type_id, id))).unwrap_or(ty);
-    let seats = e.cargo.iter().filter(|_| ty.occupy_fire || ty.open_topped)
-        .filter_map(|&id| p.part(Part::Rider(e.type_id, id)));
     let distance = distance_to_way_sq(e.cell, from, to);
-    std::iter::once(primary).chain(seats)
+    // A parked strike aircraft has no standing arc over its airfield.
+    uniform::guns(p, e).filter(|g| !g.airport_bound)
         .filter(|g| g.ground_range > 0 && distance <= g.ground_range.min(64).pow(2))
         .map(|g| g.rate_vs(hull).max(0))
         .sum()
+}
+
+// A vehicle's visible weapon mode is enough. Do not inspect an
+// opponent's passenger manifest to identify the person inside.
+fn incoming(
+    sim: &Simulation, rules: &RuleSet, v: &Profiles, e: &Seen, hull: &Profile, at: Cell,
+) -> i64 {
+    if v.get(e.type_id).is_some_and(|g| g.gunner) && e.cargo.is_empty()
+        && let Some(unit) = sim.entities().get(e.id)
+        && let mode = unit.current_weapon_number()
+        && mode > 0
+        && let Some(gun) = v.production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
+            .iter().find_map(|&(_, id, _)| {
+                if sim.interner().object_type(id, rules)?.ifv_mode != mode { return None; }
+                v.part(Part::Gunner(e.type_id, id))
+            })
+    {
+        if gun.ground_range < 1 || distance_sq(e.cell, at) > gun.ground_range.min(64).pow(2) {
+            return 0;
+        }
+        return gun.rate_vs(hull).max(0);
+    }
+    exposure(v, e, hull, at, at)
+}
+
+// The route grid uses a mobile hull's stock weapon. A gunner can
+// replace that weapon entirely, including with a repair tool.
+fn raid_fire(sim: &Simulation, rules: &RuleSet, grid: &Dangers, v: &View, p: &Profiles, hull: &Profile) -> Vec<i64> {
+    let mut fire = grid.fire_at(p, hull);
+    for (rate, threat) in fire.iter_mut().zip(&grid.threats) {
+        if threat.repulse || threat.defense
+            || !p.get(threat.type_id).is_some_and(|g| g.gunner || g.open_topped)
+        { continue; }
+        if let Some(live) = v.contacts().find(|e|
+            e.cell == threat.cell && e.type_id == threat.type_id)
+        {
+            *rate = incoming(sim, rules, p, live, hull, live.cell);
+        }
+    }
+    fire
 }
 
 // A coarse tile can graze a gun's range for four cells even when only
@@ -538,8 +574,10 @@ fn drive_loss(grid: &Dangers, fire: &[i64], p: &Profiles, way: &route::Way,
     let mut damage = 0i64;
     for &to in &way.turns {
         let steps = isqrt(distance_sq(from, to)).max(1);
-        for step in 1..=steps {
-            let at = if step == steps { to } else { toward(from, to, step) };
+        // Count the time leaving each cell. The next leg or the unload
+        // budget accounts for time spent at this leg's endpoint.
+        for step in 0..steps {
+            let at = toward(from, to, step);
             for &index in &way.passes {
                 let i = usize::from(index);
                 let threat = &grid.threats[i];
@@ -555,12 +593,20 @@ fn drive_loss(grid: &Dangers, fire: &[i64], p: &Profiles, way: &route::Way,
 }
 
 fn drive_way(
-    sim: &Simulation, v: &View, p: &Profiles, grid: &Dangers, fire: &[i64],
+    sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, grid: &Dangers, fire: &[i64],
     u: &Own, ty: &Profile, exit: Cell,
 ) -> Option<route::Way> {
     let road = reach_of(sim, p, u)?;
-    let pace = super::super::harvester_route::frames_per_cell(ty.speed);
-    let ramp = v.contacts().map(|e| exposure(p, e, ty, exit, exit)).sum::<i64>() / 100;
+    // This path already includes the detour. Do not charge the mining
+    // estimate's extra path length on every cell. Use live speed when
+    // cruising faster, e.g. after picking up a speed upgrade.
+    let speed = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(ty.speed);
+    let live = sim.entities().get(u.id).map_or(0, |e|
+        crate::sim::movement::SpeedRules::new(rules, sim.interner(), sim.houses()).owner_current_speed(e));
+    let pace = 25_600 / i64::from(speed.max(live).max(1));
+    const UNLOAD_FRAMES: i64 = 6;
+    let ramp = v.contacts().map(|e| incoming(sim, rules, p, e, ty, exit)).sum::<i64>()
+        .saturating_mul(UNLOAD_FRAMES) / 1000;
     let budget = i64::from(u.hp) - ramp;
     if budget <= 0 || pace <= 0 { return None; }
     let mut way = route::find_paced(sim, grid, fire, budget, Some(road),
@@ -575,12 +621,12 @@ fn drive_way(
 // Prefer less exposure, then the nearer door. Keep the first equivalent
 // exit so two simultaneous raids can use opposite sides of a building.
 fn drive_to_door(
-    sim: &Simulation, v: &View, p: &Profiles, grid: &Dangers, fire: &[i64],
+    sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, grid: &Dangers, fire: &[i64],
     car: &Own, hull: &Profile, exits: impl Iterator<Item = Cell>,
 ) -> Option<route::Way> {
     let mut best = None;
     for exit in exits {
-        let Some(way) = drive_way(sim, v, p, grid, fire, car, hull, exit) else { continue };
+        let Some(way) = drive_way(sim, rules, v, p, grid, fire, car, hull, exit) else { continue };
         if way.lost == 0 { return Some(way); }
         let key = (way.lost, distance_sq(car.cell, exit));
         if best.as_ref().is_none_or(|(old, _)| key < *old) {
@@ -592,13 +638,13 @@ fn drive_to_door(
 
 // Engineers are visible on the last steps. Price the exposed walk
 // separately from the hull and the disguised spy's detector race.
-fn can_enter(v: &View, p: &Profiles, walker: &Profile, hp: i32, exit: Cell, goal: Cell) -> bool {
+fn can_enter(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, walker: &Profile, hp: i32, exit: Cell, goal: Cell) -> bool {
     let pace = super::super::harvester_route::frames_per_cell(walker.speed);
     let steps = isqrt(distance_sq(exit, goal)).max(1);
     let mut remaining = i64::from(hp) * 100_000;
     for n in 0..steps {
         let at = toward(exit, goal, n);
-        let rate = v.contacts().map(|e| exposure(p, e, walker, at, at)).sum::<i64>();
+        let rate = v.contacts().map(|e| incoming(sim, rules, p, e, walker, at)).sum::<i64>();
         remaining = remaining.saturating_sub(rate.saturating_mul(pace));
         if remaining <= 0 { return false; }
     }
@@ -613,7 +659,7 @@ fn alternate_drop(
 ) -> Option<(u64,Cell,Cell)> {
     let road = reach_of(sim,p,car)?;
     let hull = p.get(car.type_id)?;
-    let fire = grid.fire_at(p,hull);
+    let fire = raid_fire(sim, rules, grid, v, p, hull);
     let mut options: Vec<_> = v.seen.iter().filter_map(|e| {
         if e.id == current || !e.kind.building() || e.invulnerable || e.hp <= 0
             || !v.enemies.contains(&e.owner) || !p.get(e.type_id)?.spyable
@@ -626,7 +672,7 @@ fn alternate_drop(
     options.sort_by_key(|&(rank,e)| (rank,e.id));
     for (_,e) in options.into_iter().take(4) {
         let doors = ramps(sim, v, p, e, car.cell, road, Some(speed), taken.get(&e.id).copied());
-        if let Some(way) = drive_to_door(sim, v, p, grid, &fire, car, hull, doors.into_iter()) {
+        if let Some(way) = drive_to_door(sim, rules, v, p, grid, &fire, car, hull, doors.into_iter()) {
             let exit = *way.turns.last()?;
             return Some((e.id, exit, way.next_from(car.cell, 2).unwrap_or(exit)));
         }
@@ -1204,7 +1250,7 @@ pub(super) fn manage_raids(
                 .and_then(|unit| p.get(unit.type_ref()))
                 .zip(sim.entities().health(r.passenger))
                 .is_none_or(|(walker, health)|
-                    can_enter(v, p, walker, health.current(), at, entrance(p, e, at)))
+                    can_enter(sim, rules, v, p, walker, health.current(), at, entrance(p, e, at)))
         };
         let mut alternatives = Vec::new();
         let landing = target.and_then(|e| {
@@ -1387,7 +1433,7 @@ pub(super) fn manage_raids(
                 }
                 send = true;
             } else if let (Some(grid), Some(ty)) = (dangers, p.get(u.type_id)) {
-                let fire = grid.fire_at(p, ty);
+                let fire = if air { grid.fire_at(p, ty) } else { raid_fire(sim, rules, grid, v, p, ty) };
                 // A fast car can get through fire that would kill a slow one.
                 // Budget the remaining HP through unloading at the exit.
                 let path = if air {
@@ -1395,7 +1441,7 @@ pub(super) fn manage_raids(
                         .filter(|way| way.lost <= 100)
                 } else {
                     let doors = std::iter::once(at).chain(alternatives.iter().copied().skip(1));
-                    drive_to_door(sim, v, p, grid, &fire, u, ty, doors)
+                    drive_to_door(sim, rules, v, p, grid, &fire, u, ty, doors)
                 };
                 if let Some(way) = path {
                     if !air && let Some(&exit) = way.turns.last() {
