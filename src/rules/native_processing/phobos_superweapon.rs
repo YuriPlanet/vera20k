@@ -56,8 +56,7 @@ impl RulesPassProcessor {
                 raw.read_ares_bool("SW.AllowAI", allow_ai),
             )
         });
-        availability.set_allow_player(allow_player);
-        availability.set_allow_ai(allow_ai);
+        availability.apply_sw_allow_switches(allow_player, allow_ai);
         if let Some(aux) = self.resolve_existing_techno_type_list_from(raw, "SW.AuxTechnos") {
             availability.set_aux_technos(aux.into_iter().map(|reference| reference.id).collect());
         }

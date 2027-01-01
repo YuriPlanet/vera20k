@@ -202,6 +202,7 @@ fn phobos_limbo_delivery_and_kill_change_virtual_buildings() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     assert_eq!(sim.houses[&owner].phobos_limbo_buildings().len(), 1);
     assert_eq!(sim.houses[&owner].phobos_limbo_buildings()[0].limbo_id, 7);
@@ -221,6 +222,7 @@ fn phobos_limbo_delivery_and_kill_change_virtual_buildings() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     assert!(sim.houses[&owner].phobos_limbo_buildings().is_empty());
 }
@@ -249,6 +251,7 @@ fn phobos_link_grants_and_resets_linked_superweapon() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     let instance = &sim.super_weapons[&owner][&linked_id];
     assert!(instance.is_active());
@@ -279,6 +282,7 @@ fn phobos_limbo_kill_respects_affects_house_mask() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     assert_eq!(sim.houses[&owner].phobos_limbo_buildings().len(), 1);
     let kill_id = sim.interner.get("KillSpecial").unwrap();
@@ -293,6 +297,7 @@ fn phobos_limbo_kill_respects_affects_house_mask() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     assert_eq!(
         sim.houses[&owner].phobos_limbo_buildings().len(),
@@ -327,6 +332,7 @@ fn phobos_linked_sw_without_action_does_not_notify() {
             None,
             &mut Default::default(),
             super::fire::LaunchRoute::Engine,
+            0,
         );
         if name == "GrantSpecial" {
             assert!(sim.super_weapons[&owner][&linked_id].is_active());
@@ -371,6 +377,7 @@ fn phobos_sw_next_without_real_launch_clears_readiness_and_keeps_active() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     assert!(sim.super_weapons[&owner][&linked_id].is_active());
     assert!(sim.super_weapons[&owner][&linked_id].is_ready());
@@ -386,6 +393,7 @@ fn phobos_sw_next_without_real_launch_clears_readiness_and_keeps_active() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     let instance = &sim.super_weapons[&owner][&linked_id];
     assert!(
@@ -427,6 +435,7 @@ fn phobos_type_conversion_applies_groups_in_order() {
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
     let entity = sim
         .substrate
@@ -457,6 +466,7 @@ fn fire_named(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, name: &s
         None,
         &mut Default::default(),
         super::fire::LaunchRoute::Engine,
+        0,
     );
 }
 
@@ -780,7 +790,14 @@ fn phobos_emp_weapon_index_selects_weapon_and_cleans_stale_suspension() {
         -1
     );
     let slot = crate::sim::world::techno_ai::emp_weapon_slot_for(
-        &sim,
+        &sim.substrate.entities,
+        &sim.substrate.occupancy,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.session,
+        sim.map.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.terrain_objects,
         &rules,
         firer,
         firing_index,

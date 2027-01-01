@@ -2748,12 +2748,10 @@ impl PhobosSuperWeaponAvailability {
         self.allow_ai
     }
 
-    pub fn set_allow_player(&mut self, allow: bool) {
-        self.allow_player = allow;
-    }
-
-    pub fn set_allow_ai(&mut self, allow: bool) {
-        self.allow_ai = allow;
+    /// Apply the `SW.AllowPlayer`/`SW.AllowAI` gate pair from a rules read.
+    pub fn apply_sw_allow_switches(&mut self, allow_player: bool, allow_ai: bool) {
+        self.allow_player = allow_player;
+        self.allow_ai = allow_ai;
     }
 
     /// `SW.AllowPlayer`/`SW.AllowAI` for a human or computer owner.

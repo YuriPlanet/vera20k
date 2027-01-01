@@ -314,8 +314,16 @@ const EMP_FALLBACK_PITCH: u16 = 0xFA00;
 /// `EMPulse.WeaponIndex` wins; a negative one runs `SelectWeapon` against the
 /// cell content in the house's EMP target cell, or the cell itself when empty
 /// (`BuildingClass_Mission_Missile_EMPulseSelectWeapon`, hook `0x44CEEC`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emp_weapon_slot_for(
-    sim: &Simulation,
+    entities: &EntityStore,
+    occupancy: &OccupancyGrid,
+    interner: &crate::sim::intern::StringInterner,
+    house_alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
     rules: &RuleSet,
     id: u64,
     firing: i32,
@@ -325,15 +333,15 @@ pub(crate) fn emp_weapon_slot_for(
     if configured >= 0 || !rules.phobos() || firing < 0 {
         return configured.max(0);
     }
-    let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
+    let Some(terrain) = terrain else {
         return 0;
     };
     if terrain.cell(cell.0, cell.1).is_none() {
         return 0;
     }
     let target = match crate::sim::world::native_cell_content(
-        &sim.substrate.occupancy,
-        &sim.terrain_objects,
+        occupancy,
+        terrain_objects,
         Some(terrain),
         cell,
     )
@@ -343,17 +351,17 @@ pub(crate) fn emp_weapon_slot_for(
         | Some(crate::sim::occupancy::CellObjectMember::Terrain(id)) => TargetKind::Entity(id),
         None => TargetKind::Cell(cell.0, cell.1),
     };
-    let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return 0;
     };
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return 0;
     };
     let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
         entity,
-        sim.substrate.entities.mission_at(slot),
+        entities.mission_at(slot),
         object,
-        sim.substrate.entities.gattling_at(slot).stage(),
+        entities.gattling_at(slot).stage(),
     );
     crate::sim::combat::combat_weapon::select_weapon_against(
         rules,
@@ -361,13 +369,13 @@ pub(crate) fn emp_weapon_slot_for(
         object,
         &facts,
         Some(&target),
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
-        &sim.interner,
-        sim.map.resolved_terrain.as_ref(),
-        Some(&sim.house_alliances),
+        entities,
+        terrain_objects,
+        overlay_grid,
+        session.binary_frame(),
+        interner,
+        Some(terrain),
+        Some(house_alliances),
     )
     .map_or(0, |(index, _)| index)
 }
@@ -465,7 +473,20 @@ fn emp_cannon(
         return 1;
     };
     let now = sim.session.binary_frame();
-    let emp_slot = emp_weapon_slot_for(sim, rules, id, firing, cell);
+    let emp_slot = emp_weapon_slot_for(
+        &sim.substrate.entities,
+        &sim.substrate.occupancy,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.session,
+        sim.map.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.terrain_objects,
+        rules,
+        id,
+        firing,
+        cell,
+    );
     match status {
         0 => {
             let Some(body) = fire_coord::building_direction_to(

@@ -8,32 +8,34 @@
 //! `HouseState`; effect bodies that only mutate the world go through the
 //! existing owners (combat receiver, conversion, superweapon launch).
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{SuperWeaponKind, SuperWeaponType};
 use crate::sim::combat::{RAD_NO_ATTACKER, world_receiver::apply_area_damage};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::targeting;
-use crate::sim::world::{FrameEffects, Simulation};
-use std::cell::Cell;
-
-thread_local! {
-    /// Refuses cyclic `SW.Next`/`SW.Link` configurations instead of
-    /// recursing without bound; Phobos has no cycle guard, VERA's external
-    /// data rule requires one.
-    static LAUNCH_DEPTH: Cell<u32> = const { Cell::new(0) };
-}
+use crate::sim::world::{
+    FrameEffects, InPlaceDetonation, ObjectSubstrate, SimSoundEvent, Simulation,
+};
 
 const MAX_RECURSIVE_LAUNCH_DEPTH: u32 = 16;
 
 /// Phobos `SWTypeExt::FireSuperWeaponExt`: applies every configured effect of
 /// the firing type in source order. Called once per accepted superweapon
-/// launch after its stock/Ares payload.
+/// launch after its stock/Ares payload. `launch_depth` is explicit so nested
+/// `SW.Next` launches cannot recurse without bound from cyclic external data.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn fire_super_weapon_ext(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -44,28 +46,34 @@ pub(super) fn fire_super_weapon_ext(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
     route: super::fire::LaunchRoute,
+    launch_depth: u32,
 ) {
-    if !rules.phobos() {
+    if !rules.phobos() || launch_depth >= MAX_RECURSIVE_LAUNCH_DEPTH {
         return;
     }
     let Some(metadata) = rules.phobos_super_weapon_metadata(&sw.id) else {
         return;
     };
-    let depth = LAUNCH_DEPTH.with(|slot| {
-        let depth = slot.get();
-        slot.set(depth.saturating_add(1));
-        depth
-    });
-    if depth >= MAX_RECURSIVE_LAUNCH_DEPTH {
-        LAUNCH_DEPTH.with(|slot| slot.set(slot.get().saturating_sub(1)));
-        return;
-    }
 
     if !metadata.limbo_delivery.types.is_empty() {
-        apply_limbo_delivery(sim, rules, owner, &metadata.limbo_delivery);
+        apply_limbo_delivery(
+            &sim.interner,
+            &mut sim.houses,
+            &mut sim.scenario_rng,
+            rules,
+            owner,
+            &metadata.limbo_delivery,
+        );
     }
     if !metadata.limbo_kill.ids.is_empty() {
-        apply_limbo_kill(sim, rules, owner, &metadata.limbo_kill);
+        apply_limbo_kill(
+            &sim.interner,
+            &sim.house_alliances,
+            &mut sim.houses,
+            rules,
+            owner,
+            &metadata.limbo_kill,
+        );
     }
     if metadata.detonate.weapon.is_some() || metadata.detonate.warhead.is_some() {
         apply_detonation(
@@ -88,18 +96,48 @@ pub(super) fn fire_super_weapon_ext(
             cell,
             overlay_registry,
             frame_effects,
+            launch_depth,
         );
     }
     if !metadata.convert.is_empty() {
         apply_type_conversion(sim, rules, owner, &metadata.convert, frame_effects);
     }
     if !metadata.link.link.is_empty() {
-        apply_linked_sw(sim, rules, owner, sw_type_id, &metadata, frame_effects);
+        apply_linked_sw(
+            &sim.interner,
+            &sim.session,
+            &mut sim.substrate,
+            &mut sim.houses,
+            &mut sim.scenario_rng,
+            &mut sim.sound_events,
+            &mut sim.super_weapons,
+            rules,
+            owner,
+            sw_type_id,
+            &metadata,
+        );
     }
     if sw.kind == SuperWeaponKind::EMPulse {
-        handle_empulse_launch(sim, rules, owner, sw, cell);
+        handle_empulse_launch(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.super_weapons,
+            rules,
+            owner,
+            sw,
+            cell,
+        );
     }
-    emit_activated_presentation(sim, owner, sw_type_id, &metadata.activated);
+    emit_activated_presentation(
+        &mut sim.sound_events,
+        owner,
+        sw_type_id,
+        &metadata.activated,
+    );
     if let Some(house) = sim.houses.get_mut(&owner) {
         house.record_phobos_shot(sw_type_id);
     }
@@ -108,14 +146,19 @@ pub(super) fn fire_super_weapon_ext(
     // them in `dispatch_launch` after `Activate`; the stock route gets the
     // same Phobos tail here (dispatch_launch drains the follow-ups).
     if route == super::fire::LaunchRoute::Engine {
-        super::raise_ares_activation_events(&mut sim.substrate.call_follow_ups, owner, sw_type_id, cell);
+        super::raise_ares_activation_events(
+            &mut sim.substrate.call_follow_ups,
+            owner,
+            sw_type_id,
+            cell,
+        );
     }
-
-    LAUNCH_DEPTH.with(|slot| slot.set(slot.get().saturating_sub(1)));
 }
 
 fn apply_limbo_delivery(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    houses: &mut Houses,
+    scenario_rng: &mut SimRng,
     rules: &RuleSet,
     owner: InternedId,
     delivery: &crate::rules::phobos_superweapon::PhobosLimboDeliveryRules,
@@ -124,7 +167,7 @@ fn apply_limbo_delivery(
     let indices = if delivery.rolls.is_random() {
         delivery
             .rolls
-            .rolled_indices(item_count, || sim.scenario_rng.random_double())
+            .rolled_indices(item_count, || scenario_rng.random_double())
     } else {
         (0..item_count).collect()
     };
@@ -140,12 +183,13 @@ fn apply_limbo_delivery(
         } else if let Some(&id) = delivery.ids.get(result) {
             limbo_id = id;
         }
-        limbo_create(sim, rules, owner, reference, limbo_id);
+        limbo_create(interner, houses, rules, owner, reference, limbo_id);
     }
 }
 
 fn limbo_create(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    houses: &mut Houses,
     rules: &RuleSet,
     owner: InternedId,
     reference: &crate::rules::superweapon_type::TechnoTypeReference,
@@ -154,10 +198,10 @@ fn limbo_create(
     let Some(object) = rules.object_in_category(ObjectCategory::Building, &reference.id) else {
         return;
     };
-    let Some(type_id) = sim.interner.get(&object.id) else {
+    let Some(type_id) = interner.get(&object.id) else {
         return;
     };
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return;
     };
     if object.build_limit > 0 {
@@ -166,7 +210,7 @@ fn limbo_create(
             .owned_count(crate::map::entities::EntityCategory::Structure, type_id)
             .saturating_add(house.phobos_limbo_building_count(type_id));
         if let Some(deploy) = object.undeploys_into.as_deref()
-            && let Some(deploy_id) = sim.interner.get(deploy)
+            && let Some(deploy_id) = interner.get(deploy)
         {
             owned = owned.saturating_add(
                 house
@@ -180,7 +224,7 @@ fn limbo_create(
     }
     let insignificant = object.insignificant;
     let dont_score = object.dont_score;
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.push_phobos_limbo_building(type_id, limbo_id, object, rules.phobos());
         if !insignificant && !dont_score {
             house.add_limbo_delivered_tracking(
@@ -189,45 +233,40 @@ fn limbo_create(
             );
         }
     }
-    sim.houses.request_house_tech_tree_recheck(owner);
+    houses.request_house_tech_tree_recheck(owner);
 }
 
 fn apply_limbo_kill(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    houses: &mut Houses,
     rules: &RuleSet,
     owner: InternedId,
     kill: &crate::rules::phobos_superweapon::PhobosLimboKillRules,
 ) {
-    let targets: Vec<InternedId> = sim
-        .houses
+    let targets: Vec<InternedId> = houses
         .order()
         .iter()
         .copied()
         .filter(|&target| {
             // `CanTargetHouse(LimboKill.AffectsHouse, owner, target)`: the
             // firing house is only included when the mask carries OWNER.
-            targeting::ares_house_relation(
-                &sim.interner,
-                &sim.house_alliances,
-                owner,
-                target,
-            )
-            .intersects(kill.affects_house)
+            targeting::ares_house_relation(interner, house_alliances, owner, target)
+                .intersects(kill.affects_house)
         })
         .collect();
     for target in targets {
-        let removed = sim
-            .houses
+        let removed = houses
             .get_mut(&target)
             .map(|house| house.remove_phobos_limbo_buildings(&kill.ids, &kill.counts))
             .unwrap_or_default();
         let had_removed = !removed.is_empty();
         for building in removed {
-            let name = sim.interner.try_resolve(building.type_id);
+            let name = interner.try_resolve(building.type_id);
             let object =
                 name.and_then(|name| rules.object_in_category(ObjectCategory::Building, name));
             let tracked = object.is_some_and(|object| !object.insignificant && !object.dont_score);
-            if tracked && let Some(house) = sim.houses.get_mut(&target) {
+            if tracked && let Some(house) = houses.get_mut(&target) {
                 house.remove_limbo_delivered_tracking(
                     crate::map::entities::EntityCategory::Structure,
                     building.type_id,
@@ -235,7 +274,7 @@ fn apply_limbo_kill(
             }
         }
         if had_removed {
-            sim.houses.request_house_tech_tree_recheck(target);
+            houses.request_house_tech_tree_recheck(target);
         }
     }
 }
@@ -335,16 +374,19 @@ fn apply_detonation(
         let Some(warhead) = weapon.warhead.as_deref().and_then(|id| rules.warhead(id)) else {
             return;
         };
-        let _ = sim.detonate_phobos_weapon_at(
+        let _ = sim.detonate_weapon_at_cell(
             rules,
             overlay_registry,
-            Some(weapon),
-            warhead,
-            impact,
-            impact_cell_i16,
-            firer,
-            Some(owner),
-            detonate_meta.damage,
+            InPlaceDetonation {
+                weapon: Some(weapon),
+                warhead: Some(warhead),
+                cell: impact_cell_i16,
+                source: firer,
+                firing_house: Some(owner),
+                damage: detonate_meta.damage,
+                impact: Some(impact),
+                ..Default::default()
+            },
             frame_effects,
         );
         return;
@@ -359,16 +401,18 @@ fn apply_detonation(
     };
     let damage = detonate_meta.damage.unwrap_or(0);
     if detonate_meta.warhead_full {
-        let _ = sim.detonate_phobos_weapon_at(
+        let _ = sim.detonate_weapon_at_cell(
             rules,
             overlay_registry,
-            None,
-            warhead,
-            impact,
-            impact_cell_i16,
-            firer,
-            Some(owner),
-            Some(damage),
+            InPlaceDetonation {
+                warhead: Some(warhead),
+                cell: impact_cell_i16,
+                source: firer,
+                firing_house: Some(owner),
+                damage: Some(damage),
+                impact: Some(impact),
+                ..Default::default()
+            },
             frame_effects,
         );
     } else {
@@ -381,11 +425,7 @@ fn apply_detonation(
             damage,
             warhead,
             true,
-            (
-                firer.unwrap_or(RAD_NO_ATTACKER),
-                Some(owner),
-                warhead_ref,
-            ),
+            (firer.unwrap_or(RAD_NO_ATTACKER), Some(owner), warhead_ref),
             frame_effects,
         );
         if applied.bridge_state_changed() {
@@ -396,6 +436,7 @@ fn apply_detonation(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_sw_next(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -404,6 +445,7 @@ fn apply_sw_next(
     cell: (u16, u16),
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
+    launch_depth: u32,
 ) {
     let indices = next
         .rolls
@@ -491,6 +533,7 @@ fn apply_sw_next(
             frame_effects,
             Some((next_id, next_sw)),
             true,
+            launch_depth.saturating_add(1),
         );
         if let Some(instance) = sim.super_weapons.instance_mut(&owner, &next_id) {
             instance.reset(next_sw, frame);
@@ -604,53 +647,55 @@ fn apply_type_conversion(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_linked_sw(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    houses: &Houses,
+    scenario_rng: &mut SimRng,
+    sound_events: &mut crate::sim::world::FrameChannel<SimSoundEvent>,
+    super_weapons: &mut SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
     metadata: &crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     let link = &metadata.link;
     // `FW::ApplyLinkedSW`: defeated houses and the current observer do not
     // draw rolls or send the acquired notification.
-    if sim
-        .houses
-        .get(&owner)
-        .is_none_or(|house| house.is_defeated())
-        || sim.session.is_observer_house(owner)
+    if houses.get(&owner).is_none_or(|house| house.is_defeated())
+        || session.is_observer_house(owner)
     {
         return;
     }
     let indices = link
         .rolls
-        .rolled_indices(link.link.len(), || sim.scenario_rng.random_double());
+        .rolled_indices(link.link.len(), || scenario_rng.random_double());
     let mut any_active = false;
-    let frame = sim.session.binary_frame();
+    let frame = session.binary_frame();
     for index in indices {
         let Some(name) = link.link.get(index) else {
             continue;
         };
-        let Some(linked_id) = sim.interner.get(name) else {
+        let Some(linked_id) = interner.get(name) else {
             continue;
         };
         let Some(linked_sw) = rules.super_weapon(name) else {
             continue;
         };
-        let present = sim
-            .super_weapons
+        let present = super_weapons
             .get(&owner)
             .and_then(|weapons| weapons.get(&linked_id))
             .is_some_and(|instance| instance.is_active());
         let granted = link.grant
             && !present
             && super::grant_super(
-                &sim.interner,
-                &sim.session,
-                &mut sim.substrate,
-                &sim.houses,
-                &mut sim.super_weapons,
+                interner,
+                session,
+                substrate,
+                houses,
+                super_weapons,
                 rules,
                 owner,
                 linked_id,
@@ -667,7 +712,7 @@ fn apply_linked_sw(
             || rules
                 .super_weapon_metadata(&linked_sw.id)
                 .is_some_and(|metadata| metadata.charge().initial_ready);
-        let Some(instance) = sim.super_weapons.instance_mut(&owner, &linked_id) else {
+        let Some(instance) = super_weapons.instance_mut(&owner, &linked_id) else {
             continue;
         };
         if link.reset {
@@ -687,18 +732,24 @@ fn apply_linked_sw(
         // `isActive` false upstream, so it must not raise LinkedSWAcquired.
     }
     if any_active {
-        sim.sound_events.emit(
+        sound_events.emit(
             crate::sim::world::SimSoundEvent::PhobosSuperWeaponLinkedAcquired {
                 owner,
                 sw_type: sw_type_id,
             },
         );
     }
-    let _ = frame_effects;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_empulse_launch(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    super_weapons: &mut SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -740,21 +791,20 @@ fn handle_empulse_launch(
     let range = rules
         .super_weapon_metadata(&sw.id)
         .map_or((-1.0, -1.0), |metadata| metadata.targeting().range());
-    let buildings = sim
-        .houses
+    let buildings = houses
         .get(&owner)
         .map(|house| house.base_projection().buildings().to_vec())
         .unwrap_or_default();
     let mut eligible = 0i32;
     for id in buildings {
         let Some(site) = targeting::launch_site(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            &sim.super_weapons,
+            entities,
+            interner,
+            session,
+            houses,
+            terrain,
+            power_states,
+            super_weapons,
             rules,
             owner,
             sw,
@@ -799,15 +849,15 @@ fn handle_empulse_launch(
         if !related {
             continue;
         }
-        let Some(other_id) = sim.interner.get(other_name) else {
+        let Some(other_id) = interner.get(other_name) else {
             continue;
         };
-        if let Some(instance) = sim.super_weapons.instance_mut(&owner, &other_id) {
+        if let Some(instance) = super_weapons.instance_mut(&owner, &other_id) {
             instance.is_suspended = true;
             suspended.push(index as i32);
         }
     }
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.add_phobos_suspended_empulse(firing_index, suspended);
     }
 }
@@ -866,7 +916,7 @@ pub(crate) fn emp_weapon_index(rules: &RuleSet, firing_index: i32) -> i32 {
 }
 
 fn emit_activated_presentation(
-    sim: &mut Simulation,
+    sound_events: &mut crate::sim::world::FrameChannel<SimSoundEvent>,
     owner: InternedId,
     sw_type: InternedId,
     activated: &crate::rules::phobos_superweapon::PhobosActivatedPresentation,
@@ -880,6 +930,5 @@ fn emit_activated_presentation(
     {
         return;
     }
-    sim.sound_events
-        .emit(crate::sim::world::SimSoundEvent::PhobosSuperWeaponActivated { owner, sw_type });
+    sound_events.emit(SimSoundEvent::PhobosSuperWeaponActivated { owner, sw_type });
 }

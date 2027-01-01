@@ -672,6 +672,7 @@ fn click_fire(
                 frame_effects,
                 payment,
                 false,
+                0,
             );
         }
         return called_launch;
@@ -736,6 +737,7 @@ fn click_fire(
         frame_effects,
         payment,
         false,
+        0,
     );
     // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
     let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
@@ -811,6 +813,7 @@ pub(crate) fn launch_from_trigger(
         frame_effects,
         Some((id, sw)),
         true,
+        0,
     );
     sim.super_weapons.trigger_launch = outer;
     super::reset_super(
@@ -831,6 +834,7 @@ pub(crate) fn launch_from_trigger(
 /// Keep launch callbacks and settlement in the same order for both timer paths.
 /// `trigger_launch` marks Phobos action 506, whose direct Ares `Launch`
 /// bypasses ClickFire's full-fee admission at settlement.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -842,6 +846,7 @@ pub(super) fn dispatch_launch(
     frame_effects: &mut FrameEffects<'_>,
     payment: Option<(InternedId, &SuperWeaponType)>,
     trigger_launch: bool,
+    launch_depth: u32,
 ) {
     let launched_by = launch(
         sim,
@@ -852,6 +857,7 @@ pub(super) fn dispatch_launch(
         cell,
         overlay_registry,
         frame_effects,
+        launch_depth,
     );
     // Installed Ares SWTypeExt::Launch10032ED0 calls Activate first and only
     // reaches money10032FDF after success. In particular a HunterSeeker with
@@ -1016,6 +1022,7 @@ pub(super) enum LaunchRoute {
 /// (`+0xB4`, jump table `0x006CDE44`). Stock Launch returns nothing; the
 /// returned route distinguishes an effect that fired from an accepted
 /// ClickFire order and from a successful Ares handler's settlement.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1025,6 +1032,7 @@ pub(super) fn launch(
     cell: (u16, u16),
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
+    launch_depth: u32,
 ) -> Option<LaunchRoute> {
     let route = launch_inner(
         sim,
@@ -1046,6 +1054,7 @@ pub(super) fn launch(
         overlay_registry,
         frame_effects,
         route,
+        launch_depth,
     );
     Some(route)
 }

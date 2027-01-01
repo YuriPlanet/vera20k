@@ -217,7 +217,7 @@ pub mod phobos_selection_flash;
 mod phobos_sell_buildup_tests;
 pub mod phobos_shields;
 pub mod phobos_superweapon;
-#[cfg(test)]
+#[cfg(all(test, tests_rules_o_z))]
 mod phobos_superweapon_switch_tests;
 pub mod phobos_sw_sidebar;
 pub mod phobos_switch;
