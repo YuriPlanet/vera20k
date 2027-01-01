@@ -136,3 +136,94 @@ fn use_the_real_rear_exit_only_when_it_shortens_the_final_dash() {
     assert!(!lined_up((20, 20), (19, 20), (22, 20)));
     assert!(!lined_up((20, 20), (21, 20), (24, 20)));
 }
+
+#[test]
+fn a_lone_loaded_carrier_needs_a_clear_exit_and_an_isolated_source() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::commander_state::Insertion;
+    use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [SuperWeaponTypes]\n0=SHIFT\n[SHIFT]\nType=ChronoSphere\nRechargeTime=1\nPreClick=yes\n\
+         [VehicleTypes]\n0=COURIER\n[COURIER]\nStrength=200\nSpeed=10\nPassengers=1\nSizeLimit=1\n\
+         [InfantryTypes]\n0=AGENT\n[AGENT]\nStrength=80\nSize=1\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
+         [BuildingTypes]\n0=WORKS\n[WORKS]\nStrength=1000\nSpyable=yes\nFactory=UnitType\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let car = sim
+        .spawn_object("COURIER", "Americans", 12, 30, 0, &rules)
+        .unwrap();
+    let agent = sim
+        .spawn_object("AGENT", "Americans", 10, 30, 0, &rules)
+        .unwrap();
+    let target = sim
+        .spawn_object("WORKS", "Russians", 42, 30, 0, &rules)
+        .unwrap();
+    sim.entities_mut_for_test()
+        .get_mut(car)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .cargo_mut()
+        .unwrap()
+        .set_passengers_for_test(vec![agent]);
+    let p = Profiles::new(sim.interner(), &rules);
+    let key = |name| sim.interner().get(name).unwrap();
+    let mut v = huts_view(
+        300,
+        vec![Own {
+            kind: Kind::Vehicle,
+            type_id: key("COURIER"),
+            passengers: 1,
+            ..engineer_at(car, (12, 30))
+        }],
+        vec![],
+    );
+    v.owner = key("Americans");
+    v.map_size = (64, 64);
+    v.enemies = vec![key("Russians")];
+    v.seen.push(Seen {
+        id: target,
+        kind: Kind::Building,
+        type_id: key("WORKS"),
+        owner: key("Russians"),
+        cell: (42, 30),
+        hp: 1000,
+        on_bridge: false,
+        invulnerable: false,
+        cargo: vec![],
+    });
+    let mut state = ArmyState::default();
+    state.insertions.push(Insertion {
+        passenger: agent,
+        carrier: car,
+        target,
+        spy: true,
+        boarded: true,
+        since: 200,
+        ..Default::default()
+    });
+    let plan = |view: &View, state: &ArmyState| {
+        delivery(
+            &sim,
+            &rules,
+            view,
+            &Memory::default(),
+            &p,
+            state,
+            rules.super_weapon("SHIFT").unwrap(),
+        )
+    };
+    let (id, src, at) = plan(&v, &state).unwrap();
+    assert_eq!((id, src), (car, (12, 30)));
+    let (near, far) =
+        crate::sim::commander_bridge::passenger_exit_at(&sim, &rules, car, agent, at).unwrap();
+    assert!(lined_up(at, near, (42, 30)));
+    assert!(distance_sq(far, (42, 30)) < distance_sq(near, (42, 30)));
+    state.insertions[0].boarded = false;
+    assert!(plan(&v, &state).is_none());
+    state.insertions[0].boarded = true;
+    v.own.push(engineer_at(999, (13, 30)));
+    assert!(plan(&v, &state).is_none());
+}
