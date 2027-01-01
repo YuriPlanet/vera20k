@@ -929,3 +929,193 @@ fn route_threats_include_the_same_contacts_as_a_full_walk() {
         }
     }
 }
+
+#[test]
+fn repair_to_a_tech_site_starts_on_this_bank_only_when_it_is_cut_off() {
+    let mut sim = plain_arena();
+    let v = home_view(vec![(70, WEST_HUT), (71, EAST_HUT)]);
+    let state = ArmyState::default();
+    let home = home_reach(&sim);
+    assert_eq!(site_hut(&sim, &v, &state, home, ENEMY), Some(70));
+    assert_eq!(site_hut(&sim, &v, &state, home, LOOKOUT), None);
+    set_ground(&mut sim, Split::River, true);
+    assert_eq!(site_hut(&sim, &v, &state, home_reach(&sim), ENEMY), None);
+}
+
+#[test]
+fn only_a_breakable_boundary_on_the_home_bank_opens_a_resource() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let wall = rules
+        .overlay_registry()
+        .id_for_name("GASAND")
+        .or_else(|| (0..=255).find(|&i| rules.overlay_registry().flags(i).is_some_and(|f| f.wall)))
+        .unwrap();
+    let mut sim = rival_arena_with_size(rules, 7, SIZE);
+    let mut sites = Vec::new();
+    let mut grid = crate::sim::overlay_grid::OverlayGrid::new(SIZE, SIZE);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let mut c = ResolvedTerrainCell::clear_for_test(x, y);
+            c.speed_costs.foot = c.speed_costs.wheel;
+            c.base_speed_costs = c.speed_costs;
+            if x.abs_diff(29).max(y.abs_diff(30)) == 4 {
+                c.zone_type = zone_class::WALL;
+                grid.place_overlay(x, y, wall, 0);
+            }
+            sites.push(c);
+        }
+    }
+    let terrain = ResolvedTerrainGrid::from_cells(SIZE, SIZE, sites);
+    *sim.zone_grid_mut_for_test() = Some(zones(&terrain).into());
+    *sim.overlay_grid_mut_for_test() = Some(grid);
+    let v = home_view(vec![]);
+    let at = (29, 30);
+    let gap = super::super::access::opening(&sim, rules, &v, home_reach(&sim), at).unwrap();
+    assert!(gap.0.abs_diff(at.0) == 4 || gap.1.abs_diff(at.1) == 4);
+    assert!(super::super::access::opening(&sim, rules, &v, home_reach(&sim), LOOKOUT).is_none());
+    let grid = sim.overlay_grid_mut_for_test().as_mut().unwrap();
+    for y in 26..=34 {
+        for x in 25..=33 {
+            grid.set_wall_owner(x, y, v.owner);
+        }
+    }
+    assert!(super::super::access::opening(&sim, rules, &v, home_reach(&sim), at).is_none());
+    set_ground(&mut sim, Split::River, false);
+    assert!(super::super::access::opening(&sim, rules, &v, home_reach(&sim), ENEMY).is_none());
+}
+
+#[test]
+fn a_crusher_drives_along_a_tight_perimeter_and_a_noncrusher_uses_its_gun() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let wall = rules.overlay_registry().id_for_name("GASAND").unwrap();
+    for veh in ["MTNK", "FV"] {
+        let mut sim = rival_arena_with_size(rules, 7, SIZE);
+        sim.set_input_delay_ticks(0);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        sim.run_commanders_idle_for_test();
+        let mut grid = crate::sim::overlay_grid::OverlayGrid::new(SIZE, SIZE);
+        let flags = rules.overlay_registry().flags(wall);
+        let ground = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
+        for y in 30..=34 {
+            for x in 30..=34 {
+                if x == 30 || y == 30 || x == 34 || y == 34 {
+                    grid.place_overlay(x, y, wall, 0);
+                    ground.apply_overlay_attributes(x, y, flags, flags, None);
+                }
+            }
+        }
+        let nav = zones(ground);
+        *sim.zone_grid_mut_for_test() = Some(nav.into());
+        *sim.overlay_grid_mut_for_test() = Some(grid);
+        let air = sim
+            .spawn_object("CAAIRP", "Russians", 31, 31, 0, rules)
+            .unwrap();
+        let unit = sim
+            .spawn_object(veh, "Americans", 23, 29, 0, rules)
+            .unwrap();
+        let ps = Profiles::new(sim.interner(), rules);
+        let owner = sim.interner().get("Americans").unwrap();
+        let mut v = View::read(&sim, rules, &ps, owner, true, true).unwrap();
+        v.base_center = (23, 29);
+        v.tech = vec![(air, (31, 31))];
+        let mut st = ArmyState::default();
+        let mut moves = vec![];
+        let mut shots = 0;
+        for frame in 0..240 {
+            if frame % 6 == 0 {
+                let now = View::read(&sim, rules, &ps, owner, true, true).unwrap();
+                v.own = now.own;
+                v.frame = frame;
+                let mut orders = super::super::Orders::new(owner, sim.session().tick(), frame);
+                super::super::access::clear(
+                    &sim,
+                    rules,
+                    &v,
+                    &ps,
+                    &mut st,
+                    &mut orders,
+                    &mut Default::default(),
+                );
+                for cmd in orders.into_groups().into_iter().flatten() {
+                    match cmd.payload {
+                        Command::Move {
+                            entity_id,
+                            target_rx,
+                            target_ry,
+                        } => {
+                            assert_eq!(unit, entity_id);
+                            moves.push((target_rx, target_ry));
+                        }
+                        Command::ForceAttackCell { .. } => shots += 1,
+                        _ => panic!("unexpected breach order"),
+                    }
+                    assert!(sim.apply_command("Americans", &cmd.payload, Some(rules)));
+                }
+            }
+            sim.advance_tick(&[], Some(rules), None, Some(rules.overlay_registry()), 67);
+        }
+        if veh == "MTNK" {
+            assert_eq!(shots, 0, "{moves:?}");
+            assert_eq!(moves, vec![(30, 29), (30, 35)]);
+            assert!(
+                sim.overlay_grid()
+                    .unwrap()
+                    .cell(30, 32)
+                    .overlay_id
+                    .is_none()
+            );
+        } else {
+            assert!(moves.is_empty());
+            assert!(shots > 0);
+        }
+    }
+}
+
+#[test]
+fn a_route_needs_a_destination_and_spare_funds_after_basic_production() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = rival_arena_with_size(rules, 7, SIZE);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let ps = Profiles::new(sim.interner(), rules);
+    let plan = Mends {
+        way: vec![70],
+        ore: vec![71],
+    };
+    let budget = |s: &mut Simulation, n| {
+        s.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut_for_test()
+            .set_credits_for_test(n)
+    };
+    budget(&mut sim, 5000);
+    sim.spawn_object("GAREFN", "Americans", 23, 25, 0, rules)
+        .unwrap();
+    let v = View::read(&sim, rules, &ps, owner, true, true).unwrap();
+    assert!(!plan.worthwhile(&sim, &v, &ps, 71));
+    sim.spawn_object("GAWEAP", "Americans", 31, 25, 0, rules)
+        .unwrap();
+    let v = View::read(&sim, rules, &ps, owner, true, true).unwrap();
+    budget(&mut sim, 1200);
+    assert!(!plan.worthwhile(&sim, &v, &ps, 71));
+    budget(&mut sim, 1800);
+    assert!(plan.worthwhile(&sim, &v, &ps, 71));
+    assert!(!plan.worthwhile(&sim, &v, &ps, 70));
+    budget(&mut sim, 5000);
+    assert!(plan.worthwhile(&sim, &v, &ps, 70));
+    assert!(!plan.worthwhile(&sim, &v, &ps, 72));
+}
