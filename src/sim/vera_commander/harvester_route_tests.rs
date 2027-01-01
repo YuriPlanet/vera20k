@@ -2715,3 +2715,26 @@ fn active_ground_workers_reprice_a_trip_without_repeating_orders() {
     set_frame(&mut sim, 3480);
     assert!(sent(&sim, &rules, owner, &options, &mut state, &mut routes).is_empty());
 }
+
+#[test]
+fn a_richer_remote_dock_does_not_interrupt_a_productive_partial_load() {
+    let rules = rules();
+    let channel: Vec<_> = (0..SIZE).flat_map(|y| [(32, y), (33, y)]).collect();
+    for load in [0, 12, 19] {
+        let (mut sim, owner) = arena(&rules, &[(42, 25), (43, 25)], &[ORE, (21, 31)], &channel);
+        let id = sim.spawn_object("SHUTTLE", "Russians", 42, 25, 0, &rules).unwrap();
+        sim.entities_mut_for_test().mission_mut_for_test(id).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Harvest), MinerState::Harvest.cursor());
+        hold(&mut sim, &rules, id, load);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut options = tuning(true);
+        options.next_gen = true;
+        set_frame(&mut sim, 3000);
+        let groups = think_and_route(&sim, &rules, &profiles, &options, owner, &mut explored_state(),
+            Dice::new(1), true, &mut Routes::default());
+        let docks = groups.iter().flatten().any(|e| matches!(e.payload, Command::MegaMission {
+            entity_id, mission: MissionType::Enter, ..
+        } if entity_id == id));
+        assert_eq!(docks, load == 0, "{load} {groups:?}");
+    }
+}

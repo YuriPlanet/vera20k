@@ -1301,6 +1301,13 @@ fn next_dock(
     let ty = sim.interner().object_type(worker.own.type_id, rules)?;
     let zone = profiles.get(worker.own.type_id)?.zone;
     let returning = why == Why::Stranded;
+    // A fresh trip uses the whole hold. Comparing it with just the space
+    // left on an active trip makes unloading more attractive with every
+    // bale collected. Keep working while a safe field can finish the load.
+    // Idle, unsafe and stranded workers can still change docks mid-trip.
+    if why == Why::Review && worker.cargo > 0 && direct.is_some() {
+        return None;
+    }
     let mut best = None;
     for dock in &view.own {
         if !dock.kind.building() || reserved.contains(&dock.id)
