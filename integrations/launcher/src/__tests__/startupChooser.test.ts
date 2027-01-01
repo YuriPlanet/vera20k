@@ -339,5 +339,40 @@ describe('Two-choice startup chooser & first-time engine setup', () => {
     await flushAsync();
     expect(document.getElementById('sc-classic-preview-img')).toBeNull();
     expect(document.getElementById('sc-classic-preview-fallback')).not.toBeNull();
+
+    // Switching from folder A to folder B clears A's preview cleanly before B finishes loading,
+    // and entering the full launcher releases the chooser DOM.
+    resetLauncherState(app);
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.getClassicMenuPreview.mockClear();
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/game/vera20k',
+      ra2Dir: '/game/ra2-a',
+      ra2Valid: true,
+      platform: 'macos',
+    });
+    mocks.getClassicMenuPreview.mockResolvedValueOnce('data:image/png;base64,AAAA');
+    await app.boot();
+    await flushAsync();
+    expect(
+      (document.getElementById('sc-classic-preview-img') as HTMLImageElement | null)?.getAttribute('src')
+    ).toBe('data:image/png;base64,AAAA');
+    expect(mocks.getClassicMenuPreview).toHaveBeenCalledTimes(1);
+
+    // Repeating focus/revalidation for the same folder does not trigger duplicate preview renders.
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/game/vera20k',
+      ra2Dir: '/game/ra2-a',
+      ra2Valid: true,
+      platform: 'macos',
+    });
+    window.dispatchEvent(new Event('focus'));
+    await flushAsync();
+    expect(mocks.getClassicMenuPreview).toHaveBeenCalledTimes(1);
+
+    // Entering the full launcher clears chooser markup so preview bitmaps aren't retained.
+    document.getElementById('sc-enter-launcher-btn')!.click();
+    await flushAsync();
+    expect(document.getElementById('startup-chooser')!.innerHTML).toBe('');
   });
 });

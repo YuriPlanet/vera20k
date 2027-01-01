@@ -66,13 +66,35 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
   let probedFullVeraBin: string | null = null;
   let bootUrlView: string | null = null;
   let pickerBusy = false;
-  let revalidating = false;
+  let revalidateInFlight: Promise<void> | null = null;
+  let revalidateQueued = false;
   let classicPreviewDir: string | null = null;
   let classicPreviewUrl: string | null = null;
+  let classicPreviewResolvedDir: string | null = null;
+  let classicPreviewInFlightDir: string | null = null;
+  let classicPreviewPromise: Promise<void> | null = null;
   let classicPreviewReqId = 0;
 
   function getEl(): HTMLElement | null {
     return document.getElementById('startup-chooser');
+  }
+
+  function clearClassicPreviewState(): void {
+    classicPreviewDir = null;
+    classicPreviewUrl = null;
+    classicPreviewResolvedDir = null;
+    classicPreviewInFlightDir = null;
+    classicPreviewPromise = null;
+    classicPreviewReqId += 1;
+  }
+
+  function releaseChooserDom(): void {
+    clearClassicPreviewState();
+    const el = getEl();
+    if (el) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+    }
   }
 
   function reset(): void {
@@ -84,54 +106,83 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     probedFullVeraBin = null;
     bootUrlView = null;
     pickerBusy = false;
-    revalidating = false;
-    classicPreviewDir = null;
-    classicPreviewUrl = null;
-    classicPreviewReqId += 1;
+    revalidateInFlight = null;
+    revalidateQueued = false;
     document.body.classList.remove('chooser-mode');
-    getEl()?.classList.add('hidden');
+    releaseChooserDom();
     deps.menuMusicController.setPaused('chooser', false);
   }
 
   async function refreshClassicMenuPreview(): Promise<void> {
-    const dir = state.engine.ra2Dir && state.engine.ra2Valid ? state.engine.ra2Dir.trim() : '';
+    const dir =
+      state.engine.veraBin && state.engine.ra2Dir && state.engine.ra2Valid
+        ? state.engine.ra2Dir.trim()
+        : '';
     if (!dir || !isTauriRuntime()) {
       const hadPreview = classicPreviewUrl !== null;
-      classicPreviewDir = null;
-      classicPreviewUrl = null;
-      classicPreviewReqId += 1;
+      clearClassicPreviewState();
       if (hadPreview && open) {
         const el = getEl();
         if (el) patchClassicMenuPreviewDom(el, null);
       }
       return;
     }
-    if (classicPreviewDir === dir && classicPreviewUrl) {
+    if (classicPreviewResolvedDir === dir) {
       return;
     }
-    classicPreviewDir = dir;
-    const reqId = ++classicPreviewReqId;
-    const url = await getClassicMenuPreview(dir).catch(() => null);
-    if (reqId !== classicPreviewReqId) return;
-    classicPreviewUrl = url;
-    if (open) {
-      const el = getEl();
-      if (el) patchClassicMenuPreviewDom(el, url);
+    if (classicPreviewInFlightDir === dir && classicPreviewPromise) {
+      await classicPreviewPromise;
+      return;
     }
+    if (classicPreviewDir !== dir && classicPreviewUrl !== null) {
+      classicPreviewUrl = null;
+      if (open) {
+        const el = getEl();
+        if (el) patchClassicMenuPreviewDom(el, null);
+      }
+    }
+    classicPreviewDir = dir;
+    classicPreviewResolvedDir = null;
+    classicPreviewInFlightDir = dir;
+    const reqId = ++classicPreviewReqId;
+    const task = (async () => {
+      const url = await getClassicMenuPreview(dir).catch(() => null);
+      if (reqId !== classicPreviewReqId) return;
+      classicPreviewUrl = url;
+      classicPreviewResolvedDir = dir;
+      classicPreviewInFlightDir = null;
+      classicPreviewPromise = null;
+      if (open) {
+        const el = getEl();
+        if (el) patchClassicMenuPreviewDom(el, url);
+      }
+    })();
+    classicPreviewPromise = task;
+    await task;
   }
 
   async function preloadClassicMenuPreview(timeoutMs = 180): Promise<void> {
+    if (!state.engine.veraBin || !state.engine.ra2Dir || !state.engine.ra2Valid) {
+      return;
+    }
     const task = refreshClassicMenuPreview();
     if (timeoutMs <= 0) {
       await task;
       return;
     }
-    await Promise.race([
-      task,
-      new Promise<void>((resolve) => {
-        window.setTimeout(resolve, timeoutMs);
-      }),
-    ]);
+    let timerId: number | null = null;
+    try {
+      await Promise.race([
+        task,
+        new Promise<void>((resolve) => {
+          timerId = window.setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    }
   }
 
   function setBootUrlView(view: string | null): void {
@@ -169,36 +220,50 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     }
   }
 
-  async function revalidateInstall(): Promise<void> {
-    if (!isTauriRuntime() || revalidating) return;
-    revalidating = true;
-    try {
-      const hadBinBefore = Boolean(state.engine.veraBin);
-      const { veraBin, ra2Dir } = state.engine;
-      const selection = programSelection();
-      const det = await detectInstall(veraBin, ra2Dir).catch(() => null);
-      if (!det || selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
-      let changed = false;
-      if (det.veraBin && det.veraBin !== state.engine.veraBin) {
-        if (await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
-          changed = true;
-        }
-      }
-      if (det.ra2Dir && det.ra2Dir !== state.engine.ra2Dir && (!state.engine.ra2Dir || !state.engine.ra2Valid)) {
-        state.engine.ra2Dir = det.ra2Dir;
+  async function runRevalidateOnce(): Promise<void> {
+    const hadBinBefore = Boolean(state.engine.veraBin);
+    const { veraBin, ra2Dir } = state.engine;
+    const selection = programSelection();
+    const det = await detectInstall(veraBin, ra2Dir).catch(() => null);
+    if (!det || selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
+    let changed = false;
+    if (det.veraBin && det.veraBin !== state.engine.veraBin) {
+      if (await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
         changed = true;
       }
-      applyManualInstallDetection(det);
-      if (changed) {
-        await persistConfig();
-        await hydrateProfileModIfNewlyFound(hadBinBefore);
-      }
-      await ensureEngineVersionKnown();
-      void refreshClassicMenuPreview();
-      renderIfOpen();
-    } finally {
-      revalidating = false;
     }
+    if (det.ra2Dir && det.ra2Dir !== state.engine.ra2Dir && (!state.engine.ra2Dir || !state.engine.ra2Valid)) {
+      state.engine.ra2Dir = det.ra2Dir;
+      changed = true;
+    }
+    applyManualInstallDetection(det);
+    if (changed) {
+      await persistConfig();
+      await hydrateProfileModIfNewlyFound(hadBinBefore);
+    }
+    await ensureEngineVersionKnown();
+    void refreshClassicMenuPreview();
+    renderIfOpen();
+  }
+
+  async function revalidateInstall(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    if (revalidateInFlight) {
+      revalidateQueued = true;
+      await revalidateInFlight;
+      return;
+    }
+    revalidateInFlight = (async () => {
+      try {
+        do {
+          revalidateQueued = false;
+          await runRevalidateOnce();
+        } while (revalidateQueued);
+      } finally {
+        revalidateInFlight = null;
+      }
+    })();
+    await revalidateInFlight;
   }
 
   async function locateEngine(): Promise<void> {
@@ -408,7 +473,7 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     launchingClassic = false;
     launchError = null;
     document.body.classList.remove('chooser-mode');
-    getEl()?.classList.add('hidden');
+    releaseChooserDom();
     await enterFullLauncher().catch(() => {});
     syncLauncherViewport();
     deps.ensureEarthInitialized();
@@ -435,7 +500,7 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
   async function bypassBeforeReveal(): Promise<void> {
     open = false;
     document.body.classList.remove('chooser-mode');
-    getEl()?.classList.add('hidden');
+    releaseChooserDom();
     deps.menuMusicController.setPaused('chooser', false);
     if (isTauriRuntime()) {
       await enterFullLauncher().catch(() => {});

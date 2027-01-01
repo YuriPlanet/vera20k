@@ -8,15 +8,17 @@
 //! - Exact 9-row right sidebar (`sdtp`, `sdwrnanm`, `sdbtnbkgd`, `sdbtnanm`,
 //!   clipped `sdbtm` at `y = 577`)
 //! - Authentic yellow `#FFFF00` menu heading & button labels rendered from the
-//!   player's own `GAME.FNT` and `ra2.csf` / `ra2md.csf`
+//!   player's own `GAME.FNT` and `ra2md.csf` / `ra2.csf`
 //!
 //! Caches the rendered PNG locally so repeat launches return in ~1 ms. Zero
-//! retail assets are ever bundled with the launcher.
+//! retail assets are ever bundled with the launcher, and all untrusted asset
+//! decoders enforce tight memory and dimension ceilings.
 
 use crate::config::app_data_dir;
 use crate::map_preview::{encode_rgb_png, make_png_thumbnail, write_file_atomic};
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,7 +61,7 @@ const MONITOR_W: usize = 93;
 const MONITOR_H: usize = 55;
 
 /// Advance into the looping radar animation so iconic backdrop silhouettes
-/// (Kirovs / paratroopers / Dominator) are visible instead of frame 0's reset.
+/// (Statue of Liberty / Kirovs / Dominator) are visible instead of frame 0's reset.
 const TARGET_MOVIE_FRAME: usize = 36;
 
 /// Retail enabled shell label RGB (`#FFFF00`).
@@ -79,9 +81,18 @@ const MAX_LOOSE_SHP_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LOOSE_FONT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LOOSE_CSF_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LOOSE_PAL_BYTES: u64 = 4096;
+/// Upper bound on total decompressed palette-index pixels in one UI SHP file.
+/// Retail `sdwrnanm.shp` (92x53x91 ~ 444K) and `mnscrnl.shp` (632x568 ~ 359K)
+/// sit well below this ceiling, while crafted 65k-frame bombs are rejected.
+const MAX_SHP_DECODED_PIXELS: usize = 4_000_000;
+/// Maximum Bink video dimensions decoded for a menu card preview (retail is 632x570).
+const MAX_BINK_DIM: u32 = 2048;
+/// Bounds for bitmap label rendering from untrusted CSF / FNT inputs.
+const MAX_LABEL_CHARS: usize = 128;
+const MAX_LABEL_MASK_PIXELS: usize = 64 * 1024;
 const MAX_CACHED_PREVIEWS: usize = 8;
 
-/// Retail archives inspected (in priority order) for the menu movie and chrome.
+/// Retail archives and loose overrides inspected for cache fingerprinting.
 const FINGERPRINT_FILES: &[&str] = &[
     "ra2ts_l.bik",
     "ra2ts_s.bik",
@@ -89,43 +100,65 @@ const FINGERPRINT_FILES: &[&str] = &[
     "langmd.mix",
     "ra2md.mix",
     "ra2.mix",
+    "ra2md.csf",
+    "ra2.csf",
+    "game.fnt",
+    "shell.pal",
+    "shell2.pal",
+    "sdbtnanm.pal",
+    "mnscrnl.shp",
+    "sdtp.shp",
+    "sdbtnbkgd.shp",
+    "sdbtnanm.shp",
+    "sdbtm.shp",
+    "lwscrnl.shp",
+    "sdwrnanm.shp",
 ];
 
-fn find_file_case_insensitive(dir: &Path, target_name: &str) -> Option<PathBuf> {
-    let exact = dir.join(target_name);
-    if exact.is_file() {
-        return Some(exact);
-    }
-    let entries = fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name
-            .to_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case(target_name))
-        {
-            let path = entry.path();
-            if path.is_file() {
-                return Some(path);
-            }
-        }
-    }
-    None
+/// Single-pass case-insensitive file index of `ra2_dir` so neither cache-hit
+/// fingerprinting nor cold rendering rescans the directory repeatedly.
+struct DirIndex {
+    entries: HashMap<String, PathBuf>,
 }
 
-fn read_bounded_loose_file(dir: &Path, name: &str, max_bytes: u64) -> Option<Vec<u8>> {
-    let path = find_file_case_insensitive(dir, name)?;
-    let meta = fs::metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
-        return None;
+impl DirIndex {
+    fn scan(dir: &Path) -> Self {
+        let mut entries = HashMap::new();
+        if let Ok(read_dir) = fs::read_dir(dir) {
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if let Some(name) = entry.file_name().to_str() {
+                    entries.entry(name.to_ascii_lowercase()).or_insert(path);
+                }
+            }
+        }
+        Self { entries }
     }
-    fs::read(&path).ok()
+
+    fn find(&self, name: &str) -> Option<&Path> {
+        self.entries
+            .get(&name.to_ascii_lowercase())
+            .map(PathBuf::as_path)
+    }
+
+    fn read_bounded(&self, name: &str, max_bytes: u64) -> Option<Vec<u8>> {
+        let path = self.find(name)?;
+        let meta = fs::metadata(path).ok()?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+            return None;
+        }
+        fs::read(path).ok()
+    }
 }
 
 fn cache_dir() -> PathBuf {
     app_data_dir().join("cache").join("classic-menu")
 }
 
-fn compute_cache_key(ra2_dir: &Path) -> String {
+fn compute_cache_key(ra2_dir: &Path, dir_index: &DirIndex) -> String {
     let mut hasher = Sha256::new();
     hasher.update(PREVIEW_CACHE_VERSION.as_bytes());
     hasher.update(b"\0");
@@ -134,8 +167,8 @@ fn compute_cache_key(ra2_dir: &Path) -> String {
     for name in FINGERPRINT_FILES {
         hasher.update(b"\0");
         hasher.update(name.as_bytes());
-        if let Some(path) = find_file_case_insensitive(ra2_dir, name) {
-            if let Ok(meta) = fs::metadata(&path) {
+        if let Some(path) = dir_index.find(name) {
+            if let Ok(meta) = fs::metadata(path) {
                 hasher.update(meta.len().to_le_bytes());
                 let mtime_ns = meta
                     .modified()
@@ -157,7 +190,11 @@ fn prune_cache_dir(dir: &Path, keep: &Path) {
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            if path == keep || !path.is_file() {
+            let is_png = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
+            if path == keep || !path.is_file() || !is_png {
                 return None;
             }
             let modified = entry
@@ -178,18 +215,21 @@ fn prune_cache_dir(dir: &Path, keep: &Path) {
     }
 }
 
-struct RetailSources {
-    ra2_dir: PathBuf,
+struct RetailSources<'a> {
+    dir_index: &'a DirIndex,
+    /// Ordered `[language.mix, langmd.mix]` so the default RA2 menu movie resolves first
+    /// (matching VERA20k's unchecked `OriginalYrStyle`), while expansion localization
+    /// (`GAME.FNT` / `ra2md.csf`) probes in reverse order (`langmd.mix` first).
     lang_archives: Vec<MixArchive>,
     shell_archives: Vec<MixArchive>,
 }
 
-impl RetailSources {
-    fn open(ra2_dir: &Path) -> Self {
+impl<'a> RetailSources<'a> {
+    fn open(dir_index: &'a DirIndex) -> Self {
         let mut lang_archives = Vec::new();
         for name in ["language.mix", "langmd.mix"] {
-            if let Some(path) = find_file_case_insensitive(ra2_dir, name) {
-                if let Ok(mix) = MixArchive::load(&path) {
+            if let Some(path) = dir_index.find(name) {
+                if let Ok(mix) = MixArchive::load(path) {
                     lang_archives.push(mix);
                 }
             }
@@ -203,8 +243,8 @@ impl RetailSources {
             ),
             ("ra2.mix", &["cache.mix", "local.mix", "neutral.mix"][..]),
         ] {
-            if let Some(path) = find_file_case_insensitive(ra2_dir, top_name) {
-                if let Ok(top) = MixArchive::load(&path) {
+            if let Some(path) = dir_index.find(top_name) {
+                if let Ok(top) = MixArchive::load(path) {
                     for nested_name in nested_names {
                         if let Ok(Some(child)) = top.nested_archive_by_id(mix_hash(nested_name)) {
                             shell_archives.push(child);
@@ -216,14 +256,14 @@ impl RetailSources {
         }
 
         Self {
-            ra2_dir: ra2_dir.to_path_buf(),
+            dir_index,
             lang_archives,
             shell_archives,
         }
     }
 
     fn read_movie_bytes(&self, name: &str) -> Option<Vec<u8>> {
-        if let Some(loose) = read_bounded_loose_file(&self.ra2_dir, name, MAX_LOOSE_BIK_BYTES) {
+        if let Some(loose) = self.dir_index.read_bounded(name, MAX_LOOSE_BIK_BYTES) {
             return Some(loose);
         }
         for archive in &self.lang_archives {
@@ -236,11 +276,16 @@ impl RetailSources {
         None
     }
 
-    fn read_lang_first_asset(&self, name: &str, max_bytes: u64) -> Option<Vec<u8>> {
-        if let Some(loose) = read_bounded_loose_file(&self.ra2_dir, name, max_bytes) {
+    fn read_localization_asset(&self, name: &str, max_bytes: u64) -> Option<Vec<u8>> {
+        if let Some(loose) = self.dir_index.read_bounded(name, max_bytes) {
             return Some(loose);
         }
-        for archive in self.lang_archives.iter().chain(self.shell_archives.iter()) {
+        for archive in self
+            .lang_archives
+            .iter()
+            .rev()
+            .chain(self.shell_archives.iter())
+        {
             if let Some(bytes) = archive.get_by_name(name) {
                 if !bytes.is_empty() && bytes.len() as u64 <= max_bytes {
                     return Some(bytes.to_vec());
@@ -251,7 +296,7 @@ impl RetailSources {
     }
 
     fn read_shell_asset(&self, name: &str, max_bytes: u64) -> Option<Vec<u8>> {
-        if let Some(loose) = read_bounded_loose_file(&self.ra2_dir, name, max_bytes) {
+        if let Some(loose) = self.dir_index.read_bounded(name, max_bytes) {
             return Some(loose);
         }
         for archive in self.shell_archives.iter().chain(self.lang_archives.iter()) {
@@ -271,18 +316,18 @@ impl RetailSources {
 
     fn load_shp(&self, name: &str) -> Option<ShpFile> {
         let bytes = self.read_shell_asset(name, MAX_LOOSE_SHP_BYTES)?;
-        ShpFile::from_bytes(&bytes).ok()
+        ShpFile::from_bytes_bounded(&bytes, MAX_SHP_DECODED_PIXELS).ok()
     }
 
     fn load_game_font(&self) -> Option<FntFile> {
-        let bytes = self.read_lang_first_asset("GAME.FNT", MAX_LOOSE_FONT_BYTES)?;
+        let bytes = self.read_localization_asset("GAME.FNT", MAX_LOOSE_FONT_BYTES)?;
         FntFile::from_bytes(&bytes).ok()
     }
 
     fn load_csf(&self) -> Option<CsfFile> {
         let bytes = self
-            .read_lang_first_asset("ra2md.csf", MAX_LOOSE_CSF_BYTES)
-            .or_else(|| self.read_lang_first_asset("ra2.csf", MAX_LOOSE_CSF_BYTES))?;
+            .read_localization_asset("ra2md.csf", MAX_LOOSE_CSF_BYTES)
+            .or_else(|| self.read_localization_asset("ra2.csf", MAX_LOOSE_CSF_BYTES))?;
         CsfFile::from_bytes(&bytes).ok()
     }
 }
@@ -441,6 +486,7 @@ impl RgbImage {
     ) {
         let glyphs: Vec<_> = text
             .chars()
+            .take(MAX_LABEL_CHARS)
             .filter_map(|ch| {
                 let cp = u16::try_from(ch as u32).ok()?;
                 if font.draws(cp) {
@@ -453,15 +499,27 @@ impl RgbImage {
         if glyphs.is_empty() {
             return;
         }
-        let raw_w: usize = glyphs.iter().map(|g| g.width as usize).sum::<usize>()
-            + glyphs.len().saturating_sub(1);
-        if raw_w == 0 {
-            return;
+        let mut raw_w: usize = 0;
+        for (i, g) in glyphs.iter().enumerate() {
+            let Some(next) = raw_w
+                .checked_add(g.width as usize)
+                .and_then(|v| v.checked_add(usize::from(i > 0)))
+            else {
+                return;
+            };
+            raw_w = next;
         }
         let rows = font.bitmap_rows as usize;
-        if rows == 0 {
+        if raw_w == 0 || rows == 0 {
             return;
         }
+        let Some(mask_len) = raw_w.checked_mul(rows) else {
+            return;
+        };
+        if mask_len > MAX_LABEL_MASK_PIXELS {
+            return;
+        }
+
         let limit_w = max_text_w.min(box_rect.w).max(1);
         let scale_x = if raw_w > limit_w {
             limit_w as f32 / raw_w as f32
@@ -472,16 +530,17 @@ impl RgbImage {
         let start_x = box_rect.x + box_rect.w.saturating_sub(drawn_w) / 2;
         let start_y = box_rect.y + box_rect.h.saturating_sub(rows) / 2;
 
-        // Render unscaled glyph line to a tiny 1-channel mask first, then blit.
-        let mut mask = vec![false; raw_w * rows];
+        // Render unscaled glyph line to a bounded 1-channel mask first, then blit.
+        let mut mask = vec![false; mask_len];
         let mut pen_x = 0usize;
         for glyph in &glyphs {
             let gw = glyph.width as usize;
             for py in 0..rows {
+                let mask_row = py * raw_w + pen_x;
                 for px in 0..gw {
                     let alpha = glyph.rgba.get((py * gw + px) * 4 + 3).copied().unwrap_or(0);
                     if alpha > 0 {
-                        mask[py * raw_w + pen_x + px] = true;
+                        mask[mask_row + px] = true;
                     }
                 }
             }
@@ -558,11 +617,15 @@ fn bink_frame_to_rgb(frame: &BinkFrame) -> RgbImage {
     }
 }
 
-fn decode_menu_movie_frame(sources: &RetailSources) -> Option<RgbImage> {
-    let bytes = sources
-        .read_movie_bytes("ra2ts_l.bik")
-        .or_else(|| sources.read_movie_bytes("ra2ts_s.bik"))?;
+fn decode_bink_bytes(bytes: Vec<u8>) -> Option<RgbImage> {
     let bink = BinkFile::parse(Arc::from(bytes)).ok()?;
+    if bink.header.width == 0
+        || bink.header.height == 0
+        || bink.header.width > MAX_BINK_DIM
+        || bink.header.height > MAX_BINK_DIM
+    {
+        return None;
+    }
     let mut decoder = BinkDecoder::new(&bink.header).ok()?;
     let total = bink.frame_index.len();
     if total == 0 {
@@ -581,6 +644,13 @@ fn decode_menu_movie_frame(sources: &RetailSources) -> Option<RgbImage> {
     Some(bink_frame_to_rgb(&decoder.cur))
 }
 
+fn decode_menu_movie_frame(sources: &RetailSources<'_>) -> Option<RgbImage> {
+    let bytes = sources
+        .read_movie_bytes("ra2ts_l.bik")
+        .or_else(|| sources.read_movie_bytes("ra2ts_s.bik"))?;
+    decode_bink_bytes(bytes)
+}
+
 fn resolve_label<'a>(csf: Option<&'a CsfFile>, key: &'a str, fallback: &'a str) -> &'a str {
     csf.and_then(|table| table.get(key))
         .map(str::trim)
@@ -588,8 +658,8 @@ fn resolve_label<'a>(csf: Option<&'a CsfFile>, key: &'a str, fallback: &'a str) 
         .unwrap_or(fallback)
 }
 
-fn compose_classic_menu_png(ra2_dir: &Path) -> Option<Vec<u8>> {
-    let sources = RetailSources::open(ra2_dir);
+fn compose_classic_menu_png(dir_index: &DirIndex) -> Option<Vec<u8>> {
+    let sources = RetailSources::open(dir_index);
     let movie = decode_menu_movie_frame(&sources);
     let shell_pal = sources.load_palette("shell.pal");
     let shell2_pal = sources.load_palette("shell2.pal");
@@ -598,15 +668,16 @@ fn compose_classic_menu_png(ra2_dir: &Path) -> Option<Vec<u8>> {
         .or_else(|| shell2_pal.clone());
 
     let mnscrnl = sources.load_shp("mnscrnl.shp");
-    if movie.is_none() && mnscrnl.is_none() {
+    if movie.is_none() && (mnscrnl.is_none() || shell_pal.is_none()) {
         return None;
     }
 
     let mut canvas = RgbImage::new_filled(CANVAS_W, CANVAS_H, [0, 0, 0]);
+    let mut drew_primary = false;
 
     // 1. Retail 800x600 parent background (`MNSCRNL.SHP`) behind the movie area.
     if let (Some(bg), Some(pal)) = (&mnscrnl, &shell_pal) {
-        canvas.blit_shp_frame(bg, 0, pal, SHELL_ORIGIN_X, 0, true);
+        drew_primary |= canvas.blit_shp_frame(bg, 0, pal, SHELL_ORIGIN_X, 0, true);
     }
 
     // 2. Classic RA2 / YR glowing radar & logo monitor flush with the right panel.
@@ -620,6 +691,11 @@ fn compose_classic_menu_png(ra2_dir: &Path) -> Option<Vec<u8>> {
                 h: MOVIE_BOX_H,
             },
         );
+        drew_primary = true;
+    }
+
+    if !drew_primary {
+        return None;
     }
 
     // 3. Unstretched native 632x32 metallic lower strip flush below the monitor.
@@ -680,7 +756,7 @@ fn compose_classic_menu_png(ra2_dir: &Path) -> Option<Vec<u8>> {
         canvas.blit_shp_frame(&sdbtm, 0, pal, RIGHT_PANEL_X, RIGHT_PANEL_BOTTOM_Y, true);
     }
 
-    // 7. Authentic retail yellow bitmap text from GAME.FNT + RA2(MD).CSF.
+    // 7. Authentic retail yellow bitmap text from GAME.FNT + RA2MD.CSF / RA2.CSF.
     if let Some(font) = sources.load_game_font() {
         let csf = sources.load_csf();
         let heading = resolve_label(csf.as_ref(), "GUI:MainMenu", "Main Menu");
@@ -731,7 +807,8 @@ pub fn get_classic_menu_preview_blocking(ra2_dir: &str) -> Result<Option<String>
         return Ok(None);
     }
 
-    let key = compute_cache_key(dir);
+    let dir_index = DirIndex::scan(dir);
+    let key = compute_cache_key(dir, &dir_index);
     let cdir = cache_dir();
     let cache_path = cdir.join(format!("{key}.png"));
 
@@ -744,7 +821,7 @@ pub fn get_classic_menu_preview_blocking(ra2_dir: &str) -> Result<Option<String>
         }
     }
 
-    let Some(png_bytes) = compose_classic_menu_png(dir) else {
+    let Some(png_bytes) = compose_classic_menu_png(&dir_index) else {
         return Ok(None);
     };
 
@@ -762,15 +839,12 @@ mod tests {
 
     fn make_synthetic_palette() -> Vec<u8> {
         let mut pal = vec![0u8; 768];
-        // Index 1: crimson red (6-bit VGA)
         pal[3] = 48;
         pal[4] = 8;
         pal[5] = 8;
-        // Index 2: metallic steel
         pal[6] = 36;
         pal[7] = 38;
         pal[8] = 40;
-        // Index 3: warm gold
         pal[9] = 63;
         pal[10] = 48;
         pal[11] = 12;
@@ -798,6 +872,25 @@ mod tests {
         data
     }
 
+    fn make_synthetic_fnt_for_ascii_a() -> FntFile {
+        // Minimal valid "fonT" file with glyph 'A' (0x41) = 4x4 filled square.
+        let mut data = Vec::with_capacity(28 + 65536 * 2 + 64);
+        data.extend_from_slice(&0x546E_6F66u32.to_le_bytes()); // magic "fonT"
+        data.extend_from_slice(&0u32.to_le_bytes()); // unused
+        data.extend_from_slice(&1u32.to_le_bytes()); // bytes_per_row
+        data.extend_from_slice(&4u32.to_le_bytes()); // bitmap_rows
+        data.extend_from_slice(&5u32.to_le_bytes()); // cell_height
+        data.extend_from_slice(&2u32.to_le_bytes()); // num_glyph_slots
+        data.extend_from_slice(&5u32.to_le_bytes()); // glyph_stride (1 + 1*4)
+        let mut table = vec![0u8; 65536 * 2];
+        table[0x41 * 2..0x41 * 2 + 2].copy_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&table);
+        // 1-based glyph slot 1 ('A': width=4, 4 solid rows 0xF0) starts at offset 0 of bitmap_data.
+        data.extend_from_slice(&[4, 0xF0, 0xF0, 0xF0, 0xF0]);
+        data.extend_from_slice(&[0u8; 5]);
+        FntFile::from_bytes(&data).expect("synthetic FNT must parse")
+    }
+
     #[test]
     fn missing_or_empty_ra2_dir_returns_none() {
         assert_eq!(get_classic_menu_preview_blocking("").unwrap(), None);
@@ -814,13 +907,137 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&tmp).unwrap();
-        let res = compose_classic_menu_png(&tmp);
+        let idx = DirIndex::scan(&tmp);
+        let res = compose_classic_menu_png(&idx);
         let _ = fs::remove_dir_all(&tmp);
         assert!(res.is_none());
     }
 
     #[test]
-    fn synthetic_loose_shell_assets_compose_valid_png() {
+    fn mnscrnl_without_shell_palette_returns_none_instead_of_black_png() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vera20k-classic-menu-nopal-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("MNSCRNL.SHP"), make_synthetic_shp(8, 8, 1)).unwrap();
+        let idx = DirIndex::scan(&tmp);
+        let res = compose_classic_menu_png(&idx);
+        let _ = fs::remove_dir_all(&tmp);
+        assert!(res.is_none());
+    }
+
+    #[test]
+    fn rejects_oversized_shp_bomb_and_oversized_bink_header() {
+        // SHP with 500 frames x 100x100 (= 5M pixels > 4M budget) sharing one payload slice.
+        let mut bomb = Vec::new();
+        let frames: u16 = 500;
+        let payload_off = 8u32 + u32::from(frames) * 24;
+        bomb.extend_from_slice(&0u16.to_le_bytes());
+        bomb.extend_from_slice(&100u16.to_le_bytes());
+        bomb.extend_from_slice(&100u16.to_le_bytes());
+        bomb.extend_from_slice(&frames.to_le_bytes());
+        for _ in 0..frames {
+            bomb.extend_from_slice(&0u16.to_le_bytes());
+            bomb.extend_from_slice(&0u16.to_le_bytes());
+            bomb.extend_from_slice(&100u16.to_le_bytes());
+            bomb.extend_from_slice(&100u16.to_le_bytes());
+            bomb.push(0x00);
+            bomb.extend_from_slice(&[0u8; 11]);
+            bomb.extend_from_slice(&payload_off.to_le_bytes());
+        }
+        bomb.resize(bomb.len() + 100 * 100, 1);
+
+        let tmp = std::env::temp_dir().join(format!(
+            "vera20k-classic-menu-bomb-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("MNSCRNL.SHP"), bomb).unwrap();
+        let idx = DirIndex::scan(&tmp);
+        let sources = RetailSources::open(&idx);
+        assert!(sources.load_shp("mnscrnl.shp").is_none());
+        let _ = fs::remove_dir_all(&tmp);
+
+        // Oversized BIKi header (7680 x 4800) must be rejected before BinkDecoder allocates.
+        let mut bik = Vec::new();
+        bik.extend_from_slice(&0x694B_4942u32.to_le_bytes()); // "BIKi"
+        bik.extend_from_slice(&64u32.to_le_bytes()); // file_size - 8
+        bik.extend_from_slice(&1u32.to_le_bytes()); // num_frames
+        bik.extend_from_slice(&8u32.to_le_bytes()); // largest_frame
+        bik.extend_from_slice(&0u32.to_le_bytes()); // unused
+        bik.extend_from_slice(&7680u32.to_le_bytes()); // width > MAX_BINK_DIM
+        bik.extend_from_slice(&4800u32.to_le_bytes()); // height > MAX_BINK_DIM
+        bik.extend_from_slice(&15u32.to_le_bytes()); // fps_num
+        bik.extend_from_slice(&1u32.to_le_bytes()); // fps_den
+        bik.extend_from_slice(&0u32.to_le_bytes()); // video_flags
+        bik.extend_from_slice(&0u32.to_le_bytes()); // num_audio_tracks
+        bik.extend_from_slice(&52u32.to_le_bytes()); // frame 0 offset (keyframe bit clear -> 52)
+        bik.extend_from_slice(&60u32.to_le_bytes()); // end offset
+        bik.extend_from_slice(&[0u8; 16]);
+        assert!(decode_bink_bytes(bik).is_none());
+    }
+
+    #[test]
+    fn draw_fnt_centered_bounds_long_labels_and_draws_yellow_pixels() {
+        let font = make_synthetic_fnt_for_ascii_a();
+        let mut img = RgbImage::new_filled(40, 20, [0, 0, 0]);
+        let long_text = "A".repeat(10_000);
+        img.draw_fnt_centered(
+            &font,
+            &long_text,
+            Rect {
+                x: 4,
+                y: 4,
+                w: 32,
+                h: 12,
+            },
+            20,
+            SHELL_TEXT_YELLOW,
+        );
+        let yellow_pixels = img
+            .rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|px| **px == SHELL_TEXT_YELLOW)
+            .count();
+        assert!(yellow_pixels > 0);
+    }
+
+    #[test]
+    fn prune_cache_dir_keeps_tmp_files_and_caps_png_entries() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vera20k-classic-menu-prune-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let keep = tmp.join("keep.png");
+        fs::write(&keep, b"png").unwrap();
+        let staging = tmp.join("inflight.png.123.tmp");
+        fs::write(&staging, b"tmp").unwrap();
+        for i in 0..10 {
+            fs::write(tmp.join(format!("old-{i}.png")), b"png").unwrap();
+        }
+        prune_cache_dir(&tmp, &keep);
+        assert!(keep.is_file());
+        assert!(staging.is_file(), "pruning must never delete atomic .tmp files");
+        let remaining_pngs = fs::read_dir(&tmp)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s == "png")
+            })
+            .count();
+        assert!(remaining_pngs <= MAX_CACHED_PREVIEWS);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn synthetic_loose_shell_assets_compose_valid_png_and_update_fingerprint() {
         let tmp = std::env::temp_dir().join(format!(
             "vera20k-classic-menu-synth-{}",
             uuid::Uuid::new_v4()
@@ -831,14 +1048,17 @@ mod tests {
         fs::write(tmp.join("SDTP.SHP"), make_synthetic_shp(8, 8, 2)).unwrap();
         fs::write(tmp.join("SDBTNANM.SHP"), make_synthetic_shp(8, 8, 3)).unwrap();
 
-        let png = compose_classic_menu_png(&tmp).expect("synthetic shell assets should render");
+        let idx_before = DirIndex::scan(&tmp);
+        let png =
+            compose_classic_menu_png(&idx_before).expect("synthetic shell assets should render");
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
 
-        // Fingerprint changes when a tracked file's content changes.
-        let key_before = compute_cache_key(&tmp);
+        // Fingerprint changes when a tracked archive or loose override changes.
+        let key_before = compute_cache_key(&tmp, &idx_before);
         std::thread::sleep(Duration::from_millis(20));
-        fs::write(tmp.join("ra2.mix"), b"dummy-mix-bytes").unwrap();
-        let key_after = compute_cache_key(&tmp);
+        fs::write(tmp.join("ra2md.csf"), b"override-csf").unwrap();
+        let idx_after = DirIndex::scan(&tmp);
+        let key_after = compute_cache_key(&tmp, &idx_after);
         assert_ne!(key_before, key_after);
 
         let _ = fs::remove_dir_all(&tmp);
