@@ -376,6 +376,20 @@ pub fn income_post_access(
     .find(|&id| id != ZONE_INVALID)
 }
 
+/// Two overlapping collection areas can share a pair of docks only on
+/// the same bank. Unknown connectivity never justifies selling a dock.
+pub fn shared_refinery_area(
+    map: &crate::sim::pathfinding::zone::ZoneMap,
+    a: (u16, u16),
+    b: (u16, u16),
+) -> bool {
+    let dx = i64::from(a.0) - i64::from(b.0);
+    let dy = i64::from(a.1) - i64::from(b.1);
+    let diameter = 2 * i64::from(crate::sim::ai_ore_sites::CLAIM_RADIUS);
+    dx * dx + dy * dy <= diameter * diameter
+        && income_post_access(map, a).is_some_and(|zone| income_post_access(map, b) == Some(zone))
+}
+
 /// Only a fixed land refinery can wait for a new construction yard.
 pub fn stationary_refinery(ty: &ObjectType) -> bool {
     ty.category == crate::rules::object_type::ObjectCategory::Building

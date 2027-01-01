@@ -565,6 +565,17 @@ impl OreSites {
                     if value < min_value {
                         continue;
                     }
+                    // Apply the same local limit before ranking production
+                    // and placement sites. A distant field keeps its own slots.
+                    if let Some(zones) = outpost_zones
+                        && self.refineries.iter().filter(|&&(x, y)| {
+                            crate::sim::commander_bridge::shared_refinery_area(
+                                zones, (cx as u16, cy as u16), (x as u16, y as u16),
+                            )
+                        }).nth(1).is_some()
+                    {
+                        continue;
+                    }
                     if self.foundation_touches_ore(site, width, height) {
                         continue;
                     }

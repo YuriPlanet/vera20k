@@ -631,3 +631,20 @@ fn a_surviving_build_radius_keeps_an_outlying_field_available() {
         assert_eq!(ore_site(&sim, &rules, owner).is_some(), available, "{building}");
     }
 }
+
+#[test]
+fn two_nearby_refineries_leave_the_next_slot_to_a_different_ore_field() {
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(20, 42)]);
+    let first = ore_site(&sim, &rules, owner).unwrap();
+    for x in [16, 24] {
+        sim.spawn_object("GAREFN", "Russians", x, 32 + 3, 0, &rules).unwrap();
+    }
+    let zones = sim.zone_grid().unwrap().map_for(crate::rules::locomotor_type::MovementZone::Crusher).unwrap();
+    let local = |at: (i16,i16)| {
+        let cell = (at.0 as u16 + 1, at.1 as u16 + 1);
+        [17, 25].into_iter().all(|x| crate::sim::commander_bridge::shared_refinery_area(zones, cell, (x,36)))
+    };
+    assert!(local(first));
+    assert!(!ore_site(&sim, &rules, owner).is_some_and(local));
+}

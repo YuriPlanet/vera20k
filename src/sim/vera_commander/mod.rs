@@ -1329,6 +1329,16 @@ fn think_with_cache(
             }
         }
     }
+    if controls_forces && plans_strategy && tuning.next_gen && tuning.refinery_at_ore
+        && tuning.refineries_per_field && tuning.refinery_needs_ore
+        && refineries > REFINERIES_FIRST && frame != 0 && frame == state.army.ore_frame
+        && let Some(entity_id) = raw_ore.surplus_refinery(sim, rules, &view, profiles, &groups)
+    {
+        groups.push(vec![CommandEnvelope::new(
+            owner, sim.session().tick(), crate::sim::command::Command::SellBuilding { entity_id },
+        )]);
+        state.army.strategy.expecting_refund = true;
+    }
     // An engineer for a tech building near the base, for a broken bridge
     // near it (`MendBridges=`) or near the way to the enemy (`MendWays=`),
     // or for any broken bridge while the land army cannot reach the enemy.
@@ -1862,9 +1872,13 @@ fn think_with_cache(
             sim, rules, &view, profiles, rules.building_type_at(wanted_refinery?)?,
         ))
         .flatten();
-    // Cap speculative expansion, but not the first profitable dock on a
-    // disconnected land mass where a yard already provides build range.
-    let arriving = landed.or_else(|| (reserve_field && refineries < FIELD_REFINERIES_MOST)
+    // With a legal ore-site search the limit applies per collection area.
+    // Keep the old bound for configurations without local admission.
+    let local_slots = tuning.next_gen && per_field && needs_ore
+        && sim.zone_grid().and_then(|grid| grid.map_for(
+            crate::rules::locomotor_type::MovementZone::Crusher,
+        )).is_some();
+    let arriving = landed.or_else(|| (reserve_field && (local_slots || refineries < FIELD_REFINERIES_MOST))
         .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
         .flatten());
     let field_target = || {
@@ -1872,7 +1886,7 @@ fn think_with_cache(
             REFINERIES_FIRST
         } else if landed.is_some() {
             refineries + 1
-        } else if refineries >= FIELD_REFINERIES_MOST {
+        } else if !local_slots && refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
             let open = best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE);

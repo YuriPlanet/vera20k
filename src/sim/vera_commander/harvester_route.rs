@@ -1407,6 +1407,84 @@ impl OreScan {
         army.ore_frame = view.frame.max(1);
     }
 
+    /// Retire at most one idle duplicate per survey. A replacement must
+    /// accept the same workers and preserve access to the remaining ore.
+    pub(super) fn surplus_refinery(
+        &self, sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+        groups: &[Vec<CommandEnvelope>],
+    ) -> Option<u64> {
+        use crate::sim::commander_bridge::{refinery_serves_ore, shared_refinery_area, stationary_refinery};
+        if groups.iter().flatten().any(|e| matches!(e.payload, Command::SellBuilding { .. })) {
+            return None;
+        }
+        let zones = sim.zone_grid()?.map_for(crate::rules::locomotor_type::MovementZone::Crusher)?;
+        let docks: Vec<_> = view.own.iter().filter_map(|u| {
+            if !u.kind.building() || u.hp <= 0
+                || matches!(u.mission, Some(MissionType::Construction | MissionType::Selling))
+            {
+                return None;
+            }
+            let p = profiles.get(u.type_id)?;
+            let ty = sim.interner().object_type(u.type_id, rules)?;
+            if !p.refinery || p.mobile_refinery || !stationary_refinery(ty)
+                || p.construction_yard || p.factory.is_some() || p.range > 0
+                || ty.radar || ty.super_weapon.is_some() || ty.super_weapon2.is_some()
+                || (ty.storage > 0 && rules.ares_form())
+            {
+                return None;
+            }
+            let (w, h) = p.foundation;
+            Some((u, (u.cell.0.saturating_add(w / 2), u.cell.1.saturating_add(h / 2))))
+        }).collect();
+        if docks.len() <= super::REFINERIES_FIRST as usize {
+            return None;
+        }
+        let fields = &self.read(sim, rules).fields;
+        docks.iter().filter_map(|&(dock, center)| {
+            let id = dock.id;
+            let live = sim.entities().get(id)?;
+            if !live.seldom.radio_contacts.is_empty()
+                || live.seldom.mind_control.is_mind_controlled()
+                || !crate::sim::production::can_sell_building(sim, rules, id)
+                || view.own.iter().any(|u| sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                    == Some(NavTargetRef::Object { id }))
+                || groups.iter().flatten().any(|e| matches!(e.payload, Command::MegaMission {
+                    mission: MissionType::Enter, destination: Some(TargetKind::Entity(to)), ..
+                } if to == id))
+            {
+                return None;
+            }
+            let others: Vec<_> = docks.iter().filter_map(|&(other, at)| {
+                (other.id != id && other.type_id == dock.type_id
+                    && shared_refinery_area(zones, center, at)
+                    && sim.entities().get(other.id).is_some_and(|e| !e.seldom.mind_control.is_mind_controlled()))
+                    .then_some(at)
+            }).collect();
+            if others.is_empty() {
+                return None;
+            }
+            let mut total = 0i64;
+            let mut unique = 0i64;
+            for ore in fields.iter().flat_map(|f| &f.cells) {
+                if refinery_serves_ore(&[center], ore.cell) {
+                    let worth = ore.bales * ore.bale_value;
+                    total += worth;
+                    if !refinery_serves_ore(&others, ore.cell) {
+                        unique += worth;
+                    }
+                }
+            }
+            // Keep a busy pair and any dock that alone serves a paid load.
+            if unique >= super::NEEDS_ORE_VALUE || (others.len() == 1
+                && (total > 0 || view.own.iter().filter(|u| u.kind == Kind::Harvester
+                    && shared_refinery_area(zones, center, u.cell)).nth(1).is_some()))
+            {
+                return None;
+            }
+            Some((unique, total, std::cmp::Reverse(id)))
+        }).min().map(|(_, _, id)| id.0)
+    }
+
     fn read(&self, sim: &Simulation, rules: &RuleSet) -> &CachedFields {
         self.0.get_or_init(|| {
             let fields = cluster_fields(read_raw_ore(sim, rules).into_iter());
