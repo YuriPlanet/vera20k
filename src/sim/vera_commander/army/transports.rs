@@ -1825,25 +1825,27 @@ fn first_viable_drop_target(
     from: (u16, u16),
     buildings: &[(u64, (u16, u16), InternedId)],
     fails: &[((u16, u16), u32)],
-) -> Option<(u64, (u16, u16), InternedId, (u16, u16))> {
+    count: usize,
+) -> Option<(u64, (u16, u16), InternedId, Vec<(u16, u16)>)> {
     if buildings.is_empty() || lift.passengers <= 0 {
         return None;
     }
     let targets = ranked_drop_targets(sim, rules, view, memory, profiles, tuning, buildings);
     let fire = dangers.map(|dangers| dangers.fire_at(profiles, lift));
     for &(_, id, cell, type_id) in targets.iter().take(DROP_TARGETS) {
-        let Some(landing) = drop_landing_excluding(
+        let Some(pads) = squad_pads(count, |used| drop_landing_excluding(
             sim,
             view,
             rules,
             memory,
             profiles,
             cell,
-            tuning.next_gen,
-            &[],
-        ) else {
+            tuning.next_gen.then_some(&[]),
+            used,
+        )) else {
             continue;
         };
+        let landing = pads[0];
         if fails
             .iter()
             .any(|&(failed, _)| distance_sq(failed, landing) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS)
@@ -1869,7 +1871,7 @@ fn first_viable_drop_target(
             _ => clear_leg(view, profiles, from, landing),
         };
         if safe_way {
-            return Some((id, cell, type_id, landing));
+            return Some((id, cell, type_id, pads));
         }
     }
     None
@@ -1902,6 +1904,7 @@ fn choose_team_mission(
     }
     let targets = ranked_drop_targets(sim, rules, view, memory, profiles, tuning, buildings);
     let fire = dangers.map(|dangers| dangers.fire_at(profiles, lift_profile));
+    let armor: Vec<_> = team_riders.iter().map(|(p, _, _)| p.armor).collect();
     let mut team_force = Force::default();
     for &(profile, hp, type_id) in team_riders {
         team_force.add(type_id, profile, hp);
@@ -1928,28 +1931,9 @@ fn choose_team_mission(
         }
         // Nighthawks always unload onto land (`MovementZone::Infantry`) even
         // when mixed teams include amphibious SEALs/Tanya alongside GIs/GGIs.
-        let mut landings = Vec::with_capacity(lift_origins.len());
-        for _ in 0..lift_origins.len() {
-            let landing = drop_landing_excluding(
-                sim,
-                view,
-                rules,
-                memory,
-                profiles,
-                cell,
-                tuning.next_gen,
-                &landings,
-            )
-            .or_else(|| landings.first().copied());
-            let Some(landing) = landing else {
-                landings.clear();
-                break;
-            };
-            landings.push(landing);
-        }
-        if landings.len() != lift_origins.len() {
-            continue;
-        }
+        let Some(landings) = squad_pads(lift_origins.len(), |used| drop_landing_excluding(
+            sim, view, rules, memory, profiles, cell, tuning.next_gen.then_some(&armor), used,
+        )) else { continue };
         if landings.iter().any(|&landing| {
             fails.iter().any(|&(failed, _)| {
                 distance_sq(failed, landing) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS
@@ -2378,7 +2362,9 @@ pub(super) fn air_drops(
                     });
                 let closing = tuning.next_gen && landing_dist_sq <= 4
                     && memory.objects.get(&drop.target).is_none_or(|goal| {
-                        let guns = view.contacts().filter_map(|e| ground_cover(profiles, e));
+                        let armor: Vec<_> = lift.cargo.iter()
+                            .filter_map(|&id| profiles.get(id).map(|p| p.armor)).collect();
+                        let guns = view.contacts().filter_map(|e| ground_cover(profiles, e, &armor));
                         approach_cost(lift.cell, goal.cell, guns).is_none()
                     });
                 let unsafe_pad = closing || !clear_leg(view, profiles, drop.landing, drop.landing)
@@ -2452,10 +2438,9 @@ pub(super) fn air_drops(
                         taken.push(id);
                     }
                     log.push(format!(
-                        "drop: {} {} set {} down at {:?} for {}",
+                        "drop: {} {} finished unloading at {:?} for {}",
                         sim.interner().resolve(lift.type_id),
                         lift.id,
-                        drop.passengers.len(),
                         lift.cell,
                         name(drop.target)
                     ));
@@ -2614,6 +2599,7 @@ pub(super) fn air_drops(
                         state.rally,
                         buildings,
                         &fails,
+                        MIN_TEAM_LIFTS,
                     )
                     .is_some()
             } else {
@@ -2632,6 +2618,7 @@ pub(super) fn air_drops(
                         state.rally,
                         buildings,
                         &fails,
+                        MIN_TEAM_LIFTS,
                     )
                     .is_some()
             }
@@ -2703,6 +2690,7 @@ pub(super) fn air_drops(
                     state.rally,
                     buildings,
                     &fails,
+                    (staged_count + idle_at_home.len()).clamp(MIN_TEAM_LIFTS, LIFTS_MOST),
                 )
             })
     } else {
@@ -2715,7 +2703,7 @@ pub(super) fn air_drops(
         && viable_target.is_some()
         && (staged_drops || army_value >= DROP_FINISH_ARMY);
     if may_board
-        && let Some((target_id, target_cell, target_type, _)) = viable_target
+        && let Some((target_id, target_cell, target_type, pads)) = viable_target
         && let Some(their) = profiles.get(target_type)
     {
         // Sort eligible combat drop infantry: C4 commandos first, then
@@ -2796,27 +2784,12 @@ pub(super) fn air_drops(
             to_fill.len().min(LIFTS_MOST).max(MIN_TEAM_LIFTS)
         };
         if filled_count >= need_filled {
-            let mut used_landings: Vec<(u16, u16)> = state
-                .drops
-                .iter()
-                .filter(|d| matches!(d.leg, Leg::Boarding | Leg::Ready))
-                .map(|d| d.landing)
-                .collect();
+            let mut pads = pads.into_iter().skip(staged_count);
             for (lift, (load, used, cap)) in to_fill.into_iter().zip(loads.into_iter()) {
                 if cap <= 0 || used < min_fill_for(cap).max(1) {
                     continue;
                 }
-                let Some(landing) = drop_landing_excluding(
-                    sim,
-                    view,
-                    rules,
-                    memory,
-                    profiles,
-                    target_cell,
-                    tuning.next_gen,
-                    &used_landings,
-                ) else { continue };
-                used_landings.push(landing);
+                let Some(landing) = pads.next() else { break };
                 log.push(format!(
                     "drop: {} {} boards {} for {} at {:?}",
                     sim.interner().resolve(lift.type_id),
@@ -2998,8 +2971,27 @@ pub(super) fn air_drops(
     taken
 }
 
-fn ground_cover(profiles: &Profiles, e: &Seen) -> Option<((u16, u16), i32)> {
-    let range = staging::contact_range(e, profiles, true, false)?.min(64);
+// Pick the entire squad's sites before assigning anyone to board.
+fn squad_pads(
+    count: usize,
+    mut next: impl FnMut(&[(u16, u16)]) -> Option<(u16, u16)>,
+) -> Option<Vec<(u16, u16)>> {
+    let mut pads = Vec::with_capacity(count);
+    for _ in 0..count {
+        pads.push(next(&pads)?);
+    }
+    (!pads.is_empty()).then_some(pads)
+}
+
+fn ground_cover(profiles: &Profiles, e: &Seen, armor: &[usize]) -> Option<((u16, u16), i32)> {
+    let hull = profiles.get(e.type_id)?;
+    let primary = e.cargo.first().filter(|_| hull.gunner)
+        .and_then(|&id| profiles.part(Part::Gunner(e.type_id, id))).unwrap_or(hull);
+    let riders = e.cargo.iter().filter(|_| hull.open_topped || hull.occupy_fire)
+        .filter_map(|&id| profiles.part(Part::Rider(e.type_id, id)));
+    let range = std::iter::once(primary).chain(riders).map(|gun| {
+        armor.iter().map(|&a| gun.damaging_range[a]).max().unwrap_or(gun.ground_range)
+    }).max()?.min(64);
     (range > 0).then_some((e.cell, (range + 1).pow(2)))
 }
 
@@ -3034,7 +3026,7 @@ fn drop_landing_excluding(
     memory: &Memory,
     profiles: &Profiles,
     target: (u16, u16),
-    check_walk: bool,
+    riders: Option<&[usize]>,
     exclude: &[(u16, u16)],
 ) -> Option<(u16, u16)> {
     let zone = MovementZone::Infantry;
@@ -3065,14 +3057,15 @@ fn drop_landing_excluding(
         })
     };
     let cover: Vec<_> = view.contacts()
-        .filter(|_| check_walk)
-        .filter_map(|e| ground_cover(profiles, e))
+        .filter_map(|e| ground_cover(profiles, e, riders?))
         .filter(|&(cell, range)| distance_sq(cell, target) <= (isqrt(range) + 2 * DROP_NEAR).pow(2))
         .collect();
     // Check the disembarking squad as well as its lift. Cache nearby
     // weapons once per search, including members of grouped contacts.
     let guns: Vec<_> = view.contacts().filter_map(|e| {
-        let r = staging::contact_range(e,profiles,true,true)?.min(64);
+        let ground = riders.and_then(|armor| ground_cover(profiles, e, armor));
+        let r = staging::contact_range(e, profiles, riders.is_none(), true)?
+            .max(ground.map_or(0, |(_, r2)| isqrt(r2) - 1)).min(64);
         if r<=0 { return None; }
         let r = r+3;
         (r > 0 && distance_sq(e.cell, target) <= (r + 2 * DROP_NEAR).pow(2))
@@ -3102,7 +3095,7 @@ fn drop_landing_excluding(
                 let Some(risk) = approach_cost(cell, target, cover.iter().copied()) else { continue };
                 // Same connected component can still mean a lengthy hike
                 // back around a channel. Demand an open approach to the door.
-                if check_walk && (1..isqrt(distance_sq(cell, target)) - 2).any(|n| {
+                if riders.is_some() && (1..isqrt(distance_sq(cell, target)) - 2).any(|n| {
                     let (x, y) = toward(cell, target, n);
                     map.zone_at(x, y, MovementLayer::Ground) != reach.component
                 }) {
@@ -3124,6 +3117,7 @@ mod departure_tests {
 
     #[test]
     fn a_clear_pad_cannot_send_infantry_through_a_firing_line() {
+        assert_eq!(squad_pads(2, |used| used.is_empty().then_some((12, 20))), None);
         let guns = [((21, 17), 16), ((22, 23), 16)];
         let target = (30, 20);
         assert_eq!(approach_cost((14, 20), target, guns.into_iter()), None);

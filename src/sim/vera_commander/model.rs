@@ -546,6 +546,9 @@ impl Profile {
         profile.range += bonus;
         if profile.ground_range > 0 {
             profile.ground_range += bonus;
+            for r in profile.damaging_range.iter_mut().filter(|r| **r > 0) {
+                *r = r.saturating_add(bonus);
+            }
         }
         profile.crushable = false;
         profile.deploys = false;
@@ -618,6 +621,9 @@ impl Profile {
         profile.range = reach;
         if profile.ground_range > 0 {
             profile.ground_range = reach;
+            for r in profile.damaging_range.iter_mut().filter(|r| **r > 0) {
+                *r = reach;
+            }
         }
         profile.speed = 0;
         profile.crushable = false;
