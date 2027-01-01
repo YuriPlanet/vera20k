@@ -62,6 +62,8 @@ pub(super) struct DrawPassData<'a> {
     pub smudge: &'a [SpriteInstance],
     /// Per smudge, the terrain tiles drawn before it.
     pub smudge_cuts: &'a [u32],
+    /// Per smudge, the overlay atlas page (`0` = primary 1x/2x, `1` = compact 4x).
+    pub smudge_pages: &'a [u8],
     pub bridge_shadows: &'a [SpriteInstance],
     pub object_layers: &'a [super::draw_plan_lowering::ObjectLayerPass; 5],
     pub fogged_objects: &'a super::draw_plan_lowering::ObjectLayerPass,
@@ -561,7 +563,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 overlay_atlas.and_then(|atlas| atlas.zshape_bind_group().cloned()),
                 atlases
                     .bridge_atlas()
-                    .map(|atlas| atlas.texture.bind_group.clone()),
+                    .map(|atlas| atlas.texture.for_shadow().bind_group.clone()),
             ],
             twin_art: [
                 atlases
@@ -620,6 +622,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 pool,
                 &match_state.match_presentation,
                 data.smudge_cuts,
+                data.smudge_pages,
             );
         }
         pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
@@ -779,7 +782,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 .match_presentation
                 .atlases()
                 .bridge_atlas()
-                .map(|atlas| &atlas.texture),
+                .map(|atlas| atlas.texture.for_shadow()),
         );
     }
 
@@ -1097,6 +1100,21 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
+    if let Some((buffer, count)) = pool.get("ice_charge_clocks")
+        && count > 0
+        && let Some(strip) = match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.bomb_clock())
+    {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            strip.texture(),
+            buffer,
+            count,
+        );
+    }
     // BeaconManager Draw 430AC0 (6D46B6) precedes BandBox. Its flags 600
     // bypass A and Z; each House row has its own Convert strip.
     if let Some(art) = match_state.match_presentation.atlases().beacon_art() {
@@ -1120,10 +1138,21 @@ pub(super) fn dispatch_draw_passes<S>(
         .atlases()
         .selection_overlay()
         .map(|overlay| overlay.white_texture());
+    let teammate_arrow = match_state
+        .match_presentation
+        .atlases()
+        .software_cursor()
+        .and_then(crate::app::presentation::teammate_cursor_marks::arrow)
+        .map(|(frame, _)| &frame.texture);
     for (texture, key) in [
         (beacon_label_solid, "beacon_label_fill"),
         (beacon_label_solid, "beacon_label_outline"),
         (Some(renderer.bit_font.atlas()), "beacon_label_text"),
+        // VERA's teammate cursors (`teammate_cursor_marks`).
+        (teammate_arrow, "teammate_cursor_arrows"),
+        (beacon_label_solid, "teammate_cursor_fill"),
+        (beacon_label_solid, "teammate_cursor_border"),
+        (Some(renderer.bit_font.atlas()), "teammate_cursor_names"),
     ] {
         draw_pooled_passthrough(
             &mut pass,
@@ -1987,6 +2016,9 @@ fn fogged_sources(
         .building_zshape()
         .map_or(batch.default_zshape_bind_group(), |z| &z.bind_group);
     let pages = runs.iter().filter_map(|run| match run.target {
+        ObjectTexture::UnitAtlasPage(page) => {
+            presentation.atlases().unit_atlas()?.pages().get(page)
+        }
         ObjectTexture::ShpPage(page) | ObjectTexture::SpriteAtlasEdit(page, _) => {
             presentation.atlases().sprite_atlas()?.pages().get(page)
         }
@@ -2041,6 +2073,7 @@ fn draw_tiles_and_smudges<'a>(
     pool: &'a InstanceBufferPool,
     presentation: &'a crate::app::presentation::state::MatchPresentationState,
     cuts: &[u32],
+    pages: &[u8],
 ) {
     let tiles = presentation.atlases().tile_atlas().zip(pool.get("terrain"));
     let smudges = presentation.atlases().overlay_atlas().zip(pool.get("smudge"));
@@ -2061,13 +2094,18 @@ fn draw_tiles_and_smudges<'a>(
         let count = count.min(cuts.len() as u32);
         while smudge < count {
             let cut = cuts[smudge as usize];
+            let page = pages.get(smudge as usize).copied().unwrap_or(0);
             let run = cuts[smudge as usize..count as usize]
                 .iter()
-                .take_while(|&&next| next == cut)
+                .enumerate()
+                .take_while(|&(offset, &next)| {
+                    next == cut && pages.get(smudge as usize + offset).copied().unwrap_or(0) == page
+                })
                 .count() as u32;
             draw_tiles(pass, drawn..cut.max(drawn));
             drawn = cut.max(drawn);
-            batch.draw_passthrough_range(pass, &atlas.texture, buffer, smudge, run);
+            let tex = atlas.page(page).unwrap_or(&atlas.texture);
+            batch.draw_passthrough_range(pass, tex, buffer, smudge, run);
             smudge += run;
         }
     }
@@ -2293,9 +2331,20 @@ pub(crate) fn draw_pooled_cell_bodies<'a>(
                         .unwrap_or_else(|| batch.default_zshape_bind_group()),
                 )
             }),
+            CellBodyAtlas::Overlay4x => overlay_atlas.and_then(|atlas| {
+                Some((
+                    atlas.page(1)?,
+                    atlas
+                        .zshape_bind_group()
+                        .unwrap_or_else(|| batch.default_zshape_bind_group()),
+                ))
+            }),
             CellBodyAtlas::Bridge => {
-                bridge_atlas.map(|atlas| (&atlas.texture, batch.default_zshape_bind_group()))
+                bridge_atlas.map(|atlas| (atlas.texture.for_draw(), batch.default_zshape_bind_group()))
             }
+            CellBodyAtlas::Bridge4x => bridge_atlas.and_then(|atlas| {
+                Some((atlas.page(1)?, batch.default_zshape_bind_group()))
+            }),
         };
         let Some((texture, zshape)) = texture else {
             continue;

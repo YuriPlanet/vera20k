@@ -17,7 +17,6 @@
 //!   written by shared reinforcement creation (`0x0065DD64`) and read by
 //!   formation and recruitment in this owner.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
@@ -102,7 +101,7 @@ pub(super) fn member_is_live_joined(
     placement_scope_active: bool,
 ) -> bool {
     member_is_live(status, health, placement_scope_active)
-        && (initiated || entity.category() == EntityCategory::Aircraft)
+        && (initiated || entity.category().is_aircraft())
 }
 
 /// A member as `Calc_Center` weighs it.
@@ -2078,7 +2077,7 @@ pub(crate) fn team_took_damage(
         let Some(head) = team.members.first().and_then(|head| entities.get(head.id)) else {
             return;
         };
-        if head.category() == EntityCategory::Aircraft
+        if head.category().is_aircraft()
             || !first_weapon_armed(interner, head, rules)
             || team.focus == Some(TeamTarget::Object(source))
         {
@@ -2217,7 +2216,7 @@ fn ares_team_retaliate(
     let Some((attacker_entity, attacker_status)) = entities.get_with_status(attacker) else {
         return;
     };
-    if attacker_entity.category() == EntityCategory::Aircraft
+    if attacker_entity.category().is_aircraft()
         || crate::sim::combat::combat_weapon::is_ally_by_object(
             Some(alliances),
             interner,

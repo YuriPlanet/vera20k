@@ -41,14 +41,7 @@ fn game_options(
         "--lang",
         tag,
     ]);
-    match selected_mod.filter(|s| !s.trim().is_empty()) {
-        Some(folder) => {
-            command.args(["--mod", folder]);
-        }
-        None => {
-            command.arg("--no-mod");
-        }
-    }
+    command.args(process::mod_args(selected_mod));
     let writing = request
         .get("changes")
         .and_then(Value::as_object)
@@ -64,6 +57,7 @@ fn game_options(
             .map_err(|_| "PROFILE_BUSY")?;
     }
     let output = (|| {
+        super::require_game_program(exe).map_err(std::io::Error::other)?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

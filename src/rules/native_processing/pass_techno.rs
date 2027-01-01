@@ -31,6 +31,9 @@ impl RulesPassProcessor {
                 self.family_mut(family)[index].infantry_damage_sparks = false;
             }
             if let Some(raw) = self.begin_rules_member_read(family, index, pass) {
+                read_member(&mut self.families, family, index)
+                    .phobos_initial_strength
+                    .apply_pass(&raw);
                 // Owned copies of the member's id and body as this pass left
                 // them: the reads below take the processor mutably, and a
                 // Building's InvisibleInGame derivation writes the body before
@@ -100,8 +103,10 @@ impl RulesPassProcessor {
                     self.phobos_insignia_types = catalog;
                 }
                 // Ares TechnoTypeExt reads its insignia keys on the same pass
-                // (Ares.dll 0x1003E355..0x1003E380, 0x1003E6D5).
-                if ares_way {
+                // (Ares.dll 0x1003E355..0x1003E380, 0x1003E6D5). The state is
+                // only used by Ares' own rank leaf, so the reads run in both
+                // modes: Ares's leaf sees them when other keys turn Ares on.
+                {
                     let _ares = crate::rules::ares_switch::ares_reads();
                     read_member(&mut self.families, family, index)
                         .ares_insignia
@@ -432,14 +437,29 @@ impl RulesPassProcessor {
                 }
                 match family {
                     RulesTypeFamily::Building => {
-                        if ares_way
-                            && let Some(supers) = self.resolve_existing_list_from(
+                        let supers = if ares_way {
+                            self.resolve_existing_list_from(
                                 &raw,
                                 "SuperWeapons",
                                 RulesTypeFamily::SuperWeapon,
                                 2048,
                             )
-                        {
+                        } else {
+                            // Phobos `BuildingTypeExt::LoadFromINIFile`
+                            // (`Ext/BuildingType/Body.cpp:830-838`) reads Ares'
+                            // `SuperWeapons=` list even when Ares itself is not
+                            // driving the rules pass. It is a shared key: reading
+                            // it alone must not turn Phobos on.
+                            crate::rules::phobos_switch::phobos_shared_key_read(|| {
+                                self.resolve_existing_list_from(
+                                    &raw,
+                                    "SuperWeapons",
+                                    RulesTypeFamily::SuperWeapon,
+                                    2048,
+                                )
+                            })
+                        };
+                        if let Some(supers) = supers {
                             // BuildingTypeExt1000E71B ->1000EC70: ordered
                             // lookup-only ID vector, missing/empty retains,
                             // unknown tokens are skipped, registered sentinel IDs

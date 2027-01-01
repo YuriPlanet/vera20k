@@ -591,6 +591,8 @@ fn build_relay_spawn_ini_inner(
             federation,
             room_file: room.room.then_some(ROOM_FILE),
             back_to_room: !is_watch && room.back_to_room,
+            leave_keeps_place: !is_watch
+                && opts.get("computer_takeover").and_then(|v| v.as_bool()) == Some(true),
             cursor: room.cursor.filter(|_| resume.is_none()),
             resume_pings,
             resume_cursor,

@@ -30,6 +30,7 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
+pub use vera20k_sim_world::sim::combat::parasite_state;
 
 pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
 pub(crate) use vera20k_sim_world::sim::combat::combat_state::vehicle_like;
@@ -69,7 +70,8 @@ mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;
 pub(crate) mod parasite;
-mod phobos_airburst;
+pub use parasite::parasite_can_infect;
+pub(crate) mod phobos_airburst;
 mod projectile_delivery;
 pub mod radiation_beam;
 pub(crate) mod railgun;
@@ -169,6 +171,7 @@ mod walk_attack_tests;
 mod weapon_selection_world_tests;
 
 pub use attack_target::object_distance_to;
+pub use attack_target::object_distance_to_point;
 pub use attack_target::{TarCom, TargetKind};
 pub(crate) use attack_target::{
     resolve_target_coords, resolved_target_coords, target_cell_target_coord, target_present,
@@ -191,8 +194,6 @@ pub use receiver_call::{
     receiver_divisors,
 };
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
-#[cfg(test)]
-pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
 pub(crate) use techno_death::{
@@ -226,6 +227,8 @@ use receiver_call::{
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use vera20k_sim_world::sim::combat::BerserkState;
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
     install_cell_attack_target_for_test, install_entity_attack_target_for_test,
@@ -526,4 +529,90 @@ pub fn can_target_house_with_ally(
     } else {
         flags.contains(AffectedHouse::ENEMIES)
     }
+}
+
+/// Read-only estimate of one stock direct-centre area receiver. No RNG,
+/// event dispatch, HP mutation or simulation clone. Mirrors native
+/// `stock_strike_damage_on_building` (AP022 combat/mod.rs:211): stock
+/// non-Ares only, positive damage, live non-limbo Structure, resolved
+/// warhead, then the shared `ReceiveDamage` receiver. The caller must
+/// establish that the target occupies the actual strike cell and that the
+/// warning is legitimately observed. Extension shields/area hooks are not
+/// certified; returns `None` for unsupported/mod/unknown input.
+pub fn stock_strike_damage_on_building(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &crate::rules::ruleset::RuleSet,
+    target: u64,
+    damage: i32,
+    warhead: &str,
+) -> Option<i32> {
+    if rules.ares() || rules.ares_form() || cfg!(feature = "phobos") || damage <= 0 {
+        return None;
+    }
+    let entity = entities.get(target)?;
+    if entity.category() != crate::map::entities::EntityCategory::Structure
+        || !entities.is_alive(target)
+        || entities.in_limbo(target)
+    {
+        return None;
+    }
+    // Stock-only guarantee: never let hidden Wasm module modifiers or Phobos
+    // AttachEffect armor stages affect this prediction (the receiver would
+    // otherwise fold them into the defence divisors). Unsupported => None.
+    if entity.module_terms().is_some() || entity.phobos_armor_multiplier() != 1.0 {
+        return None;
+    }
+    // Stock strike warheads (e.g. Lightning) may never have been used by a
+    // fired weapon, so their name is not in the live interner yet. Resolve
+    // through a read-only copy that adds the name without changing sim state.
+    let cloned;
+    let interner = if interner.get(warhead).is_some() {
+        interner
+    } else {
+        cloned = interner.clone_with_extra_for_read(warhead);
+        &cloned
+    };
+    let id = interner.get(warhead)?;
+    let event = EntityDamageEvent::area(target, damage, 0, RAD_NO_ATTACKER, None, id);
+    let predicted = receiver_call::resolve_receive_damage(
+        &event,
+        entities,
+        rules,
+        interner,
+        houses,
+        alliances,
+        session.no_damage(),
+        session.tick(),
+        terrain,
+        None,
+    )?;
+    Some(if predicted.outcome.apply_object_damage {
+        predicted.outcome.hp_delta.max(0)
+    } else {
+        0
+    })
+}
+
+/// Preview a single receiver packet without mutating health or firing callbacks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn forecast_packet(
+    event: &EntityDamageEvent,
+    entities: &EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    no_damage: bool,
+    tick: u64,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<i32> {
+    let hit = receiver_call::resolve_receive_damage(
+        event, entities, rules, interner, houses, alliances, no_damage, tick, terrain, None,
+    )?.outcome;
+    hit.apply_object_damage.then_some(hit.hp_delta)
 }

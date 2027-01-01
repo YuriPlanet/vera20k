@@ -721,6 +721,7 @@ pub fn handle_entity_deaths(
                 rules,
                 overlay_registry,
                 None,
+                false,
             )
         },
     )
@@ -851,6 +852,7 @@ pub fn resolve_attacker_fire(
                     out,
                     overlay_registry,
                     &mut effects,
+                    true,
                 );
             }
         },
@@ -937,7 +939,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                         .entities
                         .get_with_core(id)
                         .is_some_and(|(entity, core)| {
-                            entity.category() == EntityCategory::Structure
+                            entity.category().is_structure()
                                 && core.is_alive()
                                 && !core.status().in_limbo()
                         })

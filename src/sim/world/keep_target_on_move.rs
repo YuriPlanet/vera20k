@@ -11,7 +11,6 @@
 //! of the configured weapon's reach, or, while the Unit has stopped on Guard
 //! with `NoMorePursuit=no`, an Attack mission is queued so it resumes pursuit.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
@@ -54,7 +53,7 @@ pub(crate) fn keep_target_on_move_keeps_move_target(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Unit {
+    if !entity.category().is_unit() {
         return false;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -118,7 +117,7 @@ pub(crate) fn update_keep_target_on_move(
     let Some((entity, core, orders)) = entities.get_with_core_and_mission(id) else {
         return KeepTargetAction::Keep;
     };
-    if !entity.keep_target_on_move || entity.category() != EntityCategory::Unit {
+    if !entity.keep_target_on_move || !entity.category().is_unit() {
         return KeepTargetAction::Keep;
     }
     let mission = orders.effective().known();
@@ -148,7 +147,12 @@ pub(crate) fn update_keep_target_on_move(
     let weapon = if weapon_index >= 0 {
         combat_weapon::get_weapon(entity, object, weapon_index, entities, rules, interner).cloned()
     } else {
-        let facts = combat_weapon::attacker_facts(entity, *orders, object);
+        let facts = combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            *orders,
+            object,
+            entities.gattling(id).stage(),
+        );
         let selection_world = WeaponSelectionWorld {
             houses,
             bombs,

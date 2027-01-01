@@ -143,7 +143,7 @@ fn phobos_discard_facts(
         category,
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     );
-    let is_building = category == EntityCategory::Structure;
+    let is_building = category.is_structure();
     let frame = session.binary_frame();
     let (is_moving, is_really_moving) = if is_foot {
         let body_facing = hot.body_facing();
@@ -161,7 +161,7 @@ fn phobos_discard_facts(
     };
     // `InfantryClass::SequenceAnim` follows the current Doing; VERA maps
     // the stored action id through the shared sequence table.
-    let sequence = (category == EntityCategory::Infantry)
+    let sequence = (category.is_infantry())
         .then(|| {
             entity
                 .mission_leaf
@@ -210,7 +210,10 @@ fn phobos_discard_facts(
                 rules,
                 entity,
                 object,
-                &crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object),
+                &crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+                    entity, hot.mission(), object,
+                    entities.gattling(id).stage(),
+                ),
                 Some(&target),
                 entities,
                 terrain_objects,
@@ -414,7 +417,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
     }
     let category = entity.category();
     let type_ref = entity.type_ref();
-    let invulnerability = entity.invulnerability().copied();
+    let invulnerability = entities.invulnerability(id);
     let old_human = houses
         .get(&old_owner)
         .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
@@ -553,7 +556,7 @@ impl Simulation {
         }
         let category = entity.category();
         let owner_house = entity.owner();
-        let invulnerability = entity.invulnerability().copied();
+        let invulnerability = self.substrate.entities.invulnerability(id);
         let catalog = rules.attach_effect_types();
         let effects = catalog.types();
         let attaches = |object: &crate::rules::object_type::ObjectType, type_index: usize| {
@@ -765,7 +768,7 @@ impl Simulation {
         if entity.phobos_attach_effects().is_empty() {
             return;
         }
-        if entity.category() == crate::map::entities::EntityCategory::Structure {
+        if entity.category().is_structure() {
             let undeploying = self
                 .interner
                 .object_type(entity.type_ref(), rules)
@@ -918,7 +921,7 @@ impl Simulation {
         // `OnlineCheck`: Deactivated, EMP, and a building's power-online latch.
         let owner_active = !status.is_offline()
             && entity.emp_remaining() <= 0
-            && (entity.category() != crate::map::entities::EntityCategory::Structure
+            && (!entity.category().is_structure()
                 || entity.building_online());
         let owner_house = entity.owner();
         let under_temporal = entity.temporal().is_warped();
@@ -1405,7 +1408,7 @@ pub(crate) fn update_phobos_attach_effects_temporal(
     }
     let owner_active = !status.is_offline()
         && entity.emp_remaining() <= 0
-        && (entity.category() != crate::map::entities::EntityCategory::Structure
+        && (!entity.category().is_structure()
             || entity.building_online());
     let effects = rules.attach_effect_types().types();
     let mut list = owners

@@ -602,16 +602,13 @@ fn apply_damage(
     .next();
     while let Some(member) = current {
         // Capture the next member before damage can change the cell.
-        let next = {
-            let mut members = cell_objects(
-                &sim.substrate.occupancy,
-                &sim.terrain_objects,
-                cell,
-                MovementLayer::Ground,
-            );
-            members.find(|candidate| *candidate == member);
-            members.next()
-        };
+        let next = sim.substrate.occupancy.next_member(
+            cell.0,
+            cell.1,
+            MovementLayer::Ground,
+            sim.terrain_objects.members_at(cell),
+            member,
+        );
         hit(sim, member, cell, owner);
         current = next;
     }

@@ -6,7 +6,6 @@
 use std::collections::BTreeMap;
 
 use super::view::View;
-use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
@@ -52,8 +51,8 @@ pub(crate) fn bound_for_fate(
         return false;
     };
     match mission {
-        Some(MissionType::Eaten) => kind.grinding,
-        Some(MissionType::Enter) if unit.category() == EntityCategory::Infantry => {
+        Some(MissionType::Eaten) => kind.grinding || (rules.ra2() && kind.cloning && unit.category().is_infantry()),
+        Some(MissionType::Enter) if unit.category().is_infantry() => {
             kind.infantry_absorb
         }
         Some(MissionType::Enter) => kind.unit_absorb,

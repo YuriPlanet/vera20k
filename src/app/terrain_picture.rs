@@ -25,10 +25,14 @@ use crate::render::tactical_draw_plan::{DrawId, RenderZPolicy};
 /// The atlas a body samples. Every body draws through the same SHP pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellBodyAtlas {
-    /// Ordinary overlays (`OverlayAtlas`).
+    /// Ordinary overlays (`OverlayAtlas`, primary 1x/2x page).
     Overlay,
-    /// High-bridge bodies (`BridgeAtlas`).
+    /// Compact 4x HD overlay page (`OverlayAtlas`, page 1).
+    Overlay4x,
+    /// High-bridge bodies (`BridgeAtlas`, primary 1x/2x page).
     Bridge,
+    /// Compact 4x HD high-bridge body page (`BridgeAtlas`, page 1).
+    Bridge4x,
 }
 
 /// How one uploaded body instance draws.
@@ -49,6 +53,8 @@ pub enum ObjectTexture {
     Status(usize),
     /// Per-piece native destination edit; never a texture-only coalesced draw.
     TerrainShp(crate::render::terrain_draw::TerrainPiece),
+    /// Per-piece native destination edit from the compact 4x HD overlay page.
+    TerrainShp4x(crate::render::terrain_draw::TerrainPiece),
     /// An atlas SHP whose source mask performs a native destination edit.
     SpriteAtlasEdit(usize, crate::render::terrain_draw::TerrainPiece),
     UnitAtlasPage(usize),
@@ -439,7 +445,8 @@ pub struct TerrainPicture {
     drawn: Option<TerrainInputs>,
     /// The draws of that layer; they describe it only while `drawn` is set.
     drawn_draws: DrawnDraws,
-    /// Textures for the kept colour and depth of the whole layer.
+    /// Separate whole-layer textures only when fogged objects or cell
+    /// bodies were added after the ground. A valid plain layer uses ground.
     kept: Option<[wgpu::Texture; 2]>,
     /// Whether `kept` holds the layer `drawn` describes.
     valid: bool,
@@ -615,6 +622,17 @@ impl TerrainPicture {
 
     /// Copy the layer just drawn out of its targets. No pass may be open.
     pub fn keep(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        // A whole-layer keep follows keep_ground on the same frame. With
+        // nothing between the two points the colour and depth already match.
+        if self.frames_since_keep == 0
+            && self.ground.is_some()
+            && self.drawn_draws.cell_bodies.is_empty()
+            && self.drawn_draws.fogged_runs.is_empty()
+        {
+            self.kept = None;
+            self.valid = true;
+            return;
+        }
         let targets = &self
             .drawn
             .as_ref()
@@ -649,7 +667,11 @@ impl TerrainPicture {
             .as_ref()
             .expect("a kept layer has inputs")
             .targets;
-        let kept = self.kept.as_ref().expect("a kept layer has textures");
+        let kept = self
+            .kept
+            .as_ref()
+            .or_else(|| self.ground.as_ref().map(|ground| &ground.textures))
+            .expect("a kept layer has textures");
         for (target, kept) in targets.iter().zip(kept) {
             encoder.copy_texture_to_texture(
                 kept.as_image_copy(),
@@ -1107,7 +1129,16 @@ mod tests {
         assert!(picture.step(&device, inputs(1), NO_DRAWS, NO_GROUND) == DRAW_AND_KEEP);
         let mut encoder = device.create_command_encoder(&Default::default());
         clear(&mut encoder, 1.0, 0.25);
+        // Preserve the standalone path, then use the ground saved in this
+        // frame. The separate pair should be released.
         picture.keep(&device, &mut encoder);
+        assert!(picture.kept.is_some());
+        picture.keep_ground(&device, &mut encoder, NO_GROUND);
+        picture.keep(&device, &mut encoder);
+        assert!(
+            picture.kept.is_none(),
+            "the ground already holds both planes"
+        );
         clear(&mut encoder, 0.0, 0.75);
         assert!(picture.step(&device, inputs(1), NO_DRAWS, NO_GROUND) == TerrainStep::Restore);
         picture.restore(&mut encoder);

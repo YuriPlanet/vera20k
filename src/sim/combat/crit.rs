@@ -650,7 +650,7 @@ fn crit_admits(
     if !cell_eligible(land, crit.affects_target(), None, false) {
         return false;
     }
-    let is_strange_building = target.category() == EntityCategory::Structure
+    let is_strange_building = target.category().is_structure()
         && target_object.is_some_and(|object| object.is_1x1_with_undeploy());
     techno_eligible(
         target.category(),
@@ -864,9 +864,51 @@ fn crit_effects(
     true
 }
 
+/// Phobos open-topped damage factors for an open-topped passenger
+/// (`InOpenToppedTransport`). `transport` is `Transporter`'s type
+/// `OpenTopped.DamageMultiplier` (or the `[CombatDamage]` global),
+/// `passenger` is the entity's own type `OpenTransport.DamageMultiplier`
+/// (or its global), and `has_transporter` mirrors `Techno+0x11C != null`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenToppedDamageFactors {
+    pub transport: f32,
+    pub passenger: f32,
+    pub has_transporter: bool,
+}
+
+/// Compute the Phobos `OpenTopped.DamageMultiplier` / `OpenTransport.DamageMultiplier`
+/// factors. Returns `None` when Phobos is off or `entity` is not in an
+/// open-topped transport; callers then keep the stock global stage.
+pub(crate) fn open_topped_damage_factors(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&ObjectType>,
+) -> Option<OpenToppedDamageFactors> {
+    if !rules.phobos() || !entity.passenger_role().in_open_transport() {
+        return None;
+    }
+    let global = &rules.garrison_rules;
+    let transporter = entity.passenger_role().transporter();
+    let transport_factor = transporter
+        .and_then(|id| entities.get(id))
+        .and_then(|transport| interner.object_type(transport.type_ref(), rules))
+        .and_then(ObjectType::open_topped_damage_multiplier)
+        .unwrap_or(global.open_topped_damage_multiplier);
+    let passenger_factor = object
+        .and_then(ObjectType::open_transport_damage_multiplier)
+        .unwrap_or(global.open_transport_damage_multiplier);
+    Some(OpenToppedDamageFactors {
+        transport: transport_factor,
+        passenger: passenger_factor,
+        has_transporter: transporter.is_some(),
+    })
+}
+
 /// `TechnoExt::GetCurrentFirepowerMultiplier` (`Body.cpp:195..223`):
 /// `Techno+0x158`-adjacent `FirepowerMultiplier`, the house bias, the
-/// AttachEffect firepower product, the FIREPOWER rank stage, then the Phobos
+/// AttachEffect firepower products (Phobos and Kratos), the FIREPOWER rank stage, then the Phobos
 /// stage: an occupiable firing building's type `OccupyDamageMultiplier=`,
 /// else a linked bunker's type `BunkerDamageMultiplier=`, else an open-topped
 /// passenger's transport type `OpenTopped.DamageMultiplier=` and the
@@ -887,6 +929,7 @@ pub(crate) fn current_firepower_multiplier(
         .get(&entity.owner())
         .map_or(1.0, |house| f64_bits(house.firepower_bias()));
     multiplier *= entity.phobos_stat_multipliers().firepower;
+    multiplier *= entity.kratos_ae_stats().firepower;
     let object = interner.object_type(entity.type_ref(), rules);
     if let Some(object) = object {
         if has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Firepower) {
@@ -896,7 +939,7 @@ pub(crate) fn current_firepower_multiplier(
     if !rules.phobos() {
         return multiplier;
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         if let Some(object) = object
             && object.can_be_occupied
             && object.can_occupy_fire
@@ -918,23 +961,12 @@ pub(crate) fn current_firepower_multiplier(
                     .unwrap_or(rules.garrison_rules.bunker_damage_multiplier),
             );
         }
-    } else if entity.passenger_role().in_open_transport()
-        && let Some(transport_id) = entity.passenger_role().inside_transport_id()
-        && let Some(transport) = entities.get(transport_id)
-        && let Some(transport_object) = interner.object_type(transport.type_ref(), rules)
+    } else if let Some(factors) =
+        open_topped_damage_factors(entities, interner, rules, entity, object)
+        && factors.has_transporter
     {
-        multiplier *= f64::from(
-            transport_object
-                .open_topped_damage_multiplier()
-                .unwrap_or(rules.garrison_rules.open_topped_damage_multiplier),
-        );
-        if let Some(object) = object {
-            multiplier *= f64::from(
-                object
-                    .open_transport_damage_multiplier()
-                    .unwrap_or(rules.garrison_rules.open_transport_damage_multiplier),
-            );
-        }
+        multiplier *= f64::from(factors.transport);
+        multiplier *= f64::from(factors.passenger);
     }
     multiplier
 }

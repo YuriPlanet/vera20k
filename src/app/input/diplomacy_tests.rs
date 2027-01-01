@@ -179,6 +179,41 @@ fn ally(sim: &mut Simulation, asker: &str, other: &str) {
         .insert(other.to_ascii_uppercase());
 }
 
+/// The list of who plays the player's own base shows a pick at once, though
+/// the order waits for the page to close, and else the House's computer.
+#[test]
+fn the_page_lists_who_can_play_the_players_own_base() {
+    let Fixture {
+        mut sim,
+        rules,
+        player,
+        ..
+    } = fixture();
+    let battle = Some(MpModeClass::Battle);
+    let admit = |sim: &mut Simulation, mode: SessionMode| {
+        sim.install_session_admission(mode, battle, mode.stock_rule_policy(battle));
+    };
+    admit(&mut sim, SessionMode::Skirmish);
+    let page = played_by(&sim, None).unwrap();
+    assert_eq!(
+        page.names,
+        ["You", "Easy AI", "Medium AI", "Brutal AI", "VERA AI"]
+    );
+    assert_eq!(page.selected, 0);
+    assert_eq!(played_by(&sim, Some(4)).unwrap().selected, 4);
+
+    for (row, level) in LEVELS.into_iter().enumerate() {
+        let level = level.seat_code() as u8;
+        let computer = HouseController::Computer { level };
+        assert!(sim.hand_house_over_for_test(player, computer, &rules));
+        assert_eq!(played_by(&sim, None).unwrap().selected, row + 1);
+        assert_eq!(played_by(&sim, Some(0)).unwrap().selected, 0);
+    }
+
+    admit(&mut sim, SessionMode::Lan);
+    assert!(played_by(&sim, None).is_none(), "offline only");
+}
+
 /// Row 0 is the local player and its own slot shows House 0; missing or
 /// non-Multiplay Houses get no row.
 #[test]

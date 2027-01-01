@@ -328,6 +328,10 @@ impl SpawnFill for Replay<'_> {
 }
 
 impl SpawnHost for Replay<'_> {
+    fn holds_at_launch_cell(&self) -> bool {
+        false
+    }
+
     /// The oracle points Rules' CMislType at the pool's type for a `cmisl`
     /// row only.
     fn pool_is_cmisl(&self) -> bool {

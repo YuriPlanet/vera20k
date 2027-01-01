@@ -434,6 +434,68 @@ fn fix_original_bugs_naval_targeting_six_refuses_the_water_surface() {
     npatch_naval_targeting_six_refuses_the_water_surface_with(false, true);
 }
 
+/// A Flak Track on a high bridge, ordered to shoot down an airship that hangs
+/// over the same bridge.
+#[test]
+fn a_flak_track_on_a_bridge_shoots_an_airship_over_it_with_phobos() {
+    for phobos in [false, true] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos={phobos}\n[VehicleTypes]\n0=HTK\n1=ZEP\n\
+             [HTK]\nStrength=180\nArmor=heavy\nSpeed=8\nSight=8\nPrimary=FlakGun\nTurret=yes\nROT=10\n\
+             Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+             [ZEP]\nStrength=2000\nArmor=heavy\nSpeed=5\nSight=8\nBalloonHover=yes\n\
+             JumpJet=yes\nJumpjetHeight=1500\nJumpjetClimb=20\n\
+             Locomotor={{92612C46-F71F-11d1-AC9F-006008055BB5}}\nMovementZone=Fly\n\
+             [FlakGun]\nDamage=50\nROF=30\nRange=10\nSpeed=100\nProjectile=Flak\nWarhead=AP\n\
+             [Flak]\nInviso=yes\nAA=yes\nAG=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        )))
+        .expect("bridge anti-air rules");
+        assert_eq!(rules.phobos(), phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6FCBE6);
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
+        for x in 6..=14 {
+            let cell = terrain.cell_mut_for_test(x, 10).unwrap();
+            cell.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+            cell.has_bridge_deck = true;
+            cell.bridge_deck_level = 4;
+        }
+        sim.install_resolved_terrain_for_new_map(terrain);
+        let flak = sim
+            .spawn_object_at_height("HTK", "Americans", 8, 10, 64, 4, &rules)
+            .expect("Flak Track");
+        sim.substrate
+            .entities
+            .status_mut_for_test(flak)
+            .unwrap()
+            .set_on_bridge_for_test(true);
+        let airship = sim
+            .spawn_object_at_height("ZEP", "Russians", 12, 10, 0, 14, &rules)
+            .expect("airship");
+        crate::sim::arena_fixture::discover(&mut sim, airship);
+        assert!(!sim.substrate.entities.status(airship).unwrap().on_bridge());
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Attack {
+                attacker_id: flak,
+                target_id: airship,
+            },
+            Some(&rules),
+        ));
+        let mut fired = false;
+        for _ in 0..200 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            fired |= sim
+                .fire_events
+                .iter()
+                .any(|event| event.attacker_id == flak);
+        }
+        assert_eq!(fired, phobos, "Phobos {phobos}");
+        assert!(sim.substrate.entities.status(flak).unwrap().on_bridge());
+    }
+}
+
 /// NPATCH #2963: a crash-latched aircraft is no firer and no target. Native
 /// T19 tests only `+0x8D` (falling), and the native target gates test
 /// `in_limbo`, not the crash latch the wreck keeps until impact.
@@ -676,4 +738,76 @@ fn firer_part_ignores_mission_ai_counter_but_tracks_effective_mission() {
         before,
         "changing the effective mission must invalidate cached firer facts"
     );
+}
+
+/// Phobos `JumpjetLocomotionClass_Can_Fire`: a Jumpjet in its crash state
+/// (State 5) refuses to fire. The original lets it go on firing, and a flying
+/// one fires either way. The firer here is alive, like a tank that a Magnetron
+/// has dropped.
+#[test]
+fn phobos_a_falling_jumpjet_holds_its_fire() {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::combat::fire_error::FireError;
+    use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_CRASH, STATE_HOLD};
+    use crate::sim::movement::locomotor::LocomotorState;
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n\
+         [InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
+         [TANK]\nStrength=300\nArmor=heavy\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=30\nRange=6\nWarhead=AP\nOmniFire=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("crash fixture rules");
+    let mut sim = crate::sim::world::Simulation::new();
+    for (id, owner, cell) in [(1, "Soviet", (5, 5)), (2, "Americans", (6, 5))] {
+        spawn(
+            &mut sim.substrate.entities,
+            id,
+            "TANK",
+            EntityCategory::Unit,
+            owner,
+            cell,
+        );
+    }
+    sim.interner = test_interner();
+    for (phobos, phase, expected) in [
+        (false, STATE_HOLD, FireError::Ok),
+        (false, STATE_CRASH, FireError::Ok),
+        (true, STATE_HOLD, FireError::Ok),
+        (true, STATE_CRASH, FireError::Cant),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+        let runtime = locomotor.jumpjet_runtime_mut().unwrap();
+        *runtime = runtime.clone().with_phase_for_test(phase);
+        sim.substrate
+            .entities
+            .get_mut_for_test(1)
+            .unwrap()
+            .locomotor = Some(locomotor);
+        let answer = crate::sim::combat::fire_error_world::FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules: &rules,
+            fog: None,
+            firer: sim.substrate.entities.get(1).unwrap(),
+            obj: rules.object("TANK").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(2)),
+            weapon_index: 0,
+        }
+        .fire_error(true);
+        assert_eq!(answer, expected, "Phobos {phobos}, state {phase}");
+    }
 }

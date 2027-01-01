@@ -49,10 +49,8 @@ fn retail_berserk_infantry_ctrl_ground_shows_no_move() {
     let gi = sim
         .spawn_object("E1", "Americans", 12, 10, 0, rules)
         .unwrap();
-    sim.entity_mut_for_test(gi)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.entities_mut_for_test()
+        .set_berserk_for_test(gi, crate::sim::combat::BerserkState::for_test(true, 0));
     let selected = [gi];
     let query = ActionQuery {
         sim: &sim,
@@ -211,10 +209,8 @@ fn retail_ctrl_alt_over_shroud_is_a_move_for_a_foot() {
     assert!(guards(&sim, (10, 10)));
     assert!(!guards(&sim, (10, 30)));
     // A berserk tank answers 0 before the rung (`0x00700609`): the arrow.
-    sim.entity_mut_for_test(tank)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.entities_mut_for_test()
+        .set_berserk_for_test(tank, crate::sim::combat::BerserkState::for_test(true, 0));
     assert!(!guards(&sim, (10, 10)));
     assert_eq!(cursor(&sim, (10, 10)), Some(CursorId::Default));
 }

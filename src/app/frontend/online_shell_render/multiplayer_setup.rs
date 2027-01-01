@@ -736,6 +736,10 @@ pub fn render_multiplayer_setup(
         let chat = paint_node(nodes.chat, chat_edit);
         controls.extend(chat.lane(Material::Controls).copied());
         texts.extend(chat.texts);
+        let ai=paint_ids(page_root,&LAN_AI_CONTROLS,scale,
+            GuiStyle {buttons: ButtonArt::ModalSliced, ..room_style});
+        controls.extend(ai.lane(Material::Controls).copied());
+        texts.extend(ai.texts);
         let chat_rows = |_| {
             let line = |line: &crate::ui::lan_shell::LanChatLine| {
                 (String::from_utf16_lossy(&line.text), line.color)
@@ -1355,6 +1359,10 @@ fn widget_text(
                 ],
             ));
         }
+        LAN_AI_FILE=>return Some(crate::i18n::tr("VERA:LanAiFile")),
+        LAN_AI_REVIEW=>return Some(crate::i18n::tr("VERA:LanAiReview")),
+        LAN_AI_ACCEPT=>return Some(crate::i18n::tr("VERA:LanAiAccept")),
+        LAN_AI_OFF=>return Some(crate::i18n::tr("VERA:LanAiOff")),
         TEAMS_CAPTION => return Some(crate::i18n::tr("VERA:Teams")),
         ROOM_SIZE_CAPTION => return Some(crate::i18n::tr("VERA:RoomSize")),
         COOPERATIVE_TEXT => return view.cooperative_description.clone(),
@@ -1411,6 +1419,36 @@ fn widget_text(
         SUPERWEAPON_LIMIT => crate::ui::skirmish_shell::game_options::superweapon_limit_text(
             crate::rules::personal_rules::admitted_superweapon_limit(bar.value),
         ),
+        CRATE_MAXIMUM | CRATE_MINIMUM => {
+            crate::ui::skirmish_shell::game_options::crate_count_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::CRATE_COUNT_STEPS,
+                    bar.value,
+                ),
+            )
+        }
+        CRATE_REGEN => crate::ui::skirmish_shell::game_options::crate_regen_text(
+            crate::util::play_profiles::step_value(
+                &crate::util::play_profiles::CRATE_REGEN_STEPS,
+                bar.value,
+            ),
+        ),
+        TIBERIUM_VALUE_PERCENT => {
+            crate::ui::skirmish_shell::game_options::tiberium_value_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::TIBERIUM_PERCENT_STEPS,
+                    bar.value,
+                ) as u16,
+            )
+        }
+        TIBERIUM_GROWTH_PERCENT => {
+            crate::ui::skirmish_shell::game_options::tiberium_growth_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::TIBERIUM_PERCENT_STEPS,
+                    bar.value,
+                ) as u16,
+            )
+        }
         _ => return None,
     })
 }
@@ -1432,6 +1470,8 @@ fn option_ids(view: &SetupView, layout: &MultiplayerSetupLayout) -> Vec<u16> {
             SUPERWEAPON_LIMIT,
             GAME_OPTIONS_PAGE,
         ]);
+        ids.extend(ECONOMY_CAPTIONS);
+        ids.extend(ECONOMY_TRACKBARS);
     }
     let shown = view
         .trackbars
@@ -1549,6 +1589,7 @@ mod tests {
             page_len: 8,
             country_flags: false,
             vera_pathfinding: true,
+            offers_takeover: false,
             roster_scroll: (0, 0),
             dialog: SetupDialog {
                 host: true,
@@ -1572,7 +1613,7 @@ mod tests {
             trackbars: Vec::new(),
             checks: [false; 5],
             session_checks: [false; 5],
-            room_checks: [false; 10],
+            room_checks: [false; ROOM_CHECKBOXES.len()],
             row_icons: std::array::from_fn(|row| {
                 (row == 0).then_some(SetupRowIcon {
                     country: None,

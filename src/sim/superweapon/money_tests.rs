@@ -412,7 +412,7 @@ fn paid_battery_settles_before_synchronous_launch_listeners() {
         take_due_orders: |_, _, _, _, _, _, _, _| Vec::new(),
         raise_command_outcome: |_, _, _, _, _, _| {},
         receive_message: |_, _, _, _, _, _| Ok(()),
-        restore: |_, _, _, _| Ok(()),
+        restore: |_, _, _, _, _| Ok(()),
     };
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = rules(

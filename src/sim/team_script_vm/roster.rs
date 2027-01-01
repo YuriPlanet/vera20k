@@ -123,6 +123,10 @@ impl TeamRoster for TeamScriptVm {
         Self::member_team_loadable(self, entity_id)
     }
 
+    fn member_team_focuses(&self, entity_id: u64, target: TargetKind) -> bool {
+        Self::member_team_focuses(self, entity_id, target.into())
+    }
+
     fn member_team_type(&self, entity_id: u64) -> Option<TeamTypeDefinition> {
         Self::member_team_type(self, entity_id).copied()
     }

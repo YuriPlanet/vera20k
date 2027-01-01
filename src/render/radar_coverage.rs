@@ -96,7 +96,10 @@ pub struct SelectedRadar {
     /// Suppress both coverage sheets, including while searching for a plane.
     pub air_only: bool,
     pub center: [f32; 2],
+    /// Direction of the last scan, used for the minimap return.
     pub axis: [f32; 2],
+    /// Direction of the displayed panel and the interpolated ground mask.
+    pub ground_axis: [f32; 2],
     /// Zero for omnidirectional stations.
     pub half_angle: f32,
     pub sweep_radius: f32,
@@ -251,7 +254,12 @@ impl Look {
             windows,
             satellite: [front, tail, top, bottom],
             panel: moment.selection.map_or([0.; 4], |b| {
-                [b.center[0], b.center[1], b.axis[0], b.axis[1]]
+                let [x, y] = if view.level == 0. {
+                    b.axis
+                } else {
+                    b.ground_axis
+                };
+                [b.center[0], b.center[1], x, y]
             }),
             aperture: [
                 moment.selection.map_or(0., |b| b.half_angle),

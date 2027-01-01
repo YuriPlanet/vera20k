@@ -19,7 +19,6 @@
 //! slots; a Building holds TechnoClass's stubs (`0x0070F000..0x0070F110`),
 //! which store nothing.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -116,7 +115,7 @@ pub(crate) fn foot_assign_target_command(
     let foot = substrate
         .entities
         .get(id)
-        .is_some_and(|entity| entity.category() != crate::map::entities::EntityCategory::Structure);
+        .is_some_and(|entity| !entity.category().is_structure());
     if !foot {
         return mission;
     }
@@ -351,6 +350,21 @@ impl Simulation {
                 .unwrap();
             let note = entity.note_names();
             attack_target.set(None, note);
+            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                &self.terrain_objects,
+                id,
+                rules,
+                &mut ctx.effects,
+            );
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
                 &self.substrate.entities,
@@ -370,13 +384,29 @@ impl Simulation {
         );
         if !found {
             let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
-            if let Some(target) = fallback
-                && let Some((entity, attack_target)) =
+            if let Some(target) = fallback {
+                if let Some((entity, attack_target)) =
                     self.substrate.entities.get_mut_with_attack_target(id)
-            {
-                // `0x004DF4A5`.
-                let note = entity.note_names();
-                attack_target.set(target, note);
+                {
+                    // `0x004DF4A5`.
+                    let note = entity.note_names();
+                    attack_target.set(target, note);
+                }
+                crate::sim::combat::gattling::apply_rate_down_target_reset(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    &self.terrain_objects,
+                    id,
+                    rules,
+                    &mut ctx.effects,
+                );
             }
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
@@ -432,7 +462,7 @@ pub(crate) fn foot_arrival_step(
     let mega = *entity.seldom.mega_mission;
     // Phobos `0x4DF3BA` / `0x4DF42A`: an extended mission aircraft holds its
     // target at Arrival_Target_Handler without an auxiliary-range scan.
-    let extended_aircraft = entity.category() == EntityCategory::Aircraft
+    let extended_aircraft = entity.category().is_aircraft()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {

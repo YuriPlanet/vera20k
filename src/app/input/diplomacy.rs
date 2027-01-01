@@ -22,14 +22,17 @@ use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::map::source::LoadedMapSource;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::command::{Command, HouseController};
+use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_session::ExecutionTopology;
+use crate::sim::stand_in::AiDifficulty;
 use crate::sim::world::Simulation;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::diplomacy::{
     self, DIPLOMACY_ROWS, DiplomacyAlliesBox, DiplomacyChatBox, DiplomacyControl, DiplomacyLayout,
-    DiplomacyRow, DiplomacyView, diplomacy_layout,
+    DiplomacyPlayedBy, DiplomacyRow, DiplomacyView, diplomacy_layout,
 };
 use crate::ui::shell::page::PageEvent;
 
@@ -363,7 +366,93 @@ pub fn view(
     }
     .unwrap_or_default()
     .to_string();
+    view.played_by = played_by(sim, menus.base_pick());
     view
+}
+
+/// VERA: the computers a player can hand their own base to, in the list's
+/// order after the player themself.
+const LEVELS: [AiDifficulty; 4] = [
+    AiDifficulty::Easy,
+    AiDifficulty::Normal,
+    AiDifficulty::Hard,
+    AiDifficulty::Vera,
+];
+
+/// VERA: the list's row for who plays `house` now.
+fn played_by_row(house: &HouseState) -> usize {
+    house
+        .stand_in_level()
+        .and_then(|level| LEVELS.iter().position(|row| *row == level))
+        .map_or(0, |level| level + 1)
+}
+
+/// VERA: who plays the player's own base, for the page's list: the player or
+/// a computer at one of [`LEVELS`], and `pick` once they chose another.
+/// `None` outside an offline skirmish, for an observer and once the base has
+/// fallen, where nothing can change hands.
+fn played_by(sim: &Simulation, pick: Option<usize>) -> Option<DiplomacyPlayedBy> {
+    let session = sim.session();
+    let house = sim.houses().get(&session.current_house()?)?;
+    if !session.is_offline_skirmish()
+        || session.is_observer_view()
+        || house.is_defeated()
+        || !house.is_player_seat()
+    {
+        return None;
+    }
+    // The lobby's names call these computers enemies.
+    let levels = LEVELS.map(|level| match level {
+        AiDifficulty::Easy => "VERA:BasePlayedByEasy",
+        AiDifficulty::Normal => "VERA:BasePlayedByMedium",
+        AiDifficulty::Hard => "VERA:BasePlayedByBrutal",
+        AiDifficulty::Vera => "VERA:DifficultyVera",
+    });
+    Some(DiplomacyPlayedBy {
+        names: std::iter::once("VERA:BasePlayedByYou")
+            .chain(levels)
+            .map(crate::i18n::tr)
+            .collect(),
+        selected: pick.unwrap_or_else(|| played_by_row(house)),
+    })
+}
+
+/// VERA: the page closed with `row` of the list picked: the order that hands
+/// the player's own base to the computer at that level, or back to them.
+pub fn hand_base_over(sim_runtime: &mut SimHost, row: usize) {
+    let controller = match row.checked_sub(1) {
+        None => HouseController::Player,
+        Some(level) => match LEVELS.get(level) {
+            Some(level) => HouseController::Computer {
+                level: level.seat_code() as u8,
+            },
+            None => return,
+        },
+    };
+    let Some(local) = crate::app::input::commands::preferred_command_owner(sim_runtime) else {
+        return;
+    };
+    let Some(runtime) = sim_runtime.write_sim(SimWrite::Command) else {
+        return;
+    };
+    let sim = &mut runtime.simulation;
+    let Some((index, house)) = sim.session().current_house().and_then(|owner| {
+        let houses = sim.houses();
+        Some((houses.index_of(owner)?, houses.get(&owner)?))
+    }) else {
+        return;
+    };
+    if played_by_row(house) == row {
+        return;
+    }
+    crate::app::input::commands::schedule_command_in_sim(
+        sim,
+        &local,
+        Command::HandOver {
+            house_index: index as i32,
+            controller,
+        },
+    );
 }
 
 /// Diplomacy dialog descriptor: title and Return as the lower right button.
@@ -531,6 +620,14 @@ pub fn pointer(
     };
     let mut current_taunts = taunts_on;
     for event in events {
+        if let PageEvent::Picked(id, row) = event {
+            if id == DiplomacyControl::PlayedBy.id()
+                && let Ok(row) = usize::try_from(row)
+            {
+                menus.set_base_pick(row);
+            }
+            continue;
+        }
         let (PageEvent::Activated(id) | PageEvent::Toggled(id, _)) = event else {
             continue;
         };

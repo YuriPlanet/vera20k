@@ -23,9 +23,14 @@ fn rules() -> RuleSet {
          [MTNK]\nStrength=400\nCost=900\nSpeed=6\nPrimary=Gun\n\
          [InfantryTypes]\n0=E1\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nPrimary=Gun\n\
-         [BuildingTypes]\n0=GACNST\n1=NAREFN\n2=NAFLAK\n\
+         [BuildingTypes]\n0=GACNST\n1=NAREFN\n2=NAFLAK\n3=ARMED\n4=LONGAA\n5=FORT\n6=DOCK\n\
          [GACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n\
          [NAREFN]\nStrength=900\nCost=2000\nRefinery=yes\nSight=6\n\
+         [ARMED]\nStrength=500\nPower=100\nPrimary=Gun\n\
+         [LONGAA]\nStrength=600\nCost=1000\nIsBaseDefense=yes\nPrimary=LongFlak\n\
+         [LongFlak]\nDamage=50\nROF=20\nRange=14\nWarhead=AP\nProjectile=FLAKP\n\
+         [FORT]\nStrength=600\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
+         [DOCK]\nStrength=900\nCost=9000\nFactory=UnitType\nNaval=yes\n\
          [NAFLAK]\nStrength=600\nCost=1000\nIsBaseDefense=yes\nPrimary=Flak\n",
     ))
     .unwrap()
@@ -440,4 +445,79 @@ fn a_historical_commander_leaves_its_paradrop_to_the_house_ai() {
         crate::sim::commander_bridge::fixtures::house_ai_tail_arms(&mut sim, &rules, owner, sw),
         1
     );
+}
+
+
+#[test]
+fn an_open_rear_yard_beats_a_near_refinery_until_it_gets_air_cover() {
+    let rules = rules();
+    let (sim, owner, enemy, _) = arena(&rules);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+    let mut state = CommanderState::default();
+    remember(&mut state, &sim, 60, enemy, "NAREFN", (20, 20), true);
+    remember(&mut state, &sim, 61, enemy, "GACNST", (40, 40), true);
+    let pick = |s: &CommanderState, openings| super::enemy_target(
+        sim.interner(), &rules, &view, &s.memory, &profiles, &s.army, openings,
+    ).map(|(cell, _)| cell);
+    assert_eq!(pick(&state, false), Some((20, 20)));
+    assert_eq!(pick(&state, true), Some((40, 40)));
+    state.army.mode = super::Mode::Advance;
+    state.army.wave.push(view.own[0].id);
+    state.army.target = Some(60);
+    remember(&mut state, &sim, 63, enemy, "ARMED", (21, 20), true);
+    assert_eq!(pick(&state, true), Some((40, 40)));
+    state.memory.objects.remove(&63);
+    state.army.wave.clear();
+    remember(&mut state, &sim, 62, enemy, "NAFLAK", (38, 40), true);
+    assert_eq!(pick(&state, true), Some((20, 20)));
+}
+
+#[test]
+fn next_gen_drops_avoid_long_range_flak_and_occupied_garrisons() {
+    let rules = rules();
+    let (sim, owner, enemy, _) = arena(&rules);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+    let mut state = CommanderState::default();
+    let yard = (20, 20);
+    remember(&mut state, &sim, 60, enemy, "GACNST", yard, true);
+    // The shipyard costs more than the yard but is never a landing site.
+    remember(&mut state, &sim, 61, enemy, "DOCK", (40, 40), true);
+    let pick = |s: &CommanderState, next_gen| {
+        super::enemy_target(
+            sim.interner(),
+            &rules,
+            &view,
+            &s.memory,
+            &profiles,
+            &s.army,
+            next_gen,
+        )
+        .map(|(cell, _)| cell)
+    };
+    assert_eq!(pick(&state, true), Some(yard));
+    remember(&mut state, &sim, 62, enemy, "LONGAA", (34, 20), true);
+    assert_eq!(pick(&state, true), None, "in range beyond ten cells");
+    state.memory.objects.get_mut(&62).unwrap().cell = (35, 20);
+    assert_eq!(pick(&state, true), Some(yard), "outside the gun's range");
+    remember(&mut state, &sim, 63, enemy, "FORT", (20, 30), true);
+    assert_eq!(pick(&state, true), Some(yard), "empty garrison");
+    state
+        .memory
+        .objects
+        .get_mut(&63)
+        .unwrap()
+        .cargo
+        .push(sim.interner().get("E1").unwrap());
+    assert_eq!(pick(&state, true), None, "occupied garrison");
+    state.army.mode = super::Mode::Advance;
+    state.army.wave.push(view.own[0].id);
+    state.army.target = Some(60);
+    assert_eq!(
+        pick(&state, true),
+        None,
+        "the garrison also rules out support"
+    );
+    assert_eq!(pick(&state, false), Some(yard), "previous support rules");
 }

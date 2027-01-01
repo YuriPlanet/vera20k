@@ -92,11 +92,14 @@ Die Eingabe ist in beiden Fällen ein Freigabecode oder eine `.SED`-Datei, deren
 | `NumPlayers` | 2 bis 120; eine Karte für mehr als 30 Offline-Spiele |
 | `Seed` | 0 bis 65535; erforderlich |
 | `MapType` | 0 Archipel, 1 Kontinent, 2 Teamkontinent, 3 Binnenland, 4 Gebirgsland |
-| `Theater` | 0 gemäßigt, 1 Schnee |
+| `Theater` | 0 gemäßigt, 1 Schnee, 2 Stadt, 3 Wüste |
 | `VeraFair` | `yes` für Fair Starts |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | optional, da die Schieberegler des Dialogs |
+| `VeraUrban`, `UrbanPresence` | `yes` und 0 bis 100 für Urban Presence (der Schieberegler „Gebäude“) |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | optional, 0 bis 100, da die Schieberegler der Registerkarte „Neutral“ |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | optional, da die [Extras](random-map-extras.md); weggelassen oder 0 ist aus oder Original |
 
-Außerhalb des Bereichs liegende Zahlen werden geklemmt, während der Dialog sie klemmt. Ein weiteres Theater, Urban Presence (`VeraUrban`) und das [Extras](random-map-extras.md) werden vorerst abgelehnt, ebenso wie eine Karte, auf der nicht jeder Spieler platziert werden kann. Die Generierung verwendet denselben Standardmodus und seine Regeln wie das Probe. Wenn dieser Modus keine zufälligen Zuordnungen zulässt, meldet die Generierung die Modus-ID und lehnt die Anfrage ab.
+Außerhalb des Bereichs liegende Zahlen werden geklemmt, während der Dialog sie klemmt. Ein Theater außerhalb von 0 bis 3 und eine Karte, auf der nicht jeder Spieler platziert werden kann, werden abgelehnt. Jede Option und jedes Extra, das der Dialog „Karte generieren“ bietet, wird mit der Bedeutung des Dialogs angenommen; das Urban-Areas-Kästchen von Ares wird nicht gelesen, da die Optionen ohne Ares aus dem Code stammen. Die Generierung verwendet denselben Standardmodus und seine Regeln wie das Probe. Wenn dieser Modus keine zufälligen Zuordnungen zulässt, meldet die Generierung die Modus-ID und lehnt die Anfrage ab.
 
 Es schreibt die Karte in `--output` und ersetzt diese Datei erst, wenn die neue vollständig ist: eine Multiplayer-Karte namens `Random Map <seed>` mit Vorschau und Startheader. Dann wird gedruckt
 
@@ -140,7 +143,9 @@ Ohne `Room` spielt das Relay-Match eines Launchers wie bisher die eigenen Regeln
 
 `Cursor` ist das letzte Lobby-Ereignis, das der Launcher in der Sitzung gelesen hat. Das Spiel liest danach weiter, spielt also weder die Ereignisse des Launchers erneut ab noch fragt es nach solchen, die die Lobby nicht mehr hält. Fehlt er, ist er wie bisher 0; zusammen mit `ResumeCursor`, nach dem ein zurückkehrendes Spiel stattdessen liest, wird er abgelehnt.
 
-Die Lobby-Befehle des Spiels tragen `request_id`s unter einem Präfix, das es zufällig zieht, sodass sie nie die des Launchers oder eines anderen Spiels derselben Sitzung wiederholen (die Lobby beantwortet eine wiederholte ID, ohne zu handeln, oder lehnt sie ab). Hat die Lobby den Ereignisverlauf der Sitzung verloren, verwendet das Spiel die Sitzung nicht mehr und überlässt sie dem Launcher, statt sie abzumelden. Sein `finish` sagt außerdem, ob alle Gegner gegangen waren (`opponents_left`), für den eigenen Spieldienst eines Launchers; die Lobby lehnt dieses Feld ab, und das Spiel sendet `finish` dann ohne es erneut.
+Beendet ein anderer Spieler das Match, während dieses Spiel es lädt, sagt das Spiel es seinem Spieler in einem Fenster. Nach dem OK, spätestens nach 15 Sekunden, sendet es `finish` und beendet sich mit dem Ergebnis `disconnected`. Ein Spiel, das fertig geladen hat und auf die anderen wartet, sagt es im Fenster des Matches selbst und wartet auf das OK.
+
+Die Lobby-Befehle des Spiels tragen `request_id`s unter einem Präfix, das es zufällig zieht, sodass sie nie die des Launchers oder eines anderen Spiels derselben Sitzung wiederholen (die Lobby beantwortet eine wiederholte ID, ohne zu handeln, oder lehnt sie ab). Hat die Lobby den Ereignisverlauf der Sitzung verloren, verwendet das Spiel die Sitzung nicht mehr und überlässt sie dem Launcher, statt sie abzumelden. Mit `Room` trägt sein `finish` den [`network_quality`](lobby-protocol.md)-Bericht eines gespielten Matches, denselben wie in `spawn_result.json`. Ohne `Room`, für den eigenen Spieldienst eines Launchers, sagt `finish` stattdessen, ob alle Gegner gegangen waren (`opponents_left`); ein Dienst, der dieses Feld ablehnt, erhält dasselbe `finish` noch einmal ohne es.
 
 Die Probe eines Raums sagt, was das Spiel ihm melden wird:
 

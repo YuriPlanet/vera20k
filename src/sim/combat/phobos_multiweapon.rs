@@ -177,7 +177,10 @@ impl WorldCheck<'_> {
                     }
                     if warhead.is_some_and(|w| w.parasite)
                         && (kind == super::combat_weapon::TechnoKind::Building
-                            || entity.parasite().is_infested())
+                            || self
+                                .entities
+                                .parasite(entity.stable_id())
+                                .is_infested())
                     {
                         return false;
                     }

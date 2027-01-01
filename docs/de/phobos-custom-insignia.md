@@ -12,7 +12,7 @@ support:
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Dieses Phobos-Merkmal ist in jedem Build enthalten. Es ersetzt den ursprünglichen Rangblock, wenn Phobos im Spiel läuft; die Regeln wirken nur über die Phobos-Daten des Spiels ([Phobos](phobos.md#the-phobos-switch)). Ohne Phobos bleibt die Ares-Insignie (wenn die Regeln auf Ares-Art gelesen wurden) oder die ursprüngliche PIPS-Rangzeichnung erhalten. Bei beiden Erweiterungen gewinnt Phobos.
+Dieses Phobos-Merkmal ist in jedem Build enthalten. Es ersetzt den ursprünglichen Rangblock, wenn Phobos im Spiel läuft; die Regeln wirken nur über die Phobos-Daten des Spiels ([Phobos](phobos.md#the-phobos-switch)). Ohne Phobos bleibt die Ares-Insignie (wenn Ares spielt) oder die ursprüngliche PIPS-Rangzeichnung erhalten. Die Ares-Insignienschlüssel der Typen werden in beiden Regelschreibweisen gelesen, sodass der Rang-Zweig von Ares auch ohne `ares.mix` die eigenen SHP zeichnet, wenn andere Schlüssel Ares einschalten; ein Spiel mit ausgeschaltetem Ares behält den ursprünglichen Rang-Zweig. Bei beiden Erweiterungen gewinnt Phobos.
 
 Die native Identität ist Phobos `TechnoExt::DrawInsignia` (`src/Ext/Techno/Body.Visuals.cpp`) hinter `TechnoClass_DrawExtras_Insignia @ 0x6F534E`; der Hook überspringt den ursprünglichen Rang-Zweig bei `0x6F5388` und ruft `DrawInsignia` auf. Der Typkatalog ist Phobos `InsigniaTypeClass` (`src/New/Type/InsigniaTypeClass.cpp`).
 

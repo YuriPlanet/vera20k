@@ -31,8 +31,9 @@ fn phobos_wall_entry_uses_gattling_stage_weapon_with_default_wall_flag() {
     mover.set_type_ref_for_test(sim.intern("GAT"));
     mover.set_category_for_test(EntityCategory::Unit);
     mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    *mover.gattling_mut() = crate::sim::combat::gattling::GattlingState::from_fields(1, 600, true);
     sim.substrate.entities.insert(mover);
+    *sim.substrate.entities.gattling_mut(90).unwrap() =
+        crate::sim::combat::gattling::GattlingState::from_fields(1, 600, true);
     sim.substrate
         .mission_assign_exact(90, crate::sim::mission::MissionId::from_raw(5), 100)
         .unwrap();
@@ -303,11 +304,16 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
                         "active" => 20,
                         other => panic!("unknown timer {other}"),
                     };
-                    target.set_invulnerability(Some(InvulnerabilityState::new(
+                    let invulnerability = Some(InvulnerabilityState::new(
                         crate::sim::timer::CdTimer::started(90, duration),
                         InvulnKind::IronCurtain,
-                    )));
+                    ));
                     sim.substrate.entities.insert(target);
+                    assert!(
+                        sim.substrate
+                            .entities
+                            .set_invulnerability_for_test(id, invulnerability)
+                    );
                     sim.substrate
                         .entities
                         .mover_facts_mut_for_test(id)

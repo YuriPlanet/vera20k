@@ -115,6 +115,7 @@ pub(super) fn bridge_adjusted_z(
 /// on that list; after remove/re-add, its new membership owns the successor.
 /// Native IC reads Object+0x30 after the call (0x006CD025); RemoveContent clears
 /// it (0x0047EAF0), while PutContent may populate it from a different list.
+/// A casualty its predecessor links past keeps it.
 pub(super) fn live_successor(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -128,6 +129,9 @@ pub(super) fn live_successor(
             .any(|member| member.entity_id == current)
     {
         return cell.next_on_layer(visited_layer, current);
+    }
+    if occupancy.expired_list(current) == Some((visited_cell, visited_layer)) {
+        return occupancy.next_entity(visited_cell.0, visited_cell.1, visited_layer, current);
     }
     let object = entities.get(current)?;
     let cell = occupancy.get(object.position.rx(), object.position.ry())?;

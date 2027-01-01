@@ -9,7 +9,8 @@
 //! `IronCurtainInvokeAnim=`, built by the common Launch). The Protect handler
 //! also handles the stock Iron Curtain (`HandlesType 0x10074B40`). It is
 //! never the Force Shield arm here: Protect_IsForceShield is set only for a
-//! redirected `Type=ForceShield`, whose stock owner VERA keeps.
+//! redirected `Type=ForceShield`, whose stock owner VERA keeps. That one takes
+//! its buildings from [`area_technos`] when Ares is on.
 //!
 //! Activate on a charged Super, at the target cell's GetCoords: the type's
 //! `StartSound=`, then (with a `SpecialSound=`) the fade countdown of
@@ -296,7 +297,7 @@ fn area_technos_with(
 /// SWTypeExt::IsTechnoAffected: the Techno's cell must match the land/water
 /// bits and its kind the content bits of `SW.AffectsTarget`, each only when
 /// the mask names any of them.
-pub(super) fn techno_affected(
+pub fn techno_affected(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
     on_bridge: bool,

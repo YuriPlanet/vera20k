@@ -5,7 +5,6 @@
 //! AircraftClass keeps `4D4CB0` in its own slot (the retail table at
 //! `0x007E22A4` holds it at `vt+0x218`).
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{TargetKind, veterancy};
@@ -59,7 +58,7 @@ pub(crate) fn mission_eaten(
             .substrate
             .entities
             .get(target)
-            .filter(|object| object.category() == EntityCategory::Structure)
+            .filter(|object| object.category().is_structure())
             .map(|_| target),
         _ => None,
     };
@@ -70,7 +69,7 @@ pub(crate) fn mission_eaten(
     if !denied_destination
         && let Some(building) = building_target
         && entity.navigation.nav_com().is_none()
-        && entity.category() == EntityCategory::Infantry
+        && entity.category().is_infantry()
         && sim
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {

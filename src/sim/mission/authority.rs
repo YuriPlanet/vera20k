@@ -170,7 +170,7 @@ impl UnitReadyWorld for LiveUnitWorld<'_> {
             // contact rather than erroring the whole predicate.
             return Ok(Some(UnitReadyContact::Other));
         };
-        if contact.category() != EntityCategory::Structure {
+        if !contact.category().is_structure() {
             return Ok(Some(UnitReadyContact::Other));
         }
         Ok(Some(UnitReadyContact::Building {
@@ -1243,7 +1243,7 @@ impl Simulation {
         };
         debug_assert!(restored);
         effects.apply_target(self, &prepared, saved_target);
-        if category != EntityCategory::Structure {
+        if !category.is_structure() {
             let setter_ran = effects.apply_destination(self, &prepared, saved_destination);
             if saved_destination.is_some()
                 && !setter_ran
@@ -1320,7 +1320,7 @@ fn override_before_setters<E: ConcreteMissionEffects>(
     let (entity, mission) = entities
         .get_mut_with_mission(receiver)
         .expect("preflight cannot remove receiver");
-    if category != EntityCategory::Structure {
+    if !category.is_structure() {
         entity.navigation.suspend_nav_com();
     }
     let note = entity.note_names();
@@ -1373,7 +1373,7 @@ pub(crate) fn leave_mission_override_represented(
         return Ok(false);
     };
     call_follow_ups.target(receiver, packet.combat_target, false);
-    if category != EntityCategory::Structure {
+    if !category.is_structure() {
         call_follow_ups.destination(receiver, packet.destination, false);
     }
     Ok(true)

@@ -583,3 +583,158 @@ fn colossal_formation_crosses_the_decimal_boundary_and_keeps_the_planning_click(
         assert_eq!(decoded.payload, command);
     }
 }
+
+/// Two units west of the clicked cell (19, 17). The far one stands last, so
+/// it is the anchor and the near one is spread to (20, 17).
+fn near_and_far(
+    kind: &str,
+) -> (
+    Simulation,
+    crate::rules::ruleset::RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+    crate::sim::intern::InternedId,
+    [u64; 2],
+) {
+    let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[VehicleTypes]\n0=PLANNER\n[PLANNER]\nStrength=100\nSpeed=8\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+    );
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 0, 10,
+        ));
+    sim.session.set_current_house_for_test(Some(owner));
+    let ids = [(16, 17), (13, 17)].map(|(x, y)| {
+        sim.spawn_object_with_overlay_registry(kind, "Americans", x, y, 0, &rules, &registry)
+            .unwrap()
+    });
+    (sim, rules, registry, owner, ids)
+}
+
+/// `orders` as one staged run of synchronized records, and each record's
+/// destination after the spread.
+fn spread_records(
+    sim: &Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner: crate::sim::intern::InternedId,
+    orders: &[Command],
+) -> Vec<(i16, i16)> {
+    use crate::sim::command::CommandEnvelope;
+    let mut run: Vec<_> = orders
+        .iter()
+        .map(|order| {
+            let record = sim.encode_megamission_record(owner, order).unwrap();
+            super::QueuedCommand::from_envelope(CommandEnvelope::synchronized(record, 1))
+        })
+        .collect();
+    adjust_staged_megamission_destinations(
+        sim.entry_reads(rules),
+        sim.map.zone_grid.as_ref(),
+        &mut run,
+        None,
+    );
+    run.iter()
+        .map(|command| formation_key(command).unwrap().cell)
+        .collect()
+}
+
+/// `0x0064D6E0..0x0064D73D` and `0x0064D816..0x0064D873` stop at the first
+/// record of the run that names the actor, whatever its mission.
+#[test]
+fn only_an_actors_first_order_in_a_run_takes_the_spread_cell() {
+    use crate::sim::mission::MissionType;
+    let (sim, rules, _, owner, [near, far]) = near_and_far("PLANNER");
+    let clicked = (19, 17);
+    let orders: [fn(u64) -> Command; 3] = [
+        |entity_id| Command::Move {
+            entity_id,
+            target_rx: 19,
+            target_ry: 17,
+        },
+        |entity_id| Command::AttackMove {
+            entity_id,
+            target: None,
+            destination: Some(TargetKind::Cell(19, 17)),
+        },
+        |entity_id| Command::MegaMission {
+            entity_id,
+            mission: MissionType::Harvest,
+            target: None,
+            destination: Some(TargetKind::Cell(19, 17)),
+        },
+    ];
+    for order in orders {
+        let spread = |ids: &[u64]| {
+            let run: Vec<_> = ids.iter().map(|&id| order(id)).collect();
+            spread_records(&sim, &rules, owner, &run)
+        };
+        assert_eq!(spread(&[near, far]), [(20, 17), clicked]);
+        assert_eq!(
+            spread(&[near, far, near, far]),
+            [(20, 17), clicked, clicked, clicked],
+            "{:?}",
+            order(near)
+        );
+        // One unit clicked twice is its own anchor.
+        assert_eq!(spread(&[near, near]), [clicked, clicked]);
+    }
+}
+
+/// `[JumpjetControls] LandNearby=` gives every jumpjet order its own cell.
+#[test]
+fn land_nearby_still_separates_repeated_jumpjet_orders() {
+    let (sim, mut rules, _, owner, [near, far]) = near_and_far("JUMPJET");
+    let run: Vec<_> = [near, far, near, far]
+        .into_iter()
+        .map(|entity_id| Command::Move {
+            entity_id,
+            target_rx: 19,
+            target_ry: 17,
+        })
+        .collect();
+    let clicked = (19, 17);
+    assert_eq!(
+        spread_records(&sim, &rules, owner, &run),
+        [(20, 17), clicked, clicked, clicked]
+    );
+    rules.general.jumpjet_land_nearby = 3;
+    let cells = spread_records(&sim, &rules, owner, &run);
+    let distinct: std::collections::BTreeSet<_> = cells.iter().collect();
+    assert_eq!(distinct.len(), 4, "{cells:?}");
+}
+
+/// Two quick clicks on one cell that run on the same frame. The nearer tank
+/// gets there first and stops on the clicked cell, not on the cell beside it
+/// that one click gives it.
+#[test]
+fn two_clicks_on_one_frame_send_the_nearer_tank_to_the_clicked_cell() {
+    use crate::sim::command::CommandEnvelope;
+    let stop = |clicks: usize| {
+        let (mut sim, rules, registry, owner, ids) = near_and_far("PLANNER");
+        let commands: Vec<_> = std::iter::repeat_n(ids, clicks)
+            .flatten()
+            .map(|entity_id| {
+                CommandEnvelope::new(
+                    owner,
+                    0,
+                    Command::Move {
+                        entity_id,
+                        target_rx: 19,
+                        target_ry: 17,
+                    },
+                )
+            })
+            .collect();
+        let grid = sim.map.path_grid.clone();
+        let mut due = &commands[..];
+        for _ in 0..400 {
+            sim.advance_tick(due, Some(&rules), grid.as_deref(), Some(&registry), 67);
+            due = &[];
+        }
+        let near = sim.entities().get(ids[0]).unwrap();
+        assert_eq!(near.navigation.nav_com(), None, "the tank has stopped");
+        (near.position.rx(), near.position.ry())
+    };
+    assert_eq!(stop(1), (20, 17));
+    assert_eq!(stop(2), (19, 17));
+}

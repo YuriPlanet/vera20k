@@ -443,6 +443,8 @@ pub(crate) struct ScenarioPrefixRngCheckpoints {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PreFillScenarioPrefixPlanError {
+    #[error("invalid match cheat approval: {0}")]
+    InvalidMatchCheat(&'static str),
     #[error(
         "pre-Fill Scenario prefix expected RNG fingerprint {expected:#018x}, got {actual:#018x}"
     )]

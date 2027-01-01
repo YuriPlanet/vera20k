@@ -206,7 +206,8 @@ pub fn switch_view_parts(
 }
 
 /// The view after the one shown: the next player still in the match
-/// (undefeated humans in House order, observers left out), after the last the
+/// (undefeated players in House order, also one the computer plays for, but
+/// no observer), after the last the
 /// observer's sidebar, and after it the first player again. `None` on the
 /// observer's sidebar when no player is left.
 fn next_view(sim: &Simulation) -> Option<WatchView> {
@@ -214,7 +215,7 @@ fn next_view(sim: &Simulation) -> Option<WatchView> {
         .houses()
         .in_order()
         .filter(|house| {
-            house.is_human()
+            house.is_player_seat()
                 && !house.is_defeated()
                 && !sim.session().is_observer_house(house.name())
         })
@@ -391,10 +392,10 @@ mod tests {
             .accept_network_setup(launch, false, Some(7), false)
             .unwrap();
         match_session
-            .admit_local_network_watcher(std::net::SocketAddrV4::new(
+            .admit_local_network_watcher(std::net::SocketAddr::from((
                 std::net::Ipv4Addr::LOCALHOST,
                 30_010,
-            ))
+            )))
             .unwrap();
         let shell_rules = ShellRules::new(None);
 

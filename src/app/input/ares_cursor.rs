@@ -519,7 +519,7 @@ pub fn what_action_entry(
         let bunker = sim
             .entities()
             .get(actor_id)
-            .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Unit)
+            .filter(|entity| entity.category().is_unit())
             .and_then(|entity| entity.bunker.link().installed_in());
         if let Some(bunker) = bunker.and_then(cursors_of) {
             overrides.set_cursor(bunker.deploy, action::SELF_DEPLOY);
@@ -569,7 +569,9 @@ fn attack_cursor(
     target: TargetKind,
     out_of_range: bool,
 ) -> i32 {
-    use crate::sim::combat::combat_weapon::{attacker_facts, get_weapon_against};
+    use crate::sim::combat::combat_weapon::{
+        attacker_facts_with_gattling_stage, get_weapon_against,
+    };
     use crate::sim::combat::phobos_multiweapon::{
         WeaponSelectionWorld, select_weapon_against_in_query_with_world,
     };
@@ -588,7 +590,12 @@ fn attack_cursor(
                 rules,
                 actor,
                 object,
-                &attacker_facts(actor, actor_hot.mission(), object),
+                &attacker_facts_with_gattling_stage(
+                    actor,
+                    actor_hot.mission(),
+                    object,
+                    sim.entities().gattling(actor_id).stage(),
+                ),
                 Some(&target),
                 sim.entities(),
                 sim.terrain_objects(),

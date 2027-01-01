@@ -147,9 +147,10 @@ pub(crate) fn hover_move_to(
     on_bridge: bool,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    frame: u32,
+    _frame: u32,
+    facts: crate::sim::entity_store::ParasiteFacts,
 ) -> HoverMoveTo {
-    let paralyzed = entity.parasite().is_paralyzed(frame);
+    let paralyzed = facts.is_paralyzed();
     let airborne = hover_is_powered(
         entity,
         on_bridge,
@@ -882,12 +883,7 @@ impl Simulation {
         if code == 7 {
             //514705..514740: inside a tube the Foot returns; otherwise the
             //order ends and the Foot still takes this frame's step.
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|e| e.active_tube().is_some())
-            {
+            if self.substrate.entities.active_tube(id).is_some() {
                 return Ok(Arrival::Return);
             }
             self.assign_null_destination(id, rules);
@@ -1267,6 +1263,17 @@ impl Simulation {
                 self.substrate.hover_set_speed(id, true);
                 self.hover_path_and_arrival(id, 0, rules, registry, effects)?;
                 self.hover_process_movement(id, true, rules, registry, out, effects)?;
+                //Ares (hook 516305, over this ProcessMovement call): a Foot
+                //whose order these two calls ended (close enough, no path, a
+                //friend in the way, arrived) drops the full speed 5162F6 just asked for.
+                //Its own ramp stays, so Hover_Move still restarts it (5143DE)
+                //once it faces a head it kept.
+                if rules.ares()
+                    && let Some(entity) = self.substrate.entities.get(id)
+                    && entity.navigation.nav_com().is_none()
+                {
+                    self.substrate.hover_set_speed(id, false);
+                }
             }
             return Ok(());
         };
@@ -2048,7 +2055,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(7);
         };
-        if entity.parasite().is_paralyzed(frame) {
+        if self.substrate.entities.parasite(id).is_paralyzed(frame) {
             return Ok(7);
         }
         let Some(hover) = runtime(entity) else {
@@ -2481,6 +2488,10 @@ enum Arrival {
 #[cfg(all(test, tests_sim_movement))]
 #[path = "hover_wall_slide_tests.rs"]
 mod wall_slide_tests;
+
+#[cfg(all(test, tests_sim_movement))]
+#[path = "hover_ares_stop_tests.rs"]
+mod ares_stop_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod tests {

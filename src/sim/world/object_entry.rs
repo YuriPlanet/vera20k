@@ -271,6 +271,7 @@ impl<'a> EntryReadContext<'a> {
             self.entities.mission_at(slot),
             core.foot_occupation_enabled().get(),
             frame,
+            self.entities.invulnerability_at(slot),
         ))
     }
 
@@ -731,7 +732,7 @@ impl EntryReadContext<'_> {
         if self
             .entities
             .get(id)
-            .is_none_or(|e| e.category() != EntityCategory::Infantry)
+            .is_none_or(|e| !e.category().is_infantry())
         {
             return Err("Infantry entry requires a live Infantry receiver".into());
         }
@@ -942,7 +943,7 @@ impl EntryReadContext<'_> {
         let mover = entities
             .get(id)
             .ok_or("Can_Enter_Cell of a retired mover")?;
-        if mover.category() == EntityCategory::Aircraft {
+        if mover.category().is_aircraft() {
             return Ok(aircraft_can_enter(
                 playfield_bounds,
                 entities,
@@ -956,7 +957,7 @@ impl EntryReadContext<'_> {
         }
         if mode == crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor
             && args.direction != 8
-            && mover.category() == EntityCategory::Unit
+            && mover.category().is_unit()
             && mover
                 .locomotor
                 .as_ref()
@@ -1003,10 +1004,10 @@ fn classify_entry(
         .interner
         .object_type_in_category(e.type_ref(), e.category().into(), live.rules)
         .ok_or("repair admission missing ObjectType")?;
-    if e.category() == EntityCategory::Structure {
+    if e.category().is_structure() {
         return building_impassable(live, e, obj, cell, None).map(|hard| if hard { 7 } else { 0 });
     }
-    if e.category() == EntityCategory::Aircraft {
+    if e.category().is_aircraft() {
         return aircraft_entry(live, e, cell);
     }
     classify_foot_entry_step(
@@ -1066,7 +1067,7 @@ impl<'a> EntryMover<'a> {
         // A fact only one class's branches test, or only some missions', is
         // read for that class or those missions alone; the others never look.
         let id = e.stable_id();
-        let infantry = e.category() == EntityCategory::Infantry;
+        let infantry = e.category().is_infantry();
         // Only a Unit crushes, meets a vehicle head-on or reads where it
         // stands; only an Infantry reads its tether.
         let crusher =
@@ -1098,8 +1099,9 @@ impl<'a> EntryMover<'a> {
         } else {
             None
         };
-        let victim_cell = e
-            .parasite()
+        let victim_cell = live
+            .entities
+            .parasite_at(slot)
             .class()
             .and_then(|state| state.victim())
             .and_then(|victim| live.entities.get(victim))
@@ -1576,7 +1578,7 @@ fn plain_occupied_entry(
                     if !armed_against_enemy(live, mover) {
                         return std::ops::ControlFlow::Break(Some(7));
                     }
-                    if mover.infantry && b_cat == EntityCategory::Infantry {
+                    if mover.infantry && b_cat.is_infantry() {
                         // Whether the mover sees through a disguise is a live look.
                         if b.disguised() {
                             return std::ops::ControlFlow::Break(None);
@@ -1589,15 +1591,13 @@ fn plain_occupied_entry(
                         if head_on(mover, b) {
                             return std::ops::ControlFlow::Break(Some(7));
                         }
-                        if (b.foot_occupation() && b_cat != EntityCategory::Infantry)
-                            || b.occupant_slot_a4()
-                        {
+                        if (b.foot_occupation() && !b_cat.is_infantry()) || b.occupant_slot_a4() {
                             entry_result = entry_result.max(2);
                         }
                     } else {
                         entry_result = entry_result.max(6);
                     }
-                } else if b_cat == EntityCategory::Unit {
+                } else if b_cat.is_unit() {
                     if b.moving() != Some(true) && !b.nav_com() {
                         entry_result = entry_result.max(6);
                     } else if b.foot_occupation() || b.occupant_slot_a4() {
@@ -1908,11 +1908,18 @@ fn full_foot_entry_inner<'a>(
             .ok_or("repair overlay receiver lacks registered type")?;
         // Infantry51C193..51C1AF always checks computer ownership.
         // Unit73F3EC..73F41D also gates crate avoidance at 0x0073F405.
-        if flags.crate_type
-            && (infantry || !live.session.rule_policy().uses_match_crates())
-            && !owner_is_human(live.session, live.houses, mover_owner)
-        {
-            return Ok(7);
+        if flags.crate_type && !owner_is_human(live.session, live.houses, mover_owner) {
+            // VERA issues player movement orders. Its collectors must be
+            // able to step on a match crate, including during path search.
+            // Leave authored crates and stock computer infantry alone.
+            if !live.session.rule_policy().uses_match_crates()
+                || (infantry
+                    && !live.houses.get(&mover_owner).is_some_and(|h| {
+                        h.commander_controls_units(live.rules) && h.commander_allows_crate_entry()
+                    }))
+            {
+                return Ok(7);
+            }
         }
         if flags.wall {
             //4F9A10 asks the mover's House: its own index, or its Allies bit
@@ -1927,7 +1934,12 @@ fn full_foot_entry_inner<'a>(
                 // `GetWeaponIndexAgainstWall`, which itself returns the
                 // current weapon index (Gattling stage / turret selection)
                 // when `AllowWeaponSelectAgainstWalls` is off.
-                let attacker = combat_weapon::attacker_facts(e, *mover.mission_com, obj);
+                let attacker = combat_weapon::attacker_facts_with_gattling_stage(
+                    e,
+                    *mover.mission_com,
+                    obj,
+                    live.entities.gattling(e.stable_id()).stage(),
+                );
                 let index = combat_weapon::weapon_index_against_wall(
                     live.rules,
                     obj,
@@ -2046,7 +2058,12 @@ fn full_foot_entry_inner<'a>(
             if !infantry {
                 // Unit73FBAC calls the target-sensitive +2E4 selector. Terrain
                 // has no Techno bit and is not a Cell (746CD0 ->6F3330).
-                let attacker = combat_weapon::attacker_facts(e, *mover.mission_com, obj);
+                let attacker = combat_weapon::attacker_facts_with_gattling_stage(
+                    e,
+                    *mover.mission_com,
+                    obj,
+                    live.entities.gattling(e.stable_id()).stage(),
+                );
                 let selected = if let Some(terrain_target) = terrain_target.as_ref()
                     && combat_weapon::phobos_world_sensitive_weapon_selection(
                         live.rules,
@@ -2173,7 +2190,7 @@ fn full_foot_entry_inner<'a>(
             //51C41C..51C43E: an AreaGuard escort refuses the cell of the
             //Unit its ArchiveTarget (+0x218) names, before any alliance arm.
             if mission == Some(MissionType::AreaGuard)
-                && b.category == EntityCategory::Unit
+                && b.category.is_unit()
                 && archive_target_entity == Some(blocker_id)
             {
                 return Ok(7);
@@ -2192,13 +2209,13 @@ fn full_foot_entry_inner<'a>(
         //(`crate::sim::visceroid::ares_visceroid_merge`).
         if !infantry
             && obj.small_visceroid
-            && b.category == EntityCategory::Unit
+            && b.category.is_unit()
             && blocker_type()?.small_visceroid
         {
             return Ok(0);
         }
         let mut structure_bt: Option<&ObjectType> = None;
-        if b.category == EntityCategory::Structure {
+        if b.category.is_structure() {
             let bt = blocker_type()?;
             structure_bt = Some(bt);
             if !infantry {
@@ -2233,9 +2250,24 @@ fn full_foot_entry_inner<'a>(
                 // on Cloning vats but is infantry-only there, so a Cloning
                 // building is never a vehicle eater (no RA2 tank grinding).
                 let refund_eater = bt.grinding;
+                // Phobos 0x73F63F (`UnitClass::IsCellOccupied` hook): a
+                // `NoQueueUpToEnter` building with `UnitAbsorb=` and
+                // `Passengers > 0` lets an Eaten vehicle into its cell so the
+                // per-cell hook can ask CAN_LOAD and board it. Ares tunnels
+                // keep their stock path.
+                let no_queue_eater = bt.unit_absorb
+                    && bt.passengers > 0
+                    && bt.phobos_no_queue_up_to_enter(live.rules)
+                    && !crate::sim::ares_tunnel::is_ares_tunnel(
+                        live.entities,
+                        live.interner,
+                        blocker_id,
+                        live.rules,
+                    );
                 if mover.object_target_is(blocker_id)
                     && ((mission == Some(MissionType::Enter) && absorber)
-                        || (mission == Some(MissionType::Eaten) && refund_eater))
+                        || (mission == Some(MissionType::Eaten)
+                            && (refund_eater || no_queue_eater)))
                     && !b.warped_out()
                 {
                     return Ok(0);
@@ -2353,7 +2385,7 @@ fn full_foot_entry_inner<'a>(
         {
             return Ok(0);
         }
-        if b.category == EntityCategory::Structure && allied {
+        if b.category.is_structure() && allied {
             return Ok(7);
         }
         //73F823..844: this exact Unit target is admitted immediately. Other
@@ -2361,7 +2393,7 @@ fn full_foot_entry_inner<'a>(
         //producers; there is no extra gate in this admission arm.
         if !infantry
             && mission == Some(MissionType::Enter)
-            && b.category == EntityCategory::Unit
+            && b.category.is_unit()
             && mover.object_target_is(blocker_id)
         {
             return Ok(0);
@@ -2406,7 +2438,7 @@ fn full_foot_entry_inner<'a>(
                 return Ok(7);
             }
             if infantry {
-                if b.category == EntityCategory::Infantry {
+                if b.category.is_infantry() {
                     if b.disguised()
                         && let Some(blocker) = live.entities.get_slot(blocker_slot)
                         && infantry_disguised_to(live, blocker, mover_owner)?
@@ -2426,9 +2458,7 @@ fn full_foot_entry_inner<'a>(
                 if head_on(mover, b) {
                     return Ok(7);
                 }
-                if (b.foot_occupation() && b.category != EntityCategory::Infantry)
-                    || b.occupant_slot_a4()
-                {
+                if (b.foot_occupation() && !b.category.is_infantry()) || b.occupant_slot_a4() {
                     entry_result = entry_result.max(2);
                 }
             } else {
@@ -2905,6 +2935,18 @@ mod tests {
         assert_eq!(probe(&sim, truck), Ok(0));
         assert_eq!(probe(&sim, infantry), Ok(7));
 
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        assert!(house.commander_controls_units(&rules));
+        assert_eq!(probe(&sim, infantry), Ok(0));
+        assert_eq!(probe(&sim, truck), Ok(0));
+        let mut legacy = sim.clone();
+        legacy.play_computer_inputs_with_crate_entry(false).unwrap();
+        assert_eq!(probe(&legacy, infantry), Ok(7));
+        sim.play_computer_inputs().unwrap();
+        assert_eq!(probe(&sim, infantry), Ok(0));
+
         let policy = sim.session.rule_policy().with_uses_match_crates(false);
         assert_eq!(policy.crates(), AuthoredCratePolicy::Skip);
         crate::sim::world::sim_state_access::install_session_admission(
@@ -2915,6 +2957,7 @@ mod tests {
             policy,
         );
         assert_eq!(probe(&sim, truck), Ok(7));
+        assert_eq!(probe(&sim, infantry), Ok(7));
     }
 
     #[test]

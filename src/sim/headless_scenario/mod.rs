@@ -256,6 +256,7 @@ pub fn load_replay_start(
         std::sync::Arc::clone(audio_definitions.eva()),
     )
     .ok_or_else(|| anyhow::anyhow!("load native startup rules"))?;
+    rules_owner.use_legacy_weather_control(startup.legacy_weather_control());
     let mut scene = load_with_inputs(
         plugins,
         retail_dir,
@@ -620,6 +621,15 @@ pub fn record_authored_match(
     launch: crate::sim::replay::ReplayLaunchInput<'_>,
     frames: u32,
 ) -> anyhow::Result<crate::sim::replay::ReplayLog> {
+    let log = begin_authored_match(scene, launch)?;
+    record_frames(&mut scene.runtime, log, frames, &[])
+}
+
+/// Capture the start before calling `record_match` with a live minute index.
+pub fn begin_authored_match(
+    scene: &mut HeadlessScenario,
+    launch: crate::sim::replay::ReplayLaunchInput<'_>,
+) -> anyhow::Result<crate::sim::replay::ReplayLog> {
     let sim = &mut scene.runtime.simulation;
     crate::sim::replay::prepare_authored_replay_world(sim);
     sim.hash_state_every(std::num::NonZeroU64::MIN);
@@ -633,6 +643,7 @@ pub fn record_authored_match(
         rules_hash: scene.runtime.resources.rules.simulation_config_hash(),
         pixel_conversion_bounds: sim.session().pixel_conversion_bounds(),
     });
+    log.metadata = Some(crate::sim::replay::ReplayMetadata::current());
     log.startup = Some(Box::new(crate::sim::replay::ReplayStartup::capture(
         &scene.runtime,
         launch,
@@ -645,7 +656,7 @@ pub fn record_authored_match(
             ..Default::default()
         },
     )?));
-    record_frames(&mut scene.runtime, log, frames, &[])
+    Ok(log)
 }
 
 /// Record a continuation without rebuilding the map or launching the match again.
@@ -1011,12 +1022,19 @@ fn load_with_inputs(
         &mut cold_rules_owner
     };
     if let Some(launch) = slot_launch {
+        launch.validate_match_cheat(game_mode == ScenarioGameMode::Skirmish)?;
         if let Some(rules) = launch.personal_rules() {
             native_rules_owner.use_personal_rules(rules.clone());
         } else if game_mode.execution_topology().is_lockstep() {
             native_rules_owner
                 .use_personal_rules(launch.session().options.host_rules.personal_rules()?);
+        } else if native_rules_owner.personal_rules().match_cheat().is_some() {
+            let ordinary=native_rules_owner.personal_rules().clone().without_match_cheat();
+            native_rules_owner.use_personal_rules(ordinary);
         }
+    } else if native_rules_owner.personal_rules().match_cheat().is_some() {
+        let ordinary=native_rules_owner.personal_rules().clone().without_match_cheat();
+        native_rules_owner.use_personal_rules(ordinary);
     }
     if game_mode.execution_topology().is_lockstep() {
         native_rules_owner
@@ -1077,7 +1095,7 @@ fn load_with_inputs(
     // VERA: a dropship loadout brings the engine's own dropship along.
     let with_dropship = crate::map::default_dropship::added_to(
         &map.ini,
-        std::iter::once(native_rules_owner.selected_rules_root()).chain(rules_prefix.named_rules()),
+        std::iter::once(&*native_rules_owner.scenario_root()).chain(rules_prefix.named_rules()),
     );
     let map_ini = with_dropship.as_ref().unwrap_or(&map.ini);
     let (scenario_rules, _) = native_rules_owner
@@ -2337,7 +2355,6 @@ mod retail_construction_tests {
     #[test]
     #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
     fn a_computer_yard_regroup_plays_the_same_frames_with_idle_sleep_off() {
-        use crate::map::entities::EntityCategory;
         use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
         let ra2 = std::path::PathBuf::from(
@@ -2380,7 +2397,7 @@ mod retail_construction_tests {
                     .iter_sorted()
                     .filter(|&(id, entity)| {
                         entity.owner() == owner
-                            && entity.category() == EntityCategory::Infantry
+                            && entity.category().is_infantry()
                             && sim.entities().sleeps_until(id).is_some()
                     })
                     .count();
@@ -2601,7 +2618,7 @@ mod retail_construction_tests {
             scenario.tick();
             if scenario.sim().entities().values().any(|entity| {
                 entity.owner() == america
-                    && entity.category() == crate::map::entities::EntityCategory::Structure
+                    && entity.category().is_structure()
             }) {
                 break;
             }
@@ -2796,7 +2813,6 @@ mod retail_construction_tests {
     #[test]
     #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
     fn retail_broke_computer_house_sells_to_rebuild_its_refinery() {
-        use crate::map::entities::EntityCategory;
         use crate::sim::ai_build_need::MANAGE_CALLS;
         use crate::sim::mission::{MissionId, MissionType};
         use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
@@ -2890,7 +2906,7 @@ mod retail_construction_tests {
             }
             for (id, entity, hot) in sim.entities().iter_with_hot() {
                 if entity.owner() == soviet
-                    && entity.category() == EntityCategory::Structure
+                    && entity.category().is_structure()
                     && hot.mission().current() == selling
                 {
                     sold.entry(id).or_insert_with(|| {
@@ -3345,7 +3361,7 @@ mod special_house_type_tests {
         );
         assert!(
             sim.entities().values().any(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
                     && entity.owner() == neutral
                     && sim.interner().resolve(entity.type_ref()) == building
             }),

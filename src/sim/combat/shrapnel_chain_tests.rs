@@ -143,6 +143,7 @@ impl PrismScene {
         .unwrap();
         let shot = world_fire::AdmittedFire {
             prepared: None,
+            attacker_override: None,
             snap: build_attacker_snapshot(
                 actor,
                 actor_hot.body_facing(),
@@ -164,6 +165,7 @@ impl PrismScene {
             &mut CombatEmit::default(),
             None,
             &mut FrameEffects::default(),
+            true,
         )
         .expect("retail Comet launch")
     }

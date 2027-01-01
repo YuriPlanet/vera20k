@@ -790,6 +790,11 @@ impl PairReads<'_> {
         {
             return false;
         }
+        if self.rules.kratos() && !shooter.kratos_attach_effects().is_empty() {
+            // Kratos AE status/no-money/freeze can change between planning
+            // and firing without changing any other sampled actor.
+            return false;
+        }
         if self.rules.ares()
             && (shooter.passenger_role().inside_transport_id().is_some()
                 || shooter.seldom.ares.ares_prism.support_target().is_some())
@@ -843,7 +848,7 @@ impl PairReads<'_> {
             return false;
         };
         let invisible = obj.invisible
-            || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+            || target.category().is_structure() && obj.invisible_in_game;
         let owned = crate::sim::world::shared_owned_by_current_house(self.session, target);
         ![false, true].into_iter().any(|sensed| {
             target.visual_character(
@@ -931,7 +936,7 @@ fn shared_foot_tail_is_pure(
     }
     if !quiet
         && ((!entity.is_warping_in() && entity.pending_entry().is_some())
-            || entity.parasite().eater().is_some())
+            || view.world.entities.parasite(entity.stable_id()).eater().is_some())
     {
         return false;
     }
@@ -1719,7 +1724,12 @@ impl<'a> Shot<'a> {
                 view.rules,
                 entity,
                 obj,
-                &combat_weapon::attacker_facts(entity, mission, obj),
+                &combat_weapon::attacker_facts_with_gattling_stage(
+                    entity,
+                    mission,
+                    obj,
+                    world.entities.gattling_at(slot).stage(),
+                ),
                 Some(&target),
                 victim.actor_type(),
                 world.entities,
@@ -3989,14 +3999,21 @@ mod tests {
                 })
                 .collect();
             for (n, &tank) in tanks.iter().enumerate() {
-                let entity = sim.substrate.entities.get_mut(tank).expect("a stored tank");
-                *entity.gattling_mut() = crate::sim::combat::gattling::GattlingState::from_fields(
-                    (n % 3) as i32,
-                    6,
-                    n % 2 == 0,
+                sim.substrate.entities.set_gattling(
+                    tank,
+                    crate::sim::combat::gattling::GattlingState::from_fields(
+                        (n % 3) as i32,
+                        6,
+                        n % 2 == 0,
+                    ),
                 );
                 if n % 2 == 1 {
-                    entity.veterancy.set_elite();
+                    sim.substrate
+                        .entities
+                        .get_mut(tank)
+                        .expect("a stored tank")
+                        .veterancy
+                        .set_elite();
                 }
             }
             let mut frames = Vec::new();
@@ -4032,8 +4049,8 @@ mod tests {
                             "{:?} {:?}",
                             sim.substrate
                                 .entities
-                                .get(tank)
-                                .map(|entity| *entity.gattling()),
+                                .contains(tank)
+                                .then(|| *sim.substrate.entities.gattling(tank)),
                             sim.substrate.entities.turret_anim_frame(tank)
                         )
                     })

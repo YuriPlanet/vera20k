@@ -43,6 +43,10 @@ AircraftDockingDir.DefaultToPoseDir=no
 
 ## Verhalten
 
+Ein Flugzeug, das zu einem Spawner gehört, etwa die Hornet eines Trägers oder
+die Osprey eines Zerstörers, landet in der Richtung, in die der Spawner in diesem
+Moment zeigt. Das geht allen Schlüsseln dieser Seite vor.
+
 Die Landeplatzrichtung des Gebäudes hat Vorrang vor `LandingDir` des
 Flugzeugs. VERA findet den Platz über den Funkkontakt in Slot 0 des Flugzeugs
 und den Kontaktslot des Gebäudes für dieses Flugzeug; ein fehlender oder
@@ -136,6 +140,8 @@ Regressionstests: `phobos_reads_landing_and_docking_directions`,
 `nonpositive_docks_leave_no_docking_direction`,
 `aircraft_docking_dir_alone_is_slot_zero`,
 `building_slot_direction_overrides_the_aircraft_landing_dir`,
+`a_spawned_aircraft_lands_facing_as_its_spawner_does`,
+`a_returning_hornet_lands_facing_as_its_carrier_does_with_phobos`,
 `aircraft_landing_dir_is_a_256_way_heading`,
 `positive_landing_dir_applies_to_non_airport_bound_aircraft`,
 `negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading`,
@@ -157,7 +163,6 @@ Regressionstests: `phobos_reads_landing_and_docking_directions`,
   reine ART-Überschreibung schaltet Phobos nicht selbst ein; wie bei anderen
   ART-only-Phobos-Schlüsseln braucht die Mod den globalen Schlüssel oder
   `[General] Phobos=yes`.
-- Der Spawner-Owner-Zweig von `AircraftExt::GetLandingDir` ist nicht portiert.
 - Produktionsausgang und Grand Opening laufen vor dem HELLO-Link des neuen
   Flugzeugs und sehen daher den Slot-0-Rückfall; ein `AircraftDockingDirN` je
   Slot gilt, sobald das Flugzeug einen Landeplatz hat.

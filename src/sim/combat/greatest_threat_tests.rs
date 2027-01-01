@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::rules::ini_parser::IniFile;
+use crate::sim::combat::combat_weapon::attacker_facts;
 
 use crate::sim::combat::threat_posed::live_threat_posed;
 use crate::sim::intern::test_interner;

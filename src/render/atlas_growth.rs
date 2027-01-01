@@ -311,6 +311,19 @@ pub fn gather_band<T: AsRef<[u8]>>(
     Some(([0, top], [right, bottom - top], band))
 }
 
+/// Copy the previous rows before the first writes into a larger texture.
+/// The queue must see the copy before any replacements in the new page.
+pub(super) fn copy_rows(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    old: &wgpu::Texture,
+    new: &wgpu::Texture,
+) {
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_texture(old.as_image_copy(), new.as_image_copy(), old.size());
+    queue.submit([encoder.finish()]);
+}
+
 /// Upload one tightly packed rectangle of texels into `texture` at `origin`.
 pub fn write_texels(
     queue: &wgpu::Queue,

@@ -1,5 +1,4 @@
 //! Building+660 online state and its explicit map/trigger and Temporal writers.
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::entity_store::EntityStore;
@@ -72,7 +71,7 @@ pub(crate) fn set_building_offline(
     let Some(entity) = substrate.entities.get(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure || !entity.building_online() {
+    if !entity.category().is_structure() || !entity.building_online() {
         return false;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -174,7 +173,7 @@ pub(crate) fn set_building_online(
     let Some(entity) = substrate.entities.get(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || entity.building_online()
         || entity.emp_remaining() != 0
     {
@@ -273,7 +272,7 @@ pub(crate) fn ares_update_factory_queues(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let owner = entity.owner();
@@ -313,7 +312,7 @@ impl crate::sim::world::ObjectSubstrate {
         let Some(entity) = self.entities.get_mut(id) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         entity.building.building_online.temporal(online);

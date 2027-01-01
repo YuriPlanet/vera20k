@@ -373,6 +373,7 @@ fn track_movement_gates(
             )
         {
             let terrain = resolved_terrain;
+            let facts = entities.parasite_facts(id, session.binary_frame());
             if let Some((entity, status)) = entities.get_mut_with_status(id) {
                 super::navcom::track_move_to(
                     entity,
@@ -380,6 +381,7 @@ fn track_movement_gates(
                     coord,
                     terrain,
                     session.binary_frame(),
+                    facts,
                 );
             }
         }

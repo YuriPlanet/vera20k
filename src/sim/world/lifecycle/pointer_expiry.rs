@@ -2,6 +2,7 @@
 //! roster, targeting sweeps, per-entity and anim expiry forwards, and
 //! projectile target loss.
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
 use crate::map::entities::EntityCategory;
@@ -29,6 +30,7 @@ use crate::sim::airstrike::airstrike_detach_preserves_target;
 use crate::sim::airstrike::airstrike_pointer_expired;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::{OccupancyGrid, entity_occupancy_cells};
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -66,13 +68,14 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        parasite_eater: Option<u64>,
         mut name: impl FnMut(u64),
     ) -> bool {
         let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
             name(id);
             ControlFlow::Continue(())
         });
-        Self::entity_expiry_reaches_all(listener)
+        Self::entity_expiry_reaches_all(listener, parasite_eater)
     }
 
     /// The ids [`Self::entity_expiry_holds`] names, to `name` until it breaks.
@@ -177,8 +180,8 @@ impl Simulation {
 
     /// Whether `listener` holds an object a forward reaches whatever expires:
     /// an airstrike manager, its parasite.
-    fn entity_expiry_reaches_all(listener: &GameEntity) -> bool {
-        listener.seldom.airstrike.owns_manager() || listener.parasite().eater().is_some()
+    fn entity_expiry_reaches_all(listener: &GameEntity, parasite_eater: Option<u64>) -> bool {
+        listener.seldom.airstrike.owns_manager() || parasite_eater.is_some()
     }
 
     /// Whether the pointer-expiry forwards an entity listener receives can
@@ -191,9 +194,10 @@ impl Simulation {
         listener_id: u64,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
+        parasite_eater: Option<u64>,
     ) -> bool {
         listener_id == expired_id
-            || Self::entity_expiry_reaches_all(listener)
+            || Self::entity_expiry_reaches_all(listener, parasite_eater)
             || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
@@ -469,7 +473,7 @@ impl Simulation {
         // PointerExpired receivers do not construct/delete registry entries;
         // stable construction IDs therefore preserve its descending cursor.
         let mut listeners =
-            EntityStore::descending_ids(|category| category == EntityCategory::Infantry);
+            EntityStore::descending_ids(|category| category.is_infantry());
         while let Some(listener_id) = listeners.next(&self.substrate.entities) {
             let Some((hut, hut_hot)) = self.substrate.entities.get_with_hot(hut_id) else {
                 return;
@@ -705,6 +709,17 @@ impl Simulation {
             self.assign_target_represented(listener_id, None, rules, effects)
                 .expect("expiry listener remains present");
             if mission_is_suspended {
+                // Ares (LastTarget hook 0x707A47, ahead of the Restore call)
+                // drops a saved target that is the object going away. The
+                // stock clear of `+0x2B8` below comes after Restore has
+                // already aimed at it again.
+                if rules.ares()
+                    && let Some(listener) = self.substrate.entities.get_mut(listener_id)
+                    && listener.seldom.suspended_attack_target.target()
+                        == Some(TargetKind::Entity(expired_id))
+                {
+                    listener.seldom.suspended_attack_target.clear();
+                }
                 // Native Restore (`0x00707A51`) cannot fail. VERA's is one
                 // transaction whose preflight refuses when a class setter's
                 // inputs are missing: an archived NavCom naming no object, no
@@ -780,7 +795,7 @@ impl Simulation {
         let clear_suspended_nav_com = listener.navigation.suspended_nav_com() == Some(expired_nav);
         let current_nav_matches = listener.navigation.nav_com() == Some(expired_nav);
         let retain_capture_nav = current_nav_matches
-            && listener.category() == EntityCategory::Infantry
+            && listener.category().is_infantry()
             && listener.seldom.removal_facts.occupier()
             && listener_hot.mission().current().known()
                 == Some(crate::sim::mission::MissionType::Capture)
@@ -838,7 +853,7 @@ impl Simulation {
         // BuildingPointerExpired44EAB8..44EB02 removes a matching Occupant
         // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
         // It neither depends on removed/control nor rewrites the fire cursor.
-        let clear_occupant = listener.category() == EntityCategory::Structure
+        let clear_occupant = listener.category().is_structure()
             && object_placement_scope_active(self.object_placement_scope.depth())
             && listener
                 .passenger_role()
@@ -847,7 +862,7 @@ impl Simulation {
                 .contains(&expired_id);
         // BuildingPointerExpired44E932..44E93A clears its owned child for
         // either control, before that storage is physically removed.
-        let clear_spotlight = listener.category() == EntityCategory::Structure
+        let clear_spotlight = listener.category().is_structure()
             && listener.building.building_light.light() == Some(expired_id);
         if !(clear_suspended_target
             || clear_fire_system
@@ -974,6 +989,37 @@ impl Simulation {
     /// has temporarily lent that grid through UninitContext. The remaining arms
     /// read the object's liveness, health and mission from the same world.
     pub(crate) fn notify_pointer_expired(&mut self, expired_id: u64, context: UninitContext<'_>) {
+        self.announce_removal(expired_id, PointerExpiryControl::Uninit, context);
+    }
+
+    /// ObjectClass::Limbo's own announcement (`0x005F4D61`), for an object
+    /// that may come back. The original announces a removal. Phobos (hook at
+    /// `0x005F530B`) has a Foot announce that it is only out of sight, as one
+    /// that cloaks does: a unit of its house, or one whose house has sensors
+    /// there, keeps it as its target, and bombs keep their planter while it
+    /// rides a transport. UnInit
+    /// and a killing hit announce the removal themselves before their Limbo.
+    pub(super) fn notify_limbo_expired(&mut self, expired_id: u64, context: UninitContext<'_>) {
+        let returns = context.rules.phobos()
+            && self
+                .substrate
+                .entities
+                .get(expired_id)
+                .is_some_and(|entity| entity.category().is_foot());
+        let control = if returns {
+            PointerExpiryControl::DetachAll
+        } else {
+            PointerExpiryControl::Uninit
+        };
+        self.announce_removal(expired_id, control, context);
+    }
+
+    fn announce_removal(
+        &mut self,
+        expired_id: u64,
+        control: PointerExpiryControl,
+        context: UninitContext<'_>,
+    ) {
         // A VoxelAnim (WhatAmI 0x29, `0x0074AB20`) takes the generic arm at
         // `0x00725925` too, which reaches every particle system, so an
         // AttachedSystem's owner hears of the anim's death.
@@ -1009,6 +1055,13 @@ impl Simulation {
             });
         }
 
+        bypass_casualty_in_cell_lists(
+            &mut self.substrate.entities,
+            &mut self.substrate.occupancy,
+            &self.terrain_objects,
+            expired_id,
+        );
+
         // gamemd-derived: the House pointer-expiry handler reached by this
         // synchronous broadcast stable-removes a BuildConst Building while it
         // is still alive, marked, and resolvable. Keeping the House mutation
@@ -1016,7 +1069,10 @@ impl Simulation {
         // Conceal's already-limbo return never reaches it.
         Self::remove_build_const_from_owner(&self.substrate, &mut self.houses, expired_id);
         Self::remove_house_base_membership(&self.substrate, &mut self.houses, expired_id);
-        self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
+        if control == PointerExpiryControl::Uninit {
+            Self::bomb_planter_expired(&mut self.bombs, expired_id);
+        }
+        self.broadcast_pointer_expired(expired_id, control, context);
     }
 
     /// For a test: the control-0 announcement ([`announce_detach_all`]) as
@@ -1085,6 +1141,37 @@ pub(in crate::sim::world) fn announce_detach_all(
     }
 }
 
+/// The killing hit's Detach_All(1) (`0x005F57A7..0x005F57AF`) has each
+/// object standing before the casualty in a cell's list link past it
+/// (`0x005F5230`), so the body or wreck that stays marked for its death
+/// frames no longer covers what stands behind it.
+fn bypass_casualty_in_cell_lists(
+    entities: &mut EntityStore,
+    occupancy: &mut OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    expired_id: u64,
+) {
+    let Some((entity, hot)) = entities.get_with_hot(expired_id) else {
+        return;
+    };
+    if hot.health().current() != 0 {
+        return;
+    }
+    let building = entity.category() == EntityCategory::Structure;
+    let mut bypassed = BTreeSet::new();
+    for cell in entity_occupancy_cells(entity) {
+        let terrain_ahead = terrain_objects.members_at(cell).next().is_some();
+        if occupancy.bypass_expired(cell.0, cell.1, expired_id, terrain_ahead) {
+            bypassed.insert(cell);
+        }
+    }
+    if building {
+        // An object at rest behind it may now count as hidden
+        // (`HiddenOccupationGrid::cell_hides_objects`).
+        entities.wake_hidden_cells(&bypassed);
+    }
+}
+
 /// Teleport Process7193CC..7193F4 calls Bullet::LoseTarget468430 on every
 /// matching Bullet in reverse construction order, including non-Logic
 /// bullets. Stable IDs retain that construction order in the store.
@@ -1150,7 +1237,7 @@ fn projectile_lost_target(
     // off too; an aircraft in the air already loses the target below.
     if context.rules().drops_expired_low_aircraft_target()
         && let Some((entity, status)) = entity_with_status
-        && entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && entity.category().is_aircraft()
         && (status.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
     {
         return ProjectileTarget::None;
@@ -1276,7 +1363,7 @@ pub(crate) fn notify_anim_pointer_expired(
         // A held Anim cannot be a Techno/terrain target or firer. The
         // expired RTTI is Anim4, so the Scalable Bullet arm stays off.
         projectiles
-            .pointer_expired(id, expired_id, ProjectileTarget::None, false)
+            .pointer_expired(id, expired_id, ProjectileTarget::None, false, false)
             .expect("indexed Bullet remains stored during Anim expiry");
     }
 }
@@ -1342,10 +1429,12 @@ impl Simulation {
         // loop (0x00725961) whatever the control, so a cloaking planter loses
         // its bombs' credit as a removed one does. No listener reads a planter,
         // so running it first changes nothing. Ares
-        // AnnounceInvalidPointer_BombCloak (10056750, hook 0x725961) skips it
-        // unless the object is removed: a cloaking planter keeps its credit.
-        let announce_to_bombs = !context.rules.ares() || control == PointerExpiryControl::Uninit;
-        if announce_to_bombs {
+        // AnnounceInvalidPointer_BombCloak (10056750, hook 0x725961) and
+        // Phobos' hook there skip it unless the object is removed: a cloaking
+        // planter keeps its credit. `announce_removal` runs a removal's own.
+        if control == PointerExpiryControl::DetachAll
+            && !(context.rules.ares() || context.rules.phobos())
+        {
             Self::bomb_planter_expired(&mut self.bombs, expired_id);
         }
         // The three listener families below compare the expired object with
@@ -1362,7 +1451,7 @@ impl Simulation {
         // would wait on an object that no longer exists.
         let expired_category = self.substrate.entities.category_of(expired_id);
         let techno = expired_category.is_some();
-        let is_structure = expired_category == Some(EntityCategory::Structure);
+        let is_structure = expired_category.is_some_and(|c| c.is_structure());
         let team_object = techno || self.terrain_objects.objects().contains_key(&expired_id);
         let checked = crate::sim::live_read_check_enabled();
         // `TeamClass::PointerExpired @ 0x006EAE60`, each team a listener.
@@ -1676,6 +1765,7 @@ impl Simulation {
                                 listener_id,
                                 expired_id,
                                 &self.substrate.spawn_managers,
+                                self.substrate.entities.parasite(listener_id).eater(),
                             );
                             true
                         })
@@ -1912,7 +2002,7 @@ impl Simulation {
                 // first, then clears matching +6C8 at7446FF for either control
                 // value. It leaves the independent +6D0 byte alone (gamemd).
                 if let Some(entity) = self.substrate.entities.get_mut_if(listener_id, |entity| {
-                    entity.category() == EntityCategory::Unit
+                    entity.category().is_unit()
                         && entity.unit_follower() == Some(expired_id)
                 }) {
                     entity.set_unit_follower(None);
@@ -1974,6 +2064,7 @@ impl Simulation {
                         expired_id,
                         projectile_replacement_target,
                         scalable_expiry_pending,
+                        context.rules().phobos() && control == PointerExpiryControl::DetachAll,
                     )
                     .expect("present Bullet subscriber");
                 scalable_expiry_pending = remaining;

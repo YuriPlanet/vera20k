@@ -10,7 +10,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::process_random::ProcessRandom;
 use crate::app::services_protocol::Awaiting;
-use crate::app::shell_network_setup::NetworkSetupEvent;
+use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupProtocol, start_keeps_room};
 use crate::app::shell_wol::live_service::launcher_sign_in;
 use crate::app::shell_wol::live_service::sign_in::{
     forget_sign_in, remember_online_name, remember_sign_in, settings_dir,
@@ -261,6 +261,7 @@ fn sign_in(
             attempt,
             generated_guest,
             player_id,
+            session_id,
             nickname,
             motd,
             sign_in_token,
@@ -268,8 +269,10 @@ fn sign_in(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            computer_takeover,
             chat_box,
             start_prompt,
+            match_exit,
         } if attempt == service.auth_attempt()
             && frontend
                 .wol
@@ -291,6 +294,10 @@ fn sign_in(
                 remember_online_name(game_config, settings, &nickname);
             }
             service.set_player_id(player_id);
+            service.set_session_id(session_id);
+            if match_exit {
+                service.tell_exits(crate::util::match_exit::left_behind(service.lobby()));
+            }
             frontend.wol_account.set_nickname(nickname);
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
@@ -302,6 +309,7 @@ fn sign_in(
                 campaign_rooms,
                 official_rulesets,
                 auto_ready_option,
+                computer_takeover,
                 chat_box,
                 start_prompt,
             })))]
@@ -566,6 +574,11 @@ fn room(
                 "leave" => service.leave_completed(id),
                 "logout" => service.logout_completed(id),
                 "relay_ready" | "latency_ready" => service.report_completed(id),
+                "match_exit" => {
+                    if let Some(match_id) = service.exit_told(id) {
+                        crate::util::match_exit::told(&match_id);
+                    }
+                }
                 _ => {}
             }
             Vec::new()
@@ -610,6 +623,11 @@ fn room(
             }
             "logout" => {
                 service.logout_failed(id, Instant::now());
+                Vec::new()
+            }
+            // The note stays: a later session tells it again.
+            "match_exit" => {
+                service.exit_refused(id);
                 Vec::new()
             }
             // VERA: asked from the match's chat box. A guest cannot be added.
@@ -700,19 +718,13 @@ fn room(
             // status again, with the host's ready; a guest's ready follows
             // its Accept, the automatic one in VERA's room.
             "map_status" | "ready" if failure == http::CommandFailure::StaleRevision => Vec::new(),
-            "finish" => {
-                let first_failure = service
-                    .finishing()
-                    .is_some_and(|finish| finish.request_id == id && finish.failures == 0);
-                if service.finish_failed(id, failure, Instant::now()) {
-                    // No room comes back: the waiting runner goes to the lobby.
-                    vec![Effect::Responses(Step::RoomRefused)]
-                } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
-                    vec![Effect::Notice(tr("VERA:FinishingPreviousMatch"))]
-                } else {
-                    Vec::new()
-                }
-            }
+            "finish" => refused_finish(
+                frontend.network_setup_protocol.as_ref(),
+                service,
+                id,
+                failure,
+                Instant::now(),
+            ),
             // A refused ladder lookup leaves the tables as they were; the
             // high-score sink only logs a failure (`0x007A3B30`).
             "ladder" => Vec::new(),
@@ -732,13 +744,13 @@ fn room(
                     })]
                 })
                 .unwrap_or_default(),
-            "relay_ready" | "latency_ready" => {
-                if service.report_failed(id, failure, Instant::now()) {
-                    Vec::new()
-                } else {
-                    vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))]
-                }
-            }
+            "relay_ready" | "latency_ready" => refused_report(
+                frontend.network_setup_protocol.as_ref(),
+                service,
+                id,
+                failure,
+                Instant::now(),
+            ),
             _ => vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))],
         },
         http::Response::Failure(label) => vec![Effect::Notice(tr(label))],
@@ -775,15 +787,57 @@ fn room(
     }
 }
 
+/// A `finish` the lobby did not take goes again until it does, and the player
+/// hears of it once. Not in the room of a start that failed: no match was
+/// played, and the room knows why.
+fn refused_finish(
+    protocol: Option<&NetworkSetupProtocol>,
+    service: &mut LiveService,
+    id: u64,
+    failure: http::CommandFailure,
+    now: Instant,
+) -> Vec<Effect> {
+    let first_failure = service
+        .finishing()
+        .is_some_and(|finish| finish.request_id == id && finish.failures == 0);
+    let start_failed = start_keeps_room(protocol) && service.given_up_start().is_some();
+    if service.finish_failed(id, failure, now) {
+        // No room comes back: the waiting runner goes to the lobby.
+        vec![Effect::Responses(Step::RoomRefused)]
+    } else if first_failure && !start_failed && failure != http::CommandFailure::AlreadyFinished {
+        vec![Effect::Notice(tr("VERA:FinishingPreviousMatch"))]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A start's report the lobby did not take goes again, or the player hears of
+/// it. Not once that start is over in its room, which knows why.
+fn refused_report(
+    protocol: Option<&NetworkSetupProtocol>,
+    service: &mut LiveService,
+    id: u64,
+    failure: http::CommandFailure,
+    now: Instant,
+) -> Vec<Effect> {
+    let over = start_keeps_room(protocol) && service.pending().is_none();
+    if over || service.report_failed(id, failure, now) {
+        Vec::new()
+    } else {
+        vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))]
+    }
+}
+
 /// A policy refusal cannot be fixed by discarding the host's rules. A
 /// lobby advertising Auto-ready already accepts all six older host switches.
-/// Per-seat credits came later and still need their compatibility retry.
+/// Per-seat credits, Dropships and economy settings came later and still
+/// need their compatibility retry.
 fn refused_publication(
     service: &mut LiveService,
     id: u64,
     failure: http::CommandFailure,
     supports_auto_ready: bool,
-    protocol: &mut Option<crate::app::shell_network_setup::NetworkSetupProtocol>,
+    protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut crate::app::match_runtime::session::MatchSession,
 ) -> Vec<Effect> {
     let Some(sent) = service
@@ -803,7 +857,11 @@ fn refused_publication(
     let Some(setup) = session.network_setup() else {
         return notice;
     };
-    if supports_auto_ready && setup.options.seat_credits.is_empty() {
+    if supports_auto_ready
+        && setup.options.seat_credits.is_empty()
+        && !setup.options.host_rules.dropship_loadout
+        && !setup.options.host_rules.has_economy_overrides()
+    {
         return notice;
     }
     // An edit can reach the session before the next publication is queued.
@@ -947,6 +1005,26 @@ mod tests {
         assert_eq!(refused_locale(&failure("set_locale")), None);
     }
 
+    /// A room knows why its start failed: the commands of that start which the
+    /// lobby did not take add no line. A Quick Match keeps its lines.
+    #[test]
+    fn a_failed_start_adds_no_line_for_its_lost_commands() {
+        use http::CommandFailure::{Rejected, Retryable};
+        let now = Instant::now();
+        for quick_match in [false, true] {
+            let protocol = NetworkSetupProtocol::verifying_for_test(quick_match, Vec::new());
+            let (mut service, _input, _output) = LiveService::test_detached();
+            service.give_up_start("m".into(), now);
+            let id = service.finishing().unwrap().request_id;
+            let protocol = Some(&protocol);
+            let finish = refused_finish(protocol, &mut service, id, Retryable, now);
+            let report = refused_report(protocol, &mut service, id + 1, Rejected(1), now);
+            let lines = if quick_match { 1 } else { 0 };
+            assert_eq!((finish.len(), report.len()), (lines, lines));
+            assert!(service.finishing().is_some(), "it goes again");
+        }
+    }
+
     #[test]
     fn room_publication_refusals_keep_supported_rules_and_ignore_outdated_replies() {
         use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
@@ -991,6 +1069,48 @@ mod tests {
             options.launch.options
         );
         assert!(input.try_recv().is_err());
+
+        // A lobby can know Auto-ready but reject even a single economy key.
+        // Only the matching publication can revert it, and only for invalid options.
+        let mut economy = options.clone();
+        economy.launch.options.host_rules.tiberium_growth_percent = Some(0);
+        session.set_network_options(economy.launch.options.clone()).unwrap();
+        for failure in [refusal, InvalidOptions] {
+            service.publish_room_options(economy.clone());
+            let http::Request::Command { id, .. } = input.try_recv().unwrap() else {
+                panic!("missing publication");
+            };
+            let result = refuse(&mut service, id, failure, true, &mut session);
+            if failure == refusal {
+                assert_eq!(session.network_setup().unwrap().options, economy.launch.options);
+            } else {
+                assert!(
+                    matches!(result.as_slice(), [Effect::Notice(text)] if *text == tr("VERA:EconomyNotTaken"))
+                );
+                assert_eq!(session.network_setup().unwrap().options, options.launch.options);
+            }
+        }
+
+        // Dropships came after Auto-ready, so a lobby with it may refuse
+        // them; the switches it knows stay.
+        let mut with_dropships = options.clone();
+        let rules = &mut with_dropships.launch.options.host_rules;
+        rules.dropship_loadout = true;
+        session
+            .set_network_options(with_dropships.launch.options.clone())
+            .unwrap();
+        service.publish_room_options(with_dropships);
+        let http::Request::Command { id: newest, .. } = input.try_recv().unwrap() else {
+            panic!("missing publication");
+        };
+        let result = refuse(&mut service, newest, InvalidOptions, true, &mut session);
+        assert!(
+            matches!(result.as_slice(), [Effect::Notice(text)] if *text == tr("VERA:DropshipLoadoutNotTaken"))
+        );
+        assert_eq!(
+            session.network_setup().unwrap().options,
+            options.launch.options
+        );
 
         // A lobby without Auto-ready may still predate these switches.
         let legacy = publish(&mut service);

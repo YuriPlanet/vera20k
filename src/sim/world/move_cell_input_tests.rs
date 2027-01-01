@@ -1101,7 +1101,7 @@ fn phobos_wall_cursor_uses_gattling_stage_weapon_with_default_wall_flag() {
     let id = sim
         .spawn_object_with_overlay_registry("GAT", "Americans", 10, 10, 0, &rules, &registry)
         .expect("GAT spawns");
-    *sim.substrate.entities.get_mut(id).unwrap().gattling_mut() =
+    *sim.substrate.entities.gattling_mut(id).unwrap() =
         crate::sim::combat::gattling::GattlingState::from_fields(1, 600, true);
     let control = sim.control_projection();
     assert!(

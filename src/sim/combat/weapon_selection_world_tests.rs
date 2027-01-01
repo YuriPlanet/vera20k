@@ -71,10 +71,11 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
         &rules,
         host,
         obj,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             host,
             world.substrate.entities.mission(1).unwrap_or_default(),
             obj,
+            world.substrate.entities.gattling(1).stage(),
         ),
         Some(&TargetFacts::Cell {
             cell: (0, 0),
@@ -303,6 +304,26 @@ fn a_cargo_rider_has_no_controlled_transport_house() {
         controlled_transport_house(&sim.substrate.entities, &rules, &sim.interner, rider),
         Some(expected),
         "a transport-arm rider reaches its OpenTopped carrier's controller"
+    );
+    let sync_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+         [VehicleTypes]\n0=CARRIER\n[InfantryTypes]\n0=RIDER\n\
+         [CARRIER]\nStrength=200\nPassengers=1\nOpenTopped=yes\n\
+         [RIDER]\nStrength=100\n",
+    ))
+    .unwrap();
+    assert!(
+        sync_rules.phobos_globals.passengers_sync_owner
+            && sync_rules
+                .object("CARRIER")
+                .unwrap()
+                .passengers_sync_owner()
+                .is_none()
+    );
+    assert_eq!(
+        controlled_transport_house(&sim.substrate.entities, &sync_rules, &sim.interner, rider),
+        None,
+        "Passengers.SyncOwner skips the controlled-transport house lookup"
     );
 }
 

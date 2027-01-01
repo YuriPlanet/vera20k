@@ -289,11 +289,7 @@ pub(super) fn launch_source(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
 }
 
 /// Case 4 (`0x006CC4B2..0x006CCD3E`), the Chrono Warp from the source cell
@@ -435,11 +431,8 @@ pub(super) fn launch_warp(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target.0, target.1, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sim.sound_events
+        .emit(sim.super_weapons.launched_event(owner, sw_type, world));
 }
 
 /// What case 4 hands each object of the source block.
@@ -500,9 +493,13 @@ fn warp_object(
     {
         return;
     }
-    if let Some(eater) = entity.parasite().eater()
+    if let Some(eater) = sim.substrate.entities.parasite(id).eater()
         && sim.substrate.entities.get(eater).is_some_and(|eater| {
-            eater.parasite().class().is_some()
+            sim.substrate
+                .entities
+                .parasite(eater.stable_id())
+                .class()
+                .is_some()
                 && sim
                     .object_type(eater.type_ref(), rules)
                     .is_some_and(|object| object.naval)
@@ -517,7 +514,7 @@ fn warp_object(
         );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    let on_factory = category == EntityCategory::Unit
+    let on_factory = category.is_unit()
         && unit_in_contact_war_factory(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
@@ -554,8 +551,10 @@ fn warp_object(
     let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
-    if crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame)
-        || entity.chrono_warp_latch()
+    if crate::sim::superweapon::invulnerability::is_invulnerable(
+        sim.substrate.entities.invulnerability(id).as_ref(),
+        frame,
+    ) || entity.chrono_warp_latch()
         || status.is_warped_out()
         || entity.is_warping_in()
         || on_factory
@@ -610,7 +609,7 @@ fn arm_chrono_warp(
             .substrate
             .entities
             .get(bunker)
-            .is_some_and(|building| building.category() == EntityCategory::Structure)
+            .is_some_and(|building| building.category().is_structure())
     {
         crate::sim::docking::bunker_link::clear_bunker(
             sim.object_placement_scope_depth(),
@@ -642,7 +641,7 @@ fn arm_chrono_warp(
         );
     }
     let (mut cx, mut cy) = warp.destination_cell;
-    if category == EntityCategory::Unit
+    if category.is_unit()
         && let Some(clamped) = clamp_unit_cell_into_playfield(
             sim.playfield_bounds(),
             sim.map.resolved_terrain.as_ref(),
@@ -654,7 +653,7 @@ fn arm_chrono_warp(
     }
     let [x, y, z] = deck_coords(sim.map.resolved_terrain.as_ref(), (cx as u16, cy as u16));
     let mut destination = DriveCoord { x, y, z };
-    if category == EntityCategory::Unit {
+    if category.is_unit() {
         locomotor_mark_all_occupation_bits(
             &mut sim.substrate,
             &mut sim.lifecycle_test_events,
@@ -703,7 +702,7 @@ fn arm_chrono_warp(
     // Chrono Miner's Drive with the miner's Teleport inside it; the result
     // goes unread (`0x006CCB4A`).
     locomotor.begin_piggyback(LocomotorKind::Teleport, frame);
-    if category != EntityCategory::Unit {
+    if !category.is_unit() {
         let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
             return;
         };
@@ -1150,7 +1149,7 @@ fn ares_chronoport(
     }
     let category = entity.category();
     let mut is_vehicle = false;
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         if object.bridge_repair_hut {
             return;
         }
@@ -1187,7 +1186,7 @@ fn ares_chronoport(
         || entity.is_warping_in()
         || !warpable && !chrono.affect_unwarpable
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability(),
+            sim.substrate.entities.invulnerability(id).as_ref(),
             frame,
         ) && !chrono.affect_iron_curtain
     {
@@ -1202,7 +1201,7 @@ fn ares_chronoport(
             .and_then(|building| sim.object_type(building.type_ref(), rules))
             .is_some_and(|building| building.naval)
     };
-    if category == EntityCategory::Unit
+    if category.is_unit()
         && unit_in_contact_war_factory(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
@@ -1231,16 +1230,14 @@ fn ares_chronoport(
         return;
     }
     if naval
-        && let Some(eater) = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.parasite().eater())
-        && sim
-            .substrate
-            .entities
-            .get(eater)
-            .is_some_and(|eater| eater.parasite().class().is_some())
+        && let Some(eater) = sim.substrate.entities.parasite(id).eater()
+        && sim.substrate.entities.get(eater).is_some_and(|eater| {
+            sim.substrate
+                .entities
+                .parasite(eater.stable_id())
+                .class()
+                .is_some()
+        })
     {
         crate::sim::combat::parasite::parasite_force_release(
             &mut sim.substrate.entities,
@@ -1260,7 +1257,7 @@ fn ares_chronoport(
             .substrate
             .entities
             .get(bunker)
-            .is_some_and(|building| building.category() == EntityCategory::Structure)
+            .is_some_and(|building| building.category().is_structure())
     {
         crate::sim::docking::bunker_link::clear_bunker(
             sim.object_placement_scope_depth(),
@@ -1290,7 +1287,7 @@ fn ares_chronoport(
             bunker,
             rules,
         );
-    } else if category == EntityCategory::Structure
+    } else if category.is_structure()
         && sim
             .substrate
             .entities
@@ -1320,7 +1317,7 @@ fn ares_chronoport(
         sim.apply_call_follow_ups(rules, frame_effects);
         crate::sim::docking::bunker_link::release_normal(sim, id, rules, frame_effects);
     }
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         // SendToEachLink(RequestRedraw) only redraws; SendToEachLink
         // (NotifyUnlink) is the OVER_OUT to every contact.
         crate::sim::radio::broadcast_object_message(
@@ -1343,7 +1340,7 @@ fn ares_chronoport(
         ares_kill_cargo(&mut sim.substrate.call_follow_ups, id, context);
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         sim.stop_all_targeting_target(TargetKind::Entity(id), rules, frame_effects);
         if let Some(building) = ares_begin_building_chronoshift(
             &mut sim.substrate,
@@ -2232,10 +2229,10 @@ fn stock_warp_target_in_playfield(
             if object.organic && !object.teleporter {
                 continue;
             }
-            let on_factory = category == EntityCategory::Unit
+            let on_factory = category.is_unit()
                 && unit_in_contact_war_factory(occupancy, entities, interner, id, rules);
             if crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability(),
+                entities.invulnerability(id).as_ref(),
                 frame,
             ) || entity.chrono_warp_latch()
                 || status.is_warped_out()
@@ -2244,7 +2241,7 @@ fn stock_warp_target_in_playfield(
             {
                 continue;
             }
-            let dest = if category == EntityCategory::Unit {
+            let dest = if category.is_unit() {
                 (i32::from(destination_cell.0), i32::from(destination_cell.1))
             } else {
                 let here = crate::sim::movement::ground_pose::object_get_coords(
@@ -2303,7 +2300,7 @@ fn ares_warp_target_in_playfield(
             continue;
         };
         let category = entity.category();
-        if category == EntityCategory::Structure || entity.locomotor.is_none() {
+        if category.is_structure() || entity.locomotor.is_none() {
             continue;
         }
         let relation = ares_house_relation(interner, house_alliances, owner, entity.owner());
@@ -2335,7 +2332,7 @@ fn ares_warp_target_in_playfield(
             || entity.is_warping_in()
             || (!warpable && !chrono.affect_unwarpable)
             || (crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability(),
+                entities.invulnerability(id).as_ref(),
                 frame,
             ) && !chrono.affect_iron_curtain)
         {
@@ -2348,7 +2345,7 @@ fn ares_warp_target_in_playfield(
             .and_then(|contact| entities.get(contact))
             .and_then(|building| interner.object_type(building.type_ref(), rules))
             .is_some_and(|building| building.naval);
-        if category == EntityCategory::Unit
+        if category.is_unit()
             && unit_in_contact_war_factory(occupancy, entities, interner, id, rules)
             && !naval_factory
         {

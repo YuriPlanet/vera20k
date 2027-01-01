@@ -747,10 +747,7 @@ fn turn_completed_cell_occupant_defers_only_when_crushable() {
         "a non-crushable occupant must not defer the completed turn"
     );
     assert!(
-        !matches!(
-            plans_with_occupant("E1", 0xA9),
-            MovePlan::Pure { .. }
-        ),
+        !matches!(plans_with_occupant("E1", 0xA9), MovePlan::Pure { .. }),
         "a crushable occupant must keep the completed turn on the serial path"
     );
 }
@@ -836,6 +833,59 @@ fn walk_cross_cell_commits_occupancy_pure_when_cells_clean() {
     );
     let pos = &sim.substrate.entities.get(id).unwrap().position;
     assert_eq!((pos.rx(), pos.ry()), (11, 10));
+}
+
+#[test]
+fn a_walker_short_of_its_head_steps_on_with_phobos() {
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=125\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xA7);
+    let id = sim
+        .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+        .expect("infantry");
+    {
+        // Twelve leptons to go at ten a frame.
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.position.put_location(DriveCoord {
+            x: 10 * 256 + 116,
+            y: 10 * 256 + 128,
+            z: 0,
+        });
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Walk);
+        loco.set_walk_destination(Some(DriveCoord::cell(12, 10, 0)));
+        loco.set_step_head(Some(DriveCoord::cell(10, 10, 0)));
+        entity.locomotor = Some(loco);
+        entity.foot_speed.set_speed_fraction(SIM_ONE);
+    }
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    for phobos in [false, true] {
+        rules.set_phobos_for_test(phobos);
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = move_view(&sim, &rules, &dummy);
+        let entities = &sim.substrate.entities;
+        let plan = compute_walk(
+            &view,
+            id,
+            slot,
+            entities.get(id).unwrap(),
+            entities.status_at(slot),
+        );
+        let steps_on = matches!(
+            plan,
+            MovePlan::Pure {
+                update: PureMove::WalkSameCell { .. },
+                ..
+            }
+        );
+        let arrives = matches!(plan, MovePlan::Arrival(Arrival::Walk(_)));
+        assert_eq!((arrives, steps_on), (!phobos, phobos), "{plan:?}");
+    }
 }
 
 #[test]

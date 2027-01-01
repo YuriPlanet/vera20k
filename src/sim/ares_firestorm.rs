@@ -419,7 +419,7 @@ pub(crate) fn ares_firestorm_restore_zone_classes(
     }
     let cells: Vec<(u16, u16)> = entities
         .iter_sorted()
-        .filter(|(_, entity)| entity.category() == EntityCategory::Structure)
+        .filter(|(_, entity)| entity.category().is_structure())
         .filter_map(|(id, _)| {
             object_coords_cell(
                 entities,
