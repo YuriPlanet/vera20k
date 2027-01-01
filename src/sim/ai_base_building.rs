@@ -1799,6 +1799,24 @@ fn vera_extra_factory(
     if count == 0 || count >= most || !planned().all(|node| stands(node)) {
         return None;
     }
+    // Extra factories are inserted independently of commander priorities.
+    // Leave the third slot for technology if this country has a lab path.
+    if count >= 2 && house.plays_commander()
+        && ai_rules.vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && crate::sim::ai_buildable::first_buildable_from_array(
+            rules, &rules.build_tech_types, interner.resolve(house.house_type_id()),
+            house.side_index(), session.game_options().super_weapons,
+        ).is_some()
+        && !substrate.entities.live_slots().any(|slot| {
+            slot.owner() == owner && slot.category().is_structure()
+                && !slot.status().in_limbo() && !slot.status().is_dying()
+                && slot.entity().and_then(|obj| crate::sim::world::entity_object_type(interner, obj, rules))
+                .is_some_and(|ty| rules.build_tech_types.iter()
+                    .any(|name| name.eq_ignore_ascii_case(&ty.id)))
+        })
+    {
+        return None;
+    }
     // Without `skip_tech` CanBuild asks the technology and country gates and
     // answers a computer house Yes there; with it, only the build limit.
     let may_build = |skip_tech| {

@@ -880,6 +880,16 @@ fn war_factories_planned(
     profile: crate::rules::vera_ai::AiProfile,
     credits: i32,
 ) -> usize {
+    planned_with_existing(rules, profile, credits, 1, false)
+}
+
+fn planned_with_existing(
+    rules: &RuleSet,
+    profile: crate::rules::vera_ai::AiProfile,
+    credits: i32,
+    factories: i32,
+    lab: bool,
+) -> usize {
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     sim.session
@@ -892,19 +902,22 @@ fn war_factories_planned(
     sim.houses.register(house);
     sim.spawn_object("YARD", "AIHouse", 12, 12, 0, rules)
         .unwrap();
-    sim.spawn_object("WEAP", "AIHouse", 16, 16, 0, rules)
-        .unwrap();
+    if lab {
+        sim.spawn_object("BARR", "AIHouse", 12, 20, 0, rules).unwrap();
+    }
     let weap = rules.building_type_index("WEAP").unwrap();
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .base_plan_mut()
-        .set_nodes_for_test(vec![BasePlanNode {
+    let mut nodes = Vec::new();
+    for n in 0..factories {
+        let x = 16 + 4 * n;
+        sim.spawn_object("WEAP", "AIHouse", x as u16, 16, 0, rules).unwrap();
+        nodes.push(BasePlanNode {
             type_or_control: weap,
-            packed_cell: pack_base_plan_cell(16, 16),
+            packed_cell: pack_base_plan_cell(x, 16),
             filled: true,
             retry_count: 0,
-        }]);
+        });
+    }
+    sim.houses.get_mut(&owner).unwrap().base_plan_mut().set_nodes_for_test(nodes);
     choose_building(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -935,6 +948,16 @@ fn war_factories_planned(
         .iter()
         .filter(|node| node.type_or_control == weap)
         .count()
+}
+
+#[test]
+fn a_third_war_factory_waits_only_for_a_supported_tech_path() {
+    use crate::rules::vera_ai::AiProfile;
+    let profile = AiProfile::Adaptive;
+    for (path, built, count) in [(true, false, 2), (true, true, 3), (false, false, 3)] {
+        let rules = war_factory_rules(if path { "[AI]\nBuildConst=YARD\nBuildWeapons=WEAP\nBuildTech=BARR\n[BARR]\nTechLevel=1" } else { "" });
+        assert_eq!(planned_with_existing(&rules, profile, 30000, 2, built), count, "{path} {built}");
+    }
 }
 
 /// VERA improvement: a VERA AI house that holds `ExtraFactoryCredits=` plans

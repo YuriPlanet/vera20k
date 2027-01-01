@@ -1908,10 +1908,6 @@ fn think_with_cache(
                 money >= LAB_CREDITS
             }
     };
-    // Once the opening economy can pay for technology and still
-    // finance a defense, spare cash need not wait for another factory.
-    let funded = tuning.next_gen && tuning.smart_macro && land_reach
-        && money >= 2 * LAB_CREDITS && tech_time(0);
     let (wants_radar, wants_lab) = if land_reach {
         // A protected economy can race to the lab. Fortifications and
         // aircraft are also reasons to unlock specialist counters early.
@@ -2030,6 +2026,26 @@ fn think_with_cache(
             && refineries >= first_refineries
             && !mobile_refinery_in_production
             && field_target() > refineries
+    };
+    // Once two delivery points have a working income, spend the next
+    // building slot on the next legal unlock. Construction draws money
+    // over time, so a low cash balance between deliveries is normal.
+    let opening_tech = || {
+        if !tuning.next_gen || !tuning.smart_macro || factories.war_factories == 0
+            || refineries < REFINERIES_FIRST || slave_miner_economy
+        {
+            return None;
+        }
+        let income = harvesters >= REFINERIES_FIRST && !situation.income_inactive;
+        let index = wanted_building_with_context(
+            sim, rules, &view, profiles, Some(&roster),
+            false, true, true, false, false, factories.airfields,
+        )?;
+        let ty = rules.building_type_at(index)?;
+        let unlock = rules.build_radar_types.iter().chain(&rules.build_tech_types)
+            .any(|name| name.eq_ignore_ascii_case(&ty.id));
+        let funded = money >= 2 * LAB_CREDITS && sim.cost_of(owner, ty, rules) <= money - LAB_CREDITS;
+        (unlock && (income || funded)).then_some(index)
     };
     let wanted_before = state.wanted_building;
     // Spare power (`PowerMargin=`): a power plant first while on low power,
@@ -2394,23 +2410,10 @@ fn think_with_cache(
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             power_plant(false)
+                .or_else(opening_tech)
                 .or_else(|| field_first().then(refinery).flatten())
                 .or_else(extend_navy)
                 .or(mcv_prerequisite)
-                .or_else(|| {
-                    if !funded {
-                        return None;
-                    }
-                    let index = wanted_building_with_context(
-                        sim, rules, &view, profiles, Some(&roster),
-                        false, true, tuning.smart_macro, false, false, factories.airfields,
-                    )?;
-                    let ty = rules.building_type_at(index)?;
-                    let unlock = rules.build_radar_types.iter().chain(&rules.build_tech_types)
-                        .any(|name| name.eq_ignore_ascii_case(&ty.id));
-                    (unlock && sim.cost_of(owner, ty, rules) <= money - LAB_CREDITS)
-                        .then_some(index)
-                })
                 .or_else(oil_post)
                 .or_else(|| {
                     if !tuning.next_gen || !tuning.smart_macro || !econ_ready
