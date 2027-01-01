@@ -137,6 +137,26 @@ pub(crate) fn retry_by_car(v: &View, state: &ArmyState, site: u64) -> bool {
         .nth(1).is_some()
 }
 
+// A covered passenger can outrun a melee detector. A vulnerable
+// carrier crossing a control weapon's range can lose the whole crew.
+fn control_risk(v: &View, p: &Profiles, hull: &Profile, from: Cell, to: Cell) -> bool {
+    if hull.immune_psionics || hull.flies { return false; }
+    v.contacts().any(|e| {
+        uniform::guns(p, e).any(|g| {
+            let r = g.control_range[hull.armor].min(64);
+            r > 0 && distance_to_way_sq(e.cell, from, to) <= (r + 1).pow(2)
+        })
+    })
+}
+
+pub(super) fn safe_approach(v: &View, p: &Profiles, hull: &Profile, mut from: Cell, turns: &[Cell]) -> bool {
+    for &to in turns {
+        if control_risk(v, p, hull, from, to) { return false; }
+        from = to;
+    }
+    true
+}
+
 fn guarded(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, e: &Seen) -> bool {
     v.contacts().any(|d| {
         p.get(d.type_id).is_some_and(|t| t.detect_disguise)
@@ -256,6 +276,9 @@ pub(crate) fn request_carrier(
                 reach.and_then(|road| ramp(sim, v, p, e, v.base_center, road, p.get(rider)?.speed, None))
             } else { None };
             let Some(at) = ramp.or_else(|| drop_site(zones, v, p, v.base_center, e, reach)) else { continue };
+            if spy && !ty.flies && control_risk(v, p, ty, at, at) {
+                continue;
+            }
             // A loaded escort, mechanic or transport on another trip
             // cannot board a spy. Count orders and vehicles at the exit.
             let ready = if spy {
@@ -619,10 +642,14 @@ pub(super) fn can_drive(
                 && available(v, p, s, u, true)
                 && tech_rides::fits(sim, rules, u, rider)
                 && unit_reaches(sim, p, rider, u.cell, 1)
-                && (reach_of(sim, p, u).and_then(|road|
-                    ramp(sim, v, p, target, u.cell, road, p.get(rider.type_id)?.speed, None)).is_some()
-                    || approach(sim.zone_grid(), v, p, u, target, false)
-                        .is_some_and(|at| can_cover(sim, v, p, s, at, target.cell, rider.type_id)))
+                && p.get(u.type_id).is_some_and(|hull| {
+                    let safe = |at| !control_risk(v, p, hull, at, at);
+                    reach_of(sim, p, u).is_some_and(|road| {
+                        ramps(sim, v, p, target, u.cell, road, p.get(rider.type_id).map_or(0, |r| r.speed), None)
+                            .into_iter().any(safe)
+                    }) || approach(sim.zone_grid(), v, p, u, target, false)
+                        .is_some_and(|at| safe(at) && can_cover(sim, v, p, s, at, target.cell, rider.type_id))
+                })
         })
     })
 }
@@ -887,7 +914,8 @@ pub(super) fn manage_raids(
                     .find(|u| {
                         p.get(u.type_id).is_some_and(|t| {
                             if spy && !t.flies && reach_of(sim, p, u).and_then(|road|
-                                ramp(sim, v, p, e, u.cell, road, p.get(rider.type_id)?.speed, None)).is_some()
+                                ramps(sim, v, p, e, u.cell, road, p.get(rider.type_id)?.speed, None)
+                                    .into_iter().find(|&at| !control_risk(v, p, t, at, at))).is_some()
                             {
                                 return true;
                             }
@@ -896,7 +924,8 @@ pub(super) fn manage_raids(
                                 // beyond the usual walking threshold. Don't pick
                                 // up the spy again for a flight to the same spot.
                                 if spy && !t.flies {
-                                    return can_cover(sim, v, p, s, at, e.cell, rider.type_id);
+                                    return !control_risk(v, p, t, at, at)
+                                        && can_cover(sim, v, p, s, at, e.cell, rider.type_id);
                                 }
                                 !t.flies
                                     || !unit_reaches(sim, p, rider, e.cell, 4)
@@ -1061,6 +1090,9 @@ pub(super) fn manage_raids(
         let landing = target.and_then(|e| {
             if r.spy && !air && let Some(road) = reach_of(sim, p, u) {
                 alternatives = ramps(sim, v, p, e, u.cell, road, pace, exits.get(&e.id).copied());
+                if let Some(hull) = p.get(u.type_id) {
+                    alternatives.retain(|&at| !control_risk(v, p, hull, at, at));
+                }
             }
             if let Some(&at) = alternatives.first() {
                 exits.insert(e.id, at);
@@ -1071,7 +1103,11 @@ pub(super) fn manage_raids(
         let mut cover = None;
         let site = landing.filter(|&at| {
             let Some(e) = target else { return false };
-            if !r.spy || air || dash(at, e.cell) { return true; }
+            if !r.spy || air { return true; }
+            if p.get(u.type_id).is_some_and(|hull| control_risk(v, p, hull, at, at)) {
+                return false;
+            }
+            if dash(at, e.cell) { return true; }
             cover = escort(sim, v, p, s, at, e.cell, |id| !o.held(id));
             cover.is_some()
         });
@@ -1226,6 +1262,9 @@ pub(super) fn manage_raids(
                             if budget <= 0 { return None; }
                             let way = route::find_paced(sim, grid, &fire, budget, Some(road),
                                 (pace * i64::from(route::TILE) / 100).max(1), u.cell, exit, &[])?;
+                            if r.spy && !safe_approach(v, p, ty, u.cell, &way.turns) {
+                                return None;
+                            }
                             if way.lost >= 1000 && (!r.spy || !survives(grid, &fire, p, &way, u.cell, pace, budget)) {
                                 return None;
                             }
@@ -1239,7 +1278,9 @@ pub(super) fn manage_raids(
                     o.move_to_exact(s, u, way.next_from(u.cell, 2).unwrap_or(at));
                     send = true;
                 }
-            } else {
+            } else if !r.spy || air || p.get(u.type_id)
+                .is_some_and(|hull| !control_risk(v, p, hull, u.cell, at))
+            {
                 o.move_to_exact(s, u, at);
                 send = true;
             }

@@ -901,7 +901,7 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let mut ini = clear_ground_ini(RULES);
     ini.merge(&IniFile::from_str("[Countries]\n0=Americans\n1=Russians\n\
-        [InfantryTypes]\n1=SCOUT\n2=PATROL\n\
+        [InfantryTypes]\n1=SCOUT\n2=PATROL\n3=WARDEN\n4=PLAIN\n[WARHEADS]\n2=TAKE\n[TAKE]\nMindControl=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[LINK]\nDamage=1\nROF=30\nRange=7\nWarhead=TAKE\nProjectile=Missile\n[WARDEN]\nGuardRange=5\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=yes\nPrimary=LINK\n[PLAIN]\nGuardRange=5\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=no\nPrimary=LINK\n\
         [SCOUT]\nStrength=90\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
         [PATROL]\nGuardRange=5\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=yes\nPrimary=Maverick\n\
         [BuildingTypes]\n3=FACTORY\n[FACTORY]\nCost=2000\nStrength=900\nSpyable=yes\nFactory=UnitType\n"));
@@ -1013,6 +1013,16 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
     };
     let decide=|v:&View|run(v,ArmyState::default()).0;
     assert_eq!(decide(&v), (true, Some(51), None));
+    v.seen[1].type_id = id("WARDEN");
+    assert_eq!(decide(&v), (true, Some(51), None));
+    let car = p.get(id("TANK")).unwrap();
+    assert!(!insertion::safe_approach(&v, &p, car, (18, 30), &[(36, 30)]));
+    assert!(insertion::safe_approach(&v, &p, car, (18, 30), &[(18, 14), (42, 14)]));
+    v.seen[1].type_id = id("PLAIN");
+    assert!(!decide(&v).0);
+    assert!(!insertion::safe_approach(&v, &p, car, (18, 30), &[(36, 30)]));
+    v.seen[1].type_id = id("PATROL");
+    assert!(insertion::safe_approach(&v, &p, car, (18, 30), &[(36, 30)]));
     v.own[1].cell = (13, 30);
     let (first,s)=run(&v,ArmyState::default());
     assert_eq!(first,(false,None,None));

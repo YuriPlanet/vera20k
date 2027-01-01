@@ -204,6 +204,9 @@ pub(crate) struct Profile {
     pub spyable: bool,
     /// Spots disguised spies (`DetectDisguise=`: Attack Dog, Psychic Sensor).
     pub detect_disguise: bool,
+    /// Effective ground mind-control reach by target armor. A zero means
+    /// that damage or speed alone cannot make this weapon a controller.
+    pub control_range: [i32; ARMORS],
     pub teleport_move: bool,
     /// Building that a `DrainWeapon=yes` unit (Floating Disc) can drain (`Drainable=`).
     pub drainable: bool,
@@ -527,6 +530,9 @@ impl Profile {
         if profile.ground_range > 0 {
             profile.ground_range += bonus;
         }
+        for r in profile.control_range.iter_mut().filter(|r| **r > 0) {
+            *r = r.saturating_add(bonus);
+        }
         profile.crushable = false;
         profile.deploys = false;
         profile.refresh_cached_rates();
@@ -598,6 +604,9 @@ impl Profile {
         profile.range = reach;
         if profile.ground_range > 0 {
             profile.ground_range = reach;
+        }
+        for r in profile.control_range.iter_mut().filter(|r| **r > 0) {
+            *r = reach;
         }
         profile.speed = 0;
         profile.crushable = false;
@@ -713,6 +722,7 @@ impl Profile {
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
             spyable: object.category == ObjectCategory::Building && object.spyable,
             detect_disguise: object.detect_disguise,
+            control_range: [0; ARMORS],
             teleport_move: object.locomotor == crate::rules::locomotor_type::LocomotorKind::Teleport,
             drainable: object.category == ObjectCategory::Building && object.drainable,
             organic: object.organic,
@@ -961,6 +971,9 @@ impl Profile {
                 if ag {
                     if ground > 0 {
                         profile.damaging_range[armor] = profile.damaging_range[armor].max(range);
+                        if warhead.mind_control {
+                            profile.control_range[armor] = profile.control_range[armor].max(range);
+                        }
                     }
                     profile.vs_ground[armor] = profile.vs_ground[armor].max(ground);
                     if !warhead.mind_control {

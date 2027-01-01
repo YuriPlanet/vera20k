@@ -1270,7 +1270,7 @@ fn stage_spy(sim: &Simulation, v: &View, p: &Profiles, spy: &Own, door: (u16, u1
 }
 
 /// Leads owned Allied Spies (`Agent=`, `Infiltrate=`, `CanDisguise=`):
-/// 1. Disguise as any visible enemy infantry (`MakeupKit` has infinite range).
+/// 1. Copy enemy infantry and update the disguise for the guns along the route.
 /// 2. Route around visible disguise detectors (`DetectDisguise=`: dogs/sensors).
 /// 3. Infiltrate highest-value reachable `Spyable=` enemy building.
 #[allow(
@@ -1492,11 +1492,28 @@ pub(super) fn manage_spies(
                 best = Some((score, id, cell, type_id));
             }
         }
-        let mut reserve = |s: &mut ArmyState, target: u64| {
+        let mut reserve = |s: &mut ArmyState, orders: &mut Orders<'_>, target: u64| {
             s.spy_goals.insert(spy.id, target);
             if let Some(&kind) = offers.get(&target) {
                 claims.reserve(target, kind);
             }
+            // A fresh disguise uses a normal attack order. Reserve the
+            // infiltration and resume it next think. Never stop a final dash.
+            if let Some(goal) = view.contact(target)
+                && distance_sq(spy.cell, goal.cell) > 3 * 3
+            {
+                let next = s.orders.get(&spy.id)
+                    .filter(|o| old == Some(target) && o.kind == MOVE
+                        && spy.mission == Some(MissionType::Move)
+                        && frame.saturating_sub(o.frame) < 180)
+                    .map_or(goal.cell, |o| decode_cell_key(o.target));
+                if let Some(model) = uniform::change(sim, rules, view, profiles, spy, next, goal) {
+                    orders.attack(s, &[spy], model);
+                    orders.hold(spy.id);
+                    return true;
+                }
+            }
+            false
         };
         // A loaded gunner vehicle already covering the entrance can
         // clear a detector even when the air route is unsafe. Wait for
@@ -1515,7 +1532,7 @@ pub(super) fn manage_spies(
                     && can_fire_now(sim, rules, u.id, guard.id)
             }).min_by_key(|u| (distance_sq(u.cell, guard.cell), u.id))
         {
-            reserve(state, *site);
+            if reserve(state, orders, *site) { continue; }
             orders.attack(state, &[car], guard);
             orders.hold(car.id);
             if matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
@@ -1561,12 +1578,12 @@ pub(super) fn manage_spies(
                             if !orders.spy_cover.contains_key(target) { orders.hold(pilot); }
                         }
                     }
-                    reserve(state, site);
+                    if reserve(state, orders, site) { continue; }
                     orders.move_to_exact(state, spy, stage);
                     continue;
                 }
             } else {
-                reserve(state, site);
+                if reserve(state, orders, site) { continue; }
                 orders.spy_cover = flight;
                 if matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
                     orders.push([Command::Stop { entity_id: spy.id }]);
@@ -1581,7 +1598,7 @@ pub(super) fn manage_spies(
         if let Some((_, site, door)) = stage
             && best.is_none_or(|(_, id, _, _)| offers.get(&id) == Some(&rewards::Reward::Cash))
         {
-            reserve(state, site);
+            if reserve(state, orders, site) { continue; }
             if distance_sq(spy.cell, view.base_center) <= 18 * 18
                 && insertion::car_on_order(sim, rules, view, profiles, spy)
             {
@@ -1609,7 +1626,7 @@ pub(super) fn manage_spies(
                     site == target_id && view.unit(id).is_some()
                 })
                 && insertion::car_on_order(sim, rules, view, profiles, spy);
-            reserve(state, target_id);
+            if reserve(state, orders, target_id) { continue; }
             if wait {
                 wait_for_pickup(spy, state, orders);
                 continue;
@@ -1646,6 +1663,18 @@ pub(super) fn manage_spies(
             let vehicles:Vec<_>=view.contacts().filter(|e|profiles.get(e.type_id)
                 .is_some_and(|p|p.crusher && !p.naval && !p.flies))
                 .map(|e|e.cell).collect();
+            // Reissuing Capture after a single sidestep sends the
+            // pathfinder back through the same gap. Finish a safe detour.
+            if old == Some(target_id) && spy.mission == Some(MissionType::Move)
+                && let Some(last) = state.orders.get(&spy.id).filter(|o| o.kind == MOVE)
+                && frame.saturating_sub(last.frame) < 180
+                && let at = decode_cell_key(last.target)
+                && distance_sq(at, spy.cell) > 1
+                && vehicles.iter().all(|&c| distance_to_way_sq(c, spy.cell, at) >= distance_sq(c, spy.cell).min(9))
+                && detectors.iter().all(|&(d,r)| distance_to_way_sq(d, spy.cell, at) > r.pow(2))
+            {
+                continue;
+            }
             if let Some(cell)=bypass_traffic(spy.cell,target_cell,&vehicles,&detectors,
                 |cell|unit_reaches(sim,profiles,spy,cell,0)){
                 if cell==spy.cell {
