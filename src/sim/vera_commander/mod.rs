@@ -32,6 +32,7 @@ mod capture_fate;
 mod crew_plan;
 mod groups;
 mod harvester_route;
+mod intercept;
 mod mirage;
 pub(crate) mod model;
 pub(crate) mod paradrop;
@@ -264,7 +265,8 @@ pub fn run_vera_commanders(
         .collect();
     if due.is_empty() {
         return army::specialists::between(sim, rules, effects, &[])
-            | mirage::respond(sim, rules, effects);
+            | mirage::respond(sim, rules, effects)
+            | intercept::respond(sim, rules, effects);
     }
     // Alliance-level team coordination runs before individual thinks so all
     // commanders due this frame read a consistent directive and every house's
@@ -459,6 +461,7 @@ pub fn run_vera_commanders(
         .get_or_insert_with(ProfilesCache::default) = cache;
     spawned | army::specialists::between(sim, rules, effects, &due_owners)
         | mirage::respond(sim, rules, effects)
+        | intercept::respond(sim, rules, effects)
 }
 
 /// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),
@@ -1032,6 +1035,9 @@ fn think_with_cache(
     if tuning.keep_capture_fate {
         capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
     }
+    state.army.observed_drops.retain(|_, seen| {
+        view.frame.saturating_sub(*seen) <= intercept::WINDOW
+    });
     let sell_captures = controls_forces && tuning.next_gen;
     view.remember(&mut state.memory);
     state.army.scout = None;
@@ -2287,6 +2293,53 @@ fn think_with_cache(
     } else {
         Vec::new()
     };
+    let rear_guard = || {
+        use crate::rules::object_type::ObjectCategory;
+        if !tuning.next_gen
+            || !tuning.guard
+            || !can_defend
+            || situation.income_inactive
+            || money < 5000
+            || own_army_value < 3500
+            || state.army.mode == army::Mode::Retreat
+            || frame % 450 >= 90
+        {
+            return None;
+        }
+        let house = sim.houses().get(&owner)?;
+        let mut caps = crate::sim::ai_tower_caps::Towers::with_commander(
+            sim.entities(),
+            sim.interner(),
+            sim.houses(),
+            rules,
+            owner,
+            frame,
+            Some(state),
+        );
+        if let Some(power) = sim.power_states().get(&owner) {
+            caps.limit_to_grid(power, sim.session().binary_frame());
+        }
+        rules
+            .type_array_ids(ObjectCategory::Building)
+            .iter()
+            .filter_map(|name| rules.object(name))
+            .filter(|b| {
+                b.is_base_defense
+                    && b.anti_infantry_value > 0
+                    && b.cost <= 800
+                    && caps.allows(rules, b)
+                    && !site_failed(house, b.base_plan_type_index)
+                    && roster.can_build(sim, rules, b)
+            })
+            .filter_map(|b| {
+                let price = sim.cost_of(owner, b, rules);
+                (price <= money - 4000 && sim.capture_guard_site(rules, owner, b).is_some())
+                    .then_some((price, b.base_plan_type_index))
+            })
+            .min()
+            .map(|(_, i)| i)
+    };
+
     let exposed_yard = || {
         if !can_defend || outpost_raids.is_empty() {
             return None;
@@ -2412,6 +2465,7 @@ fn think_with_cache(
                         .then_some(index)
                 })
                 .or_else(oil_post)
+                .or_else(rear_guard)
                 .or_else(|| {
                     if !tuning.next_gen || !tuning.smart_macro || !econ_ready
                         || factories.war_factories == 0 || situation.income_inactive

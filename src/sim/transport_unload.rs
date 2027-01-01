@@ -822,6 +822,7 @@ fn eject_head_passenger(
                     flags: 0,
                 });
             }
+            crate::sim::commander_bridge::observe_exit(sim, rules, transport_id, pax_id);
             Ok(())
         },
         effects,

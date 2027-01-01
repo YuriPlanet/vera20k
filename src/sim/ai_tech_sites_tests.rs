@@ -2261,3 +2261,60 @@ fn an_oversized_build_radius_only_searches_the_map() {
         Some(site)
     );
 }
+
+#[test]
+fn capture_posts_wait_for_tech_and_cash_and_leave_vehicle_doors_clear() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[YARD]\nCapturable=yes\n[WEAP]\nCapturable=yes\n[InfantryTypes]\n0=TAKER\n[TAKER]\nEngineer=yes\nArmor=none\nStrength=80\n",
+    );
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
+    let tower = rules.object("PILL").unwrap();
+    let ring = |s: &mut Simulation| {
+        plan_tech_walls(
+            s,
+            &rules,
+            owner,
+            rules.object("WEAP").unwrap(),
+            (26, 30),
+            None,
+            Some(&registry),
+        )
+    };
+    sim.spawn_object("YARD", "Russians", 42, 30, 0, &rules)
+        .unwrap();
+    assert!(sim.capture_guard_site(&rules, owner, tower).is_none());
+    assert_eq!(ring(&mut sim), 0);
+    sim.spawn_object("REFN", "Russians", 25, 40, 0, &rules)
+        .unwrap();
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut_for_test()
+        .set_credits_for_test(1500);
+    assert_eq!(ring(&mut sim), 0);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut_for_test()
+        .set_credits_for_test(10000);
+    assert_eq!(ring(&mut sim), 16);
+    assert_eq!(ring(&mut sim), 0);
+    for _ in 0..4 {
+        assert!(build(&mut sim, &rules, "WALL", Some(&registry)).is_some());
+    }
+    assert_eq!(
+        walls_anywhere(&sim, &registry),
+        ring_cells((42, 30), (3, 3), 1).into_iter().collect()
+    );
+    let site = sim
+        .capture_guard_site(&rules, owner, tower)
+        .expect("defend an exposed entrance");
+    assert!(!(25..=29).contains(&site.0) || !(29..=33).contains(&site.1));
+    let mut harmless = tower.clone();
+    harmless.weapon_list.clear();
+    assert!(sim.capture_guard_site(&rules, owner, &harmless).is_none());
+}

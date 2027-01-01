@@ -1694,6 +1694,12 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Prior commanders have no recent passenger sightings.
+    Writer {
+        layout: 0xB3F8_BA53,
+        after: &[0x89A5_B05D],
+        adds: &[Fields("ArmyState", &["observed_drops"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

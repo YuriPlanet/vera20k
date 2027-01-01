@@ -33,6 +33,84 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
+/// A completed vehicle exit is visible evidence even when the passenger
+/// takes on a friendly disguise. No inspection of units still in the hold.
+pub(crate) fn observe_exit(sim: &mut Simulation, rules: &RuleSet, vehicle: u64, passenger: u64) {
+    use crate::map::entities::EntityCategory;
+    let Some(unit) = sim.entities().get(passenger) else {
+        return;
+    };
+    let Some(ty) = sim.interner().object_type(unit.type_ref(), rules) else {
+        return;
+    };
+    if !unit.category().is_infantry() || !(ty.engineer || (ty.agent && ty.infiltrate)) {
+        return;
+    }
+    let Some(carrier) = sim.entities().get(vehicle) else {
+        return;
+    };
+    let cell = (unit.position.rx(), unit.position.ry());
+    let hostile = |owner, other| {
+        owner != other
+            && !sim
+                .house_alliances()
+                .is_allied(sim.interner(), owner, other)
+    };
+    let mut witnesses = std::collections::BTreeSet::new();
+    for (site, status) in sim
+        .entities()
+        .values_of_category_with_status(EntityCategory::Structure)
+    {
+        let owner = site.owner();
+        if !status.is_object_alive()
+            || status.is_dying()
+            || status.in_limbo()
+            || !hostile(owner, carrier.owner())
+            || !hostile(owner, unit.owner())
+            || !sim.houses().get(&owner).is_some_and(|h| {
+                h.plays_commander()
+                    && !h.is_defeated()
+                    && h.ai_rules(rules)
+                        .vera_brain_tuning()
+                        .is_some_and(|t| t.next_gen && t.guard)
+            })
+        {
+            continue;
+        }
+        let Some(b) = sim.interner().object_type(site.type_ref(), rules) else {
+            continue;
+        };
+        if b.wall || b.gate || b.insignificant || (ty.engineer && !b.capturable) {
+            continue;
+        }
+        let (w, h) = crate::sim::ai_base_site::foundation_size(b);
+        let axis = |a: u16, origin: u16, size: i32| {
+            let d = i32::from(a) - i32::from(origin);
+            (-d).max(d - size + 1).max(0)
+        };
+        let x = axis(cell.0, site.position.rx(), w);
+        let y = axis(cell.1, site.position.ry(), h);
+        if x * x + y * y <= 25
+            && sim.fog().by_owner().get(&owner).is_none_or(|fog| {
+                fog.is_visible(cell.0, cell.1)
+                    && fog.is_visible(carrier.position.rx(), carrier.position.ry())
+            })
+        {
+            witnesses.insert(owner);
+        }
+    }
+    let frame = sim.session().battle_frame();
+    for owner in witnesses {
+        if let Some(state) = sim
+            .houses
+            .get_mut(&owner)
+            .and_then(|h| h.vera_commander_mut())
+        {
+            state.army.observed_drops.insert(passenger, frame);
+        }
+    }
+}
+
 /// Faster Adaptive production is limited to the opening battle frames.
 pub const OPENING_FRAMES: u32 = 3600;
 

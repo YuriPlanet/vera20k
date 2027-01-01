@@ -394,6 +394,10 @@ pub struct ArmyState {
     /// Hostile engineer captures awaiting a legal sale, by building and frame.
     #[serde(default)]
     pub pending_sales: BTreeMap<u64, u32>,
+    /// Hostile infantry seen leaving a transport by a building they can enter.
+    /// Each defender remembers only its own sightings (passenger to frame).
+    #[serde(default)]
+    pub observed_drops: BTreeMap<u64, u32>,
     #[serde(default)]
     pub spy_goals: BTreeMap<u64, u64>,
     #[serde(default)]

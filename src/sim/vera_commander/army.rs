@@ -1552,7 +1552,7 @@ pub(crate) fn think_keeping(
     let mut strike = Vec::new();
     for unit in view.army() {
         if line_guard::enabled(tuning) && orders.held(unit.id)
-            && profiles.get(unit.type_id).is_some_and(line_guard::guard)
+            && profiles.get(unit.type_id).is_some_and(|p| line_guard::guard(p) || line_guard::sentry(p))
         {
             continue;
         }
@@ -5402,6 +5402,7 @@ fn deploy_infantry(
         });
     }
     let mut available = Vec::new();
+    let mut posts = Vec::new();
     for unit in view.own.iter().filter(|unit| {
         unit.kind == Kind::Infantry
             && !unit.in_team
@@ -5413,7 +5414,7 @@ fn deploy_infantry(
         if orders.held(unit.id) {
             continue;
         }
-        let Some(profile) = profiles.get(unit.type_id).filter(|profile| profile.deploys) else {
+        let Some(profile) = profiles.get(unit.type_id) else {
             continue;
         };
         // Only a seat this infantry may take should keep it from deploying.
@@ -5432,6 +5433,12 @@ fn deploy_infantry(
                 can_man || profiles.part(rider).is_some()
             })
         {
+            continue;
+        }
+        if line_guard::enabled(tuning) && line_guard::sentry(profile) {
+            posts.push(unit);
+        }
+        if !profile.deploys {
             continue;
         }
         let reach = profile.deployed_range + 1;
@@ -5460,6 +5467,9 @@ fn deploy_infantry(
             *deploying.entry(unit.type_id).or_default() += 1;
             place.get_or_insert(unit.cell);
         }
+    }
+    if !posts.is_empty() {
+        line_guard::doors(sim, view, profiles, state, orders, posts);
     }
     if !available.is_empty() {
         line_guard::post(sim, view, profiles, state, orders, available);
