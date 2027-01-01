@@ -232,6 +232,9 @@ pub(super) fn admit_attacker_fire<'r>(
         &world.substrate.entities,
         &world.interner,
         &world.house_alliances,
+        &world.houses,
+        &world.bombs,
+        &world.substrate.occupancy,
         &world.session,
         world.map.overlay_grid.as_ref(),
         world.map.resolved_terrain.as_ref(),
@@ -258,6 +261,7 @@ pub(super) fn admit_attacker_fire<'r>(
         &world.substrate.entities,
         snap,
         obj,
+        rules,
         sequences,
         weapon_index,
         reach,
@@ -432,6 +436,7 @@ pub(super) fn admit_attacker_fire<'r>(
             &mut world.substrate.entities,
             snap,
             obj,
+            rules,
             sequences,
             weapon_index,
         )?;
@@ -1000,6 +1005,8 @@ pub(super) fn retaliation_reaches(
             entity_store,
             interner,
             alliances,
+            houses,
+            bombs,
             terrain,
             session.binary_frame(),
             rules,
@@ -2867,6 +2874,8 @@ fn emit_admitted_fire_with_launch(
         &mut world.native_unique_ids,
         &world.session,
         &world.house_alliances,
+        &world.houses,
+        &world.bombs,
         &mut world.lifecycle_outputs,
         &mut world.lifecycle_test_events,
         &mut world.projectiles,
@@ -4018,7 +4027,7 @@ use latched_choice::{selection_is_quiet, skips_latched_choice};
 /// comparison. Jumpjet's earlier class arm is resolved by the live caller.
 fn infantry_fire_action(
     sequences: Option<&SequenceSet>,
-    weapon_index: i32,
+    is_secondary: bool,
     is_prone: bool,
     deploying: bool,
 ) -> i32 {
@@ -4030,7 +4039,7 @@ fn infantry_fire_action(
             .and_then(|set| set.infantry_action(action))
             .is_some_and(|record| record.frames_per_facing != 0)
     };
-    if weapon_index != 0 {
+    if is_secondary {
         if is_prone && has(41) {
             return 41;
         }
@@ -4047,7 +4056,7 @@ fn infantry_fire_action(
 pub(crate) fn infantry_fire_frame(
     obj: &ObjectType,
     sequences: Option<&SequenceSet>,
-    weapon_index: i32,
+    is_secondary: bool,
     is_prone: bool,
 ) -> i32 {
     let mut frame = if is_prone {
@@ -4055,7 +4064,7 @@ pub(crate) fn infantry_fire_frame(
     } else {
         obj.fire_up_frame
     };
-    if weapon_index != 0 {
+    if is_secondary {
         let action = if is_prone { 41 } else { 40 };
         if sequences
             .and_then(|set| set.infantry_action(action))

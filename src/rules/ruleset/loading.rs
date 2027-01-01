@@ -81,6 +81,10 @@ impl RuleSet {
         }
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
+            rules.phobos_globals.build_limit_group_content_if_any_match = false;
+            rules
+                .phobos_globals
+                .build_limit_group_not_buildable_if_queue_match = false;
             rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
             rules.anim_remap_use_invoker_fallback = false;
             for terrain in rules.terrain_object_types.values_mut() {
@@ -137,6 +141,7 @@ impl RuleSet {
                 // shape unless the switch plays.
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
+                object.build_limit_group = Default::default();
             }
             // `Jumpjet*=` warhead overrides only apply while Phobos is on;
             // with the switch off the target's own Jumpjet block stands.
@@ -321,6 +326,11 @@ impl RuleSet {
                 object.multi_weapon = slots.multi_weapon();
                 object.multi_weapon_select_count = slots.multi_weapon_select_count();
                 object.multi_weapon_is_secondary = slots.multi_weapon_is_secondary().to_vec();
+                object.phobos_weapon_selection = slots.phobos_weapon_selection().clone();
+                object.set_phobos_voice_weapon_states(
+                    slots.phobos_voice_weapon_attacks().to_vec(),
+                    slots.phobos_voice_elite_weapon_attacks().to_vec(),
+                );
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
                 object.bind_weapon_offsets(slots.offsets());
@@ -1402,6 +1412,7 @@ impl RuleSet {
                 ares.combat_mut().bind_sound_overrides(section, sounds);
             }
         }
+        let phobos = self.phobos();
         let type_array_indices = &self.type_array_indices;
         for object in &mut self.object_list {
             let section = match source {
@@ -1413,7 +1424,7 @@ impl RuleSet {
             };
             object.bind_scalar_sound_references(section, sounds);
             object.bind_deploy_voice_references(section, sounds);
-            object.bind_order_voice_references(section, sounds);
+            object.bind_order_voice_references(section, sounds, phobos);
             object.voice_select = section.map_or_else(Vec::new, |section| {
                 sounds.read_rules_sound_list(section, "VoiceSelect")
             });
