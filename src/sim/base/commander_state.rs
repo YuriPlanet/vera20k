@@ -394,6 +394,8 @@ pub struct ArmyState {
     /// Hostile engineer captures awaiting a legal sale, by building and frame.
     #[serde(default)]
     pub pending_sales: BTreeMap<u64, u32>,
+    /// Spy assignments by entity ID. Retain up to two lost walkers per
+    /// unclaimed upgrade to plan the next approach. Only live spies ride.
     #[serde(default)]
     pub spy_goals: BTreeMap<u64, u64>,
     #[serde(default)]

@@ -338,6 +338,43 @@ fn simultaneous_spies_pick_each_upgrade_and_reuse_a_guarded_producer() {
             ..engineer_at(i, (11, 15))
         });
     }
+    // A lost agent only counts once. The second loss at the same
+    // unguarded producer warrants a vehicle and a parallel walk.
+    {
+        let mut bare = huts_view(v.frame, vec![], vec![]);
+        bare.owner = v.owner;
+        bare.map_size = v.map_size;
+        bare.enemies = v.enemies.clone();
+        bare.seen.push(v.seen[0].clone());
+        let mut history = ArmyState::default();
+        history.spy_goals.insert(9001, 40);
+        for _ in 0..3 {
+            history = plan(&bare, history);
+            assert!(!retry_by_car(&bare, &history, 40));
+        }
+        history.spy_goals.insert(9002, 40);
+        history.spy_goals.insert(9003, 40);
+        history = plan(&bare, history);
+        assert_eq!(history.spy_goals.len(), 2);
+        assert!(retry_by_car(&bare, &history, 40));
+        assert!(!retry_by_car(&bare, &history, 42));
+        bare.own.push(agent(1));
+        assert!(need(&bare, &history, 4000));
+        bare.own.push(agent(2));
+        bare.own.extend_from_slice(&v.own[3..]);
+        history = plan(&bare, history);
+        assert_eq!(history.spy_goals.get(&1), Some(&40));
+        assert_eq!(history.spy_goals.get(&2), Some(&40));
+        let free = bare.own[2..].iter().collect::<Vec<_>>();
+        let mut o = Orders::new(bare.owner, 2, bare.frame + 30);
+        manage_raids(&sim, &rules, &bare, &p, None, &mut history, &mut o, &free, &tuning, true);
+        assert_eq!(history.insertions.len(), 1);
+        assert_eq!(history.insertions[0].passenger, 1);
+        assert_eq!(history.orders[&2].kind, CAPTURE);
+        bare.seen.clear();
+        bare.own.clear();
+        assert!(plan(&bare, history).spy_goals.is_empty());
+    }
     let mut s = plan(&v, ArmyState::default());
     assert_eq!(s.spy_goals, BTreeMap::from([(1, 40), (2, 42), (3, 41)]));
     v.seen.retain(|e| e.id != 41);

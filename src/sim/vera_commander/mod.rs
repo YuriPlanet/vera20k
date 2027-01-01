@@ -1776,7 +1776,9 @@ fn think_with_cache(
         || (tuning.next_gen && has_live_spy && money >= 2000
             && frame % 450 < 90 && view.own.iter().any(|u|
                 profiles.get(u.type_id).is_some_and(|ty| ty.spy)
-                && u.mission != Some(crate::rules::mission_data::MissionType::Capture)
+                && (u.mission != Some(crate::rules::mission_data::MissionType::Capture)
+                    || state.army.spy_goals.get(&u.id).is_some_and(|&site|
+                        army::insertion::retry_by_car(&view, &state.army, site)))
                 && !state.army.insertions.iter().any(|r| r.passenger == u.id)));
     let prepare_capture = !has_live_spy && free_engineers == 0 && frame >= 3600
         && frame % 4500 < 900 && own_army_value >= 5000 && money >= 2000;

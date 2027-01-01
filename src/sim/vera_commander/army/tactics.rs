@@ -1230,6 +1230,15 @@ fn cover_jet(
         .map(|(_, _, id)| id)
 }
 
+fn wait_for_pickup(spy: &Own, state: &mut ArmyState, orders: &mut Orders<'_>) {
+    if matches!(spy.mission, Some(MissionType::Capture | MissionType::Move))
+        && state.orders.remove(&spy.id).is_some()
+    {
+        orders.push([Command::Stop { entity_id: spy.id }]);
+    }
+    orders.hold(spy.id);
+}
+
 /// Advance only along a clear leg, leaving a margin for a moving patrol.
 /// Keep a safe destination while the same approach is covered.
 fn stage_spy(sim: &Simulation, v: &View, p: &Profiles, spy: &Own, door: (u16, u16),
@@ -1305,6 +1314,9 @@ pub(super) fn manage_spies(
     // Rides have already consumed the previous choices. Rebuild the
     // remaining goals in unit order, without stale reservations.
     let previous = std::mem::take(&mut state.spy_goals);
+    if tuning.next_gen {
+        insertion::remember_walks(sim, rules, view, profiles, state, &previous);
+    }
     if spies.is_empty() {
         return;
     }
@@ -1420,7 +1432,7 @@ pub(super) fn manage_spies(
                     else { continue };
                 let finishing = old == Some(id) && distance <= 8
                     && spy.mission == Some(MissionType::Capture);
-                let contested = blocked || detectors.iter().any(|&(d,r)|
+                let contested = blocked || insertion::retry_by_car(view, state, id) || detectors.iter().any(|&(d,r)|
                     distance_to_way_sq(d, spy.cell, cell) <= r.pow(2));
                 let Some(score) = claims.bid(kind, id, value, contested, finishing) else { continue };
                 offers.insert(id, kind);
@@ -1568,7 +1580,13 @@ pub(super) fn manage_spies(
             && best.is_none_or(|(_, id, _, _)| offers.get(&id) == Some(&rewards::Reward::Cash))
         {
             reserve(state, site);
-            stage_spy(sim, view, profiles, spy, door, &detectors, state, orders);
+            if distance_sq(spy.cell, view.base_center) <= 18 * 18
+                && insertion::car_on_order(sim, rules, view, profiles, spy)
+            {
+                wait_for_pickup(spy, state, orders);
+            } else {
+                stage_spy(sim, view, profiles, spy, door, &detectors, state, orders);
+            }
             continue;
         }
         let Some((_, target_id, target_cell, target_type)) = best else {
@@ -1579,7 +1597,21 @@ pub(super) fn manage_spies(
         };
 
         if tuning.next_gen {
+            // Let a single replacement meet its ride before it walks
+            // out of pickup range. Never interrupt a dash at the door.
+            let wait = insertion::retry_by_car(view, state, target_id)
+                && distance_sq(spy.cell, view.base_center) <= 18 * 18
+                && distance_sq(spy.cell, target_cell) > 8 * 8
+                && !state.insertions.iter().any(|r| r.spy && r.target == target_id)
+                && !state.spy_goals.iter().any(|(&id, &site)| {
+                    site == target_id && view.unit(id).is_some()
+                })
+                && insertion::car_on_order(sim, rules, view, profiles, spy);
             reserve(state, target_id);
+            if wait {
+                wait_for_pickup(spy, state, orders);
+                continue;
+            }
             if detectors.iter().any(|&(dog, r)| distance_sq(dog, target_cell) <= r * r) {
                 if insertion::clear_dash(sim, view, profiles, spy.type_id, spy.cell, target_cell) {
                     orders.capture(state, spy, target_id);

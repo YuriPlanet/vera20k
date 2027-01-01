@@ -106,6 +106,51 @@ fn pickup(sim: &Simulation, v: &View, p: &Profiles, car: &Own, spy: &Own) -> boo
             && !v.contacts().any(|e| exposure(p, e, hull, car.cell, spy.cell) > 0)))
 }
 
+// Keep the last two failed foot assignments per still-useful upgrade.
+// A spy in cargo, under another owner's control, or between tasks is alive.
+// Entity IDs are unique, so revisiting the same loss cannot increment it.
+pub(super) fn remember_walks(
+    sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles,
+    state: &mut ArmyState, previous: &BTreeMap<u64, u64>,
+) {
+    for (&agent, &site) in previous {
+        if v.unit(agent).is_some() || sim.entities().get(agent).is_some()
+            || state.insertions.iter().any(|r| r.passenger == agent)
+            || retry_by_car(v, state, site)
+        {
+            continue;
+        }
+        let Some(e) = v.contact(site) else { continue };
+        if v.enemies.contains(&e.owner)
+            && p.get(e.type_id).is_some_and(|ty| ty.spyable)
+            && let Some(ty) = sim.interner().object_type(e.type_id, rules)
+            && let Some((kind, _)) = rewards::offer(sim, rules, v.owner, e.owner, ty, 0)
+            && kind != rewards::Reward::Cash
+        {
+            state.spy_goals.insert(agent, site);
+        }
+    }
+}
+
+pub(crate) fn retry_by_car(v: &View, state: &ArmyState, site: u64) -> bool {
+    state.spy_goals.iter().filter(|&(&id, &at)| at == site && v.unit(id).is_none())
+        .nth(1).is_some()
+}
+
+fn guarded(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, e: &Seen) -> bool {
+    v.contacts().any(|d| {
+        p.get(d.type_id).is_some_and(|t| t.detect_disguise)
+            && distance_sq(d.cell, e.cell) <= tactics::patrol_range(sim, rules, d).pow(2)
+    })
+}
+
+pub(super) fn car_on_order(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, spy: &Own) -> bool {
+    super::super::supply::orders(sim, v.owner).any(|(id, _)| {
+        p.get(id).is_some_and(|t| !t.flies && !t.open_topped && carrier(t, t.kind, true))
+            && tech_rides::accepts(sim, rules, id, spy.type_id)
+    })
+}
+
 // Only request a new ride if both halves of the trip can be built.
 // Reuse the launch survey. In particular, an island alone never warrants a lift.
 pub(crate) fn request_carrier(
@@ -184,6 +229,7 @@ pub(crate) fn request_carrier(
                 continue;
             }
             let distant = distance_sq(e.cell, v.base_center) > 15 * 15;
+            let mut rush = false;
             if spy {
                 let Some(target) = sim.interner().object_type(e.type_id, rules) else {
                     continue;
@@ -201,14 +247,13 @@ pub(crate) fn request_carrier(
                 {
                     continue;
                 }
-                let patrol = v.contacts().any(|d| {
-                    p.get(d.type_id).is_some_and(|t| t.detect_disguise)
-                        && distance_sq(d.cell, e.cell) <= tactics::patrol_range(sim, rules, d).pow(2)
-                });
+                let patrol = guarded(sim, rules, v, p, e);
                 let walk = reaches(sim, foot, e.cell, 4);
+                rush = walk && (patrol || retry_by_car(v, s, e.id));
                 if patrol && ty.flies
-                    || walk && (!distant || !patrol && !screened(v, p, v.base_center, e.cell))
+                    || walk && !rush && (!distant || !screened(v, p, v.base_center, e.cell))
                     || !walk && !ty.flies
+                    || rush && !patrol && s.insertions.iter().any(|r| r.spy && r.target == e.id)
                 {
                     continue;
                 }
@@ -240,11 +285,11 @@ pub(crate) fn request_carrier(
                 || !roster.can_build(sim, rules, obj)) { continue; }
             // Rank the route before the price. A car at home cannot
             // cover a channel or displace a safe flight past a screen.
-            let rank = (spy && !ty.flies, !ready, price);
+            let rank = (!(rush && !ty.flies), spy && !ty.flies, !ready, price);
             if best.is_none_or(|(old, _)| rank < old) {
                 best = Some((rank, (!ready).then_some(id)));
             }
-            break;
+            if !spy || rush { break; }
         }
     }
     best.and_then(|(_, id)| id)
@@ -740,11 +785,15 @@ pub(super) fn manage_raids(
     let mut raids = std::mem::take(&mut s.insertions);
     // The caller already removed defenders from the free pool. A local
     // alarm must not cancel boarding in an otherwise idle car.
-    let staging = enabled && !s.spy_goals.is_empty();
+    let staging = enabled && s.spy_goals.keys().any(|&id| v.unit(id).is_some());
     if (launch || staging) && frame >= s.insertion_retry && s.mode != Mode::Retreat {
         let mut riders: Vec<_> = v.own.iter().filter(|u| u.kind == Kind::Engineer
             || s.spy_goals.contains_key(&u.id)).collect();
-        riders.sort_by_key(|u| !s.spy_goals.contains_key(&u.id));
+        riders.sort_by_key(|u| {
+            let site = s.spy_goals.get(&u.id).and_then(|&id| v.contact(id));
+            let rush = site.is_some_and(|e| guarded(sim, rules, v, p, e) || retry_by_car(v, s, e.id));
+            (site.is_none(), !rush, u.id)
+        });
         for rider in riders {
             let spy = rider.disguised_as_enemy && p.get(rider.type_id).is_some_and(|t| t.spy);
             if !spy && (!launch || raids.len() >= 3) { continue; }
@@ -815,6 +864,14 @@ pub(super) fn manage_raids(
             // target on the carrier's own shore.
             let found = targets.into_iter().find_map(|e| {
                 if spy {
+                    // One retry takes a car. A second disguised spy may still
+                    // walk in when the entrance has no detector.
+                    if retry_by_car(v, s, e.id) && !guarded(sim, rules, v, p, e)
+                        && raids.iter().any(|r| r.spy && r.target == e.id)
+                        && unit_reaches(sim, p, rider, e.cell, 4)
+                    {
+                        return None;
+                    }
                     let prefer_air = !unit_reaches(sim, p, rider, e.cell, 4)
                         || (screened(v, p, rider.cell, e.cell)
                             && !can_drive(sim, rules, v, p, s, rider, e.id));

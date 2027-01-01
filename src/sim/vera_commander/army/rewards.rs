@@ -69,7 +69,7 @@ pub(crate) fn demand(
     let mut upgrades = BTreeSet::new();
     let mut cash = false;
     let mut backup = false;
-    for b in memory.objects.values().filter(|b| {
+    for (&site, b) in memory.objects.iter().filter(|(_, b)| {
         b.building
             && !b.lost
             && v.enemies.contains(&b.owner)
@@ -85,7 +85,7 @@ pub(crate) fn demand(
             cash = true;
         } else {
             upgrades.insert(kind);
-            backup |= v.contacts().any(|e| {
+            backup |= super::insertion::retry_by_car(v, state, site) || v.contacts().any(|e| {
                 p.get(e.type_id).is_some_and(|t| t.detect_disguise)
                     && distance_sq(e.cell, b.cell) <= tactics::patrol_range(sim, rules, e).pow(2)
             });
