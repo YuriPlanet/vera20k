@@ -1025,6 +1025,7 @@ fn shelter(
     view: &View,
     profiles: &Profiles,
     miner: &Own,
+    refinery: bool,
     packed: Option<&Profile>,
 ) -> Option<(u16, u16)> {
     // A Move may also be a long trip to ore. Only preserve a destination
@@ -1038,7 +1039,10 @@ fn shelter(
             let p = profiles.get(e.type_id)?;
             // Packing interrupts mining for longer than a bombing pass.
             // Even a direct strike calls for AA support, not relocation.
-            if p.airport_bound && (hull.mobile_refinery || hull.deploys_into_refinery) {
+            if refinery && p.airport_bound
+                && sim.interner().object_type(e.type_id, rules)
+                    .is_some_and(|ty| ty.category == ObjectCategory::Aircraft)
+            {
                 return None;
             }
             let radius = p.ground_range.clamp(1, 64) + 4;
@@ -1055,7 +1059,7 @@ fn shelter(
     }) {
         return None;
     }
-    if (hull.mobile_refinery || hull.deploys_into_refinery)
+    if refinery
         && can_defend_refinery(sim, rules, miner, hull, threats.iter().filter_map(
             |&(cell, radius, enemy, gun, threatens)| {
                 (threatens && distance_sq(from, cell) <= radius * radius).then_some((enemy, gun))
@@ -1200,7 +1204,7 @@ fn refinery_escape(
         }
         None
     };
-    let (rx, ry) = shelter(sim, rules, view, profiles, unit, packed)?;
+    let (rx, ry) = shelter(sim, rules, view, profiles, unit, true, packed)?;
     let order = |command| CommandEnvelope::new(view.owner, sim.session().tick(), command);
     Some(if packed.is_some() {
         vec![
@@ -1409,7 +1413,7 @@ pub(super) fn route(
         }
         let rested = sent.is_none_or(|sent| frame.saturating_sub(sent) >= REORDER_FRAMES);
         if adaptive && actively_working(harvester) && !harvester.own.invulnerable
-            && let Some(to) = shelter(sim, rules, view, profiles, harvester.own, None)
+            && let Some(to) = shelter(sim, rules, view, profiles, harvester.own, false, None)
         {
             routes.trips.remove(&id);
             groups.push(vec![CommandEnvelope::new(view.owner,sim.session().tick(),

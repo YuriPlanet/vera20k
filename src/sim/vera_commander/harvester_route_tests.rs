@@ -47,7 +47,10 @@ fn miner_site_rules(range: i32, defense: &str) -> RuleSet {
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n4=PATCH\n\
          [AircraftTypes]\n0=SORTIE\n[SORTIE]\nAirportBound=yes\nAmmo=1\nSpeed=14\nStrength=180\nCost=1000\nPrimary=Cannon\nOwner=Americans\n\
-         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n4=RIG\n[FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
+         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n4=RIG\n5=PATROL\n6=ROAD\n\
+         [PATROL]\nConsideredAircraft=yes\nAirportBound=yes\nAmmo=1\nSpeed=10\nStrength=200\nPrimary=Cannon\n\
+         [ROAD]\nAirportBound=yes\nAmmo=1\nSpeed=8\nStrength=200\nPrimary=Cannon\n\
+         [FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
          [InfantryTypes]\n0=HAND\n[HAND]\nSlaved=yes\n[PATCH]\n{defense}Strength=1000\nRefinery=yes\nUndeploysInto=RIG\nFoundation=2x2\n[RIG]\n{defense}Strength=1000\nResourceGatherer=yes\nSpeed=5\nEnslaves=HAND\nDeploysInto=PATCH\n\
          [Warheads]\n0=AP\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
@@ -2130,7 +2133,7 @@ fn miner_can_take_a_partial_escape_step_inside_a_long_range_gun(){
     world.rebuild(&sim,&rules,&profiles,false);
     let v=view::View::read_with_index(&sim,&rules,&profiles,owner,false,false,&world).unwrap();
     let u=v.unit(id).unwrap();
-    let to=super::shelter(&sim, &rules, &v, &profiles, u, None).unwrap();
+    let to=super::shelter(&sim, &rules, &v, &profiles, u, false, None).unwrap();
     assert!(to.0<u.cell.0);
 }
 
@@ -2158,6 +2161,38 @@ fn a_mobile_refinery_escapes_without_a_harvest_trip() {
         &mut Routes::default(),
     );
     assert!(commands.iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<GEMS.0)),"{commands:?}");
+}
+
+#[test]
+fn packed_mines_ignore_sorties_but_still_dodge_sustained_air_or_ground_fire() {
+    for (enemy, escape) in [("SORTIE", false), ("PATROL", true), ("ROAD", true)] {
+        let r = rules();
+        let (mut sim, owner) = arena(&r, &[ORE], &[GEMS], &[]);
+        let id = sim
+            .spawn_object("RIG", "Russians", GEMS.0, GEMS.1, 0, &r)
+            .unwrap();
+        sim.spawn_object(enemy, "Americans", 36, 31, 0, &r).unwrap();
+        let profiles = model::Profiles::new(sim.interner(), &r);
+        let mut options = tuning(true);
+        options.next_gen = true;
+        let orders = think_and_route(
+            &sim,
+            &r,
+            &profiles,
+            &options,
+            owner,
+            &mut explored_state(),
+            Dice::new(1),
+            true,
+            &mut Routes::default(),
+        );
+        assert_eq!(
+            orders.iter().flatten().any(|e| matches!(e.payload,
+            Command::Move { entity_id, target_rx, .. } if entity_id == id && target_rx < GEMS.0)),
+            escape,
+            "{enemy} {orders:?}"
+        );
+    }
 }
 
 #[test]
