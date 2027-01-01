@@ -716,8 +716,9 @@ pub(super) fn assemble(
                         }
                     });
                 if !near(s.cell, station) && (!moving || old.is_none() || departing) {
+                    let taken = strikes::claimed_water(sim, view, profiles, orders, s);
                     let Some(dest) = strikes::firing_water(s.cell, station, 5, |c| {
-                        !occupied.contains(&c)
+                        !occupied.contains(&c) && !taken.contains(&c)
                             && here(c)
                             && profiles.get(s.type_id).is_some_and(|p| {
                                 !strikes::shore_blocked(view, profiles, p, s.cell, c)

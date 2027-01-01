@@ -175,7 +175,10 @@ pub(super) fn advance(
                         .get(&u.id)
                         .filter(|o| o.kind == MOVE)
                         .map(|o| decode_cell_key(o.target));
-                    naval_station(sim, u.cell, gun.cell, goal, previous)
+                    naval_station(
+                        sim, u.cell, gun.cell, goal, previous,
+                        &strikes::claimed_water(sim, view, profiles, orders, u),
+                    )
                 } else {
                     station(sim, profiles, u, gun, moving.then_some(goal))
                         .map_or(Station::Hold, Station::Move)
@@ -288,6 +291,7 @@ fn naval_station(
     gun: (u16, u16),
     goal: (u16, u16),
     previous: Option<(u16, u16)>,
+    taken: &std::collections::BTreeSet<(u16, u16)>,
 ) -> Station {
     let Some(reach) = reach_at(sim, MovementZone::Water, escort) else {
         return Station::JoinFleet;
@@ -295,7 +299,8 @@ fn naval_station(
     let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone())) else {
         return Station::JoinFleet;
     };
-    let water = |(x, y)| map.zone_at(x, y, MovementLayer::Ground) == reach.component();
+    let water = |(x, y)| !taken.contains(&(x, y))
+        && map.zone_at(x, y, MovementLayer::Ground) == reach.component();
     let dx = i32::from(goal.0) - i32::from(gun.0);
     let dy = i32::from(goal.1) - i32::from(gun.1);
     let span = dx.abs().max(dy.abs());
@@ -487,7 +492,10 @@ pub(super) fn screen(
                 .get(&u.id)
                 .filter(|o| o.kind == MOVE)
                 .map(|o| decode_cell_key(o.target));
-            match naval_station(sim, u.cell, ship.cell, goal, previous) {
+            match naval_station(
+                sim, u.cell, ship.cell, goal, previous,
+                &strikes::claimed_water(sim, view, profiles, orders, u),
+            ) {
                 Station::Move(at) if !strikes::shore_blocked(view, profiles, p, u.cell, at) => {
                     orders.move_to_exact(state, u, at);
                 }
