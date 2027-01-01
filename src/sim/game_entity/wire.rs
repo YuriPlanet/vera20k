@@ -152,6 +152,7 @@ impl<'a> GameEntityWireRef<'a> {
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        nominal_survivor: bool,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -235,7 +236,12 @@ impl<'a> GameEntityWireRef<'a> {
             parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            seldom: save_order::SavedCold(
+                &entity.seldom,
+                hot.rearm_timer(),
+                hot.is_selected(),
+                nominal_survivor,
+            ),
             kratos_aircraft_attitude,
         }
     }
@@ -433,7 +439,9 @@ impl GameEntityWire {
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         crate::sim::combat::parasite_state::FootParasite,
+        bool,
     ) {
+        let nominal_survivor = self.seldom.3;
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
@@ -565,6 +573,7 @@ impl GameEntityWire {
             self.invulnerability,
             foot_air,
             self.parasite,
+            nominal_survivor,
         )
     }
 }
@@ -593,6 +602,7 @@ mod tests {
                 None,
                 None,
                 parasite,
+                false,
             ))
             .unwrap()
         };
@@ -613,6 +623,7 @@ mod tests {
                 _,
                 _,
                 loaded_parasite,
+                _,
             ) = restored.into_parts();
             assert_eq!(encode(&loaded, &loaded_parasite), bytes);
             (loaded, loaded_parasite)
@@ -670,12 +681,13 @@ mod tests {
                 None,
                 None,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                false,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -878,6 +890,33 @@ mod tests {
         let plain_restored: EntityStore = save_codec::deserialize(&plain_bytes).unwrap();
         assert_eq!(plain_restored.foot_air(17), None);
         assert_eq!(plain_restored.air_spatial_enter_order(17), 17);
+        assert_eq!(save_codec::serialize(&plain_restored).unwrap(), plain_bytes);
+    }
+
+    #[test]
+    fn nominal_survivor_round_trips_through_the_entity_store_column() {
+        use crate::sim::entity_store::EntityStore;
+
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "E1", "Americans", 8, 8));
+        assert!(!store.nominal_survivor(17));
+        assert!(!store.get(17).unwrap().has_attachments());
+
+        store.set_nominal_survivor_for_test(17, true);
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert!(restored.nominal_survivor(17));
+        assert!(restored.nominal_survivor_at(restored.slot_of(17).unwrap()));
+        // A nominal-survivor-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
+
+        // An unwritten row stays clear through a round trip.
+        let mut plain = EntityStore::new();
+        plain.insert(GameEntity::test_default(17, "E1", "Americans", 8, 8));
+        let plain_bytes = save_codec::serialize(&plain).unwrap();
+        let plain_restored: EntityStore = save_codec::deserialize(&plain_bytes).unwrap();
+        assert!(!plain_restored.nominal_survivor(17));
         assert_eq!(save_codec::serialize(&plain_restored).unwrap(), plain_bytes);
     }
 }

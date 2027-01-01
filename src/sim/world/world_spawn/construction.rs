@@ -64,11 +64,12 @@ pub(crate) fn is_evacuation_civilian(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    entities.get(id).is_some_and(|entity| {
-        entity.category().is_infantry()
-            && !entity.is_nominal_survivor()
-            && entity_object_type(interner, entity, rules).is_some_and(|object| object.civilian)
-    })
+    !entities.nominal_survivor(id)
+        && entities.get(id).is_some_and(|entity| {
+            entity.category().is_infantry()
+                && entity_object_type(interner, entity, rules)
+                    .is_some_and(|object| object.civilian)
+        })
 }
 
 pub(super) fn construct_runtime_techno<'k>(

@@ -315,11 +315,6 @@ impl GameEntity {
         self.stable_id = stable_id;
     }
 
-    /// Supply the building crew producer's retained marker in a UI fixture.
-    pub fn mark_nominal_survivor_for_test(&mut self) {
-        self.mark_nominal_survivor();
-    }
-
     pub fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
         self.seldom.native_unique_id = native_unique_id;
     }

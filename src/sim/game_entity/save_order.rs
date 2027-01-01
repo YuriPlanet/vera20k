@@ -38,6 +38,7 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
 struct Columns {
     rearm: RearmTimer,
     selected: bool,
+    nominal_survivor: bool,
 }
 
 // A standalone cold record has no enclosing row to update.
@@ -91,19 +92,45 @@ impl<'de> Deserialize<'de> for RearmSlot {
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool);
+/// The nominal-survivor column value at the `Seldom` field's position.
+/// Serializes the enclosing row's value; deserializes `bool` directly,
+/// as [`SelectionSlot`] does, so the traced layout keeps the original
+/// `nominal_survivor` name and type.
+#[derive(Clone, Debug, Default)]
+pub(super) struct NominalSurvivorSlot;
+
+impl Serialize for NominalSurvivorSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .nominal_survivor
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NominalSurvivorSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let nominal_survivor = bool::deserialize(deserializer)?;
+        read_column(|row| row.nominal_survivor = nominal_survivor);
+        Ok(Self)
+    }
+}
+
+pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool, pub bool);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let columns = Columns {
             rearm: self.1,
             selected: self.2,
+            nominal_survivor: self.3,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool);
+pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool, pub bool);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -111,7 +138,12 @@ impl<'de> Deserialize<'de> for LoadedCold {
             scoped(cell, Some(Columns::default()), || {
                 let cold = Box::<Seldom>::deserialize(deserializer)?;
                 let row = cell.get().expect("active entity row");
-                Ok(Self(cold, row.rearm, row.selected))
+                Ok(Self(
+                    cold,
+                    row.rearm,
+                    row.selected,
+                    row.nominal_survivor,
+                ))
             })
         })
     }

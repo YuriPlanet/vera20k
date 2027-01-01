@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// Whether the object is a nominal survivor.
+    #[inline]
+    pub fn nominal_survivor(&self) -> bool {
+        self.store.nominal_survivor_at(self.slot)
+    }
 }
 
 impl EntityStore {

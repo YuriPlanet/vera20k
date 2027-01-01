@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    nominal_survivor: bool,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -185,7 +186,7 @@ pub(super) fn hash_entity(
         // that outlived its killing blow.
         0x6e0_u32.hash(hasher);
     }
-    if entity.is_nominal_survivor() {
+    if nominal_survivor {
         //Infantry CRC521CE5..521CEE includes its retained6D9 byte.
         0x6d9_u32.hash(hasher);
     }

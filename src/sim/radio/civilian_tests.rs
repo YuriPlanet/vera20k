@@ -62,11 +62,10 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
             .spawn_object_with_overlay_registry("CIV1", "Americans", 13, 15, 0, rules, &registry)
             .expect("civilian");
         if survivor {
-            sim.substrate
+            assert!(sim
+                .substrate
                 .entities
-                .get_mut(man)
-                .unwrap()
-                .mark_nominal_survivor_for_test();
+                .set_nominal_survivor_for_test(man, true));
         }
         // A real Gate owner opens it and retains its hold. The transport
         // contact, mission, navigation and paid head below have no fixture writes.

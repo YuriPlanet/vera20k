@@ -56,6 +56,7 @@ mod parasite;
 mod rare_links;
 mod low_bridge_tube;
 mod mut_views;
+mod nominal_survivor;
 mod records;
 mod rest;
 mod rocking;
@@ -222,6 +223,11 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Nominal-survivor identity (Infantry+6D9), slot-aligned with
+    /// `slots.ids()`. A dense value column: `false` is a real value,
+    /// `insert` installs it and a load transfers the wire's value by
+    /// move.
+    nominal_survivor: Vec<bool>,
 }
 
 /// Only the entity store decides which mutations affect each reader.
