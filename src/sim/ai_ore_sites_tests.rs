@@ -16,7 +16,7 @@ fn ore_rules() -> RuleSet {
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nAIBaseSpacing=1\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=OIL\n4=OUTPOST\n[OUTPOST]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nUnitRepair=yes\nFoundation=2x2\n[OIL]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nFoundation=2x2\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=OIL\n4=OUTPOST\n5=RELAY\n6=DECOR\n[RELAY]\nStrength=500\nBaseNormal=yes\nFoundation=2x2\n[DECOR]\nStrength=500\nBaseNormal=no\nFoundation=2x2\n[OUTPOST]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nUnitRepair=yes\nFoundation=2x2\n[OIL]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nFoundation=2x2\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n{}",
@@ -620,4 +620,14 @@ fn arriving_refinery_keeps_its_space_while_a_factory_finishes() {
     assert!(!reserved(160, "GAWEAP", (22, 30)));
     assert!(!reserved(160, "GAREFN", (50, 30)));
     assert!(!reserved(280, "GAWEAP", (50, 30)));
+}
+
+#[test]
+fn a_surviving_build_radius_keeps_an_outlying_field_available() {
+    let rules = ore_rules();
+    for (building, available) in [("RELAY", true), ("DECOR", false)] {
+        let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(54, 32)]);
+        sim.spawn_object(building, "Russians", 47, 32, 0, &rules).unwrap();
+        assert_eq!(ore_site(&sim, &rules, owner).is_some(), available, "{building}");
+    }
 }

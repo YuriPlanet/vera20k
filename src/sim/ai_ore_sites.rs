@@ -122,6 +122,7 @@ impl OreSites {
     /// The ore around `owner`'s standing construction yards; `None` without one.
     pub(crate) fn read(world: &OreWorld<'_>, owner: InternedId) -> Option<Self> {
         let mut yards = Vec::new();
+        let mut extensions = Vec::new();
         let mut refineries = Vec::new();
         let mut buildings = Vec::new();
         for slot in world.entities.live_slots() {
@@ -148,9 +149,22 @@ impl OreSites {
                 // Its build radius extends to legal ground on either side.
                 let base_level = ty.construction_yard.then(|| level(world.terrain, cell.0, cell.1));
                 yards.push((cell, base_level));
+            } else if ty.base_normal {
+                extensions.push(cell);
             }
             if crate::sim::commander_bridge::is_refinery(world.rules, ty) {
                 refineries.push(cell);
+            }
+        }
+        // A lost construction yard need not end the build radius of the
+        // buildings left behind. Cover remote providers once, keeping the
+        // existing yard search cheap in a dense main base. The final
+        // footprint and adjacency checks still decide legality.
+        for (x, y) in extensions {
+            if !yards.iter().any(|&((cx, cy), _)| {
+                (cx - x).abs().max((cy - y).abs()) <= SITE_REACH / 2
+            }) {
+                yards.push(((x, y), Some(level(world.terrain, x, y))));
             }
         }
         if yards.is_empty() {
