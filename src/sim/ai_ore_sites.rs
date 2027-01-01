@@ -378,7 +378,7 @@ impl OreSites {
     // A captured build anchor may only reach the edge of a field. Count
     // longer trips at half value if they serve the same ground and shorten
     // the haul. This never expands the area claimed for a future MCV.
-    fn outpost_bonus(&self, center: (i32, i32), zones: &ZoneMap) -> i64 {
+    fn outpost_value(&self, center: (i32, i32), zones: &ZoneMap) -> i64 {
         const OUTER: i32 = 12;
         let (cx, cy) = center;
         let nearby = |&(x, y): &(i32, i32)| {
@@ -390,16 +390,21 @@ impl OreSites {
             .yards
             .iter()
             .any(|(pos, level)| level.is_none() && nearby(pos))
-            || self.refineries.iter().any(nearby)
         {
             return 0;
         }
         let zone_at = |x: i32, y: i32| zones.zone_at(x as u16, y as u16, MovementLayer::Ground);
         let zone = zone_at(cx, cy);
-        if zone == ZONE_INVALID {
+        // An existing dock on the far bank cannot serve this site. A
+        // blocked center gives no evidence that it is on a different bank.
+        let serves = |&(x, y): &(i32, i32)| {
+            let other = zone_at(x, y);
+            other == ZONE_INVALID || other == zone
+        };
+        if zone == ZONE_INVALID || self.refineries.iter().any(|pos| nearby(pos) && serves(pos)) {
             return 0;
         }
-        let mut local = false;
+        let mut local = 0;
         let mut extra = 0;
         for y in (cy - OUTER).max(self.y0)..=(cy + OUTER).min(self.y0 + self.height - 1) {
             let row = (y - self.y0) as usize * (self.width + 1) as usize;
@@ -414,16 +419,25 @@ impl OreSites {
                     continue;
                 }
                 if d2 <= ORE_RADIUS.pow(2) {
-                    local = true;
-                } else if self.refineries.iter().all(|&(rx, ry)| {
-                    let old = i64::from(rx - x).pow(2) + i64::from(ry - y).pow(2);
-                    old.isqrt() > i64::from(d2.isqrt() + 3)
-                }) {
+                    local += worth;
+                } else if self
+                    .refineries
+                    .iter()
+                    .filter(|pos| serves(pos))
+                    .all(|&(rx, ry)| {
+                        let old = i64::from(rx - x).pow(2) + i64::from(ry - y).pow(2);
+                        old.isqrt() > i64::from(d2.isqrt() + 3)
+                    })
+                {
                     extra += worth;
                 }
             }
         }
-        if local { extra / 2 } else { 0 }
+        if local > 0 && extra > 0 {
+            local + extra / 2
+        } else {
+            0
+        }
     }
 
     /// The sites for a `foundation` (width, height) whose middle lies within
@@ -530,7 +544,9 @@ impl OreSites {
                         && goal.is_none()
                         && let Some(zones) = outpost_zones
                     {
-                        value += self.outpost_bonus(center, zones);
+                        // Other anchors may reach ore across the water. Do
+                        // not add it to the field served from this bank.
+                        value = value.max(self.outpost_value(center, zones));
                     }
                     if value < min_value {
                         continue;

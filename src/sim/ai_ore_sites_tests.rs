@@ -471,7 +471,7 @@ fn captured_build_area_counts_only_reachable_unserved_fringe_ore() {
             )
             .unwrap()
         };
-        assert_eq!(read(&sim).outpost_bonus(center, &ground), 0);
+        assert_eq!(read(&sim).outpost_value(center, &ground), 0);
         sim.spawn_object(kind, "Russians", 42, 32, 0, &rules)
             .unwrap();
         let legal = ore_site(&sim, &rules, owner).expect("the outpost can serve this field");
@@ -492,8 +492,8 @@ fn captured_build_area_counts_only_reachable_unserved_fringe_ore() {
             "production must accept the placement opportunity"
         );
         assert!(sites.value_at(center) < super::SITE_MIN_VALUE);
-        let bonus = sites.outpost_bonus(center, &ground);
-        assert!(bonus >= super::SITE_MIN_VALUE);
+        let worth = sites.outpost_value(center, &ground);
+        assert!(worth >= super::SITE_MIN_VALUE);
         let split = ZoneMap::new(
             (0..64 * 64)
                 .map(|i| if i % 64 >= 54 { 2 } else { 1 })
@@ -502,7 +502,7 @@ fn captured_build_area_counts_only_reachable_unserved_fringe_ore() {
             64,
             64,
         );
-        assert_eq!(sites.outpost_bonus(center, &split), 0);
+        assert_eq!(sites.outpost_value(center, &split), 0);
         let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let score = |goal, zones| {
             sites
@@ -511,16 +511,31 @@ fn captured_build_area_counts_only_reachable_unserved_fringe_ore() {
                 .find(|c| c.center == center)
                 .map(|c| c.value)
         };
-        assert_eq!(
-            score(None, Some(&ground)),
-            Some(sites.value_at(center) + bonus)
-        );
+        assert_eq!(score(None, Some(&ground)), Some(worth));
         assert_eq!(score(None, None), None);
         assert_eq!(score(Some((45, 31)), Some(&ground)), None);
 
-        sim.spawn_object("GAREFN", "Russians", 49, 28, 0, &rules)
+        // Another owned shore has ore inside the seven-cell circle.
+        // Its ore must not inflate this offer, nor may its refinery cancel it.
+        let banks = ZoneMap::new(
+            (0..64 * 64)
+                .map(|i| if i / 64 <= 28 { 2 } else { 1 })
+                .collect(),
+            None,
+            64,
+            64,
+        );
+        sim.spawn_object(kind, "Russians", 42, 24, 0, &rules)
             .unwrap();
-        assert_eq!(read(&sim).outpost_bonus(center, &ground), 0);
+        place_tiberium_on_map(&mut sim, (46, 26), ResourceType::Ore, 11);
+        let both = read(&sim);
+        assert!(both.value_at(center) > sites.value_at(center));
+        assert_eq!(both.outpost_value(center, &banks), worth);
+        sim.spawn_object("GAREFN", "Russians", 48, 24, 0, &rules)
+            .unwrap();
+        let served = read(&sim);
+        assert_eq!(served.outpost_value(center, &ground), 0);
+        assert_eq!(served.outpost_value(center, &banks), worth);
     }
 }
 
