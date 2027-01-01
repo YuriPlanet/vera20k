@@ -401,6 +401,12 @@ macro_rules! define_snapshot_envelopes {
                 $t_name: $t_ref,
             )*
         }
+
+        /// Fields written after `manager_stores`; legacy-layout conversion
+        /// appends the manager block before their missing-byte fills.
+        const SNAPSHOT_TAIL_FIELDS: &[&str] = &[
+            $(stringify!($t_name)),*
+        ];
     };
 }
 
