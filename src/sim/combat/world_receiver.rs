@@ -4087,7 +4087,7 @@ fn emit_detonation_anim(
 /// tail runs, and every cluster (the last included) draws its successor
 /// around the impact, `RandomRanged(0x100, 0x200)` plus one raw draw. An
 /// `Airburst=` bullet detonates once and draws nothing, as does a death
-/// weapon's bare `DetonateAtCoord` (`ProjectileDetonationReason::DeathWeapon`)
+/// weapon's bare `DetonateAtCoord` (`crate::sim::projectile::ProjectileDetonationReason::DeathWeapon`)
 /// and (VERA-internal, never in retail) a weapon that names no BulletType.
 ///
 /// The selected animation constructs synchronously inside the tail, so its
@@ -4147,6 +4147,47 @@ pub(crate) fn commit_projectiles(
         let outer_shot = run
             .shot
             .replace(ModuleShot::of(detonation, represented_bullet));
+        // Phobos `BulletClass_Logics_DetonateOnAllMapObjects` (hook
+        // `0x4690C1`, `Ext/Bullet/Hooks.DetonateLogics.cpp:80..214`): a real
+        // bullet with this warhead detonates on every eligible map object and
+        // returns without its ordinary cluster body.
+        if rules.phobos()
+            && warhead.detonate_on_all_map_objects
+            && warhead.detonate_on_all_map_objects_affects_target
+                != crate::rules::phobos_crit::AffectedTarget::NONE
+            && warhead.detonate_on_all_map_objects_affects_house
+                != crate::rules::phobos_shields::AffectedHouse::NONE
+            && matches!(
+                detonation.reason,
+                crate::sim::projectile::ProjectileDetonationReason::ReachedTarget
+                    | crate::sim::projectile::ProjectileDetonationReason::Fuse
+                    | crate::sim::projectile::ProjectileDetonationReason::Collision
+                    | crate::sim::projectile::ProjectileDetonationReason::TargetExpired
+            )
+        {
+            apply_detonate_on_all_map_objects(
+                world,
+                run,
+                rules,
+                overlay_registry,
+                detonation,
+                warhead,
+                &mut emit,
+                &mut under_attack_events,
+            );
+            run.shot = outer_shot;
+            if represented_bullet
+                && let Some(event) = ModuleEvent::detonated(
+                    &world.trigger_runtime,
+                    &world.interner,
+                    rules,
+                    detonation,
+                )
+            {
+                world.raise_module_event(rules, run.effects(), event);
+            }
+            continue;
+        }
         for _ in 0..clusters {
             let clustered = world.projectiles.current_detonation(ProjectileDetonation {
                 impact: coordinate,
@@ -4366,6 +4407,144 @@ pub(crate) fn commit_projectiles(
         #[cfg(any(test, feature = "test-support"))]
         damage_events: emit.damage_events,
         under_attack_events,
+    }
+}
+
+/// Phobos `DetonateOnAllMapObjects` (`Ext/Bullet/Hooks.DetonateLogics.cpp:80..214`):
+/// run one nested in-place detonation of the bullet's warhead on every
+/// eligible map object. Eligible types follow the native category order
+/// (Aircraft, Building, Infantry, Unit), or the `AffectTypes` list's order;
+/// `IgnoreTypes`, `RequireVerses`, `AffectsHouse` and `Full` are honored.
+#[allow(clippy::too_many_arguments)]
+fn apply_detonate_on_all_map_objects(
+    world: &mut Simulation,
+    run: &mut ReceiverRun<'_>,
+    rules: &RuleSet,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    detonation: &ProjectileDetonation,
+    warhead: &WarheadType,
+    emit: &mut CombatEmit,
+    under_attack_events: &mut Vec<UnderAttackEvent>,
+) {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::phobos_crit::AffectedTarget;
+    let source_house = receiver_helpers::detonation_source_house(
+        &world.substrate.entities,
+        &world.projectiles,
+        detonation,
+        rules,
+    );
+    let affects_target = warhead.detonate_on_all_map_objects_affects_target;
+    let category_allowed = |category: EntityCategory| match category {
+        EntityCategory::Aircraft => affects_target.contains(AffectedTarget::AIRCRAFT),
+        EntityCategory::Structure => affects_target.contains(AffectedTarget::BUILDING),
+        EntityCategory::Infantry => affects_target.contains(AffectedTarget::INFANTRY),
+        EntityCategory::Unit => affects_target.contains(AffectedTarget::UNIT),
+    };
+    let mut targets: Vec<u64> = Vec::new();
+    if !warhead.detonate_on_all_map_objects_affect_types.is_empty() {
+        for type_name in &warhead.detonate_on_all_map_objects_affect_types {
+            for (_, entity, _) in world.substrate.entities.iter_with_core() {
+                if !category_allowed(entity.category()) {
+                    continue;
+                }
+                let matches = world
+                    .interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.id.eq_ignore_ascii_case(type_name));
+                if matches && !targets.contains(&entity.stable_id()) {
+                    targets.push(entity.stable_id());
+                }
+            }
+        }
+    } else {
+        for category in [
+            EntityCategory::Aircraft,
+            EntityCategory::Structure,
+            EntityCategory::Infantry,
+            EntityCategory::Unit,
+        ] {
+            if !category_allowed(category) {
+                continue;
+            }
+            for (_, entity, _) in world.substrate.entities.iter_with_core() {
+                if entity.category() == category {
+                    targets.push(entity.stable_id());
+                }
+            }
+        }
+    }
+    for target_id in targets {
+        let Some((entity, status)) = world.substrate.entities.get_with_status(target_id) else {
+            continue;
+        };
+        let core_alive = world.substrate.entities.is_live_on_map(target_id);
+        if !core_alive
+            || status.in_limbo()
+            || !status.is_object_alive()
+            || entity.sinking().is_active()
+        {
+            continue;
+        }
+        let Some(object) = world.interner.object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if warhead
+            .detonate_on_all_map_objects_ignore_types
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&object.id))
+        {
+            continue;
+        }
+        if let Some(house) = source_house
+            && !crate::sim::combat::can_target_house(
+                warhead.detonate_on_all_map_objects_affects_house,
+                house,
+                entity.owner(),
+                &world.houses,
+                &world.house_alliances,
+                &world.interner,
+            )
+        {
+            continue;
+        }
+        if warhead.detonate_on_all_map_objects_require_verses {
+            let armor = crate::sim::shield::warhead_versus_armor(entity, rules, warhead, object);
+            let verses = warhead.interaction(armor).multiplier();
+            let nonzero = if rules.ares() {
+                f64::from_bits(verses.bits()) != 0.0
+            } else {
+                super::damage::kernel::apply_warhead_damage(
+                    100,
+                    warhead.cell_spread_f64,
+                    warhead.percent_at_max_f64,
+                    verses,
+                    0,
+                    world.session.no_damage(),
+                    rules.combat_damage.max_damage,
+                ) != 0
+            };
+            if !nonzero {
+                continue;
+            }
+        }
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            world.map.resolved_terrain.as_ref(),
+        );
+        let nested = ProjectileDetonation {
+            projectile_id: target_id,
+            source_id: detonation.source_id,
+            target: ProjectileTarget::Entity(target_id),
+            impact: ProjectileCoord::new(coord.x, coord.y, coord.z),
+            payload: detonation.payload,
+            reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
+        };
+        let commit = commit_projectiles(world, run, &[nested], rules, overlay_registry);
+        emit.damage_events.extend(commit.damage_events);
+        emit.effects.append(commit.effects);
+        under_attack_events.extend(commit.under_attack_events);
     }
 }
 

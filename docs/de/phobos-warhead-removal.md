@@ -60,7 +60,7 @@ TransactMoney.Display.Offset=0,0       ; zwei Ganzzahlen
 ```
 
 - `ChangeOwner=yes` überträgt jedes Ziel an die Schussfraktion; `SetAsMindControl=yes` setzt zusätzlich das zieleigene Gedankenkontroll-Flag und kann den `MindControlAnim`-Ring abspielen. Bereits kontrollierte Ziele und bei der Kontrollform psychisch immune Ziele lehnen die Änderung ab.
-- `BuildingSell=yes` startet den Verkaufsbefehl der KI, `IgnoreUnsellable=yes` überspringt die Verkaufsprüfung. `BuildingUndeploy=yes` verlangt `UndeploysInto`, setzt nach den Original-Auspackbedingungen das Archivziel auf die Gebäudezelle (bei Fundamenten über 2 Feldern um eins versetzt) und verkauft mit dem KI-Befehl. `BuildingUndeploy.Leave` wird gelesen, die genaue bedrohungsgewichtete Rückzugssuche ist aber noch nicht portiert; die Gebäudezelle bleibt das Ziel.
+- `BuildingSell=yes` startet den Verkaufsbefehl der KI, `IgnoreUnsellable=yes` überspringt die Verkaufsprüfung. `BuildingUndeploy=yes` verlangt `UndeploysInto`, setzt nach den Original-Auspackbedingungen das Archivziel auf die Gebäudezelle (bei Fundamenten über 2 Feldern um eins versetzt) und verkauft mit dem KI-Befehl. `BuildingUndeploy.Leave` ersetzt dieses Ziel durch die bedrohungsgewichtete Phobos-Rückzugszelle: Kosten bewaffneter nicht verbündeter Einheiten im Umkreis von 20 Feldern werden in 16 Richtungen gewichtet, die stärkste Richtung (oder eine Zufallsrichtung ohne Bedrohung) gewählt, 14 Felder versetzt und ein passierbares `width + 2`-mal-`height + 2`-Fundament für die ausgepackte Einheit gesucht.
 - `PreventCrewEscape=yes` verhindert die Freigabe von Besatzung beim Töten; `PreventPassengerEscape=yes` tötet Passagiere beim Fahrzeugtod statt sie freizugeben; `PreventOccupantEscape=yes` tötet die Gebäudebesatzung vor der Zerstörung.
 - `PenetratesIronCurtain` lässt Schaden durch den Eisernen Vorhang, `PenetratesForceShield` durch das Kraftfeld, wobei der ungesetzte zweite Wert den ersten erbt. Bei negativem Schaden erzwingt ein ausdrückliches `no` Unverwundbarkeit; ungesetzte Schlüssel behalten das Originalverhalten.
 - `Taunt=yes` setzt bei einem überlebenden Ziel ohne Ares-Fahrertod die Mission auf Angriff des Schützen.
@@ -108,6 +108,31 @@ MergeBuildingDamage=no           ; boolesch
 - `Reveal` mit positivem Wert deckt das Gebiet für den aktuellen Spieler auf (wenn er die Schussfraktion kontrolliert oder verbündet ist); negativ deckt es die ganze Karte für die Schussfraktion auf.
 - `MergeBuildingDamage` fasst die mehrfachen Zelltreffer eines Gebäudes zu einem Treffer mit Distanz 0 zusammen, skaliert mit den CellSpread-Distanzfaktoren.
 
+## Rückkehr-Warheads und kartenweite Detonation
+
+```ini
+[SOMEWARHEAD]
+ReturnWarhead=                         ; WarheadType, optional
+ReturnWarhead.Damage=0                 ; Ganzzahl
+ReturnWarhead.Chance=1.0               ; Gleitkommazahl
+ReturnWarhead.FullDetonation=yes       ; boolesch, Standard yes
+ReturnWarhead.AffectsTarget=all        ; AffectedTarget
+ReturnWarhead.AffectsHouse=all         ; AffectedHouse
+
+[CombatDamage]
+ReturnWarhead.ApplyChancePerTarget=no  ; boolesch, Standard no
+DetonateOnAllMapObjects=no             ; boolesch, Standard no
+DetonateOnAllMapObjects.Full=yes       ; boolesch, Standard yes
+DetonateOnAllMapObjects.RequireVerses=no ; boolesch, Standard no
+DetonateOnAllMapObjects.AffectsTarget= ; alter Alias .AffectTargets
+DetonateOnAllMapObjects.AffectsHouse=  ; alter Alias .AffectHouses
+DetonateOnAllMapObjects.AffectTypes=   ; TechnoType-Liste
+DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType-Liste
+```
+
+- `ReturnWarhead` detoniert nach einem Treffer den genannten Warhead am ursprünglichen Schützen; `Chance` entscheidet pro Ziel bei `[CombatDamage] ReturnWarhead.ApplyChancePerTarget=yes`, sonst mit einem gemeinsamen Wurf je Detonation. `FullDetonation=yes` führt eine volle Detonation aus, `no` sendet ein Flächenschadenereignis; `AffectsTarget` und `AffectsHouse` filtern die Opferseite.
+- `DetonateOnAllMapObjects=yes` lässt ein echtes Geschoss seinen Warhead an jedem geeigneten Objekt der Karte detonieren und überspringt den normalen Cluster-Rumpf. Es verlangt nicht-`None`-Werte für `AffectsTarget` und `AffectsHouse`; `AffectTypes` läuft die Typenliste ab (kategoriegefiltert in der Reihenfolge Aircraft, Building, Infantry, Unit), `IgnoreTypes` und `RequireVerses` filtern Ziele. `Full` wird gelesen, aber beide Formen nutzen derzeit den verschachtelten Empfänger-Detonationspfad; ein nicht-vollständiger Treffer durchläuft daher weiterhin den vollen Empfänger- und Pro-Ziel-Durchgang. Verschachtelte Detonationen sind gegen Rekursion markiert.
+
 ## Native Stellen
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit` (`Ext/WarheadType/Detonate.cpp`) führt `RemoveMindControl` und `RemoveDisguise` vor Schild-, AttachEffect- und Crit-Blöcken aus.
@@ -134,3 +159,5 @@ MergeBuildingDamage=no           ; boolesch
 - `sim/world/infantry_death.rs`: `NotHuman.DeathSequence`.
 - `sim/world/shroud_refresh.rs`: `Reveal` für Gebiet und ganze Karte.
 - `sim/combat/world_receiver.rs`, `sim/combat/combat_aoe.rs`: `KillWeapon`, `AffectsUnderground` und `MergeBuildingDamage`; `sim/game_entity/type_conversion.rs`: `ConvertN` nutzt die Typkonvertierung wieder.
+- `sim/combat/crit.rs`: `BuildingUndeploy.Leave`-Rückzugssuche und `ReturnWarhead`.
+- `sim/combat/world_receiver.rs`: `DetonateOnAllMapObjects`-Kartendetonation.

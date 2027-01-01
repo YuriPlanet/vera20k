@@ -1657,3 +1657,49 @@ fn phobos_transact_money_moves_credits_for_the_firing_house() {
         .available_money();
     assert_eq!(after - before, 250);
 }
+
+/// Phobos `ReturnWarhead`: a non-full return hit sends damage back to the
+/// firer using the referenced warhead.
+#[test]
+fn phobos_return_warhead_hits_the_firer() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "ReturnWarhead=RWH\nReturnWarhead.Damage=10\nReturnWarhead.FullDetonation=no\n",
+        "",
+        "[Warheads]\n1=RWH\n[RWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        "Russians",
+    );
+    let before = health(&sim, firer);
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert!(
+        health(&sim, firer) < before,
+        "the return warhead damages the original firer"
+    );
+}
+
+#[test]
+fn phobos_detonate_on_all_map_objects_hits_distant_enemy_units() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         DetonateOnAllMapObjects=yes\nDetonateOnAllMapObjects.Full=no\n\
+         DetonateOnAllMapObjects.AffectsTarget=units\n\
+         DetonateOnAllMapObjects.AffectsHouse=enemies\n",
+        "",
+        "",
+        "Russians",
+    );
+    let distant = sim
+        .spawn_object("TARGET", "Russians", 28, 28, 0, &rules)
+        .expect("distant target");
+    let firer_before = health(&sim, firer);
+    let target_before = health(&sim, target);
+    let distant_before = health(&sim, distant);
+    shoot(&mut sim, &rules, "WH", firer, target, 100);
+    assert!(
+        health(&sim, distant) < distant_before,
+        "all-map detonation damages a distant enemy unit outside CellSpread"
+    );
+    assert!(health(&sim, target) < target_before);
+    assert_eq!(health(&sim, firer), firer_before, "allies are not affected");
+}

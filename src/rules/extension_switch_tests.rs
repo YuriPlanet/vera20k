@@ -1263,6 +1263,31 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
     assert!(wh.convert_pairs.is_empty());
     assert_eq!(wh.reveal, 0);
     assert_eq!(wh.merge_building_damage, None);
+    assert_eq!(wh.return_warhead, None);
+    assert_eq!(wh.return_warhead_damage, 0);
+    assert_eq!(wh.return_warhead_chance, 1.0);
+    assert!(wh.return_warhead_full_detonation);
+    assert_eq!(
+        wh.return_warhead_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::ALL
+    );
+    assert_eq!(
+        wh.return_warhead_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::ALL
+    );
+    assert!(!wh.detonate_on_all_map_objects);
+    assert!(wh.detonate_on_all_map_objects_full);
+    assert!(!wh.detonate_on_all_map_objects_require_verses);
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::NONE
+    );
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::NONE
+    );
+    assert!(wh.detonate_on_all_map_objects_affect_types.is_empty());
+    assert!(wh.detonate_on_all_map_objects_ignore_types.is_empty());
     assert!(!stock.mind_control.remove_mind_control_silent);
     assert!(!stock.mind_control.mind_control_permanent_replace_silent);
 
@@ -1292,7 +1317,18 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
          KillWeapon.OnFirer.AffectsHouse=allies\nKillWeapon.OnFirer.AffectsTarget=buildings\n\
          AffectsUnderground=yes\n\
          Convert0.From=E1,INIT\nConvert0.To=ENGINEER\nConvert0.AffectsHouse=enemies\n\
-         Convert1.To=GHOST\nConvert1.AffectsHouse=allies\nReveal=3\nMergeBuildingDamage=yes\n",
+         Convert1.To=GHOST\nConvert1.AffectsHouse=allies\nReveal=3\nMergeBuildingDamage=yes\n\
+         ReturnWarhead=RWH\nReturnWarhead.Damage=75\nReturnWarhead.Chance=0.25\n\
+         ReturnWarhead.FullDetonation=no\nReturnWarhead.AffectsTarget=units\n\
+         ReturnWarhead.AffectsHouse=enemies\n\
+         DetonateOnAllMapObjects=yes\nDetonateOnAllMapObjects.Full=no\n\
+         DetonateOnAllMapObjects.RequireVerses=yes\n\
+         DetonateOnAllMapObjects.AffectTargets=infantry,units\n\
+         DetonateOnAllMapObjects.AffectsTarget=units\n\
+         DetonateOnAllMapObjects.AffectHouses=enemies\n\
+         DetonateOnAllMapObjects.AffectsHouse=allies\n\
+         DetonateOnAllMapObjects.AffectTypes=E1,HTNK\n\
+         DetonateOnAllMapObjects.IgnoreTypes=DOG\n",
     );
     assert!(configured.phobos());
     let wh = configured.warhead("WH").expect("phobos warhead");
@@ -1356,6 +1392,34 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
     assert!(wh.convert_pairs[1].from_types.is_empty());
     assert_eq!(wh.reveal, 3);
     assert_eq!(wh.merge_building_damage, Some(true));
+    assert_eq!(wh.return_warhead.as_deref(), Some("RWH"));
+    assert_eq!(wh.return_warhead_damage, 75);
+    assert_eq!(wh.return_warhead_chance, 0.25);
+    assert!(!wh.return_warhead_full_detonation);
+    assert_eq!(
+        wh.return_warhead_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("units").unwrap()
+    );
+    assert_eq!(
+        wh.return_warhead_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("enemies").unwrap()
+    );
+    assert!(wh.detonate_on_all_map_objects);
+    assert!(!wh.detonate_on_all_map_objects_full);
+    assert!(wh.detonate_on_all_map_objects_require_verses);
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("units").unwrap()
+    );
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("allies").unwrap()
+    );
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affect_types,
+        vec!["E1", "HTNK"]
+    );
+    assert_eq!(wh.detonate_on_all_map_objects_ignore_types, vec!["DOG"]);
     assert_eq!(wh.remove_mind_control_silent, None);
     assert!(configured.mind_control.remove_mind_control_silent);
     assert!(

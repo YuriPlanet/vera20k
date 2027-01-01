@@ -60,7 +60,7 @@ TransactMoney.Display.Offset=0,0       ; 二维整数偏移
 ```
 
 - `ChangeOwner=yes` 把每目标的所有权交给开火方；`SetAsMindControl=yes` 同时写入单位级心控标记，并可按 `MindControlAnim` 播放心控环动画。目标已被心控或（设为心控时）免疫心灵控制则拒绝。
-- `BuildingSell=yes` 让建筑按电脑命令开始出售流程，`IgnoreUnsellable=yes` 跳过可售检查；`BuildingUndeploy=yes` 要求建筑有 `UndeploysInto`，在满足原版卸载条件后把目标格设到建筑自身格（宽/高超过 2 时偏移一格）并按电脑命令出售。`BuildingUndeploy.Leave` 已读取，但精确的威胁加权撤退搜索尚未移植，目前仍使用建筑自身格。
+- `BuildingSell=yes` 让建筑按电脑命令开始出售流程，`IgnoreUnsellable=yes` 跳过可售检查；`BuildingUndeploy=yes` 要求建筑有 `UndeploysInto`，在满足原版卸载条件后把目标格设到建筑自身格（宽/高超过 2 时偏移一格）并按电脑命令出售。`BuildingUndeploy.Leave` 改为计算 Phobos 威胁加权撤退格：统计 20 格内非盟友且有武器单位的造价并按 16 方向加权，选择威胁最高方向（无威胁时随机），向反方向偏移 14 格并为卸载后的单位寻找 `width + 2` 乘 `height + 2` 的可通行落脚点。
 - `PreventCrewEscape=yes` 让击杀该单位的命中不释放乘员；`PreventPassengerEscape=yes` 在载具死亡时直接杀死乘客而不是释放；`PreventOccupantEscape=yes` 在建筑被毁时先杀死驻军。
 - 对铁幕/力场所护目标，`PenetratesIronCurtain` 决定是否穿透；力场下 `PenetratesForceShield` 未设置时继承前值。负伤害时显式设置为 `no` 会强制无敌，未设置的键保持原版行为。
 - `Taunt=yes` 让存活且未被 Ares 击杀驾驶员的被命中目标把任务改为攻击开火者。
@@ -108,6 +108,31 @@ MergeBuildingDamage=no           ; 布尔
 - `Reveal` 正数按半径对当前玩家（或其盟友的开火方）揭示区域；负数对开火方执行全图揭示。
 - `MergeBuildingDamage` 把同一建筑在多个格子上的范围伤害记录按 CellSpread 距离系数合并成一次距离为 0 的伤害。
 
+## 反击弹头与全图爆炸
+
+```ini
+[SOMEWARHEAD]
+ReturnWarhead=                         ; WarheadType，可选
+ReturnWarhead.Damage=0                 ; 整数
+ReturnWarhead.Chance=1.0               ; 浮点
+ReturnWarhead.FullDetonation=yes       ; 布尔，默认 yes
+ReturnWarhead.AffectsTarget=all        ; AffectedTarget
+ReturnWarhead.AffectsHouse=all         ; AffectedHouse
+
+[CombatDamage]
+ReturnWarhead.ApplyChancePerTarget=no  ; 布尔，默认 no
+DetonateOnAllMapObjects=no             ; 布尔，默认 no
+DetonateOnAllMapObjects.Full=yes       ; 布尔，默认 yes
+DetonateOnAllMapObjects.RequireVerses=no ; 布尔，默认 no
+DetonateOnAllMapObjects.AffectsTarget= ; 兼容键 .AffectTargets
+DetonateOnAllMapObjects.AffectsHouse=  ; 兼容键 .AffectHouses
+DetonateOnAllMapObjects.AffectTypes=   ; TechnoType 列表
+DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType 列表
+```
+
+- `ReturnWarhead` 在命中后对原开火者引爆指定弹头，`Chance` 决定是否触发（`[CombatDamage] ReturnWarhead.ApplyChancePerTarget=yes` 时每个目标单独掷骰，否则单次爆炸共享一次掷骰）；`FullDetonation=yes` 执行完整爆炸，`no` 施加范围伤害事件；`AffectsTarget` 与 `AffectsHouse` 过滤受害者侧。
+- `DetonateOnAllMapObjects=yes` 让真实子弹跳过普通集束流程，对整个地图上所有符合条件的目标逐个引爆其弹头。必须同时提供非 `None` 的 `AffectsTarget` 与 `AffectsHouse`；`AffectTypes` 按列表遍历类型（并按原版 Aircraft、Building、Infantry、Unit 类别开关过滤），`IgnoreTypes` 与 `RequireVerses` 过滤目标。`Full` 已读取，但两种形式目前都走嵌套接收方爆炸路径，因此非完整爆炸仍会执行完整接收方与每目标流程。嵌套爆炸带防递归标记。
+
 ## 原生位置
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit`（`Ext/WarheadType/Detonate.cpp`）在护盾、AttachEffect 与暴击之前执行 `RemoveMindControl` 和 `RemoveDisguise`。
@@ -134,3 +159,5 @@ MergeBuildingDamage=no           ; 布尔
 - `sim/world/infantry_death.rs`：`NotHuman.DeathSequence`。
 - `sim/world/shroud_refresh.rs`：`Reveal` 区域与全图揭示。
 - `sim/combat/world_receiver.rs`、`sim/combat/combat_aoe.rs`：`KillWeapon`、`AffectsUnderground`、`MergeBuildingDamage`；`sim/game_entity/type_conversion.rs`：`ConvertN` 复用类型转换。
+- `sim/combat/crit.rs`：`BuildingUndeploy.Leave` 撤退搜索与 `ReturnWarhead`。
+- `sim/combat/world_receiver.rs`：`DetonateOnAllMapObjects` 全图爆炸。

@@ -13,14 +13,16 @@
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads the AttachEffect
 //!   lists, shield modifiers, `RemoveMindControl`, `RemoveDisguise`,
 //!   `CanKill`, `RemoveParasite`, `CellSpread.Cylinder`, `ChangeOwner`,
-//!   building sell/undeploy, `Taunt`, `ReverseEngineer` and `ConvertN`; a
-//!   warhead that sets only `ReturnWarhead` or `PenetratesTransport` skips the
-//!   two buffer draws native makes per detonation, shifting the scenario
-//!   stream (and those members' effects are not ported).
-//! - `Detonate`'s earlier per-house arms `CreateGap` and `InterceptBullets`
-//!   are not ported; `Reveal`, `TransactMoney`, `SpawnsCrate`, `LaunchSW` and
-//!   their display keys are. `BuildingUndeploy.Leave`'s threat-weighted
-//!   retreat search is not ported.
+//!   building sell/undeploy (including `BuildingUndeploy.Leave`'s threat
+//!   search), `Taunt`, `ReverseEngineer`, `ReturnWarhead` and `ConvertN`;
+//!   `PenetratesTransport` is not ported, so a warhead that sets only that
+//!   member does not run its passenger damage chain.
+//! - `DetonateOnAllMapObjects` is implemented in
+//!   `world_receiver::apply_detonate_on_all_map_objects`, with both `Full`
+//!   values using the nested receiver path; `UnlimboDetonate` and
+//!   `Detonate`'s earlier per-house `CreateGap` and `InterceptBullets` arms are
+//!   not ported. `Reveal`, `TransactMoney`, `SpawnsCrate`, `LaunchSW` and
+//!   their display keys are.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -84,6 +86,9 @@ pub(crate) struct CritRoll {
     chance: f64,
     buffer: f64,
     per_target: bool,
+    /// `ReturnWarhead_RandomBuffer`: `Some` when the per-detonation draw
+    /// happened; per-target chance reads draw fresh values instead.
+    return_buffer: Option<f64>,
 }
 
 impl CritRoll {
@@ -101,6 +106,7 @@ impl CritRoll {
             chance,
             buffer: 0.0,
             per_target: true,
+            return_buffer: None,
         };
         if !at_impact(rules, warhead) {
             return (roll, None);
@@ -109,10 +115,10 @@ impl CritRoll {
         if !roll.per_target {
             roll.buffer = rng.random_double();
         }
-        // `ReturnWarhead_RandomBuffer`: drawn for every such detonation, read
-        // only by the unported `ApplyReturnWarhead`.
+        // `ReturnWarhead_RandomBuffer`: shared by every target unless the
+        // warhead asks for a fresh chance per target.
         if !crit.return_warhead_apply_chance_per_target(globals) {
-            rng.random_double();
+            roll.return_buffer = Some(rng.random_double());
         }
         // One random pick per detonation, even when every target later fails a
         // gate: `CreateRandomAnim` draws before it constructs.
@@ -214,15 +220,19 @@ fn apply_building_sell_or_undeploy(
             cx = cx.saturating_add(1);
             cy = cy.saturating_add(1);
         }
+        if warhead.building_undeploy_leave
+            && let Some((leave_x, leave_y)) =
+                building_undeploy_leave_cell(world, target_id, rules, width, height, cx, cy)
+        {
+            cx = i32::from(leave_x);
+            cy = i32::from(leave_y);
+        }
         if let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) {
             if let Some(entity) = world.substrate.entities.get_mut(target_id) {
                 entity.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(cx, cy)));
             }
         }
     }
-    // `BuildingUndeploy.Leave` is read so the key lights Phobos and validates;
-    // its threat-weighted destination search is still a residual.
-    let _ = warhead.building_undeploy_leave;
     production::sell_back(
         world,
         rules,
@@ -231,6 +241,145 @@ fn apply_building_sell_or_undeploy(
         overlay_registry,
         run.effects(),
     );
+}
+
+/// Phobos `BuildingUndeploy.Leave` (`Detonate.cpp:314..370`): scan armed,
+/// non-allied items within 20 cells, record their cost in 16 directions,
+/// pick the direction with the largest weighted threat (or one uniformly at
+/// random when none), move 14 cells opposite the threat and snap to a
+/// passable footprint of `width + 2` by `height + 2` cells.
+fn building_undeploy_leave_cell(
+    world: &mut Simulation,
+    target_id: u64,
+    rules: &RuleSet,
+    width: i32,
+    height: i32,
+    own_x: i32,
+    own_y: i32,
+) -> Option<(u16, u16)> {
+    use crate::util::direction_tables::facing16_from_delta;
+    let (building_owner, building_coord, dest_speed_type, dest_movement_zone) = {
+        let (building, status) = world.substrate.entities.get_with_status(target_id)?;
+        let object = world.object_type(building.type_ref(), rules)?;
+        let coord = crate::sim::movement::ground_pose::object_location(
+            building,
+            status.on_bridge(),
+            world.map.resolved_terrain.as_ref(),
+        );
+        let destination = object
+            .undeploys_into
+            .as_deref()
+            .and_then(|name| rules.object(name))?;
+        (
+            building.owner(),
+            coord,
+            destination.speed_type,
+            destination.movement_zone,
+        )
+    };
+    let mut record = [0_i32; 16];
+    let terrain = world.map.resolved_terrain.as_ref();
+    let scan_radius = 20 * 256_i32;
+    for (_, entity, core) in world.substrate.entities.iter_with_core() {
+        if entity.stable_id() == target_id {
+            continue;
+        }
+        let status = core.status();
+        if !status.is_object_alive()
+            || status.in_limbo()
+            || core.health().current() <= 0
+            || status.is_dying()
+            || entity.sinking().is_active()
+        {
+            continue;
+        }
+        if world
+            .house_alliances
+            .is_allied(&world.interner, building_owner, entity.owner())
+        {
+            continue;
+        }
+        let Some(item_type) = world.interner.object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if !item_type
+            .weapon_list
+            .iter()
+            .chain(item_type.elite_weapon_list.iter())
+            .any(Option::is_some)
+        {
+            continue;
+        }
+        let coord =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
+        if i64::from(crate::util::native_x87::distance_3d_leptons(
+            [building_coord.x, building_coord.y, building_coord.z],
+            [coord.x, coord.y, coord.z],
+        )) > i64::from(scan_radius)
+        {
+            continue;
+        }
+        let facing = facing16_from_delta(
+            coord.x.wrapping_sub(building_coord.x),
+            coord.y.wrapping_sub(building_coord.y),
+        );
+        let direction = (facing >> 12) as usize & 15;
+        record[direction] = record[direction].wrapping_add(item_type.cost);
+    }
+    let mut costs = 0_i32;
+    let mut dir = 0_i32;
+    for i in 16_i32..32 {
+        let mut new_costs = 0_i32;
+        for j in -7_i32..8 {
+            let index = ((i + j) & 15) as usize;
+            new_costs = new_costs.wrapping_add((8 - j.abs()) * record[index]);
+        }
+        if new_costs > costs {
+            dir = i - 16;
+            costs = new_costs;
+        }
+    }
+    if costs == 0 {
+        dir = world.scenario_rng.next_range_i32_inclusive(0, 15);
+    }
+    let radian = -(((dir - 4) as f64 / 16.0) * std::f64::consts::TAU);
+    let dx = (14.0 * radian.cos()) as i16 as i32;
+    let dy = (14.0 * radian.sin()) as i16 as i32;
+    let seed = (own_x.wrapping_sub(dx), own_y.wrapping_add(dy));
+    let query = crate::sim::find_nearby_cell::NearbyArgs::plain(
+        crate::sim::find_nearby_cell::PassabilityArgs {
+            speed_type: dest_speed_type,
+            required_zone_id: None,
+            movement_zone: dest_movement_zone,
+            bridge_aware_zone: false,
+        },
+        crate::sim::find_nearby_cell::NearbyFootprint::new(width + 2, height + 2),
+    );
+    let found = crate::sim::find_nearby_cell::nearby_passable_cell(
+        world.playfield_bounds(),
+        world.playfield_size_height(),
+        &world.substrate.occupancy,
+        &world.substrate.raw_cell_occupation,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.map.zone_grid.as_ref(),
+        world.map.path_grid.as_deref(),
+        terrain,
+        world.map.overlay_grid.as_ref(),
+        world.session.binary_frame(),
+        seed,
+        query,
+    );
+    // Native `TryGetCellAt(cell)`: a nearby-search miss keeps the 14-cell
+    // seed, but an out-of-map cell leaves the archive target unset.
+    found.or_else(|| {
+        (seed.0 >= 0
+            && seed.1 >= 0
+            && seed.0 <= i32::from(i16::MAX)
+            && seed.1 <= i32::from(i16::MAX)
+            && world.map_cell_in_bounds((seed.0 as i16, seed.1 as i16)))
+        .then(|| (seed.0 as u16, seed.1 as u16))
+    })
 }
 /// (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
 /// when the warhead has a per-target effect or a chance, the crit and
@@ -397,6 +546,7 @@ pub(crate) fn detonate(
     let building_action = warhead.building_sell || warhead.building_undeploy;
     let taunt = warhead.taunt;
     let reverse_engineer = warhead.reverse_engineer;
+    let return_warhead_enabled = warhead.return_warhead.is_some();
     let converts = !warhead.convert_pairs.is_empty();
     if !(attach
         || chance > 0.0
@@ -407,7 +557,8 @@ pub(crate) fn detonate(
         || building_action
         || taunt
         || reverse_engineer
-        || converts)
+        || converts
+        || return_warhead_enabled)
     {
         return false;
     }
@@ -620,6 +771,32 @@ pub(crate) fn detonate(
                 world.warhead_reverse_engineer(firing_house, target_type, rules);
             }
         }
+        // Phobos `ApplyReturnWarhead` (`Detonate.cpp:234..235`, `620..654`):
+        // sends a return warhead hit back to the firer with the victim's
+        // owner as firing house.
+        if return_warhead_enabled {
+            let per_target_return = warhead
+                .crit
+                .return_warhead_apply_chance_per_target(rules.crit_globals())
+                || !at_impact(rules, warhead);
+            let dice = if per_target_return {
+                world.scenario_rng.random_double()
+            } else {
+                roll.return_buffer.unwrap_or(0.0)
+            };
+            apply_return_warhead(
+                world,
+                run,
+                rules,
+                overlay_registry,
+                warhead,
+                source_id,
+                target_house,
+                target_id,
+                dice,
+                effects,
+            );
+        }
         // Phobos `Taunt` (`Detonate.cpp:240`): override the surviving target's
         // mission to Attack its attacker, except for an Ares driver-killed
         // vehicle.
@@ -760,6 +937,118 @@ pub(crate) fn detonate(
         }
     }
     active
+}
+
+/// Phobos `WarheadTypeExt::ApplyReturnWarhead` (`Ext/WarheadType/Detonate.cpp:620..654`).
+#[allow(clippy::too_many_arguments)]
+fn apply_return_warhead(
+    world: &mut Simulation,
+    run: &mut ReceiverRun<'_>,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    warhead: &WarheadType,
+    source_id: u64,
+    firing_house: Option<InternedId>,
+    target_id: u64,
+    dice: f64,
+    effects: &mut DeathEffects,
+) {
+    let Some(name) = warhead.return_warhead.as_deref() else {
+        return;
+    };
+    if warhead.return_warhead_chance < dice {
+        return;
+    }
+    let Some(target) = world.substrate.entities.get(target_id) else {
+        return;
+    };
+    let target_owner = target.owner();
+    let target_category = target.category();
+    let target_type_ref = target.type_ref();
+    let target_is_strange = target_category.is_structure()
+        && world
+            .interner
+            .object_type(target_type_ref, rules)
+            .is_some_and(|object| object.is_1x1_with_undeploy());
+    let land = world.map.resolved_terrain.as_ref().and_then(|terrain| {
+        terrain
+            .cell(target.position.rx(), target.position.ry())
+            .and_then(|cell| LandType::from_index(cell.land_type))
+    });
+    if let Some(owner) = firing_house
+        && !crate::sim::combat::can_target_house(
+            warhead.return_warhead_affects_house,
+            owner,
+            target_owner,
+            &world.houses,
+            &world.house_alliances,
+            &world.interner,
+        )
+    {
+        return;
+    }
+    if !cell_eligible(land, warhead.return_warhead_affects_target, None, false)
+        || !techno_eligible(
+            target_category,
+            target_is_strange,
+            warhead.return_warhead_affects_target,
+        )
+    {
+        return;
+    }
+    let Some(return_warhead) = rules.warhead(name) else {
+        return;
+    };
+    let return_warhead_ref = world.interner.intern(name);
+    if warhead.return_warhead_full_detonation {
+        let Some((source, source_status)) = world.substrate.entities.get_with_status(source_id)
+        else {
+            return;
+        };
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            source,
+            source_status.on_bridge(),
+            world.map.resolved_terrain.as_ref(),
+        );
+        let detonation = ProjectileDetonation {
+            projectile_id: source_id,
+            source_id: target_id,
+            target: ProjectileTarget::Entity(source_id),
+            impact: ProjectileCoord::new(coord.x, coord.y, coord.z),
+            payload: ProjectilePayload::new(
+                warhead.return_warhead_damage,
+                return_warhead_ref,
+                None,
+                return_warhead.bright,
+            ),
+            reason: ProjectileDetonationReason::AttachEffectShot,
+        };
+        let commit = commit_projectiles(world, run, &[detonation], rules, overlay_registry);
+        effects.append(commit.effects);
+        effects
+            .under_attack_events
+            .extend(commit.under_attack_events);
+    } else {
+        let event = EntityDamageEvent::area(
+            source_id,
+            warhead.return_warhead_damage,
+            0,
+            target_id,
+            Some(target_owner),
+            return_warhead_ref,
+        );
+        let mut pings = Vec::new();
+        let nested = commit_receiver(
+            world,
+            run,
+            event.into(),
+            rules,
+            overlay_registry,
+            &mut pings,
+        )
+        .0;
+        effects.append(nested);
+    }
 }
 
 /// `DetonateOnOneUnit`'s target gate (`Detonate.cpp:203..207`): a live,

@@ -610,6 +610,21 @@ pub struct WarheadType {
     pub reveal: i32,
     /// Phobos `MergeBuildingDamage` (`Nullable<bool>`, default false).
     pub merge_building_damage: Option<bool>,
+    /// Phobos `ReturnWarhead` group.
+    pub return_warhead: Option<String>,
+    pub return_warhead_damage: i32,
+    pub return_warhead_chance: f64,
+    pub return_warhead_full_detonation: bool,
+    pub return_warhead_affects_target: crate::rules::phobos_crit::AffectedTarget,
+    pub return_warhead_affects_house: crate::rules::phobos_shields::AffectedHouse,
+    /// Phobos `DetonateOnAllMapObjects` group.
+    pub detonate_on_all_map_objects: bool,
+    pub detonate_on_all_map_objects_full: bool,
+    pub detonate_on_all_map_objects_require_verses: bool,
+    pub detonate_on_all_map_objects_affects_target: crate::rules::phobos_crit::AffectedTarget,
+    pub detonate_on_all_map_objects_affects_house: crate::rules::phobos_shields::AffectedHouse,
+    pub detonate_on_all_map_objects_affect_types: Vec<String>,
+    pub detonate_on_all_map_objects_ignore_types: Vec<String>,
     /// Phobos `EffectsRequireVerses` (`Body.cpp:522`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
     pub effects_require_verses: bool,
@@ -740,7 +755,19 @@ fn read_affected_house(
     section: &IniSection,
     keys: &[&str],
 ) -> crate::rules::phobos_shields::AffectedHouse {
-    let mut value = crate::rules::phobos_shields::AffectedHouse::ALL;
+    read_affected_house_with_default(
+        section,
+        keys,
+        crate::rules::phobos_shields::AffectedHouse::ALL,
+    )
+}
+
+fn read_affected_house_with_default(
+    section: &IniSection,
+    keys: &[&str],
+    default: crate::rules::phobos_shields::AffectedHouse,
+) -> crate::rules::phobos_shields::AffectedHouse {
+    let mut value = default;
     for key in keys {
         if let Some(raw) = section.read_name(key, 0x100)
             && let Some(parsed) = crate::rules::phobos_shields::AffectedHouse::parse(raw)
@@ -756,7 +783,19 @@ fn read_affected_target(
     section: &IniSection,
     keys: &[&str],
 ) -> crate::rules::phobos_crit::AffectedTarget {
-    let mut value = crate::rules::phobos_crit::AffectedTarget::ALL;
+    read_affected_target_with_default(
+        section,
+        keys,
+        crate::rules::phobos_crit::AffectedTarget::ALL,
+    )
+}
+
+fn read_affected_target_with_default(
+    section: &IniSection,
+    keys: &[&str],
+    default: crate::rules::phobos_crit::AffectedTarget,
+) -> crate::rules::phobos_crit::AffectedTarget {
+    let mut value = default;
     for key in keys {
         if let Some(raw) = section.read_name(key, 0x100)
             && let Some(parsed) = crate::rules::phobos_crit::AffectedTarget::parse(raw)
@@ -1531,6 +1570,76 @@ impl WarheadType {
             merge_building_damage: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("MergeBuildingDamage", None)
             }),
+            return_warhead: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_name("ReturnWarhead", 0x100)
+                    .filter(|name| !name.eq_ignore_ascii_case("none"))
+                    .map(str::to_owned)
+            }),
+            return_warhead_damage: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("ReturnWarhead.Damage", 0)
+            }),
+            return_warhead_chance: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_double("ReturnWarhead.Chance", 1.0)
+            }),
+            return_warhead_full_detonation: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("ReturnWarhead.FullDetonation", true)
+            }),
+            return_warhead_affects_target: crate::rules::phobos_switch::phobos_read(|| {
+                read_affected_target(section, &["ReturnWarhead.AffectsTarget"])
+            }),
+            return_warhead_affects_house: crate::rules::phobos_switch::phobos_read(|| {
+                read_affected_house(section, &["ReturnWarhead.AffectsHouse"])
+            }),
+            detonate_on_all_map_objects: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("DetonateOnAllMapObjects", false)
+            }),
+            detonate_on_all_map_objects_full: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("DetonateOnAllMapObjects.Full", true)
+            }),
+            detonate_on_all_map_objects_require_verses: crate::rules::phobos_switch::phobos_read(
+                || section.read_bool("DetonateOnAllMapObjects.RequireVerses", false),
+            ),
+            detonate_on_all_map_objects_affects_target: crate::rules::phobos_switch::phobos_read(
+                || {
+                    read_affected_target_with_default(
+                        section,
+                        &[
+                            "DetonateOnAllMapObjects.AffectTargets",
+                            "DetonateOnAllMapObjects.AffectsTarget",
+                        ],
+                        crate::rules::phobos_crit::AffectedTarget::NONE,
+                    )
+                },
+            ),
+            detonate_on_all_map_objects_affects_house: crate::rules::phobos_switch::phobos_read(
+                || {
+                    read_affected_house_with_default(
+                        section,
+                        &[
+                            "DetonateOnAllMapObjects.AffectHouses",
+                            "DetonateOnAllMapObjects.AffectsHouse",
+                        ],
+                        crate::rules::phobos_shields::AffectedHouse::NONE,
+                    )
+                },
+            ),
+            detonate_on_all_map_objects_affect_types: crate::rules::phobos_switch::phobos_read(
+                || {
+                    section
+                        .read_list("DetonateOnAllMapObjects.AffectTypes", 2048)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                },
+            ),
+            detonate_on_all_map_objects_ignore_types: crate::rules::phobos_switch::phobos_read(
+                || {
+                    section
+                        .read_list("DetonateOnAllMapObjects.IgnoreTypes", 2048)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                },
+            ),
             effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("EffectsRequireVerses", true)
             }),

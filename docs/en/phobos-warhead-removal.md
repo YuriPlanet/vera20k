@@ -85,8 +85,11 @@ TransactMoney.Display.Offset=0,0       ; two-integer offset
   requires `UndeploysInto` and, after the stock unpack conditions, sets the
   archive target to the building cell (offset by one for foundations wider or
   taller than 2) and sells with the computer order.
-  `BuildingUndeploy.Leave` is read, but its exact threat-weighted retreat
-  search is not ported yet; the building cell remains the target.
+  `BuildingUndeploy.Leave` replaces that target with the Phobos
+  threat-weighted retreat cell: it sums armed non-allied unit costs within 20
+  cells into 16 directions, picks the highest weighted direction (or a random
+  direction when none), offsets 14 cells and snaps to a passable
+  `width + 2` by `height + 2` footprint for the undeployed unit.
 - `PreventCrewEscape=yes` stops a killing hit from releasing crew;
   `PreventPassengerEscape=yes` kills passengers instead of releasing them when
   the transport dies; `PreventOccupantEscape=yes` kills a building's garrison
@@ -161,6 +164,44 @@ MergeBuildingDamage=no           ; boolean
 - `MergeBuildingDamage` merges a building's multiple cell records into one
   distance-0 hit scaled by the CellSpread distance multipliers.
 
+## Return warheads and map-wide detonation
+
+```ini
+[SOMEWARHEAD]
+ReturnWarhead=                         ; WarheadType, optional
+ReturnWarhead.Damage=0                 ; integer
+ReturnWarhead.Chance=1.0               ; double
+ReturnWarhead.FullDetonation=yes       ; boolean, default yes
+ReturnWarhead.AffectsTarget=all        ; AffectedTarget
+ReturnWarhead.AffectsHouse=all         ; AffectedHouse
+
+[CombatDamage]
+ReturnWarhead.ApplyChancePerTarget=no  ; boolean, default no
+DetonateOnAllMapObjects=no             ; boolean, default no
+DetonateOnAllMapObjects.Full=yes       ; boolean, default yes
+DetonateOnAllMapObjects.RequireVerses=no ; boolean, default no
+DetonateOnAllMapObjects.AffectsTarget=; legacy alias .AffectTargets
+DetonateOnAllMapObjects.AffectsHouse=  ; legacy alias .AffectHouses
+DetonateOnAllMapObjects.AffectTypes=   ; TechnoType list
+DetonateOnAllMapObjects.IgnoreTypes=   ; TechnoType list
+```
+
+- `ReturnWarhead` detonates the named warhead on the original firer after a
+  successful hit, rolling `Chance` per target when
+  `[CombatDamage] ReturnWarhead.ApplyChancePerTarget=yes` and otherwise using
+  one shared per-detonation draw; `FullDetonation=yes` runs a full detonation,
+  `no` applies an area damage event. `AffectsTarget` and `AffectsHouse` filter
+  the victim side.
+- `DetonateOnAllMapObjects=yes` makes a real bullet detonate its warhead on
+  every eligible object on the map instead of its ordinary cluster body. It
+  requires non-`None` `AffectsTarget` and `AffectsHouse`; `AffectTypes` walks
+  the listed types (category-gated in native Aircraft, Building, Infantry,
+  Unit order), while `IgnoreTypes` and `RequireVerses` filter targets.
+  `Full` is read, but both forms currently use the nested receiver
+  detonation path, so a non-full hit still evaluates the full receiver and
+  per-target pass. Nested detonations are marked so they never recurse into
+  this path.
+
 ## Native sites
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit` (`Ext/WarheadType/Detonate.cpp`)
@@ -201,3 +242,6 @@ MergeBuildingDamage=no           ; boolean
 - `sim/combat/world_receiver.rs`, `sim/combat/combat_aoe.rs`: `KillWeapon`,
   `AffectsUnderground` and `MergeBuildingDamage`; `sim/game_entity/type_conversion.rs`:
   `ConvertN` reuses type conversion.
+- `sim/combat/crit.rs`: `BuildingUndeploy.Leave` retreat search and
+  `ReturnWarhead`.
+- `sim/combat/world_receiver.rs`: `DetonateOnAllMapObjects` map-wide detonation.
