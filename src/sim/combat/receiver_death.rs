@@ -7,9 +7,7 @@ use super::*;
 use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
-use crate::sim::attach_effect::{
-    attach_effect_death_detonations, attach_effect_revenge_detonations,
-};
+use crate::sim::attach_effect::{attach_effect_death_detonations, revenge_weapon_detonations};
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::world::begin_ship_sinking;
 
@@ -372,13 +370,19 @@ pub(crate) fn handle_death(
                 }
             }
             // Phobos `TechnoClass_ReceiveDamage_RevengeWeapon` (`0x702672`):
-            // after the death weapon, an effect-granted revenge weapon fires
-            // at the killing source, if one exists.
+            // after the death weapon, the victim type's `RevengeWeapon=` and
+            // effect-granted revenge weapons fire at the killing source, if
+            // one exists; the killer warhead's `SuppressRevengeWeapons=` can
+            // filter them.
             if callbacks_enabled(&world.receiver_fixture)
                 && let Some(attacker_id) =
                     killing_attacker(&world.substrate.entities, damage_events, dead_id)
             {
-                let detonations = attach_effect_revenge_detonations(
+                let killer_warhead = damage_events
+                    .iter()
+                    .rfind(|event| event.target_id == dead_id)
+                    .and_then(|event| world.interner.warhead_type(event.warhead_ref, rules));
+                let detonations = revenge_weapon_detonations(
                     &world.substrate.entities,
                     &mut world.interner,
                     &world.houses,
@@ -386,6 +390,7 @@ pub(crate) fn handle_death(
                     world.map.resolved_terrain.as_ref(),
                     dead_id,
                     attacker_id,
+                    killer_warhead,
                     rules,
                 );
                 world.commit_projectile_detonations(

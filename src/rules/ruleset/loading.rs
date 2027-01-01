@@ -143,10 +143,13 @@ impl RuleSet {
                 object.subterranean_speed = None;
                 object.build_limit_group = Default::default();
             }
-            // `Jumpjet*=` warhead overrides only apply while Phobos is on;
-            // with the switch off the target's own Jumpjet block stands.
+            // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
+            // only apply while Phobos is on; with the switch off the target's
+            // own Jumpjet block stands and no warhead suppresses revenge fire.
             for warhead in &mut rules.warhead_types {
                 warhead.jumpjet_override = Default::default();
+                warhead.suppress_revenge_weapons = false;
+                warhead.suppress_revenge_weapon_types.clear();
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
