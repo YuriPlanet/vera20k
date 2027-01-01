@@ -452,19 +452,14 @@ fn building_loss_index_survives_transfer_and_snapshot_with_its_full_hash_value()
             5,
             EntityCategory::Structure,
         );
-        match retained {
-            0 => {}
-            3 => building.initialize_building_loss_index(3),
-            11 => building.record_building_damage_house_index(11),
-            -1 => building.suppress_building_sale_loss(),
-            _ => unreachable!(),
-        }
-        sim.substrate.entities.insert(building);
+        sim.substrate
+            .entities
+            .insert_with_building_loss_index_for_test(building, retained);
         sim.substrate
             .entities
             .change_owner(1, test_intern("Russians"));
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().building_loss_index(),
+            sim.substrate.entities.building_loss_index(1),
             retained,
             "owner transfer must not recompute the retained index"
         );
@@ -477,12 +472,7 @@ fn building_loss_index_survives_transfer_and_snapshot_with_its_full_hash_value()
         let bytes = GameSnapshot::save(&sim, 1, 2, "building_loss_index", 0);
         let restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
         assert_eq!(
-            restored
-                .substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .building_loss_index(),
+            restored.substrate.entities.building_loss_index(1),
             retained
         );
         assert_eq!(restored.state_hash(), expected_hash);

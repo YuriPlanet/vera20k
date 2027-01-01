@@ -38,6 +38,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 
 mod berserk;
 mod blocker_changes;
+mod building_loss_index;
 mod classes;
 mod components;
 mod damage_fires;
@@ -222,6 +223,11 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Building+53C loss index, slot-aligned with `slots.ids()`. A dense
+    /// value column: `0` (constructor zero) is a real value, distinct
+    /// from `-1` (sale suppression) and from any country/house index.
+    /// `insert` installs `0` and a load transfers the wire's value by move.
+    building_loss_index: Vec<i32>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

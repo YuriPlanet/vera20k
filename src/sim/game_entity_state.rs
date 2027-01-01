@@ -564,7 +564,9 @@ pub struct BuildingPart {
     /// InitManagers442C5C installs the owner's Country index, and damage44298B
     /// records an attacker's House index. Sale44A1EF writes -1 before its
     /// live callbacks; RecordKill70304D/7033C3 then suppress BuildingsLost.
-    building_loss_index: i32,
+    /// The value lives in the `EntityStore` column; this slot only carries
+    /// it across the wire at its original position.
+    building_loss_index: save_order::BuildingLossIndexSlot,
     /// A `PowersUnit=` building's share in its house's powered centers
     /// (`BuildingClass+0x662`), a [`PoweredCenter`] that `sim::powered_unit`
     /// owns.
@@ -2013,25 +2015,6 @@ impl GameEntity {
         country: Option<crate::rules::ruleset::CountryIdx>,
     ) {
         self.seldom.ares.original_factory_country = country;
-    }
-
-    pub fn building_loss_index(&self) -> i32 {
-        self.building.building_loss_index
-    }
-
-    /// Building InitManagers' retained Country index (442C5C).
-    pub fn initialize_building_loss_index(&mut self, country_index: i32) {
-        self.building.building_loss_index = country_index;
-    }
-
-    /// Building ReceiveDamage's nonnull source House index (44298B).
-    pub fn record_building_damage_house_index(&mut self, house_index: i32) {
-        self.building.building_loss_index = house_index;
-    }
-
-    /// The sale's accounting gate precedes its live destruction callbacks.
-    pub fn suppress_building_sale_loss(&mut self) {
-        self.building.building_loss_index = -1;
     }
 
     /// Indexed type identity, established by construction/decoding and changed

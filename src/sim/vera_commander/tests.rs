@@ -4755,7 +4755,8 @@ fn map_wide_loss_reports_respect_sales_morphs_and_mind_control() {
         .spawn_object("GAPILE", "Americans", 16, 18, 0, &rules)
         .unwrap();
     crate::sim::commander_bridge::fixtures::suppress_building_sale_loss(
-        sim.entities_mut_for_test().get_mut(sold_rax).unwrap(),
+        sim.entities_mut_for_test(),
+        sold_rax,
     );
     crate::sim::commander_bridge::fixtures::record_kill(
         &mut sim,

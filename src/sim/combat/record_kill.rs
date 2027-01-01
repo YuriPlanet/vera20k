@@ -651,6 +651,7 @@ fn record_kill_and_award(
         None
     };
     // 702FF0 awards experience before 703003..7031DC book the House fields.
+    let building_loss_index = entities.building_loss_index(victim_id);
     if let Some((victim, victim_health)) = entities.get_mut_with_health(victim_id) {
         let count_killer = !victim.tracking_facts().dont_score();
         record_kill_credit(
@@ -662,6 +663,7 @@ fn record_kill_and_award(
             insignificant_building,
             count_killer,
             callback,
+            building_loss_index,
         );
     }
     promote_now
@@ -1029,6 +1031,7 @@ fn record_kill_credit(
     insignificant_building: bool,
     count_killer: bool,
     callback: KillCallback,
+    building_loss_index: i32,
 ) {
     let mark_recorded = callback.is_terminal()
         || victim_health.current() == 0
@@ -1045,7 +1048,7 @@ fn record_kill_credit(
         house.economy_mut().add_score(points);
     }
     if !insignificant_building {
-        if (!victim.category().is_structure() || victim.building_loss_index() != -1)
+        if (!victim.category().is_structure() || building_loss_index != -1)
             && let Some(house) = houses.get_mut(&victim.owner())
         {
             house.stats_mut().record_loss(victim.category());

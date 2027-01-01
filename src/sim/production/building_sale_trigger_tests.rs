@@ -29,7 +29,7 @@ fn building_init_managers_records_country_index_not_house_registration_order() {
     for (house, x, expected) in [("H0", 10, 1), ("H1", 13, 0)] {
         let id = sim.spawn_object("HOST", house, x, 10, 0, &rules).unwrap();
         let entity = sim.entities().get(id).unwrap();
-        assert_eq!(entity.building_loss_index(), expected);
+        assert_eq!(sim.entities().building_loss_index(id), expected);
         assert_ne!(
             sim.houses.index_of(entity.owner()).unwrap() as i32,
             expected
@@ -54,8 +54,9 @@ fn accounting_fixture(category: EntityCategory, loss_index: i32) -> (Simulation,
     actor.set_owner_for_test(sim.intern("VICTIM"));
     actor.set_type_ref_for_test(sim.intern(kind));
     actor.set_category_for_test(category);
-    actor.initialize_building_loss_index(loss_index);
-    sim.substrate.entities.insert(actor);
+    sim.substrate
+        .entities
+        .insert_with_building_loss_index_for_test(actor, loss_index);
     sim.substrate
         .entities
         .health_mut_for_test(1)

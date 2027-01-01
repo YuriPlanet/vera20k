@@ -140,6 +140,7 @@ fn scene(case: &Value, corpus: &Value) -> (Simulation, RuleSet, u64) {
         .unwrap();
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
+    let loss_field = sim.substrate.entities.building_loss_index(id);
     let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
     let mission = if case["input"]["ordinary_record_kill"]
         .as_bool()
@@ -152,7 +153,7 @@ fn scene(case: &Value, corpus: &Value) -> (Simulation, RuleSet, u64) {
     hot.mission_mut()
         .set_current_for_test(MissionId::from_known(mission), 2);
     assert_eq!(
-        i64::from(entity.building_loss_index()),
+        i64::from(loss_field),
         case["constructor_loss_field"].as_i64().unwrap()
     );
     assert_eq!(
@@ -207,6 +208,7 @@ fn scene(case: &Value, corpus: &Value) -> (Simulation, RuleSet, u64) {
 }
 
 fn stable_state(sim: &Simulation, id: u64, expected: &Value) -> Value {
+    let loss_field = sim.entities().building_loss_index(id);
     let (entity, core) = sim
         .entities()
         .get_with_core(id)
@@ -224,7 +226,7 @@ fn stable_state(sim: &Simulation, id: u64, expected: &Value) -> Value {
         .map(|trigger| json!({"enabled":trigger.enabled, "completed":trigger.completed}))
         .collect::<Vec<_>>();
     json!({"owner":sim.interner.resolve(entity.owner()),
-        "loss_field":entity.building_loss_index(), "health":core.health().current(),
+        "loss_field":loss_field, "health":core.health().current(),
         "globals":sim.trigger_runtime.globals_set, "houses":houses, "triggers":triggers})
 }
 

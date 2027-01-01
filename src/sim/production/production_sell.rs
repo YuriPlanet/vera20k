@@ -1363,13 +1363,10 @@ pub(crate) fn sell_complete(
         return true;
     }
     let mut context = UninitContext::new(rules).with_effects(frame_effects);
-    let Some(building) = sim.substrate.entities.get_mut(id) else {
-        return false;
-    };
     //44A1EF precedes virtual E0(NULL) at44A1F9. Synchronous Tag callbacks
     // may change the owner, detach the Tag or remove the receiver. The
     // retained sentinel also applies to their nested accounting callbacks.
-    building.suppress_building_sale_loss();
+    sim.substrate.entities.suppress_building_sale_loss(id);
     // A sale is no death: no Wasm module `FatalDamage`.
     sim.record_the_kill(
         id,

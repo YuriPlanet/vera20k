@@ -10,6 +10,7 @@
 
 use super::Seldom;
 use crate::sim::combat::{rof::RearmTimer, state::LastFireFrame};
+use crate::util::sparse::Sparse;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::Cell;
 
@@ -38,6 +39,7 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
 struct Columns {
     rearm: RearmTimer,
     selected: bool,
+    building_loss_index: i32,
 }
 
 // A standalone cold record has no enclosing row to update.
@@ -91,6 +93,73 @@ impl<'de> Deserialize<'de> for RearmSlot {
     }
 }
 
+/// The `BuildingPart::building_loss_index` wire field, held in the
+/// `EntityStore` column. Serializes the scoped column value as a raw
+/// `i32`; deserializes the `i32` directly and captures it into the
+/// scoped row for the enclosing `BuildingWire` to pick up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct BuildingLossIndexSlot;
+
+impl Serialize for BuildingLossIndexSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .building_loss_index
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for BuildingLossIndexSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = i32::deserialize(deserializer)?;
+        read_column(|row| row.building_loss_index = value);
+        Ok(Self)
+    }
+}
+
+/// Borrowed wire view of a `Sparse<BuildingPart>` whose
+/// `building_loss_index` lives in the `EntityStore` column. Scopes
+/// `COLUMNS` with the column value for the duration of the part's
+/// serialization only, so the slot reads it back.
+pub(super) struct BuildingWire<'a> {
+    pub part: &'a Sparse<super::BuildingPart>,
+    pub building_loss_index: i32,
+}
+
+impl Serialize for BuildingWire<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let columns = Columns {
+            building_loss_index: self.building_loss_index,
+            ..Columns::default()
+        };
+        COLUMNS.with(|cell| scoped(cell, Some(columns), || self.part.serialize(serializer)))
+    }
+}
+
+/// Owned wire form of [`BuildingWire`]. Deserializes the part under a
+/// default column scope, then captures the value the slot field
+/// recorded in the scoped row.
+pub(super) struct BuildingWireOwned(pub Sparse<super::BuildingPart>, pub i32);
+
+impl Default for BuildingWireOwned {
+    fn default() -> Self {
+        Self(Sparse::EMPTY, 0)
+    }
+}
+
+impl<'de> Deserialize<'de> for BuildingWireOwned {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        COLUMNS.with(|cell| {
+            scoped(cell, Some(Columns::default()), || {
+                let part = Sparse::<super::BuildingPart>::deserialize(deserializer)?;
+                let row = cell.get().expect("active entity row");
+                Ok(Self(part, row.building_loss_index))
+            })
+        })
+    }
+}
+
 pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool);
 
 impl Serialize for SavedCold<'_> {
@@ -98,6 +167,7 @@ impl Serialize for SavedCold<'_> {
         let columns = Columns {
             rearm: self.1,
             selected: self.2,
+            building_loss_index: 0,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }

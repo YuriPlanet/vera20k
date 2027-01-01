@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    building_loss_index: i32,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -441,11 +442,9 @@ pub(super) fn hash_entity(
     }
     // Native Building ComputeCRC4542E0 includes the retained +53C value,
     // not merely the -1 loss gate. Keep the constructor-zero stream stable.
-    if entity.category().is_structure()
-        && entity.building_loss_index() != 0
-    {
+    if entity.category().is_structure() && building_loss_index != 0 {
         b"building-loss-index-v1".hash(hasher);
-        entity.building_loss_index().hash(hasher);
+        building_loss_index.hash(hasher);
     }
     if !entity.unit_delivery_provides_base_space() {
         b"unit-delivery-no-base-v1".hash(hasher);

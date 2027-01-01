@@ -1380,13 +1380,14 @@ pub(crate) fn report_enemy_loss(
     if !houses.values().any(|house| house.plays_commander()) {
         return;
     }
+    let building_loss_index = entities.building_loss_index(id);
     let Some((victim, status)) = entities.get_with_status(id) else {
         return;
     };
     let building = victim.category().is_structure();
     if status.in_limbo()
         || victim.tracking_facts().dont_score()
-        || (building && victim.building_loss_index() == -1)
+        || (building && building_loss_index == -1)
         || houses
             .get(&victim.owner())
             .is_none_or(|house| house.multiplay_passive())
@@ -1646,9 +1647,9 @@ pub mod fixtures {
         entity.position.put_world_xy(xy);
     }
 
-    /// Sells building `entity` without a sale loss.
-    pub fn suppress_building_sale_loss(entity: &mut GameEntity) {
-        entity.suppress_building_sale_loss();
+    /// Sells building `id` without a sale loss.
+    pub fn suppress_building_sale_loss(entities: &mut EntityStore, id: u64) {
+        entities.suppress_building_sale_loss(id);
     }
 
     /// Asks aircraft `entity` to land for its deploy.

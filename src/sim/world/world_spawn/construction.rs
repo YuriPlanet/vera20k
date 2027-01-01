@@ -91,6 +91,7 @@ pub(super) fn construct_runtime_techno<'k>(
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
     crate::sim::combat::parasite_state::FootParasite,
+    i32,
 )> {
     let type_id = type_id.into();
     let obj = interner.key_object_type(type_id, rules)?;
@@ -203,6 +204,7 @@ pub(super) fn construct_resolved_runtime_techno(
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
     crate::sim::combat::parasite_state::FootParasite,
+    i32,
 ) {
     // Native class constructors copy signed type Strength unchanged; a Phobos
     // `InitialStrength` hook replaces it at class Init (see [`initial_health`]).
@@ -230,7 +232,8 @@ pub(super) fn construct_resolved_runtime_techno(
         frame: session.binary_frame(),
     });
 
-    let (voxel_recoil, parasite) = Simulation::install_techno_components(
+    let (voxel_recoil, parasite, building_loss_index) =
+        Simulation::install_techno_components(
         &mut *interner,
         session,
         houses,
@@ -266,7 +269,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    (ge, hot, voxel_recoil, parasite)
+    (ge, hot, voxel_recoil, parasite, building_loss_index)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first
@@ -396,6 +399,7 @@ impl Simulation {
     ) -> (
         Option<Box<VoxelRecoil>>,
         crate::sim::combat::parasite_state::FootParasite,
+        i32,
     ) {
         let category = ge.category();
         let initial = hot.body_facing().destination();
@@ -423,10 +427,11 @@ impl Simulation {
         // Building InitManagers442C48..442C5C records the owner's Country
         // array index (+0xB8), not its House registration index. Capture and
         // snapshot restoration retain this value; only construction runs here.
+        let mut building_loss_index = 0;
         if category.is_structure()
             && let Some(index) = country.and_then(|name| rules.country_index(name))
         {
-            ge.initialize_building_loss_index(i32::from(index.0));
+            building_loss_index = i32::from(index.0);
         }
 
         ge.refresh_type_projection(TypeProjectionWrite::issue(), obj, rules);
@@ -645,7 +650,7 @@ impl Simulation {
                 crate::sim::world::techno_ai::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES + extra,
             );
         }
-        (voxel_recoil, parasite)
+        (voxel_recoil, parasite, building_loss_index)
     }
 }
 

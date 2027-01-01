@@ -35,6 +35,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.invulnerability(id),
                 &store.foot_air_value(id),
                 store.parasite(id),
+                store.building_loss_index(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,

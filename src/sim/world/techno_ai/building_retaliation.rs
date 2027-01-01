@@ -295,10 +295,8 @@ pub(crate) fn building_hit_retaliation(
     //442980..44298B runs for every nonzero receiver result, including
     // Dead while IsAlive remains set. Insignificant and undeploy only
     // gate the earlier ping, not this retained House-index write.
-    if let Some(index) = houses.index_of(source_owner)
-        && let Some(building) = entities.get_mut(id)
-    {
-        building.record_building_damage_house_index(index as i32);
+    if let Some(index) = houses.index_of(source_owner) {
+        entities.record_building_damage_house_index(id, index as i32);
     }
     let Some((building, building_hot)) = entities.get_with_hot(id) else {
         return;

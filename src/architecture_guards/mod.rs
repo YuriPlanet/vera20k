@@ -1666,6 +1666,56 @@ fn parasite_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Building loss index lives only in the `Columns` column
+/// (`sim/entity_store/building_loss_index.rs`). `BuildingPart` carries
+/// only the wire slot, and no other production file defines a
+/// building-loss-index accessor: readers and writers go through the
+/// store. `walks.rs` `LiveSlot::building_loss_index` is a delegate to
+/// the column, and `save_order.rs` keeps only the wire slot.
+#[test]
+fn building_loss_index_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("    fn building_loss_index")
+                    && !production.contains("    fn initialize_building_loss_index")
+                    && !production.contains("    fn record_building_damage_house_index")
+                    && !production.contains("    fn suppress_building_sale_loss")
+                    && !production.contains("    building_loss_index: i32"),
+                "{} still owns building_loss_index outside the store column",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::building_loss_index` is a delegate, and
+        // `save_order.rs` keeps only the wire slot.
+        if file.rel.as_str() != "sim/entity_store/building_loss_index.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn building_loss_index(",
+                "fn building_loss_index_at(",
+                "fn set_building_loss_index_for_test(",
+                "fn insert_with_building_loss_index_for_test(",
+                "fn initialize_building_loss_index(",
+                "fn record_building_damage_house_index(",
+                "fn suppress_building_sale_loss(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

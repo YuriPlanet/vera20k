@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's building loss index.
+    #[inline]
+    pub fn building_loss_index(&self) -> i32 {
+        self.store.building_loss_index_at(self.slot)
+    }
 }
 
 impl EntityStore {

@@ -171,13 +171,15 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, u64, Option<u64>) {
             .insert(owner, power_state);
     }
     sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
-    let (entity, mission_slot) = sim
+    // The original block fixture supplies this retained +53C prior.
+    sim.substrate
+        .entities
+        .set_building_loss_index_for_test(building, 0x7777);
+    let (_entity, mission_slot) = sim
         .substrate
         .entities
         .get_mut_with_mission(building)
         .unwrap();
-    // The original block fixture supplies this retained +53C prior.
-    entity.initialize_building_loss_index(0x7777);
     mission_slot.apply_test_fixture(MissionTestFixture {
         current: mission(input["mission"].as_str().unwrap_or("guard")),
         suspended: MissionId::NONE,
@@ -278,9 +280,9 @@ fn the_block_matches_the_original() {
         // The House Tag walk and the retaliation it left.
         sim.apply_call_follow_ups(&rules, &mut effects);
 
-        let (after, after_hot) = sim.substrate.entities.get_with_hot(building).unwrap();
+        let (_after, after_hot) = sim.substrate.entities.get_with_hot(building).unwrap();
         assert_eq!(
-            i64::from(after.building_loss_index()),
+            i64::from(sim.substrate.entities.building_loss_index(building)),
             row["who_last"].as_i64().unwrap(),
             "{name} source-house loss index"
         );
@@ -495,7 +497,7 @@ fn assert_lethal_building_block_ran(sim: &Simulation, building: u64, source: u64
     let source_index = sim.houses.index_of(source_owner).unwrap() as i32;
     assert_ne!(owner_index, source_index);
     assert_eq!(
-        building_entity.building_loss_index(),
+        sim.substrate.entities.building_loss_index(building),
         source_index,
         "source-house index written after the lethal hit"
     );
@@ -523,9 +525,7 @@ fn killing_blow_on_explodes_building_runs_the_building_hit_block() {
     let owner_index = sim.houses.index_of(owner).unwrap() as i32;
     sim.substrate
         .entities
-        .get_mut(building)
-        .unwrap()
-        .initialize_building_loss_index(owner_index);
+        .set_building_loss_index_for_test(building, owner_index);
     assert_eq!(hit_for_damage(&mut sim, &rules, building, source, 1000), 1);
     assert_lethal_building_block_ran(&sim, building, source);
 }
@@ -538,9 +538,7 @@ fn killing_blow_on_selling_building_runs_the_building_hit_block() {
     let owner_index = sim.houses.index_of(owner).unwrap() as i32;
     sim.substrate
         .entities
-        .get_mut(building)
-        .unwrap()
-        .initialize_building_loss_index(owner_index);
+        .set_building_loss_index_for_test(building, owner_index);
     set_building_mission(&mut sim, building, MissionType::Selling);
     assert_eq!(hit_for_damage(&mut sim, &rules, building, source, 1000), 1);
     assert_lethal_building_block_ran(&sim, building, source);

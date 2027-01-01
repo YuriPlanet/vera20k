@@ -414,6 +414,7 @@ fn saved_form_is_the_ordered_map_form() {
                     store.foot_air(id),
                     // This store never installed parasite state.
                     store.parasite(id),
+                    store.building_loss_index(id),
                 ),
             )
         })
@@ -1715,6 +1716,7 @@ fn insert_with_recoil(
         recoil,
         None,
         crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+        0,
     );
 }
 
@@ -3321,6 +3323,7 @@ fn parasite_allocate_class_via_insert_with_hot_and_voxel_recoil() {
         None,
         None,
         parasite,
+        0,
     );
     assert!(store.parasite(7).class().is_some());
     assert_eq!(store.parasite(7).eater(), Some(9));
@@ -3895,4 +3898,79 @@ fn rare_links_validate_ares_compatibility_rejects_rare_only_loads() {
         Err("attached superweapons require a game Ares plays in")
     );
     assert!(store.validate_ares_compatibility(true).is_ok());
+}
+
+#[test]
+fn building_loss_index_installs_staged_values_and_survives_holes() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.building_loss_index(1), 0);
+    assert_eq!(store.building_loss_index(42), 0);
+    store.insert_with_building_loss_index_for_test(make_entity(3), 11);
+    store.record_building_damage_house_index(1, 7);
+    store.suppress_building_sale_loss(5);
+    assert_eq!(store.building_loss_index(1), 7);
+    assert_eq!(store.building_loss_index(3), 11);
+    assert_eq!(store.building_loss_index(5), -1);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.building_loss_index_at(slot), 11);
+    assert_eq!(store.live_slot(1).unwrap().building_loss_index(), 11);
+
+    // Replacement installs 0 again, and a deferred hole resets before compaction.
+    store.insert(make_entity(3));
+    assert_eq!(store.building_loss_index(3), 0);
+    store.record_building_damage_house_index(3, 9);
+    store.set_defer_compaction(true);
+    assert!(store.remove(3).is_some());
+    assert_eq!(store.building_loss_index(3), 0);
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 5]);
+    assert_eq!(store.building_loss_index(1), 7);
+    assert_eq!(store.building_loss_index(5), -1);
+}
+
+#[test]
+fn building_loss_index_writes_wake_once_and_reads_do_not() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let _ = store.building_loss_index(1);
+    let _ = store.building_loss_index(42);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+
+    // Writers wake unconditionally, even writing the stored value.
+    store.record_building_damage_house_index(1, 0);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert!(store.sleeps_until(1).is_none());
+    store.suppress_building_sale_loss(2);
+    assert_eq!(store.hand_outs(), hand_outs + 2);
+    assert_eq!(store.building_loss_index(2), -1);
+
+    // Absent ids are no-ops with no wake.
+    store.record_building_damage_house_index(42, 3);
+    store.suppress_building_sale_loss(42);
+    assert_eq!(store.hand_outs(), hand_outs + 2);
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn building_loss_index_round_trips_through_the_wire_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert_with_building_loss_index_for_test(make_entity(1), 3);
+    store.insert(make_entity(2));
+    store.suppress_building_sale_loss(2);
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.building_loss_index(1), 3);
+    assert_eq!(restored.building_loss_index(2), -1);
+    for id in [1, 2] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
 }

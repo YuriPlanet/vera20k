@@ -66,7 +66,7 @@ pub struct GameEntityWireRef<'a> {
     turret_rotate_latch: crate::sim::world::turret_rotate_state::TurretRotateLatch,
     gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
     voxel_recoil: Option<&'a VoxelRecoil>,
-    building: &'a Sparse<BuildingPart>,
+    building: save_order::BuildingWire<'a>,
     building_art: &'a Sparse<crate::sim::building_art_state::BuildingArt>,
     unit_delivery_no_base: bool,
     ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
@@ -152,6 +152,7 @@ impl<'a> GameEntityWireRef<'a> {
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        building_loss_index: i32,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -193,7 +194,10 @@ impl<'a> GameEntityWireRef<'a> {
             turret_rotate_latch: hot.turret_rotate_latch(),
             gattling,
             voxel_recoil,
-            building: &entity.building,
+            building: save_order::BuildingWire {
+                part: &entity.building,
+                building_loss_index,
+            },
             building_art: &entity.building_art,
             unit_delivery_no_base: entity.unit_delivery_no_base,
             ares_super_weapon: rare_links.ares_super_weapon,
@@ -303,7 +307,7 @@ pub struct GameEntityWire {
     gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
     voxel_recoil: Option<Box<VoxelRecoil>>,
     #[serde(default)]
-    building: Sparse<BuildingPart>,
+    building: save_order::BuildingWireOwned,
     #[serde(default)]
     building_art: Sparse<crate::sim::building_art_state::BuildingArt>,
     #[serde(default)]
@@ -433,6 +437,7 @@ impl GameEntityWire {
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         crate::sim::combat::parasite_state::FootParasite,
+        i32,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -536,7 +541,7 @@ impl GameEntityWire {
             foot_speed: self.foot_speed,
             keep_target_on_move: self.keep_target_on_move,
             barrel_facing: self.barrel_facing,
-            building: self.building,
+            building: self.building.0,
             building_art: self.building_art,
             unit_delivery_no_base: self.unit_delivery_no_base,
             stealth_ability: self.stealth_ability,
@@ -565,6 +570,7 @@ impl GameEntityWire {
             self.invulnerability,
             foot_air,
             self.parasite,
+            self.building.1,
         )
     }
 }
@@ -593,6 +599,7 @@ mod tests {
                 None,
                 None,
                 parasite,
+                0,
             ))
             .unwrap()
         };
@@ -613,6 +620,7 @@ mod tests {
                 _,
                 _,
                 loaded_parasite,
+                _,
             ) = restored.into_parts();
             assert_eq!(encode(&loaded, &loaded_parasite), bytes);
             (loaded, loaded_parasite)
@@ -670,12 +678,13 @@ mod tests {
                 None,
                 None,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                0,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
