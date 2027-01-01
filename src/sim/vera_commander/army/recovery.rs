@@ -73,6 +73,34 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
     resting || hp * 100 <= threshold
 }
 
+// A local defender can finish a raider before leaving for routine service.
+// Count actual locks on the building and on the vehicle. A unit under fire
+// must still be free to break contact.
+fn cover_building<'a>(
+    sim: &Simulation, rules: &RuleSet, view: &'a View, profiles: &Profiles,
+    orders: &Orders<'_>, unit: &Own, hull: &Profile,
+) -> Option<(&'a Seen, i64)> {
+    if unit.kind != Kind::Vehicle || hull.flies || hull.naval || hull.repairs()
+        || unit.hp <= hull.hp / 2 || orders.held(unit.id)
+        || view.contacts().any(|e| under_fire(sim, rules, e, unit))
+    {
+        return None;
+    }
+    let gun = fighting_profile(profiles, unit)?;
+    view.contacts().filter_map(|e| {
+        let id = sim.entities().attack_target_of(e.id)?.object_id()?;
+        let site = view.unit(id)?;
+        if !site.kind.building() || !orders.needs_fire(e) || !tactics::can_fire_now(sim, rules, e.id, site.id) {
+            return None;
+        }
+        let victim = profiles.get(e.type_id)?;
+        let damage = objective::damage_in_reach(sim, unit, gun, e, victim, distance_sq(unit.cell, e.cell));
+        let hp = orders.remaining_hp(e);
+        (damage > 0 && hp <= damage * 3 && tactics::can_fire_now(sim, rules, unit.id, e.id))
+            .then_some(((hp + damage - 1) / damage.max(1), e, damage))
+    }).min_by_key(|&(rounds,e,_)| (rounds, e.id)).map(|(_,e,n)| (e,n))
+}
+
 // A normal service call has a health ceiling. An emergency instead needs
 // multiple confirmed attackers with a lethal volley due before the next
 // decision plus one turn out of range. Ignore uncommitted threats nearby.
@@ -900,6 +928,17 @@ pub(super) fn pull_back(
         let continuing = divertible || resting_here.is_some() || waiting.is_some() || interrupted || (recovering || treating.contains_key(&u.id))
             && (naval || (!engaged && incoming == 0) || i64::from(u.hp) * 100 <= i64::from(p.hp) * 55);
         let urgent = !continuing && !quiet && incoming > 0 && lethal_focus(sim,rules,view,u,p);
+        if !continuing && !urgent && !quiet && !naval && state.mode != Mode::Retreat
+            && needs_service(u.hp, p.hp, incoming, false, false)
+            && let Some((enemy, damage)) = cover_building(sim, rules, view, profiles, orders, u, p)
+            && orders.reserve(u.id, Duty::Defend)
+        {
+            orders.during(Duty::Defend, |o| o.attack(state, &[u], enemy));
+            orders.assign_damage(enemy, damage);
+            orders.hold(u.id);
+            resting.insert(u.id);
+            continue;
+        }
         // Test the short finishing window before applying the lower
         // withdrawal threshold. A moderately damaged finisher is still busy.
         // A short, favorable exchange can finish before the next recall.
@@ -2205,4 +2244,35 @@ fn crossfire_checks_real_locks_and_cooldowns() {
     assert!(danger(&sim));
     sim.entities_mut_for_test().rearm_timer_mut_for_test(b).unwrap().start(now as i32,50);
     assert!(!danger(&sim));
+}
+
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_wounded_guard_can_finish_a_raider_but_will_not_chase_or_ignore_return_fire() {
+    use crate::sim::combat::TargetKind;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let car = sim.spawn_object("FV", "Americans", 41, 45, 0, rules).unwrap();
+    let victim = sim.spawn_object("GAREFN", "Americans", 45, 45, 0, rules).unwrap();
+    let foe = sim.spawn_object("E1", "Russians", 44, 45, 0, rules).unwrap();
+    let owner = sim.interner().get("Americans").unwrap();
+    let ps = Profiles::new(sim.interner(), rules);
+    let responds = |sim:&Simulation| {
+        let v = View::read(sim, rules, &ps, owner, true, true).unwrap();
+        let u = v.unit(car).unwrap();
+        cover_building(sim, rules, &v, &ps, &Orders::new(owner,1,10), u, ps.get(u.type_id).unwrap()).is_some()
+    };
+    sim.entities_mut_for_test().health_mut_for_test(car).unwrap().set_for_test(102);
+    assert!(!responds(&sim));
+    sim.entities_mut_for_test().attack_target_mut_for_test(foe).unwrap().set_for_test(Some(TargetKind::Entity(victim)));
+    assert!(responds(&sim));
+    sim.entities_mut_for_test().health_mut_for_test(car).unwrap().set_for_test(50);
+    assert!(!responds(&sim));
+    sim.entities_mut_for_test().health_mut_for_test(car).unwrap().set_for_test(102);
+    sim.entities_mut_for_test().attack_target_mut_for_test(foe).unwrap().set_for_test(Some(TargetKind::Entity(car)));
+    assert!(!responds(&sim));
 }

@@ -1649,6 +1649,7 @@ pub(crate) fn think_keeping(
         }
     }
     let mut forming = BTreeSet::new();
+    let mut crew_posts = BTreeSet::new();
     if tuning.next_gen && tuning.fill_carriers && tuning.crew_plan {
         for &unit in &walkers {
             if !can_board(state, unit) || !profiles.get(unit.type_id).is_some_and(fire_team::carrier) {
@@ -1656,6 +1657,15 @@ pub(crate) fn think_keeping(
             }
             if fire_team::waiting(sim, rules, profiles, unit) {
                 forming.insert(unit.id);
+                if !orders.held(unit.id)
+                    && let Some(at) = fire_team::meet_crew(sim, profiles, view, state, orders, unit, &crew_posts)
+                    && orders.reserve(unit.id, Duty::Crew)
+                {
+                    crew_posts.insert(at);
+                    orders.during(Duty::Crew, |o| o.move_to_exact(state, unit, at));
+                    orders.hold(unit.id);
+                    continue;
+                }
                 if !orders.held(unit.id) && orders.reserve(unit.id, Duty::Crew)
                     && !unit.docked && (unit.mission == Some(MissionType::Attack) || orders.firing(unit.id))
                 {

@@ -45,6 +45,32 @@ pub(super) struct StrikePlan<'a> {
     pub lethal: bool,
 }
 
+// Estimate where a moving engineer will meet a flight. Only use observed
+// heading and a nearby capture opportunity, never the enemy's orders.
+fn intercept_point(
+    sim: &Simulation, view: &View, from: (u16,u16), target: &Seen, p: &Profile,
+) -> Option<(u16,u16)> {
+    if target.kind != Kind::Engineer || p.flies || p.teleport_move || p.speed <= 0
+        || sim.entities().get(target.id)?.navigation.nav_com().is_none() {
+        return None;
+    }
+    let facing = sim.entities().body_facing_byte(target.id, sim.session().binary_frame())?;
+    let (dx,dy) = vera20k_util::util::direction::delta_from_facing(facing);
+    let ticks = i64::from(isqrt(distance_sq(from, target.cell))) * JET_TILE_FRAMES / 4;
+    let pace = super::super::harvester_route::frames_per_cell(p.speed);
+    let steps = (ticks * 100 / pace.max(1)).min(16) as i32;
+    let ahead = (target.cell.0.checked_add_signed((dx * steps) as i16)?,
+                 target.cell.1.checked_add_signed((dy * steps) as i16)?);
+    let at = toward(target.cell, ahead, steps);
+    let closer = view.tech.iter().any(|&(_, site)| {
+        let d = distance_sq(target.cell, site);
+        d <= 40 * 40 && distance_sq(at,site) < d
+    });
+    (steps >= 3 && closer && distance_sq(at,from) < distance_sq(target.cell,from)
+        && reach_at(sim, MovementZone::Infantry, target.cell)
+            .is_some_and(|r| reaches(sim, r, at, 0))).then_some(at)
+}
+
 /// The target of the strike `ready` makes from where they stand that pays
 /// best within its priority group: what it breaks, counting only the aircraft that live to fire, less
 /// the worth of the aircraft the anti-aircraft fire it knows of takes on the
@@ -163,6 +189,12 @@ pub(super) fn plan<'a>(
     let mut support_strike: Option<StrikePlan<'a>> = None;
     let push = support::Push::current(view,state,profiles,tuning);
     for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
+        let meet = if tuning.next_gen {
+            intercept_point(sim, view, from, object, profile)
+                .filter(|&at| !strikes::strike_spared(view, at, splash, marks))
+                .filter(|&at| dangers.lost_along(&fire, air_hp, JET_TILE_FRAMES, from, at) == Some(0))
+                .unwrap_or(object.cell)
+        } else { object.cell };
         let around = || {
             route::find_paced(
                 sim,
@@ -183,7 +215,7 @@ pub(super) fn plan<'a>(
             // fires on the way, else around the fire where a way is found.
             // Each turn aims at where the unit is by then.
             let straight = dangers
-                .lost_along(&fire, air_hp, JET_TILE_FRAMES, from, object.cell)
+                .lost_along(&fire, air_hp, JET_TILE_FRAMES, from, meet)
                 .map(|lost| Way {
                     turns: vec![object.cell],
                     lost,
@@ -203,7 +235,7 @@ pub(super) fn plan<'a>(
             profiles,
             &air,
             air_hp,
-            object.cell,
+            meet,
             tuning.air_lessons,
         );
         let hp = if tuning.next_gen {
@@ -214,7 +246,7 @@ pub(super) fn plan<'a>(
         // Use the same mobile AA and garrison survey on the runway and
         // over the target. Remembered static cover can only raise the risk.
         let over = if tuning.next_gen {
-            over.max(terminal_fire(dangers, profiles, &fire, air_hp, object.cell))
+            over.max(terminal_fire(dangers, profiles, &fire, air_hp, meet))
         } else {
             over
         };

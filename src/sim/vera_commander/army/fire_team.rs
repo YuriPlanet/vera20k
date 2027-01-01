@@ -257,7 +257,18 @@ pub(super) fn crew_post(
     car: &Own,
     taken: &BTreeSet<(u16, u16)>,
 ) -> Option<(u16, u16)> {
-    let rally = state.rally;
+    free_post(sim, profiles, state, orders, car, taken, state.rally)
+}
+
+fn free_post(
+    sim: &Simulation,
+    profiles: &Profiles,
+    state: &ArmyState,
+    orders: &Orders<'_>,
+    car: &Own,
+    taken: &BTreeSet<(u16, u16)>,
+    rally: (u16, u16),
+) -> Option<(u16, u16)> {
     if sim.zone_grid().is_none() {
         return Some(rally);
     }
@@ -296,6 +307,33 @@ pub(super) fn crew_post(
         })
         .filter(|&at| free(at))
         .min_by_key(|&at| (Some(at) == old, distance_sq(at, car.cell), at))
+}
+
+/// A vehicle found away from a factory cannot recruit in place. Join the
+/// nearest reachable infantry producer before asking for passengers.
+pub(super) fn meet_crew(
+    sim: &Simulation,
+    profiles: &Profiles,
+    view: &View,
+    state: &ArmyState,
+    orders: &Orders<'_>,
+    car: &Own,
+    taken: &BTreeSet<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    if car.docked || at_home(view, profiles, car.cell)
+        || state.boarding.values().any(|&(to, _)| to == car.id)
+    {
+        return None;
+    }
+    let mut sites: Vec<_> = view.own.iter().filter(|b| {
+        b.kind.building() && b.hp > 0 && profiles.get(b.type_id).is_some_and(|p| {
+            p.factory == Some(crate::rules::object_type::FactoryType::InfantryType)
+        })
+    }).map(|b| b.cell).collect();
+    sites.sort_by_key(|&at| (distance_sq(car.cell, at), at));
+    sites.into_iter().chain([view.base_center]).find_map(|at| {
+        free_post(sim, profiles, state, orders, car, taken, at)
+    })
 }
 
 /// Unit CAN_LOAD rejects a vehicle whose center is over a building,
@@ -650,6 +688,47 @@ pub(super) fn overrun(
 #[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uncrewed_platform_returns_to_recruit_without_a_factory_order() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = &retail.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        sim.set_input_delay_ticks(0);
+        sim.run_commanders_idle_for_test();
+        let id = sim.spawn_object("BFRT", "Americans", 51, 68, 0, rules).unwrap();
+        sim.spawn_object("GAPILE", "Americans", 46, 36, 0, rules).unwrap();
+        let owner = sim.interner().get("Americans").unwrap();
+        let ps = Profiles::new(sim.interner(), rules);
+        let mut state = ArmyState::default();
+        let mut moves = 0;
+        for f in 0..900 {
+            if f % 30 == 0 {
+                let mut v = View::read(&sim, rules, &ps, owner, true, true).unwrap();
+                v.base_center = (46, 36);
+                let car = v.unit(id).unwrap();
+                let mut orders = Orders::new(owner, 1, f);
+                if let Some(at) = meet_crew(&sim, &ps, &v, &state, &orders, car, &BTreeSet::new()) {
+                    assert!(distance_sq(at, (46, 36)) <= 9);
+                    orders.move_to_exact(&mut state, car, at);
+                } else {
+                    assert!(at_home(&v, &ps, car.cell));
+                    assert_eq!(moves, 1);
+                    return;
+                }
+                for cmd in orders.into_groups().into_iter().flatten() {
+                    moves += 1;
+                    assert!(sim.apply_command("Americans", &cmd.payload, Some(rules)));
+                }
+            }
+            sim.advance_tick(&[], Some(rules), None, None, 67);
+        }
+        panic!("vehicle never reached the crew");
+    }
 
     #[test]
     fn a_carrier_joins_its_crew_beside_an_occupied_rally_and_keeps_its_route() {
