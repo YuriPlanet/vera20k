@@ -461,7 +461,7 @@ pub(crate) fn collect_area(
 }
 
 mod area_damage;
-pub use area_damage::apply_area_damage;
+pub use area_damage::{AreaDamageKind, apply_area_damage};
 
 /// What one [`apply_area_damage`] or [`apply_area_damage_in_run`] changed
 /// besides its receivers.

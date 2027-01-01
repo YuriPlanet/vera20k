@@ -543,7 +543,7 @@ fn c4_cell_blast(
     call_follow_ups.damage(DamageNote::Area {
         impact: ProjectileCoord::new(at.x, at.y, at.z),
         damage: rules.bridge_rules.strength,
-        affects_tiberium: true,
+        kind: true.into(),
         origin: (
             source.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
             None,

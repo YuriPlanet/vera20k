@@ -152,7 +152,7 @@ pub(crate) fn trigger_explosion_at_waypoint(
     substrate.call_follow_ups.damage(DamageNote::Area {
         impact: coordinate,
         damage,
-        affects_tiberium: true,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind::TriggerExplosion,
         origin: (RAD_NO_ATTACKER, None, warhead_ref),
     });
     Some(())

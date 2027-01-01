@@ -599,7 +599,7 @@ pub(crate) fn ares_hunter_seeker_detonate(
     call_follow_ups.damage(crate::sim::world::DamageNote::Area {
         impact: coord,
         damage,
-        affects_tiberium: true,
+        kind: true.into(),
         origin: (id, None, warhead),
     });
 }

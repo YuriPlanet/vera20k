@@ -525,7 +525,7 @@ pub(super) fn apply_gas_crate(
         call_follow_ups.damage(DamageNote::Area {
             impact: crate::sim::projectile::ProjectileCoord::new(centre.x, centre.y, centre.z),
             damage: amount,
-            affects_tiberium: false,
+            kind: false.into(),
             origin: (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
         });
     }
@@ -947,7 +947,7 @@ pub(super) fn apply_napalm_crate(
     notes.damage(DamageNote::Area {
         impact: crate::sim::projectile::ProjectileCoord::new(mid.x, mid.y, mid.z),
         damage: amount,
-        affects_tiberium: true,
+        kind: true.into(),
         origin: (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
     });
 }
