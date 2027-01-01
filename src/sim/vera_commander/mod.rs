@@ -2032,9 +2032,17 @@ fn think_with_cache(
     // over time, so a low cash balance between deliveries is normal.
     let opening_tech = || {
         if !tuning.next_gen || !tuning.smart_macro || factories.war_factories == 0
-            || refineries < first_refineries || (!land_reach && factories.naval_yards == 0)
+            || refineries < first_refineries
         {
             return None;
+        }
+        // A cut-off base needs a route off its island before pursuing
+        // technology. If no yard is legal here, still try the next unlock.
+        if !land_reach && factories.naval_yards == 0
+            && let Some(index) = tech()
+            && rules.building_type_at(index).is_some_and(|ty| ty.naval)
+        {
+            return Some(index);
         }
         let income = !slave_miner_economy && harvesters >= REFINERIES_FIRST && !situation.income_inactive;
         let index = wanted_building_with_context(

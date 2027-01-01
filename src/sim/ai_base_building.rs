@@ -1818,6 +1818,10 @@ fn vera_extra_factory(
                     &substrate.entities, interner, type_tech_levels, production, session,
                     debug_tools, houses, triggers, ext_modules, rules, owner, lab, true, false,
                 ) == CanBuild::Yes
+                && find_factory(
+                    &substrate.entities, interner, type_tech_levels, production, session,
+                    debug_tools, houses, triggers, ext_modules, rules, owner, lab, false, true, false,
+                ).is_some()
         })
         && !substrate.entities.live_slots().any(|slot| {
             slot.owner() == owner && slot.category().is_structure()
