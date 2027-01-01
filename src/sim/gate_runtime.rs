@@ -807,9 +807,10 @@ mod tests {
                     .as_deref(),
                 sim.substrate.entities.parasite(GATE),
                 sim.substrate.entities.production_start_price(GATE),
+                sim.substrate.entities.nominal_survivor(GATE),
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _, _, _, _, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _, _, _, _, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

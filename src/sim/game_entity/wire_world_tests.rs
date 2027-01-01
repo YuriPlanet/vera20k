@@ -24,12 +24,13 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             None,
             &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
             0,
+            false,
         ))
         .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }

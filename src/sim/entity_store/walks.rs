@@ -153,6 +153,12 @@ impl<'a> LiveSlot<'a> {
     pub fn production_start_price(&self) -> i32 {
         self.store.production_start_price_at(self.slot)
     }
+
+    /// Whether the object is a nominal survivor.
+    #[inline]
+    pub fn nominal_survivor(&self) -> bool {
+        self.store.nominal_survivor_at(self.slot)
+    }
 }
 
 impl EntityStore {

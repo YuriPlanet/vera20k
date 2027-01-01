@@ -1001,9 +1001,11 @@ pub struct Seldom {
     pub idle_wander: crate::sim::visceroid_state::IdleWander,
     /// Infantry+6D9, initialized clear at517A98. Building crew producers
     /// mark it before death Unlimbo443127 or after sale Unlimbo44A747;
-    /// placement, ownership transfer and removal never clear it.
-    #[serde(default)]
-    nominal_survivor: bool,
+    /// placement, ownership transfer and removal never clear it. The
+    /// live value is the `EntityStore` nominal-survivor column; this
+    /// slot only preserves the wire name, type and position.
+    #[serde(default, rename = "nominal_survivor")]
+    wire_nominal_survivor: save_order::NominalSurvivorSlot,
     /// The deploy animation (`TechnoClass+0x130`) and Jumpjet landing request
     /// (`+0x134`), a [`DeployAttachment`] that `game_entity::simple_deploy`
     /// owns.
@@ -1322,19 +1324,6 @@ impl GameEntity {
     /// started this object's rearm timer (`0x6FCFE0`, `rearm_after_fire`).
     pub fn can_cloak_during_rearm(&self) -> bool {
         self.seldom.can_cloak_during_rearm
-    }
-
-    /// Infantry+6D9: building survivor identity, not Type.Nominal.
-    /// Added_To_Game502C3C skips its active counter; UI-name51F2C0 uses
-    /// TXT_TECHNICIAN. The flag persists across placement and capture.
-    pub fn is_nominal_survivor(&self) -> bool {
-        self.seldom.nominal_survivor
-    }
-
-    /// The two building crew producers' stores443127 and44A747.
-    pub fn mark_nominal_survivor(&mut self) {
-        debug_assert_eq!(self.category, EntityCategory::Infantry);
-        self.seldom.nominal_survivor = true;
     }
 
     /// Whether an Ares ChronoWarp holds this building warped out. Only Ares
