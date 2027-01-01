@@ -98,10 +98,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
         "the synchronous callback consumes attribution before HP1 restore"
     );
     let source_mission = sim.substrate.entities.mission(source_id).unwrap();
-    assert_eq!(
-        source_mission.current().known(),
-        Some(MissionType::Guard)
-    );
+    assert_eq!(source_mission.current().known(), Some(MissionType::Guard));
     assert!(sim.substrate.entities.attack_target_of(source_id).is_none());
     assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 1);
     assert_eq!(sim.houses[&source_owner].stats().buildings_killed(), 1);
@@ -200,12 +197,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
                 stable_id: target_id,
             })
     }));
-    assert!(
-        sim.substrate
-            .entities
-            .attack_target_of(source_id)
-            .is_none()
-    );
+    assert!(sim.substrate.entities.attack_target_of(source_id).is_none());
 }
 
 /// The death arm's gate, then the payload it admits.

@@ -296,6 +296,7 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
+            Some(&sim.bombs),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             &sim.power_states,

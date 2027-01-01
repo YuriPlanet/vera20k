@@ -335,6 +335,12 @@ impl Simulation {
                                 rules,
                                 effects,
                             );
+                            let selection_world =
+                                crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                                    houses: &self.houses,
+                                    bombs: &self.bombs,
+                                    occupancy: Some(&self.substrate.occupancy),
+                                };
                             assign_target_fire_teardown(
                                 &self.substrate.occupancy,
                                 &mut self.substrate.entities,
@@ -347,6 +353,7 @@ impl Simulation {
                                 firer,
                                 rules,
                                 registry,
+                                Some(&selection_world),
                             );
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).

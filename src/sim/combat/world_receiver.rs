@@ -619,7 +619,6 @@ pub(crate) fn apply_area_damage_in_run(
             origin.1,
             impact,
             area_target,
-            Some(&aoe.receivers),
             &mut effects,
         )
     } else {
@@ -3568,7 +3567,6 @@ fn emit_detonation_receivers<'r>(
                     ProjectileTarget::Entity(id) => Some(id),
                     _ => None,
                 },
-                Some(&aoe.receivers),
                 &mut out.effects,
             );
             out.damage_events.extend(aoe.receivers);
@@ -3614,7 +3612,6 @@ fn emit_detonation_receivers<'r>(
                         ProjectileTarget::Entity(id) => Some(id),
                         _ => None,
                     },
-                    None,
                     &mut out.effects,
                 );
                 if let Some(references) = immediate {
