@@ -36,7 +36,7 @@ impl Columns {
 
     /// The map key is authoritative for ordering even while loading a save
     /// that has yet to pass identity validation.
-    fn put(
+    pub(super) fn put(
         &mut self,
         id: u64,
         entity: GameEntity,

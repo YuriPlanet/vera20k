@@ -851,7 +851,7 @@ mod tests {
 
         // A stored occupant link installed through the test insert
         // keeps the value and round-trips.
-        let mut links = Sparse::EMPTY;
+        let mut links: Sparse<BunkerLinks> = Sparse::EMPTY;
         links.admit_occupant(99);
         let mut fresh = EntityStore::new();
         fresh.insert_with_bunker_for_test(

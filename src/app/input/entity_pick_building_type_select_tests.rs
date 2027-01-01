@@ -322,9 +322,9 @@ fn the_switch_still_requires_the_techno_class_checks() {
         rules.building_type_select_admission("GAPOWR"),
         BuildingTypeSelectAdmission::CanBeSelectedNow
     );
-    sim.entity_mut_for_test(1)
+    sim.entities_mut_for_test()
+        .bunker_mut_for_test(1)
         .unwrap()
-        .bunker
         .set_bunker_occupant_for_test(Some(2));
     assert_eq!(
         tap(sim.entities(), &order, &rules, sim.interner()),
@@ -360,9 +360,9 @@ fn a_considered_vehicle_still_requires_the_techno_class_checks() {
         rules.building_type_select_admission("GAPOWR"),
         BuildingTypeSelectAdmission::CanBeSelectedNow
     );
-    sim.entity_mut_for_test(1)
+    sim.entities_mut_for_test()
+        .bunker_mut_for_test(1)
         .unwrap()
-        .bunker
         .set_bunker_occupant_for_test(Some(2));
     assert_eq!(tap(sim.entities(), &order, &rules, sim.interner()), vec![2]);
 }
@@ -377,9 +377,9 @@ fn an_undeploysinto_building_bypasses_the_techno_class_checks() {
         rules.building_type_select_admission("GACNST"),
         BuildingTypeSelectAdmission::Unconditional
     );
-    sim.entity_mut_for_test(1)
+    sim.entities_mut_for_test()
+        .bunker_mut_for_test(1)
         .unwrap()
-        .bunker
         .set_bunker_occupant_for_test(Some(2));
     assert_eq!(
         tap(sim.entities(), &order, &rules, sim.interner()),

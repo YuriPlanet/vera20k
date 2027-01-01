@@ -281,14 +281,7 @@ fn stock_tank_bunker_stop_releases_the_approach_for_another_tank() {
     );
     for _ in 0..900 {
         advance(&mut sim, &rules);
-        if sim
-            .substrate
-            .entities
-            .get(bunker)
-            .unwrap()
-            .bunker
-            .occupant()
-            == Some(second)
+        if sim.substrate.entities.bunker(bunker).occupant() == Some(second)
         {
             break;
         }

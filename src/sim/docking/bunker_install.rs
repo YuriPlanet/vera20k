@@ -277,8 +277,8 @@ pub(crate) fn update_bunker(
 /// radio contact zero. Only a Unit proceeds through the state machine.
 fn bunker_partner(entities: &EntityStore, building_id: u64) -> Option<u64> {
     let building = entities.get(building_id)?;
-    let partner = building
-        .bunker
+    let partner = entities
+        .bunker(building_id)
         .occupant()
         .or(building.seldom.radio_contacts.slot(0))?;
     entities

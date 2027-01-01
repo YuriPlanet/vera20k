@@ -2977,7 +2977,7 @@ fn bunker_interleaved_stored_and_unwritten_and_middle_insert() {
     assert!(store.bunker_is_stored(1));
     assert_eq!(*store.bunker(1), BunkerLinks::default());
 
-    let mut links = Sparse::EMPTY;
+    let mut links: Sparse<crate::sim::docking::bunker_link_state::BunkerLinks> = Sparse::EMPTY;
     links.admit_occupant(5);
     store.insert_with_bunker_for_test(make_entity(3), links);
     assert_eq!(store.slot_ids(), [1, 3, 5]);
@@ -3003,7 +3003,7 @@ fn bunker_replace_resets_and_remove_deferred_compaction_keeps_rows() {
     use crate::util::sparse::Sparse;
 
     let mut store = store_of([1, 2, 3, 4]);
-    let mut links = Sparse::EMPTY;
+    let mut links: Sparse<crate::sim::docking::bunker_link_state::BunkerLinks> = Sparse::EMPTY;
     links.admit_occupant(9);
     store.insert_with_bunker_for_test(make_entity(2), links);
     assert_eq!(store.bunker(2).occupant(), Some(9));
@@ -3013,7 +3013,7 @@ fn bunker_replace_resets_and_remove_deferred_compaction_keeps_rows() {
     assert_eq!(*store.bunker(2), crate::sim::docking::bunker_link_state::BunkerLinks::default());
     assert!(!store.bunker_is_stored(2));
 
-    let mut links = Sparse::EMPTY;
+    let mut links: Sparse<crate::sim::docking::bunker_link_state::BunkerLinks> = Sparse::EMPTY;
     links.admit_occupant(1);
     store.insert_with_bunker_for_test(make_entity(4), links);
     store.set_defer_compaction(true);

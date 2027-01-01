@@ -93,7 +93,7 @@ impl EntityStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn insert_with_bunker_for_test(
         &mut self,
-        entity: GameEntity,
+        mut entity: GameEntity,
         bunker: Sparse<BunkerLinks>,
     ) -> u64 {
         let hot = HotRow::constructed(entity.construction_frame_hint(), 100);

@@ -299,7 +299,15 @@ pub(in crate::app::input) fn self_answers_no_deploy(
                         .interner()
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| {
-                            self_deploy_is_blocked(entity, object)
+                            self_deploy_is_blocked(
+                                entity,
+                                object,
+                                sim.entities()
+                                    .bunker(target.stable_id)
+                                    .link()
+                                    .installed_in()
+                                    .is_some(),
+                            )
                                 || is_simple_deploy_unit(entity, object)
                         })
             })))

@@ -369,6 +369,13 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
             (!input["null_target"].as_bool().unwrap_or(false))
                 .then(|| crate::sim::combat::TargetKind::Entity(2)),
         );
+    if input["bunker"].as_bool().unwrap_or(false) {
+        sim.substrate
+            .entities
+            .bunker_mut_for_test(1)
+            .unwrap()
+            .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(2));
+    }
     let (entity, mission) = sim.substrate.entities.get_mut_with_mission(1).unwrap();
     mission.apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
             current: MissionId::from_raw(1),
@@ -401,13 +408,6 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         .set_swap_active_for_test(input["swap"].as_bool().unwrap_or(false));
     if input["open_transport"].as_bool().unwrap_or(false) {
         entity.set_passenger_role_for_test(PassengerRole::inside_for_test(4, true));
-    }
-    if input["bunker"].as_bool().unwrap_or(false) {
-        sim.substrate
-            .entities
-            .bunker_mut_for_test(1)
-            .unwrap()
-            .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(2));
     }
     let path = entity.navigation.path_runtime_mut();
     path.set_movement_timer_for_test(crate::sim::timer::CdTimer::from_raw(7, 23));

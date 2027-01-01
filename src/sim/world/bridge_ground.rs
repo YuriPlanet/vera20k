@@ -403,12 +403,7 @@ mod tests {
             &rules,
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(bunker)
-                .unwrap()
-                .bunker
-                .occupant(),
+            sim.substrate.entities.bunker(bunker).occupant(),
             Some(occupant)
         );
         assert_eq!(

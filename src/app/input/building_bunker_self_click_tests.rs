@@ -521,24 +521,11 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
             .any(|e| matches!(e, SimSoundEvent::BunkerWallsDown { .. }))
     );
     assert_eq!(
-        scene
-            .sim()
-            .entities()
-            .get(bunker)
-            .unwrap()
-            .bunker
-            .occupant(),
+        scene.sim().entities().bunker(bunker).occupant(),
         Some(tank)
     );
     assert_eq!(
-        scene
-            .sim()
-            .entities()
-            .get(tank)
-            .unwrap()
-            .bunker
-            .link()
-            .installed_in(),
+        scene.sim().entities().bunker(tank).link().installed_in(),
         Some(bunker)
     );
 

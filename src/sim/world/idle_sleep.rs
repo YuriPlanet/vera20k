@@ -564,6 +564,7 @@ pub(super) fn finish_sleep_check(
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
     let after_rare_links =
         crate::util::sparse::Sparse::from_value(*store.rare_links_at(slot));
+    let after_bunker = crate::util::sparse::Sparse::from_value(*store.bunker_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -575,7 +576,7 @@ pub(super) fn finish_sleep_check(
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
         &after_rare_links,
-        store.bunker_sparse_at(slot),
+        &after_bunker,
         store.invulnerability_slot_at(slot).as_ref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.

@@ -328,7 +328,8 @@ fn native_base_response_live_threat_matches_representable_original_rows() {
         }
         let mut entities = EntityStore::new();
         if input["linked_threat"].is_number() {
-            let mut links = crate::util::sparse::Sparse::EMPTY;
+            let mut links: crate::util::sparse::Sparse<vera20k_sim_world::sim::docking::bunker_link_state::BunkerLinks> =
+                crate::util::sparse::Sparse::EMPTY;
             links.set_bunker_occupant_for_test(Some(2));
             entities.insert_with_bunker_for_test(owner, links);
         } else {
