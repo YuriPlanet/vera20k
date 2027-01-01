@@ -875,6 +875,12 @@ fn capture_guard_site(test: &OpenSiteTest) -> Option<(i16, i16)> {
     if !established(test) {
         return None;
     }
+    let core = crate::sim::ai_tower_caps::industrial_center(
+        &test.substrate.entities,
+        test.interner,
+        test.rules,
+        test.owner,
+    );
     let mut assets = Vec::new();
     let mut guns = Vec::new();
     for (site, status) in test
@@ -899,6 +905,12 @@ fn capture_guard_site(test: &OpenSiteTest) -> Option<(i16, i16)> {
             guns.push((center, r));
         }
         if b.capturable
+            && core.is_none_or(|home| {
+                crate::sim::commander_state::distance_sq(
+                    home,
+                    (site.position.rx(), site.position.ry()),
+                ) <= 16 * 16
+            })
             && (b.construction_yard
                 || (!b.naval
                     && b.factory_type() == Some(crate::rules::object_type::FactoryType::UnitType)))
@@ -1866,16 +1878,24 @@ pub(crate) fn plan_tech_walls(
         if !tuning(houses, rules, owner).is_some_and(|t| t.next_gen && t.guard)
             || house.economy().available_money() < 5000
             || house.base_plan().nodes().iter().any(|n| {
-                !n.filled
-                    && rules
-                        .building_type_at(n.type_or_control)
-                        .is_some_and(|b| b.wall)
+                rules.building_type_at(n.type_or_control).is_some_and(|b| b.wall)
+                    && !crate::sim::ai_base_building::node_satisfied(
+                        substrate, map.overlay_grid.as_ref(), rules, owner, n,
+                        registry.or(Some(rules.overlay_registry())),
+                    )
             })
             || !established(&test)
         {
             return 0;
         }
+        let core = crate::sim::ai_tower_caps::industrial_center(
+            &substrate.entities, interner, rules, owner,
+        );
         let Some(ring) = substrate.entities.iter_sorted().find_map(|(id, b)| {
+            if core.is_some_and(|home| crate::sim::commander_state::distance_sq(
+                home, (b.position.rx(), b.position.ry())) > 16*16) {
+                return None;
+            }
             if b.owner() != owner
                 || !b.category().is_structure()
                 || !substrate

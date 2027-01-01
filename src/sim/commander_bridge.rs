@@ -91,6 +91,26 @@ pub(crate) fn observe_exit(sim: &mut Simulation, rules: &RuleSet, vehicle: u64, 
         let x = axis(cell.0, site.position.rx(), w);
         let y = axis(cell.1, site.position.ry(), h);
         if x * x + y * y <= 25
+            && identified_by(
+                sim.interner(),
+                sim.session(),
+                sim.fog(),
+                sim.house_alliances(),
+                carrier,
+                sim.entities().cloak(vehicle),
+                rules,
+                owner,
+            )
+            && crate::sim::world::object_visible_on_known_cell(
+                sim.interner(),
+                sim.session(),
+                sim.fog(),
+                sim.house_alliances(),
+                unit,
+                sim.entities().cloak(passenger),
+                rules,
+                owner,
+            )
             && sim.fog().by_owner().get(&owner).is_none_or(|fog| {
                 fog.is_visible(cell.0, cell.1)
                     && fog.is_visible(carrier.position.rx(), carrier.position.ry())

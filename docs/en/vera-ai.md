@@ -158,7 +158,8 @@ for ore again in the same way.
 A VERA AI seat uses the adaptive commander in place of the match’s AI teams.
 Easy, Medium and Brutal keep team AI. The commander issues player orders and its
 factories build what a player can build. It sees through fog, shroud and
-gap generators. Cloaked units and disguises still require detection.
+gap generators. Cloaked units still require detection. A disguise hides
+identity unless detected or the commander witnesses a hostile drop.
 Its starting balance follows the player rules, while
 its ore and gems deposits receive 1 virtual Ore Purifier (`VirtualPurifiers=1`,
 +25% under retail `PurifierBonus=.25`, compared with 4 for Original Brutal AI),
@@ -503,7 +504,10 @@ In a LAN game, turns between command frames run at the next one.
 - **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
   spy is hidden from the commander and from every unit and defense of its
   house that does not see through disguises, as from a player's, so neither
-  its army nor its defenses stop one. The original AI's teams answer an
+  its army nor its defenses normally stop one. Adaptive infantry and towers
+  can fire on an engineer or spy they see leave an identified hostile
+  transport within five cells of their buildings. This local observation
+  lasts 45 frames and leaves the disguise intact. The original AI's teams answer an
   enemy that owns a spy with attack dogs guarding its buildings; the
   commander has no teams. While an enemy's country may build a spy (the
   lobby shows every country), once that enemy could have one (from
