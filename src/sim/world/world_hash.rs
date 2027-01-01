@@ -536,7 +536,12 @@ impl Simulation {
             let entity = slot.entity()?;
             if let Some(terrain) = terrain
                 && !retained.load(Ordering::Relaxed)
-                && entity_targets_dummy(terrain, entity, slot.attack_target().target())
+                && entity_targets_dummy(
+                    terrain,
+                    entity,
+                    slot.attack_target().target(),
+                    slot.patrol_post().cell(),
+                )
             {
                 retained.store(true, Ordering::Relaxed);
             }
@@ -833,7 +838,12 @@ fn entities_target_dummy(
                 return false;
             };
             slot.entity().is_some_and(|entity| {
-                entity_targets_dummy(terrain, entity, slot.attack_target().target())
+                entity_targets_dummy(
+                    terrain,
+                    entity,
+                    slot.attack_target().target(),
+                    slot.patrol_post().cell(),
+                )
             })
         })
     })
@@ -843,13 +853,14 @@ fn entity_targets_dummy(
     terrain: &ResolvedTerrainGrid,
     entity: &GameEntity,
     attack: Option<crate::sim::combat::TargetKind>,
+    patrol_post: Option<crate::map::cell_index::NativeCellIdentity>,
 ) -> bool {
     use crate::map::cell_index::NativeCellIdentity;
     use crate::sim::combat::TargetKind;
     use crate::sim::components::NavTargetRef;
     let keeps_dummy =
         |target: TargetKind| target.cell_identity(terrain) == Some(NativeCellIdentity::Dummy);
-    if entity.seldom.patrol_post.cell() == Some(NativeCellIdentity::Dummy) {
+    if patrol_post == Some(NativeCellIdentity::Dummy) {
         return true;
     }
     [
@@ -1641,6 +1652,7 @@ fn entity_digest(
         invulnerability,
         &foot_air,
         parasite,
+        slot.patrol_post(),
         slave_managers,
         spawn_managers,
         miners,

@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    patrol_post: vera20k_sim_world::sim::world::foot_patrol_state::PatrolPost,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1160,7 +1161,7 @@ pub(super) fn hash_entity(
 
     hash_mission_com(&hot.mission(), hasher);
     hash_mission_leaf(&entity.mission_leaf, hasher);
-    if let Some(post) = entity.seldom.patrol_post.cell() {
+    if let Some(post) = patrol_post.cell() {
         b"foot-patrol-post-v1".hash(hasher);
         post.hash(hasher);
     }

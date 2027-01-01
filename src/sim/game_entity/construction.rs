@@ -116,7 +116,7 @@ impl GameEntity {
                 removal_facts: Default::default(),
                 kill_record: Default::default(),
                 distributed_fire: Sparse::default(),
-                patrol_post: Default::default(),
+                wire_patrol_post: Default::default(),
                 drop_credit: Default::default(),
                 setter_force_reassign: Default::default(),
                 chrono_warp_delay: Default::default(),

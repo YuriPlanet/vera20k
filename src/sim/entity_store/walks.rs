@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's patrol post.
+    #[inline]
+    pub fn patrol_post(&self) -> crate::sim::world::foot_patrol_state::PatrolPost {
+        self.store.patrol_post_at(self.slot)
+    }
 }
 
 impl EntityStore {
