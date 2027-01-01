@@ -1494,9 +1494,6 @@ pub(crate) fn think_keeping(
     if tuning.next_gen && !tuning.turtle {
         specialists::act(sim, rules, view, profiles, state, orders, &mut resting);
     }
-    if tuning.next_gen && tuning.kite_air {
-        kite::evade_naval_aa(sim, view, profiles, state, orders);
-    }
     if tuning.kite_air {
         kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
     }
@@ -1579,6 +1576,9 @@ pub(crate) fn think_keeping(
             && let Some(grid) = dangers
         {
             bombing::raid_opening(sim, rules, view, profiles, grid, state, orders, &fliers);
+        }
+        if tuning.kite_air {
+            kite::evade_naval_aa(sim, view, profiles, state, orders);
         }
         fliers.retain(|unit| !orders.held(unit.id));
     }

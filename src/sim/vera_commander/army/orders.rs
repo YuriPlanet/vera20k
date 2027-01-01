@@ -290,7 +290,7 @@ impl<'a> Orders<'a> {
         }
     }
 
-    fn move_with_kind(&mut self, state: &mut ArmyState, units: &[&Own], kind: u8, cell: Cell) {
+    pub(super) fn move_with_kind(&mut self, state: &mut ArmyState, units: &[&Own], kind: u8, cell: Cell) {
         if units.is_empty() {
             return;
         }

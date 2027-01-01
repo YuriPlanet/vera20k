@@ -114,42 +114,55 @@ pub(super) fn raid_opening(
     let wing: Vec<_> = available.into_iter().filter(|u| u.type_id == lead.type_id
         && distance_sq(u.cell, lead.cell) <= 12 * 12).collect();
     let Some(p) = profiles.get(lead.type_id) else { return };
-    let aa: Vec<_> = view.contacts().filter_map(|e| {
-        let gun = profiles.get(e.type_id)?;
-        (gun.hits_air() && gun.rate_vs(p) > 0)
-            .then_some((e.cell, (gun.air_range.clamp(1, 64) + 2).pow(2)))
+    let fire = danger.fire_at(profiles, p);
+    let aa: Vec<_> = danger.threats.iter().zip(&fire).filter_map(|(gun, &rate)| {
+        (rate > 0).then(|| (gun.cell, gun.range(profiles).clamp(1, 64) + 2, rate))
     }).collect();
     let current = sim.entities().attack_target_of(lead.id).and_then(|t| t.object_id());
+    let hp = wing.iter().map(|u| i64::from(u.hp.max(1))).sum::<i64>();
+    let cost = i64::from(p.cost.max(1)) * wing.len() as i64;
     let mut choices: Vec<_> = view.seen.iter().filter_map(|e| {
-        if !legal(profiles, lead, e) || aa.iter().any(|&(at,r)| distance_sq(at,e.cell) <= r) {
-            return None;
-        }
         let target = profiles.get(e.type_id)?;
-        if p.simple_deployer && p.walking_vs[target.armor] <= 0 { return None; }
-        let value = benefit(target, e.hp, false);
+        if e.invulnerable || e.hp <= 0 || target.flies || target.underwater
+            || (e.kind.building() && !legal(profiles,lead,e))
+            || (!e.kind.building() && !e.kind.fights()) { return None; }
+        let rate = if p.simple_deployer { i64::from(p.walking_vs[target.armor]) } else { p.rate_vs(target) };
+        if rate <= 0 { return None; }
+        let worth = if e.kind.building() { benefit(target,e.hp,false) } else { i64::from(target.cost) };
         let travel = isqrt(distance_sq(lead.cell, e.cell));
-        Some((Some(e.id) != current, Reverse(value / i64::from(12 + travel)), e.id, e))
+        let at = toward(e.cell, lead.cell, p.ground_range.clamp(1,24).saturating_sub(1).min(travel));
+        let incoming: i64 = aa.iter().filter(|&&(cell,r,_)| distance_sq(cell,at)<=r*r)
+            .map(|&(_,_,rate)|rate).sum();
+        // Allow time for the rear ranks to open fire and to break contact.
+        let duration = 24 + i64::from(e.hp) * 1500 / (rate * wing.len() as i64).max(1);
+        let damage = incoming.saturating_mul(duration) / 1000;
+        let follow = if target.hits_air() && incoming > 0 {
+            view.seen.iter().filter(|o| o.id!=e.id && distance_sq(e.cell,o.cell)<=81
+                && legal(profiles,lead,o)).filter_map(|o|profiles.get(o.type_id))
+                .map(|p| i64::from(p.cost)).max().unwrap_or(0).min(worth) / 2
+        } else { 0 };
+        let value = worth + follow - cost.saturating_mul(damage) / hp;
+        if damage * 2 >= hp || value <= 0 { return None; }
+        Some((Some(e.id) != current, Reverse(value / i64::from(12 + travel)), e.id, e, at, value, damage))
     }).collect();
-    choices.sort_by_key(|&(stay, score, id, _)| (stay, score, id));
-    if choices.is_empty() { return; }
-    let fire = danger.fire_at(profiles, p);
+    choices.sort_by_key(|&(stay, score, id, ..)| (stay, score, id));
     let frames = 256 * i64::from(route::TILE) / i64::from(p.speed.max(1));
-    for (_, _, _, target) in choices.into_iter().take(6) {
-        let Some(path) = flight(sim, Some(danger), &fire, lead, p, target.cell) else { continue };
-        if path.lost > 200 { continue; }
-        let next = path.next_from(lead.cell, 2).unwrap_or(target.cell);
-        let safe: Vec<_> = wing.iter().copied().filter(|u| {
-            danger.lost_along(&fire, i64::from(u.hp), frames, u.cell, next)
-                .is_some_and(|loss| loss <= 200)
-        }).collect();
-        if safe.len() < 4 { continue; }
-        if next == target.cell {
-            orders.attack(state, &safe, target);
+    for (_, _, _, target, at, value, damage) in choices.into_iter().take(8) {
+        let Some(path) = flight(sim, Some(danger), &fire, lead, p, at) else { continue };
+        // Terrain and AA can force a detour. Price the trip to weapon range,
+        // not a flight through the point under attack.
+        let next = path.next_from(lead.cell, 2).unwrap_or(at);
+        let risk = wing.iter().map(|u| danger.lost_along(&fire, i64::from(u.hp), frames, u.cell, next)
+            .unwrap_or(1000)).sum::<i64>() / wing.len() as i64;
+        let lost = risk.max(path.lost) * 2 / wing.len() as i64;
+        if lost * hp / 1000 + damage >= hp / 2 || cost * lost / 1000 >= value { continue; }
+        if next == at {
+            orders.attack(state, &wing, target);
         } else {
-            orders.move_to(state, &safe, next);
+            orders.move_to(state, &wing, next);
         }
-        for u in safe { orders.hold(u.id); }
-        break;
+        for u in &wing { orders.hold(u.id); }
+        return;
     }
 }
 
@@ -606,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn airborne_gunners_need_a_cohesive_group_and_an_exposed_target() {
+    fn airborne_gunners_need_a_cohesive_group_and_a_profitable_target() {
         let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
         let r = &retail.rules;
         let mut sim = rival_arena_with_size(r, 7, 96);
@@ -643,7 +656,7 @@ mod tests {
             raid_opening(&sim, r, view, &ps, &grid, &mut state, &mut orders, &units);
             let held = units.iter().filter(|u| orders.held(u.id)).count();
             let attacks = orders.groups().iter().flatten().filter(|env|
-                matches!(env.payload, Command::Attack { target_id: 20, .. })).count();
+                matches!(env.payload, Command::Attack { .. })).count();
             assert_eq!(attacks, held);
             held
         };
@@ -654,6 +667,20 @@ mod tests {
             id: 21, kind: Kind::Defense, type_id: key("NAFLAK"), cell: (55, 46), ..goal
         });
         assert_eq!(run(&view, 4), 0);
+        // The same guns are worth finishing if one burst will silence them.
+        view.seen[1].hp = 1;
+        for u in &mut view.own {u.cell=(51,46);}
+        assert_eq!(run(&view, 4), 4);
+
+        let hull=key("BFRT");
+        let pip=r.object("GGI").unwrap().pip();
+        let rider=ps.air_rider(hull,pip).expect("visible AA passenger pip");
+        let threat=route::Threat {cell:(40,40),type_id:hull,hp:600,defense:false,
+            repulse:false,cargo:vec![rider;4]};
+        let air=ps.get(key("JUMPJET")).unwrap();
+        assert!(threat.rate_vs(&ps,air)>ps.get(hull).unwrap().rate_vs(air));
+        assert!(ps.air_rider(key("MTNK"),pip).is_none());
+
     }
 
     #[test]

@@ -1294,6 +1294,7 @@ struct ProfilesTable {
     /// Each infantry type's profile as it fires out of an `OpenTopped=`
     /// carrier or occupied building, sorted by `(carrier, rider)`.
     riders: Vec<((InternedId, InternedId), u32)>,
+    air_rider_by_pip: BTreeMap<(InternedId, u32), InternedId>,
     /// Each `Gunner=` carrier's profile as a hull (`Part::Hull`) and as an
     /// anti-aircraft hull (`Part::AirHull`), indexed by `InternedId::index()`.
     hulls: Vec<u32>,
@@ -1386,6 +1387,7 @@ impl Profiles {
             .collect();
         let mut gunners_map = BTreeMap::new();
         let mut riders_map = BTreeMap::new();
+        let mut air_rider_by_pip = BTreeMap::new();
         let mut hulls = vec![MISSING_PROFILE; max_id];
         let mut air_hulls = vec![MISSING_PROFILE; max_id];
         for &(carrier_id, carrier) in objects.iter().filter(|(_, object)| object.passengers > 0) {
@@ -1415,6 +1417,15 @@ impl Profiles {
                     let idx = profiles.len() as u32;
                     profiles.push(profile);
                     riders_map.insert((carrier_id, member_id), idx);
+                    // An observer sees the pip. If several seats look identical,
+                    // budget for the strongest plausible anti-air weapon.
+                    let power = |i: u32| profiles[i as usize].vs_air.iter().copied().max().unwrap_or(0);
+                    if power(idx) > 0 {
+                        let entry = air_rider_by_pip.entry((carrier_id, member.pip())).or_insert(member_id);
+                        if power(idx) > power(riders_map[&(carrier_id, *entry)]) {
+                            *entry = member_id;
+                        }
+                    }
                 }
             }
         }
@@ -1604,6 +1615,7 @@ impl Profiles {
                 by_type,
                 gunners,
                 riders,
+                air_rider_by_pip,
                 hulls,
                 air_hulls,
                 lifts,
@@ -1649,6 +1661,10 @@ impl Profiles {
     }
 
     #[inline]
+    pub(crate) fn air_rider(&self, hull: InternedId, pip: u32) -> Option<InternedId> {
+        self.table.air_rider_by_pip.get(&(hull, pip)).copied()
+    }
+
     pub(crate) fn occupant_for_pip(&self, pip: u32) -> Option<InternedId> {
         self.table
             .occupant_by_pip

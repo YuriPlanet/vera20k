@@ -257,7 +257,16 @@ impl FrameWorldIndex {
                 cell,
                 hp: object.hot().health().current(),
                 on_bridge: object.status().on_bridge(),
-                cargo: if profile.occupy_fire && profile.show_occupant_pips {
+                cargo: if profile.open_topped && !rules.ares()
+                    && let Some(hold) = entity.passenger_role().cargo()
+                    && let Some(hull) = interner.object_type(entity.type_ref(), rules)
+                    && hold.total_size() <= hull.pip_max(rules)
+                {
+                    hold.passengers().iter().filter_map(|&id| {
+                        let passenger = interner.object_type(entities.get(id)?.type_ref(), rules)?;
+                        profiles.air_rider(entity.type_ref(), passenger.pip())
+                    }).collect()
+                } else if profile.occupy_fire && profile.show_occupant_pips {
                     occupants(entities, entity)
                         .filter_map(|rider| {
                             let pip = interner.object_type(rider, rules)?.occupy_pip();
