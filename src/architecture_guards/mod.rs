@@ -835,6 +835,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/stand_in.rs", 5),
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
+                // Phobos ApplyLinkedSW skips the current observer before rolls;
+                // each peer holds the same observer list from the room.
+                ("sim/superweapon/phobos_launch.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
                 // Telemetry reports mark seated observers passive so dashboard
                 // tables exclude them from combatant party rows.

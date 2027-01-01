@@ -442,7 +442,6 @@ mod tests {
 /// read the owning House's Building array and the host's installed types,
 /// without counting the temporary/producing upgrade object. A non-upgrade
 /// returns None so the caller can use the normal presence counters.
-#[cfg(feature = "phobos")]
 pub(crate) fn count_owned_building_upgrades(
     entities: &EntityStore,
     interner: &StringInterner,

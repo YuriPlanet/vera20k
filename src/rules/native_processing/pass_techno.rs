@@ -307,6 +307,13 @@ impl RulesPassProcessor {
                 if ares_way {
                     self.process_factory_owners(family, index, &raw);
                 }
+                // Phobos TechnoTypeExt reads DesignatorRange/InhibitorRange
+                // from the same TechnoType section; keep them available when
+                // Phobos plays without Ares, without letting the shared keys
+                // decide either extension switch on their own.
+                self.family_mut(family)[index]
+                    .super_weapon_techno
+                    .read_phobos_shared_pass(&raw);
                 if ares_way {
                     use crate::rules::ares_driver::OperatorRequirement;
                     let _ares = crate::rules::ares_switch::ares_reads();

@@ -503,9 +503,12 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // three empty vectors (IsSecondary, base/elite Burst.FLH), plus the
         // empty transport reloader passenger list, the empty Kratos AE type
         // catalog's `Some` tag and constructor value, the empty build-version
-        // string added to the snapshot header, and a House with no computer in
-        // a player's place, no player sign and Computer Takeover off, and the
-        // one-byte `None` tag for the absent saved LaserTrail payload.
+        // string added to the snapshot header, the House's Phobos limbo
+        // plants, limbo-delivery buildings, shot counts, suspended EMPulse
+        // entries and AI superweapon timer, the Phobos superweapon metadata
+        // constructor defaults, a House with no computer in a player's place,
+        // no player sign and Computer Takeover off, and the one-byte `None`
+        // tag for the absent saved LaserTrail payload.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -534,6 +537,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + 8
                 + KRATOS_AE_CATALOG_DEFAULT.len()
+                + 5 * EMPTY_MAP.len()
+                + PHOBOS_SUPER_WEAPON_METADATA_DEFAULT.len()
                 + NONE_OPTION.len()
                 + EMPTY_MAP.len()
                 + 1
@@ -1370,10 +1375,11 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
     .unwrap();
     // The AI profile, then the commander and the bench handicap, sit
     // before the policy; the House's limbo counters and the MultipleFactory
-    // slot counters follow in its tracking, then the plants its base
-    // restricts, its two 32-byte stores, VERA's 16-byte AI building tail and
-    // its length byte, the two Phobos force fields, and the player a computer
-    // stands in for.
+    // slot counters follow in its tracking, then its restricted plants and
+    // Phobos limbo plants, its two 32-byte stores, VERA's 16-byte AI building
+    // tail and its length byte, the Phobos limbo-delivery buildings, shot
+    // counts, suspended EMPulse entries and AI superweapon timer, the two
+    // Phobos force fields, and the player a computer stands in for.
     let widths: Vec<(usize, usize)> = added
         .iter()
         .map(|&(offset, fill)| (offset, fill.len()))
@@ -1386,7 +1392,12 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
         (_, 32),
         (_, 20),
         (_, 8),
+        (_, 8),
         (_, 32),
+        (_, 8),
+        (_, 8),
+        (_, 8),
+        (_, 8),
         (_, 16),
         (_, 1),
         (_, 1),
@@ -1395,7 +1406,7 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
     ] = widths.as_slice()
     else {
         panic!(
-            "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail, the two Phobos force fields and its stand-in: {widths:?}"
+            "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants and Phobos limbo plants, two stores, the AI building tail, the Phobos limbo/shot/EMPulse/timer state, the two Phobos force fields and its stand-in: {widths:?}"
         );
     };
     // The preceding byte was the external controller's ownership flag.

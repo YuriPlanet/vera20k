@@ -1475,6 +1475,11 @@ pub struct GeneralRules {
     /// aims its Force Shield at the alerted cell while the alert is younger
     /// (`HouseClass::AI_TryFireSW`, `0x00509A7F..0x00509A99`).
     pub ai_super_defense_frames: i32,
+    /// Phobos `[General] AISuperWeaponDelay=`: `None` keeps the stock
+    /// 106..112 frame AI superweapon check timer. A set value (including 0
+    /// and negatives) replaces it through a per-house timer that counts the
+    /// configured delay; zero or negative checks every frame.
+    pub phobos_ai_super_weapon_delay: Option<i32>,
     /// `[General] AIIonCannon*Value=`: what a computer house values an enemy
     /// object by when it aims a superweapon.
     pub ai_ion_cannon_values: AiIonCannonValues,
@@ -3058,6 +3063,7 @@ impl Default for GeneralRules {
             ai_super_defense_probability: Vec::new(),
             ai_super_defense_distance: 10,
             ai_super_defense_frames: 25,
+            phobos_ai_super_weapon_delay: None,
             ai_ion_cannon_values: AiIonCannonValues::default(),
             psychic_dominator_activate_sound: None,
             genetic_mutator_activate_sound: None,

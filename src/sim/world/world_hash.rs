@@ -1376,6 +1376,24 @@ fn hash_houses<'a>(
             b"house-strategy-timer-v1".hash(hasher);
             house.strategy_timer().hash(hasher);
         }
+        if *house.phobos_ai_super_weapon_timer()
+            != crate::sim::house_state::strategy_timer_at_construction()
+        {
+            b"house-phobos-ai-super-weapon-timer-v1".hash(hasher);
+            house.phobos_ai_super_weapon_timer().hash(hasher);
+        }
+        if !house.phobos_limbo_buildings().is_empty() {
+            b"house-phobos-limbo-buildings-v1".hash(hasher);
+            house.phobos_limbo_buildings().hash(hasher);
+        }
+        if !house.phobos_shot_count_entries().is_empty() {
+            b"house-phobos-sw-shot-counts-v1".hash(hasher);
+            house.phobos_shot_count_entries().hash(hasher);
+        }
+        if !house.phobos_suspended_empulse_entries().is_empty() {
+            b"house-phobos-suspended-empulse-v1".hash(hasher);
+            house.phobos_suspended_empulse_entries().hash(hasher);
+        }
         if *house.enemy_search_timer()
             != crate::sim::house_state::enemy_search_timer_at_construction()
         {

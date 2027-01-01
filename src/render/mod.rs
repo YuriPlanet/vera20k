@@ -49,6 +49,7 @@ pub mod foot_depth;
 pub mod frame_handoff;
 pub mod frame_readback;
 pub mod gpu;
+pub mod gpu_memory;
 pub mod gpu_timer;
 // The browser's lost and restored graphics (`web` re-exports it).
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

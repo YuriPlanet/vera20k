@@ -1421,10 +1421,13 @@ impl Run<'_, '_, '_, '_> {
         if self.sim.detonate_weapon_at_cell(
             rules,
             self.ctx.overlay_registry,
-            weapon,
-            cell,
-            object,
-            source,
+            crate::sim::world::InPlaceDetonation {
+                weapon: Some(weapon),
+                cell,
+                target: object,
+                source,
+                ..Default::default()
+            },
             self.ctx.frame_effects,
         ) {
             Ok(0)

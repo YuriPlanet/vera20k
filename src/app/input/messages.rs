@@ -632,6 +632,8 @@ fn hud_message_csf_key(message: HudMessage) -> Option<&'static str> {
     Some(match message {
         HudMessage::AresSuperWeaponRefused(_)
         | HudMessage::AresSuperWeaponMessage { .. }
+        | HudMessage::PhobosSuperWeaponMessage { .. }
+        | HudMessage::PhobosSuperWeaponLinkedAcquired { .. }
         | HudMessage::AresTechCaptureLabel(_) => return None,
         HudMessage::LowPower => "TXT_LOW_POWER", // original House4F8D4A
         HudMessage::SuperWeapon(key) | HudMessage::BeaconHelp(key) => key,
@@ -659,6 +661,8 @@ fn hud_message_timeout_ms(
         HudMessage::SuperWeapon(_) => Some(SUPER_WEAPON_MESSAGE_TIMEOUT_MS),
         HudMessage::AresSuperWeaponRefused(_)
         | HudMessage::AresSuperWeaponMessage { .. }
+        | HudMessage::PhobosSuperWeaponMessage { .. }
+        | HudMessage::PhobosSuperWeaponLinkedAcquired { .. }
         | HudMessage::AresTechCaptureLabel(_) => {
             ares_message_delay_timeout_ms(rules.general.message_delay_minutes)
         }
@@ -802,6 +806,56 @@ pub fn post_ares_superweapon_message(
     );
 }
 
+/// Phobos `ApplyActivatedMessage`/`ApplyLinkedSW`: print one configured CSF
+/// label in the firing house's colour with Ares's MessageDelay buckets.
+fn post_phobos_superweapon_message(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    owner: crate::sim::intern::InternedId,
+    sw_type: crate::sim::intern::InternedId,
+    audience: Option<crate::rules::phobos_superweapon::PhobosActivatedAudience>,
+) {
+    let Some(rules) = ctx.rules else {
+        return;
+    };
+    let Some(runtime) = ctx.sim_runtime.runtime() else {
+        return;
+    };
+    let interner = runtime.simulation.interner();
+    let Some(section) = interner.try_resolve(sw_type) else {
+        return;
+    };
+    let Some(metadata) = rules.phobos_super_weapon_metadata(section) else {
+        return;
+    };
+    let text = match audience {
+        Some(audience) => metadata.activated.message(audience),
+        None => metadata.activated.message_linked_sw_acquired.as_str(),
+    };
+    if text.is_empty() {
+        return;
+    }
+    let owner_name = interner.try_resolve(owner);
+    let rgb = house_message_rgb(owner_name, ctx.house_colors, Some(&rules.color_schemes));
+    let post = crate::ui::messages::MessagePost {
+        prefix: None,
+        text,
+        rgb,
+        timeout_ms: ares_message_delay_timeout_ms(rules.general.message_delay_minutes),
+        silent: false,
+    };
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        strings.table(),
+        sounds,
+        &post,
+    );
+}
+
 /// House4F8D5C and the Super print callers use MessageList5D3BA0 with
 /// PlayerPtr's color, no sender, and silent0. Keep the existing list/clock,
 /// localization and IncomingMessage owners; no warning timer/guard lives here.
@@ -855,6 +909,19 @@ pub fn post_hud_message(
                 firer.as_deref(),
             );
         }
+        return;
+    }
+    if let HudMessage::PhobosSuperWeaponMessage {
+        owner,
+        sw_type,
+        audience,
+    } = message
+    {
+        post_phobos_superweapon_message(ctx, strings, sounds, owner, sw_type, Some(audience));
+        return;
+    }
+    if let HudMessage::PhobosSuperWeaponLinkedAcquired { owner, sw_type } = message {
+        post_phobos_superweapon_message(ctx, strings, sounds, owner, sw_type, None);
         return;
     }
     if let HudMessage::AresTechCaptureLabel(label) = message {
@@ -1622,6 +1689,9 @@ pub fn show_status_notices(
     };
     let replay = match_diagnostics.playback_status();
     ctx.sync_view();
+    if crate::render::gpu_memory::take_picture_hd_oom_notice() {
+        post_silent_grey_notice(ctx, &crate::i18n::tr("VERA:HdPictureMemoryFallback"));
+    }
     let now = ctx.now_ms;
     let font = ctx.bit_font;
     let list = &mut ctx.messages.list;
