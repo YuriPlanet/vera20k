@@ -1122,9 +1122,11 @@ pub struct AresPart {
     attached_cloak: bool,
     /// Ares BuildingExt+0x50 `SecretLab_Placed` (constructor false): the
     /// lab's UpdateSecretLab (10013700) has rolled its boon
-    /// (`sim::secret_lab`).
-    #[serde(default)]
-    ares_secret_lab_placed: bool,
+    /// (`sim::secret_lab`). The flag lives in the store's
+    /// `ares_secret_lab_placed` column; this placeholder keeps the
+    /// released wire position and name.
+    #[serde(default, rename = "ares_secret_lab_placed")]
+    wire_ares_secret_lab_placed: save_order::AresSecretLabPlacedSlot,
     /// Ares3.0 TechnoExt+40, initialized by1004A776..1004A791 and
     /// transferred by10045B54. Capture preserves this Country identity.
     original_factory_country: Option<crate::rules::ruleset::CountryIdx>,
@@ -2051,15 +2053,6 @@ impl GameEntity {
         production: (crate::rules::object_type::ObjectCategory, InternedId),
     ) {
         self.building.secret_lab_fallback = Some(production);
-    }
-
-    pub fn ares_secret_lab_placed(&self) -> bool {
-        self.seldom.ares.ares_secret_lab_placed
-    }
-
-    /// UpdateSecretLab's roll (10013700) sets BuildingExt+0x50.
-    pub fn mark_ares_secret_lab_placed(&mut self) {
-        self.seldom.ares.ares_secret_lab_placed = true;
     }
 
     /// One rules-to-model binding for construction and live type changes.

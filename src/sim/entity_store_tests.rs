@@ -414,6 +414,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.foot_air(id),
                     // This store never installed parasite state.
                     store.parasite(id),
+                    // No construction installs the secret-lab flag.
+                    store.ares_secret_lab_placed(id),
                 ),
             )
         })
@@ -3895,4 +3897,93 @@ fn rare_links_validate_ares_compatibility_rejects_rare_only_loads() {
         Err("attached superweapons require a game Ares plays in")
     );
     assert!(store.validate_ares_compatibility(true).is_ok());
+}
+
+#[test]
+fn ares_secret_lab_placed_reads_do_not_wake_and_paired_hand_out_wakes_once() {
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(!store.ares_secret_lab_placed(1));
+    assert!(!store.ares_secret_lab_placed(42), "absent id reads as false");
+    assert!(!store.ares_secret_lab_placed_at(slot));
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // The paired hand-out wakes once for both writes.
+    let Some((lab, placed)) = store.with_entity_and_ares_secret_lab_placed(1) else {
+        panic!("live lab is handed out");
+    };
+    assert!(!*placed, "insert installs false");
+    lab.assign_secret_lab_fallback((
+        crate::rules::object_type::ObjectCategory::Building,
+        crate::sim::intern::test_intern("LAB"),
+    ));
+    *placed = true;
+    drop((lab, placed));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "paired hand-out wakes once");
+    assert!(store.sleeps_until(1).is_none());
+    assert!(store.ares_secret_lab_placed(1));
+    assert!(!store.ares_secret_lab_placed(2));
+
+    // Absent ids are no-ops.
+    assert!(store.with_entity_and_ares_secret_lab_placed(42).is_none());
+    assert_eq!(store.hand_outs(), hand_outs + 1, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn ares_secret_lab_placed_round_trips_without_storing_ares_part() {
+    let mut store = store_of([1, 2]);
+    let Some((_, placed)) = store.with_entity_and_ares_secret_lab_placed(1) else {
+        panic!("live lab is handed out");
+    };
+    *placed = true;
+    drop(placed);
+    // The column write never materialises the `AresPart` box.
+    assert!(!store.get(1).unwrap().seldom.ares.is_stored());
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert!(restored.ares_secret_lab_placed(1));
+    assert!(!restored.ares_secret_lab_placed(2));
+    assert!(
+        !restored.get(1).unwrap().seldom.ares.is_stored(),
+        "a flag-only `AresPart` loads unstored"
+    );
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn ares_secret_lab_placed_remove_resets_and_compact_keeps_rows_aligned() {
+    let mut store = store_of([1, 2, 3]);
+    for id in [1, 3] {
+        let Some((_, placed)) = store.with_entity_and_ares_secret_lab_placed(id) else {
+            panic!("live entity is handed out");
+        };
+        *placed = true;
+        drop(placed);
+    }
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    // Neighbours keep their rows in the hole.
+    assert!(store.ares_secret_lab_placed(1));
+    assert!(store.ares_secret_lab_placed(3));
+    assert!(!store.ares_secret_lab_placed(2));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert!(store.ares_secret_lab_placed(1));
+    assert!(!store.ares_secret_lab_placed(2), "removed id reads false");
+    assert!(store.ares_secret_lab_placed(3));
+
+    // A placed row removed and reinserted starts from the default.
+    store.set_defer_compaction(true);
+    assert!(store.remove(1).is_some());
+    store.insert(make_entity(1));
+    assert!(!store.ares_secret_lab_placed(1));
+    assert!(store.ares_secret_lab_placed(3));
 }

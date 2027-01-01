@@ -185,7 +185,7 @@ pub(crate) fn ares_update_secret_lab(
         return;
     }
     let ext = object.building_type_ext();
-    if lab.ares_secret_lab_placed() && !ext.secret_lab_generate_on_capture() {
+    if entities.ares_secret_lab_placed(id) && !ext.secret_lab_generate_on_capture() {
         return;
     }
     let house_bit =
@@ -238,9 +238,11 @@ pub(crate) fn ares_update_secret_lab(
     let high = u32::try_from(high).expect("secret lab options fit native count");
     let boon = options[rng.next_range_u32_inclusive(0, high) as usize];
     let boon = (boon.category, interner.intern(&boon.id));
-    let lab = entities.get_mut(id).expect("rolled lab");
+    let Some((lab, placed)) = entities.with_entity_and_ares_secret_lab_placed(id) else {
+        panic!("rolled lab");
+    };
     lab.assign_secret_lab_fallback(boon);
-    lab.mark_ares_secret_lab_placed();
+    *placed = true;
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -630,13 +632,7 @@ mod tests {
             sim.scenario_rng.native_state_hex(),
             expected.native_state_hex()
         );
-        assert!(
-            sim.substrate
-                .entities
-                .get(lab)
-                .unwrap()
-                .ares_secret_lab_placed()
-        );
+        assert!(sim.substrate.entities.ares_secret_lab_placed(lab));
     }
 
     #[test]

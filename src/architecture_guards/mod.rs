@@ -1663,6 +1663,42 @@ fn parasite_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// `ares_secret_lab_placed` lives only in the `Columns` column
+/// (`sim/entity_store/ares_secret_lab_placed.rs`), read through
+/// `walks.rs` `LiveSlot::ares_secret_lab_placed` and the
+/// `save_order::AresSecretLabPlacedSlot` wire placeholder. No other
+/// production file defines an accessor for it: readers and writers
+/// go through the store.
+#[test]
+fn ares_secret_lab_placed_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::ares_secret_lab_placed` is a delegate and
+        // `save_order.rs` owns the wire placeholder.
+        if file.rel.as_str() != "sim/entity_store/ares_secret_lab_placed.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn ares_secret_lab_placed(",
+                "fn ares_secret_lab_placed_at(",
+                "fn with_entity_and_ares_secret_lab_placed(",
+                "fn mark_ares_secret_lab_placed(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

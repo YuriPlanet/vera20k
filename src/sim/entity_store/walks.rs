@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's secret-lab placed flag.
+    #[inline]
+    pub fn ares_secret_lab_placed(&self) -> bool {
+        self.store.ares_secret_lab_placed_at(self.slot)
+    }
 }
 
 impl EntityStore {

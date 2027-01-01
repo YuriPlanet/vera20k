@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    ares_secret_lab_placed: bool,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -194,7 +195,7 @@ pub(super) fn hash_entity(
         production.hash(hasher);
     }
     // Ares BuildingExt+0x50: only GenerateOnCapture rolls a placed lab again.
-    if entity.ares_secret_lab_placed() {
+    if ares_secret_lab_placed {
         b"ares-secret-lab-placed-v1".hash(hasher);
     }
     if entity.object_group() != -1 {

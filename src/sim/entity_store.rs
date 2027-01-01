@@ -36,6 +36,7 @@
 pub use vera20k_sim_storage::sim::slots::EntitySlot;
 use vera20k_sim_storage::sim::slots::Slots;
 
+mod ares_secret_lab_placed;
 mod berserk;
 mod blocker_changes;
 mod classes;
@@ -222,6 +223,11 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Ares BuildingExt `+0x50` `SecretLab_Placed`, slot-aligned with
+    /// `slots.ids()`. A dense value column: `false` is a real value.
+    /// `insert` installs `false` and a load transfers the wire's
+    /// value by move.
+    ares_secret_lab_placed: Vec<bool>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

@@ -35,6 +35,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.invulnerability(id),
                 &store.foot_air_value(id),
                 store.parasite(id),
+                store.ares_secret_lab_placed(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -1011,6 +1012,36 @@ mod mission_authority_hash_tests {
                 KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 7)
             )),
             "type_ref reaches the fold"
+        );
+    }
+
+    #[test]
+    fn ares_secret_lab_placed_folds_only_when_set() {
+        let mut unplaced = Simulation::new();
+        unplaced
+            .substrate
+            .entities
+            .insert(GameEntity::test_default(1, "LAB", "Americans", 5, 5));
+        let unplaced_hash = unplaced.state_hash();
+
+        let mut placed = Simulation::new();
+        placed
+            .substrate
+            .entities
+            .insert(GameEntity::test_default(1, "LAB", "Americans", 5, 5));
+        let Some((_, flag)) = placed
+            .substrate
+            .entities
+            .with_entity_and_ares_secret_lab_placed(1)
+        else {
+            panic!("live lab is handed out");
+        };
+        *flag = true;
+        drop(flag);
+        assert_ne!(
+            unplaced_hash,
+            placed.state_hash(),
+            "a set flag folds b\"ares-secret-lab-placed-v1\""
         );
     }
 
