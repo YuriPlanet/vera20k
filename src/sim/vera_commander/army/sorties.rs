@@ -110,6 +110,7 @@ pub(super) fn plan<'a>(
     let mut options = Vec::new();
     for object in &view.seen {
         if claimed.contains(&object.id)
+            || (tuning.next_gen && air_pass::waiting(state, object, view.frame))
             || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
             || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, object.id))
         {
@@ -662,6 +663,7 @@ pub(super) fn fly(
                 }
                 let p = profiles.get(e.type_id)?;
                 if (p.teleport_move && p.speed > 0) || p.kind == Kind::Other || p.flies
+                    || air_pass::waiting(state, e, view.frame)
                     || jet.rate_vs(p) <= 0 || jet.direct_load[p.armor] < e.hp
                     || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
                     || bridges::spare_site(sim, rules, view, profiles, state, e)

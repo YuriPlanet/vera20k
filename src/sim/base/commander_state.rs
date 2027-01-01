@@ -416,6 +416,18 @@ impl ArmyState {
     }
 }
 
+/// One observed airfield attack on a moving target. A return without
+/// expending a round and a confirmed miss are separate outcomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AirPass {
+    pub target: u64,
+    pub hp: i32,
+    pub cell: (u16, u16),
+    pub ordered: u32,
+    pub released: Option<u32>,
+    pub approached: bool,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -451,6 +463,11 @@ pub struct ArmyState {
     pub naval_reach: Option<bool>,
     pub reach_frame: u32,
     pub reach_cell: (u16, u16),
+    /// Aircraft ID to its current pass. Target ID to (observed HP, retry frame).
+    #[serde(default)]
+    pub air_passes: BTreeMap<u64, AirPass>,
+    #[serde(default)]
+    pub missed_strikes: BTreeMap<u64, (i32, u32)>,
     pub strike_target: Option<u64>,
     pub naval_target: Option<u64>,
     pub orders: BTreeMap<u64, LastOrder>,

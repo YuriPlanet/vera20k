@@ -184,6 +184,7 @@ pub(super) fn strike_air(
         for object in &view.seen {
             let id = object.id;
             if claimed.contains(&id)
+                || (tuning.next_gen && air_pass::waiting(state, object, view.frame))
                 || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
                 || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
             {

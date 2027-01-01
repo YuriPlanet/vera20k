@@ -1240,6 +1240,9 @@ fn think_with_cache(
         if team_brief.is_none() {
             state.team.plan = None;
         }
+        if tuning.next_gen {
+            army::air_pass::shelter(sim, &view, profiles, &mut state.army, &mut orders, &watch);
+        }
         army::spy_watch::post(
             sim,
             &view,

@@ -41,6 +41,7 @@ pub(super) use transports::receive_landing;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
+pub(super) mod air_pass;
 mod sorties;
 mod strikes;
 mod drone_run;
@@ -1488,6 +1489,13 @@ pub(crate) fn think_keeping(
         state.doubt_frame = frame;
     }
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
+    if tuning.next_gen {
+        air_pass::observe(view, profiles, state, |pilot, target| {
+            sim.projectiles().iter().any(|(_, p)| {
+                p.source_id() == pilot && p.target().object_id() == Some(target)
+            })
+        });
+    }
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, last| view.unit(*id).is_some_and(|u| {
         last.kind != CRUSH_MOVE || intercept::active_crush(u, last, frame)
@@ -3051,6 +3059,9 @@ pub(crate) fn think_keeping(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &priority,
             dangers, log,
         );
+        if tuning.next_gen {
+            air_pass::remember(view, profiles, state, &strike);
+        }
         if tuning.next_gen && tuning.air_guard_ships {
             strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
         }

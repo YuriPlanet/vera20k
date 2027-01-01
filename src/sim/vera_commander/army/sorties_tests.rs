@@ -1196,3 +1196,108 @@ fn a_local_intercept_ends_when_the_victim_jumps_out_of_reach() {
     assert_eq!(state.strike_target, None);
     assert!(commands.iter().all(|c| !matches!(c, Command::Attack { target_id: 50, .. })));
 }
+
+fn air_pass_case() -> (Arena, ArmyState) {
+    let mut a = arena(&[(1, (12, 12))]);
+    a.sees(50, "TANK", (19, 12));
+    let mut s = ArmyState::default();
+    s.orders.insert(
+        1,
+        LastOrder {
+            kind: STRIKE_ATTACK,
+            target: 50,
+            frame: a.view.frame,
+        },
+    );
+    air_pass::remember(&a.view, &a.profiles, &mut s, &[&a.view.own[0]]);
+    assert_eq!(s.air_passes[&1].target, 50);
+    (a, s)
+}
+
+#[test]
+fn air_pass_waits_for_impact_then_offers_other_targets_to_both_planners() {
+    let (mut a, mut s) = air_pass_case();
+    a.next_think(|j| {
+        j.airborne = true;
+        j.ammo_full = false
+    });
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    s.orders.clear();
+    a.view.frame += 120;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |jet, target| {
+        (jet, target) == (1, 50)
+    });
+    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame));
+    assert!(s.missed_strikes.is_empty());
+    a.next_think(|j| {
+        j.airborne = false;
+        j.ammo_full = true;
+    });
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    assert_eq!(s.missed_strikes[&50].0, 300);
+    assert!(s.air_passes.is_empty());
+    a.sees(51, "TANK", (30, 12));
+    for air_routes in [false, true] {
+        let t = BrainTuning {
+            next_gen: true,
+            air_routes,
+            ..BrainTuning::default()
+        };
+        let mut copy = s.clone();
+        a.strike(&t, &mut copy);
+        assert_eq!(copy.orders.get(&1).map(|o| o.target), Some(51));
+    }
+    let until = s.missed_strikes[&50].1;
+    assert!(!air_pass::waiting(&s, &a.view.seen[0], until));
+    a.view.seen[0].hp -= 1;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    assert!(s.missed_strikes.is_empty());
+}
+
+#[test]
+fn air_pass_only_counts_a_loaded_return_after_a_real_escape() {
+    for (close, shift, damage, expect) in [
+        (true, 4, 0, true),
+        (false, 4, 0, false),
+        (true, 1, 0, false),
+        (true, 4, 20, false),
+    ] {
+        let (mut a, mut s) = air_pass_case();
+        a.next_think(|j| {
+            j.airborne = true;
+            if !close {
+                j.cell = (60, 60);
+            }
+        });
+        air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+        a.next_think(|j| j.mission = Some(MissionType::Enter));
+        a.view.seen[0].hp -= damage;
+        a.view.seen[0].cell.0 += shift;
+        air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+        assert_eq!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame), expect);
+    }
+}
+
+#[test]
+fn air_pass_discards_retargeted_or_lost_contacts_and_respects_a_late_hit() {
+    for why in 0..3 {
+        let (mut a, mut s) = air_pass_case();
+        if why == 0 {
+            s.orders.get_mut(&1).unwrap().target = 56;
+        }
+        a.next_think(|j| {
+            j.airborne = true;
+            j.ammo_full = false;
+        });
+        air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| true);
+        if why == 1 {
+            a.view.seen.clear();
+        }
+        if why == 2 {
+            a.view.seen[0].hp -= 100;
+        }
+        a.view.frame += 180;
+        air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+        assert!(s.air_passes.is_empty() && s.missed_strikes.is_empty());
+    }
+}
