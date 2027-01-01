@@ -515,15 +515,15 @@ impl RuleSet {
                 self.object_list[handle.0 as usize].bind_techno_combat_rules(retained);
             }
         }
+        for (category, name, retained) in processed.super_weapon_techno_states() {
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].bind_super_weapon_techno_rules(retained);
+            }
+        }
         if crate::rules::ares_switch::ares_way() {
             for (category, name, enabled, options) in processed.ares_spotlight_states() {
                 if let Some(handle) = self.object_category_index.get(category, name) {
                     self.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
-                }
-            }
-            for (category, name, retained) in processed.super_weapon_techno_states() {
-                if let Some(handle) = self.object_category_index.get(category, name) {
-                    self.object_list[handle.0 as usize].bind_super_weapon_techno_rules(retained);
                 }
             }
             for (category, name, group) in processed.selection_group_states() {
@@ -969,13 +969,10 @@ impl RuleSet {
                 super_weapon.building_requirements = requirements.cloned();
             }
         }
-        #[cfg(feature = "phobos")]
-        {
-            self.phobos_super_weapon_metadata.clear();
-            for (name, availability) in processed.phobos_super_weapon_availability_states() {
-                self.phobos_super_weapon_metadata
-                    .insert(name.to_ascii_uppercase(), availability);
-            }
+        self.phobos_super_weapon_metadata.clear();
+        for (name, metadata) in processed.phobos_super_weapon_states() {
+            self.phobos_super_weapon_metadata
+                .insert(name.to_ascii_uppercase(), metadata);
         }
         for (name, gathering) in processed.ore_gathering_states() {
             if let Some(handle) = self.type_handle_in_category(ObjectCategory::Vehicle, name) {
@@ -2230,7 +2227,6 @@ impl RuleSet {
                 .map(|(name, cursors)| (name.to_ascii_uppercase(), cursors))
                 .collect(),
             ares_super_weapon_metadata,
-            #[cfg(feature = "phobos")]
             phobos_super_weapon_metadata: BTreeMap::new(),
             parallel_ai_queues:
                 crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules::from_ini(ini),

@@ -975,9 +975,14 @@ fn buildings_on_map(
         .building_type_at(index)
         .and_then(|building| interner.get(&building.id))
         .map_or(0, |type_id| {
-            house
+            let active = house
                 .tracking()
-                .active_count(EntityCategory::Structure, type_id)
+                .active_count(EntityCategory::Structure, type_id);
+            if rules.phobos() {
+                active.saturating_add(house.phobos_limbo_building_count(type_id))
+            } else {
+                active
+            }
         })
 }
 
@@ -1029,9 +1034,16 @@ fn ares_owned_build_limit_count(
     }
     // Ares CountOwned10020C23..10020C81 keeps the original Infantry
     // VehicleThief census. The existing Unit+338 owner supplies this count.
-    let own = tracked(EntityCategory::from(obj.category), &obj.id).wrapping_add(
-        captured_vehicle_thief_count(entities, rules, house.name(), obj),
-    );
+    let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+        interner
+            .get(&obj.id)
+            .map_or(0, |id| house.phobos_limbo_building_count(id))
+    } else {
+        0
+    };
+    let own = tracked(EntityCategory::from(obj.category), &obj.id)
+        .wrapping_add(captured_vehicle_thief_count(entities, rules, house.name(), obj))
+        .wrapping_add(limbo);
     let converted = match obj.category {
         ObjectCategory::Building => obj
             .undeploys_into
@@ -1144,9 +1156,15 @@ fn build_limit(
         let owned = type_id
             .zip(houses.get(&owner))
             .map_or(0, |(type_id, house)| {
-                house
+                let tracked = house
                     .tracking()
-                    .owned_count(EntityCategory::from(obj.category), type_id)
+                    .owned_count(EntityCategory::from(obj.category), type_id);
+                let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+                    house.phobos_limbo_building_count(type_id)
+                } else {
+                    0
+                };
+                tracked.wrapping_add(limbo)
             })
             .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj));
         let produced = || {
@@ -1275,9 +1293,15 @@ fn stock_check_build_limit(
     let owned = type_id
         .zip(houses.get(&owner))
         .map_or(0, |(type_id, house)| {
-            house
+            let tracked = house
                 .tracking()
-                .owned_count(EntityCategory::from(obj.category), type_id)
+                .owned_count(EntityCategory::from(obj.category), type_id);
+            let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+                house.phobos_limbo_building_count(type_id)
+            } else {
+                0
+            };
+            tracked.wrapping_add(limbo)
         });
     owned
         .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj))
@@ -1887,7 +1911,17 @@ impl<'a> FactoryRoster<'a> {
         }
         let mut active_building_bits: Vec<u64> = Vec::new();
         let mut nonzero_building_bits: Vec<u64> = Vec::new();
-        for (type_id, count) in house.tracking().active_type_counts(EntityCategory::Structure) {
+        let mut building_counts: std::collections::BTreeMap<InternedId, i32> = house
+            .tracking()
+            .active_type_counts(EntityCategory::Structure)
+            .collect();
+        if rules.phobos() {
+            for building in house.phobos_limbo_buildings() {
+                let count = building_counts.entry(building.type_id).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+        }
+        for (type_id, count) in building_counts {
             if count == 0 {
                 continue;
             }

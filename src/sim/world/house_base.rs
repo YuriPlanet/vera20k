@@ -74,6 +74,16 @@ struct RegisteredBuilding {
     secret_lab: bool,
 }
 
+/// The retained cost projection of one Phobos LimboDelivery virtual building.
+/// Virtual buildings have no entity id; `limbo_id` ties the entry to the
+/// ordered `HouseState::phobos_limbo_buildings` removal.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+struct LimboPlant {
+    limbo_id: i32,
+    plant: Option<CostFactors>,
+    plant_restrictions: Option<PlantRestrictions>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HouseBaseState {
     registrations: Vec<RegisteredBuilding>,
@@ -89,6 +99,9 @@ pub struct HouseBaseState {
     /// ChangeOwner order as House+140. Restricted plants never join `plants`.
     #[serde(default)]
     restricted_plants: Vec<u64>,
+    /// Phobos LimboDelivery virtual FactoryPlant providers, in delivery order.
+    #[serde(default)]
+    limbo_plants: Vec<LimboPlant>,
     /// House+110, appended441443/44908B, stable-removed448983/4FBB8E.
     secret_labs: Vec<u64>,
     /// Historical House+5498. Constructor4F5A53 stores zero; `4FD150`
@@ -118,6 +131,10 @@ impl std::hash::Hash for HouseBaseState {
         if !self.restricted_plants.is_empty() {
             b"phobos-restricted-factory-plants-v1".hash(state);
             self.restricted_plants.hash(state);
+        }
+        if !self.limbo_plants.is_empty() {
+            b"phobos-limbo-factory-plants-v1".hash(state);
+            self.limbo_plants.hash(state);
         }
         self.radius.hash(state);
         if !self.secret_labs.is_empty() {
@@ -277,7 +294,56 @@ impl RegisteredBuilding {
     }
 }
 
+impl LimboPlant {
+    /// Phobos `LimboCreate` lines 133-143: only a `FactoryPlant=` virtual
+    /// building joins a plant list, and its `FactoryPlant.AllowTypes=` /
+    /// `DisallowTypes=` choose the restricted list instead of House+140.
+    fn new(limbo_id: i32, object: &ObjectType, phobos: bool) -> Self {
+        let allow_types = object.factory_plant_allow_types();
+        let disallow_types = object.factory_plant_disallow_types();
+        let restricted = phobos
+            && object.factory_plant
+            && (!allow_types.is_empty() || !disallow_types.is_empty());
+        Self {
+            limbo_id,
+            plant: (object.factory_plant && !restricted).then_some(object.cost_bonuses),
+            plant_restrictions: restricted.then(|| PlantRestrictions {
+                plant_type_id: object.id.clone(),
+                allow_types: allow_types.to_vec(),
+                disallow_types: disallow_types.to_vec(),
+                max_count: object.factory_plant_max_count(),
+                cost_bonuses: object.cost_bonuses,
+            }),
+        }
+    }
+}
+
 impl HouseBaseState {
+    /// Register one LimboDelivery virtual building's FactoryPlant provider.
+    pub(crate) fn push_limbo_plant(
+        &mut self,
+        limbo_id: i32,
+        object: &ObjectType,
+        phobos: bool,
+    ) {
+        if phobos && object.factory_plant {
+            self.limbo_plants
+                .push(LimboPlant::new(limbo_id, object, phobos));
+        }
+    }
+
+    /// Remove the first virtual plant with this LimboID, matching the
+    /// ordered `HouseState::remove_phobos_limbo_buildings` walk.
+    pub(crate) fn remove_limbo_plant(&mut self, limbo_id: i32) {
+        if let Some(index) = self
+            .limbo_plants
+            .iter()
+            .position(|plant| plant.limbo_id == limbo_id)
+        {
+            self.limbo_plants.remove(index);
+        }
+    }
+
     /// The retained House4FD150 radius, also read by House500200/501AC0.
     pub(crate) const fn radius(&self) -> i32 {
         self.radius
@@ -302,6 +368,13 @@ impl HouseBaseState {
                 }
             }
         }
+        for plant in &self.limbo_plants {
+            if let Some(bonuses) = plant.plant {
+                for (factor, bonus) in factors.iter_mut().zip(bonuses) {
+                    *factor = multiply_factor(*factor, bonus);
+                }
+            }
+        }
         factors
     }
 
@@ -311,19 +384,21 @@ impl HouseBaseState {
     /// `FactoryPlant.Multiplier`. Native hook `0x711F39` multiplies the stock
     /// FactoryPlant factor by this result.
     pub(crate) fn restricted_factory_plant_factor(&self, object: &ObjectType) -> NativeF32Bits {
-        if self.restricted_plants.is_empty() {
+        if self.restricted_plants.is_empty() && self.limbo_plants.is_empty() {
             return NativeF32Bits::ONE;
         }
         use crate::util::native_x87::MaskedX87Chop53 as X87;
         let mut mult = NativeF32Bits::ONE;
         let mut counts: std::collections::BTreeMap<&str, i32> = std::collections::BTreeMap::new();
-        for &id in &self.restricted_plants {
-            let Some(entry) = self.registration(id) else {
-                continue;
-            };
-            let Some(restrictions) = &entry.plant_restrictions else {
-                continue;
-            };
+        let real = self
+            .restricted_plants
+            .iter()
+            .filter_map(|id| self.registration(*id)?.plant_restrictions.as_ref());
+        let limbo = self
+            .limbo_plants
+            .iter()
+            .filter_map(|plant| plant.plant_restrictions.as_ref());
+        for restrictions in real.chain(limbo) {
             let count = counts
                 .get(restrictions.plant_type_id.as_str())
                 .copied()

@@ -21,8 +21,6 @@ use crate::rules::projectile_type::ProjectileArtState;
 use crate::rules::rules_type_references::RulesTypeReferences;
 use crate::rules::superweapon_type::AresSuperWeaponMetadata;
 use crate::rules::superweapon_type::AresSuperWeaponPresentation;
-#[cfg(feature = "phobos")]
-use crate::rules::superweapon_type::PhobosSuperWeaponAvailability;
 use crate::rules::superweapon_type::SuperWeaponBuildingRequirements;
 use crate::rules::superweapon_type::UnitDeliveryRules;
 use crate::util::native_x87::NativeF64Bits;
@@ -872,12 +870,16 @@ impl ProcessedRulesLayers {
         })
     }
 
-    #[cfg(feature = "phobos")]
-    pub(crate) fn phobos_super_weapon_availability_states(
+    pub(crate) fn phobos_super_weapon_states(
         &self,
-    ) -> impl Iterator<Item = (&str, PhobosSuperWeaponAvailability)> {
+    ) -> impl Iterator<
+        Item = (
+            &str,
+            crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata,
+        ),
+    > {
         self.member_states(RulesTypeFamily::SuperWeapon, |member| {
-            member.super_weapon_phobos_availability.clone()
+            member.super_weapon_phobos.clone()
         })
     }
 

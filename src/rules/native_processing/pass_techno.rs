@@ -307,6 +307,13 @@ impl RulesPassProcessor {
                 if ares_way {
                     self.process_factory_owners(family, index, &raw);
                 }
+                // Phobos TechnoTypeExt reads DesignatorRange/InhibitorRange
+                // from the same TechnoType section; keep them available when
+                // Phobos plays without Ares, without letting the shared keys
+                // decide either extension switch on their own.
+                self.family_mut(family)[index]
+                    .super_weapon_techno
+                    .read_phobos_shared_pass(&raw);
                 if ares_way {
                     use crate::rules::ares_driver::OperatorRequirement;
                     let _ares = crate::rules::ares_switch::ares_reads();
@@ -1086,18 +1093,34 @@ impl RulesPassProcessor {
                 slots.read_multi_weapon = read_multi_weapon;
             }
             if slots.multi_weapon {
+                let previous_select_count = slots.multi_weapon_select_count;
+                let current_select_count = previous_select_count.unwrap_or(2);
                 slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
-                    raw.read_phobos_nullable_int(
-                        "MultiWeapon.SelectCount",
-                        slots.multi_weapon_select_count,
-                    )
+                    let parsed =
+                        raw.read_phobos_int("MultiWeapon.SelectCount", current_select_count);
+                    (parsed != current_select_count || previous_select_count.is_some())
+                        .then_some(parsed)
                 });
                 if slots.weapon_count > 0
                     && let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
                         raw.read_phobos_int_list("MultiWeapon.IsSecondary")
                     })
+                    && !indices.is_empty()
                 {
-                    slots.multi_weapon_is_secondary = indices;
+                    // Phobos hook 0x7128B2 resizes the secondary flag vector to
+                    // WeaponCount and sets the listed valid indices to true,
+                    // preserving earlier flags rather than replacing the list.
+                    let limit = slots.weapon_count;
+                    slots
+                        .multi_weapon_is_secondary
+                        .retain(|&index| (0..limit).contains(&index));
+                    for index in indices {
+                        if (0..limit).contains(&index)
+                            && !slots.multi_weapon_is_secondary.contains(&index)
+                        {
+                            slots.multi_weapon_is_secondary.push(index);
+                        }
+                    }
                 }
             } else {
                 slots.multi_weapon_is_secondary.clear();
@@ -1230,19 +1253,29 @@ impl RulesPassProcessor {
                 slots
                     .phobos_voice_elite_weapon_attacks
                     .truncate(voice_count);
+                // Rules-only fixtures may defer SOUNDMD binding; retain their
+                // names for `bind_type_sound_references`, which resolves them
+                // against the real catalog when production loads the rules.
+                let sound_catalog = (!fixed_sounds.is_empty()).then_some(fixed_sounds);
                 for slot in 0..voice_count {
-                    let normal = raw
-                        .read_name(&format!("VoiceWeapon{}Attack", slot + 1), 0x800)
-                        .and_then(|name| fixed_sounds.resolve_nullable_reference(name));
-                    let elite = raw
-                        .read_name(&format!("VoiceEliteWeapon{}Attack", slot + 1), 0x800)
-                        .and_then(|name| fixed_sounds.resolve_nullable_reference(name));
+                    let normal_key = format!("VoiceWeapon{}Attack", slot + 1);
+                    let elite_key = format!("VoiceEliteWeapon{}Attack", slot + 1);
+                    let normal = crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        sound_catalog,
+                        raw,
+                        &normal_key,
+                    );
+                    let elite = crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        sound_catalog,
+                        raw,
+                        &elite_key,
+                    );
                     if slots.phobos_voice_weapon_attacks.len() > slot {
-                        if let Some(resolved) = normal {
-                            slots.phobos_voice_weapon_attacks[slot] = resolved;
+                        if let Some(value) = normal {
+                            slots.phobos_voice_weapon_attacks[slot] = value;
                         }
-                        if let Some(resolved) = elite {
-                            slots.phobos_voice_elite_weapon_attacks[slot] = resolved;
+                        if let Some(value) = elite {
+                            slots.phobos_voice_elite_weapon_attacks[slot] = value;
                         }
                     } else {
                         let normal_value = normal.unwrap_or(None);

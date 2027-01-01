@@ -155,10 +155,13 @@ bestehender Ausnahme für Waffen ohne Munition). In `SelectMultiWeapon` schaltet
 der Reihe nach (die Sekundärwaffe wird weiterhin versucht, wenn Slot 0 nicht
 feuern kann).
 
-`MultiWeapon.IsSecondary` ist eine nullbasierte Indexliste. Ohne Liste gilt wie
-im Phobos-Quelltext `IsSecondary(index) = index != 0` (Slot 0 primär, ab 1
-sekundär); Gattling-Typen und `TurretCount > 0 && Gunner=yes` behalten die
-Originalauswahl.
+`MultiWeapon.IsSecondary` ist eine nullbasierte Indexliste. Eine nicht leere
+Liste in einer Regel-Ebene passt die Slot-Flags auf die aktuelle `WeaponCount` an,
+behält bereits gesetzte Flags innerhalb dieser Länge, ignoriert Indizes außerhalb
+des Bereichs und setzt die aufgeführten; `MultiWeapon=no` löscht alle Flags. Ohne
+Liste gilt wie im Phobos-Quelltext `IsSecondary(index) = index != 0` (Slot 0
+primär, ab 1 sekundär); Gattling-Typen und `TurretCount > 0 && Gunner=yes` behalten
+die Originalauswahl.
 
 Die Laufzeitprüfungen von Phobos `MultiWeaponCanFire` sind an die
 Auswahl-Einstiegspunkte angebunden: Für Waffen ohne `SkipWeaponPicking` werden

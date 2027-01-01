@@ -166,7 +166,8 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
             sim.substrate.raw_cell_occupation.clear_ground(6, 6, 0x20);
         }
         let accepted = walk_head::prepare_step_head(
-            &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.slave_managers,
             id,
             &sim.substrate.occupancy,
             &mut sim.substrate.raw_cell_occupation,
@@ -186,12 +187,7 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
                 next.x - head.x,
                 next.y - head.y,
             );
-            assert!(walk_head::finish_fresh_head(
-                actor,
-                alive,
-                body_facing,
-                101
-            ));
+            assert!(walk_head::finish_fresh_head(actor, alive, body_facing, 101));
             assert_ne!(desired, body.current(101));
             assert_eq!(body_facing.current(101), desired);
         }

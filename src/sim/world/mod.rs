@@ -406,15 +406,14 @@ pub struct TickResult {
     pub terminal_score_finalized: bool,
     pub spawned_entities: bool,
     /// A structure was destroyed (combat, sell, crush). Its Mark(REMOVE)
-    /// already released its footprint; the frame finalizer republishes every
-    /// structure's cells.
+    /// already released its footprint, and the navigation owner publishes
+    /// the affected cells itself.
     pub destroyed_structure: bool,
     /// An entity's owner changed (garrison reconciliation, engineer capture).
     /// The atlases learn of it from [`Simulation::take_looks`].
     pub ownership_changed: bool,
     /// Bridge state changed this tick. Mutation owners publish navigation at
-    /// their synchronous reader boundary; the frame finalizer also rebuilds
-    /// the projection before committing the frame for subsequent ticks.
+    /// their synchronous reader boundary and record it in `NavigationRequests`.
     pub bridge_state_changed: bool,
 }
 
@@ -510,7 +509,14 @@ struct FrameCompletion {
     spawned_entities: bool,
     destroyed_structure: bool,
     ownership_changed: bool,
+    /// Kept in the saved schema so older frozen saves and their layouts keep
+    /// the same fields. New frames record bridge changes in
+    /// `navigation_requests`; a resumed older continuation folds this flag in.
     bridge_state_changed: bool,
+    /// Frame-end navigation work owned before a suspension; a snapshot keeps
+    /// it with the frame continuation.
+    #[serde(default)]
+    navigation_requests: NavigationRequests,
 }
 
 enum FrameTailResult {
@@ -680,6 +686,7 @@ pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
+pub(crate) use house_defeat::house_holds_nothing;
 pub use house_defeat::house_type_is_civilian;
 pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
@@ -894,6 +901,7 @@ pub(crate) use track_cell_recalc::{recalculate_track_cell, track_cell_recalc_is_
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;
+pub use trigger_explosion::InPlaceDetonation;
 pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use trigger_strikes::launch_nuke_payload_at_cell;
 pub use trigger_strikes::trigger_chemical_strike;
@@ -1150,10 +1158,13 @@ pub struct Simulation {
     /// gameplay state; saves occur at frame boundaries.
     #[serde(skip)]
     mission_spawned_entities: bool,
-    /// What the frame's end owes navigation: an ice run's Recalc_Ice changed
-    /// land (`ice`, docs/en/ts-ice.md), a damage commit destroyed a structure, or
-    /// a bridge changed state. The frame tail rebuilds or publishes once.
-    /// Derived frame output, like `mission_spawned_entities`.
+    /// What this frame owes navigation: an ice run's Recalc_Ice changed land
+    /// (`ice`, docs/en/ts-ice.md), a structure was destroyed, or a bridge
+    /// changed state. Bridge drivers and structure removals publish their own
+    /// cells synchronously; the frame end rebuilds zones/paths only for
+    /// `land` and reports the bridge/structure notices in the tick result. A
+    /// suspended frame carries the requests in `FrameCompletion`. Derived
+    /// frame output, like `mission_spawned_entities`.
     #[serde(skip)]
     navigation_requests: NavigationRequests,
     /// The shared ownership chokepoint's report, drained into the tick's

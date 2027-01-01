@@ -133,7 +133,9 @@ Phobos 开启时读入 Phobos 自己的状态。
 在 `SelectMultiWeapon` 中，`AllowAA=yes` 会关闭空中目标的副武器优先扫描，改为
 从槽位 0 起按顺序选择（槽位 0 也不能开火时仍会回退到副武器）。
 
-`MultiWeapon.IsSecondary` 是从 0 开始的武器序号列表。未设置时按 Phobos 源码
+`MultiWeapon.IsSecondary` 是从 0 开始的武器序号列表。某一规则层给出非空列表时，
+会按当前 `WeaponCount` 调整槽位标志向量长度，保留该长度内此前已置位的标志，忽略越界
+序号并置位列表中的序号；`MultiWeapon=no` 会清空标志。未设置标志时按 Phobos 源码
 `IsSecondary(index)` 的默认规则 `index != 0`：槽位 0 是主武器，槽位 1 及以上是
 副武器；Gattling 类型和 `TurretCount > 0 && Gunner=yes` 保持原版选择。
 

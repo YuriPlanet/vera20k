@@ -794,6 +794,24 @@ impl ObjectType {
             // Constructor default; the ordered retained TechnoType reader
             // accumulates these keys over every reached pass.
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
+            // Phobos `TechnoTypeExt::Tint` (`TintTypeClass::LoadFromINIFile`):
+            // Valueable reads retain the previous value on absent/invalid
+            // text; the values stay stored while Phobos is off.
+            phobos_tint: phobos_read(|| {
+                let defaults = super::PhobosTechnoTint::default();
+                let color = section.read_phobos_color("Tint.Color", defaults.color);
+                let intensity = section.read_phobos_double("Tint.Intensity", defaults.intensity);
+                let visible_to_houses = crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "Tint.VisibleToHouses",
+                    defaults.visible_to_houses,
+                );
+                super::PhobosTechnoTint {
+                    color,
+                    intensity,
+                    visible_to_houses,
+                }
+            }),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
             phobos_falling_down_damage: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_double("FallingDownDamage", None)

@@ -45,6 +45,20 @@ pub(super) const KRATOS_AE_STATE_DEFAULT: &[u8] = &[
 /// `Some(KratosAeCatalog::default())` as the codec writes it: the `Some` tag
 /// followed by an empty type list.
 pub(super) const KRATOS_AE_CATALOG_DEFAULT: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0, 0];
+/// `PhobosSuperWeaponMetadata::default()` as the codec writes it: empty
+/// techno lists and collections, `AllowPlayer`/`AllowAI` on,
+/// `LimboKill.AffectsHouse=owner`, the `Next`/`Link`/`Detonate` constructor
+/// switches, `TabIndex=1`, `SW.Shots=-1` and empty activation messages.
+/// Zero bytes would turn availability and the effect defaults off.
+pub(super) const PHOBOS_SUPER_WEAPON_METADATA_DEFAULT: &[u8] = &[
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 
 const MIGRATION_ENVELOPE_VERSION: u32 = 2;
 /// The stock desktop v0.3.8 and v0.3.9 writers share this layout.

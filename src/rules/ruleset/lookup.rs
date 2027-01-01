@@ -2070,13 +2070,11 @@ impl RuleSet {
         })
     }
 
-    /// The Phobos techno gates for a superweapon, if the capability is
-    /// compiled in and the type was registered.
-    #[cfg(feature = "phobos")]
+    /// The Phobos `SWTypeExt` metadata for a registered superweapon.
     pub fn phobos_super_weapon_metadata(
         &self,
         id: &str,
-    ) -> Option<&crate::rules::superweapon_type::PhobosSuperWeaponAvailability> {
+    ) -> Option<&crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata> {
         crate::util::native_string::with_ascii_uppercase(id, |key| {
             self.phobos_super_weapon_metadata.get(key)
         })

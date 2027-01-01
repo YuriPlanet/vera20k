@@ -12,7 +12,6 @@ use crate::rules::ares_armor::ArmorCatalog;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
 use crate::rules::armor::armor_index;
 use crate::rules::attach_effect::AttachEffectTypeCatalog;
-use crate::rules::kratos_attach_effect::KratosAeCatalog;
 use crate::rules::color_add::ColorAddSelectors;
 use crate::rules::color_add::ColorAddTable;
 use crate::rules::compatibility::RulesCompatibility;
@@ -23,6 +22,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::is_native_none_type_name;
 use crate::rules::insignia_type::InsigniaTypeCatalog;
+use crate::rules::kratos_attach_effect::KratosAeCatalog;
 use crate::rules::missile_spawn::MissileSpawnRules;
 use crate::rules::object_image::ImageTheater;
 use crate::rules::phobos_radiation::RadiationTypeCatalog;
@@ -1048,6 +1048,32 @@ impl RulesPassProcessor {
                     } else {
                         ares_type_index_of_name(token, ids)
                     }
+                })
+                .collect(),
+        )
+    }
+
+    /// Phobos `ValueableIdxVector<SuperWeaponTypeClass>`: comma-separated
+    /// superweapon section IDs, resolved against the current registry. Unknown
+    /// tokens are skipped; a present empty list clears.
+    pub(super) fn resolve_existing_super_weapon_list_from(
+        &self,
+        section: &IniSection,
+        key: &str,
+    ) -> Option<Vec<String>> {
+        let tokens = section.read_list(key, 2048)?;
+        let members = self.families.get(&RulesTypeFamily::SuperWeapon)?;
+        Some(
+            tokens
+                .into_iter()
+                .filter_map(|token| {
+                    super_weapon_index_of_name(
+                        token,
+                        members
+                            .iter()
+                            .map(|member| member.native_stored_id.as_str()),
+                    )
+                    .map(|index| self.resolved_type_key(RulesTypeFamily::SuperWeapon, index))
                 })
                 .collect(),
         )
