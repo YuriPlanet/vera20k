@@ -1663,6 +1663,51 @@ fn parasite_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// The useless latch lives only in the `Columns` column
+/// (`sim/entity_store/useless.rs`). `Seldom` no longer carries it, and
+/// no other production file defines a useless accessor or writer:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::useless` is a delegate to the column, and
+/// `sim/game_entity/save_order.rs` keeps only the wire slot.
+#[test]
+fn useless_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    useless:"),
+                "{} still references a Seldom.useless field",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::useless` is a delegate, and
+        // `save_order.rs` keeps only the wire slot.
+        if file.rel.as_str() != "sim/entity_store/useless.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn useless(",
+                "fn useless_at(",
+                "fn set_useless(",
+                "fn is_useless(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();
@@ -4601,7 +4646,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the module SetScore action assigns the house score outright (RFC 0001 appendix 5.3)",
         ),
         (
-            "sim/game_entity_state.rs",
+            "sim/entity_store/useless.rs",
             "set_useless",
             "Mission_Harvest alone writes Techno+3D0 at 0x0073E8FA/0x0073E925; \
              depot admission reads the same latch",

@@ -1124,9 +1124,7 @@ fn harvest_looking_missed(
         .get(id)
         .is_some_and(|entity| entity.navigation.nav_com().is_some());
     if driving {
-        if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.set_useless(false);
-        }
+        substrate.entities.set_useless(id, false);
         arm_rate_epilogue(&mut *rng, &*substrate, rules, snap);
         return MinerAsk::Done;
     }
@@ -1138,9 +1136,7 @@ fn harvest_looking_missed(
         // The no-NavCom/no-archive miss writes Techno+3D0=1 at
         // `0x0073E8FA`. The state-4 RepairBay probe is inert and its
         // dispatch is overwritten by `handle_going_to_idle`.
-        if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.set_useless(true);
-        }
+        substrate.entities.set_useless(id, true);
         snap.state = MinerState::WaitNoOre;
         if let Some(house) = houses.get_mut(&snap.owner).filter(|house| {
             !ignores_factory_miss(

@@ -1641,6 +1641,7 @@ fn entity_digest(
         invulnerability,
         &foot_air,
         parasite,
+        slot.useless(),
         slave_managers,
         spawn_managers,
         miners,

@@ -87,7 +87,7 @@ impl GameEntity {
                 #[cfg(feature = "debug-tools")]
                 debug_log: None,
                 native_unique_id,
-                useless: false,
+                wire_useless: Default::default(),
                 production_start_price: 0,
                 ares: Sparse::default(),
                 saved_shield: None,

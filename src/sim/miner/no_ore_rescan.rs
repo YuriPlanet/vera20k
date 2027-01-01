@@ -350,7 +350,7 @@ impl<'a> OreReach<'a> {
         let (unit, status) = self.entities.get_with_status(id)?;
         let owner = unit.owner();
         let house = houses.get(&owner)?;
-        if !unit.is_useless()
+        if !self.entities.useless(id)
             || unit.archive_target().is_some()
             || !unit.seldom.radio_contacts.is_empty()
             || teams.team_of(id).is_some()
@@ -397,8 +397,10 @@ fn wake_parked_miners(
         let Some((unit, core, mission)) = entities.get_with_core_and_mission(id) else {
             continue;
         };
+        // Capture the column read before the `mission_mut` hand-out below.
+        let useless = entities.useless(id);
         if unit.owner() != house.name()
-            || !unit.is_useless()
+            || !useless
             || !unit.is_harvester(Some(miner))
             || !core.is_alive()
             || !core.status().is_active()

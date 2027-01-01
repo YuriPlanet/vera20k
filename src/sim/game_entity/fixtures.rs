@@ -269,10 +269,6 @@ impl GameEntity {
         self.seldom.barrel_elevation = facing;
     }
 
-    pub fn is_useless_for_test(&self) -> bool {
-        self.is_useless()
-    }
-
     /// Put a fixture into a fall where it is, with a FallRate of 0.
     pub fn set_falling_down_for_test(&mut self, falling: bool) {
         self.fall_mut().set_falling_for_test(falling);

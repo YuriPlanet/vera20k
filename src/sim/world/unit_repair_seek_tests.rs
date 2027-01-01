@@ -75,16 +75,18 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
         let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(registry), 33);
     }
+    let _ = sim.substrate.entities.get(harvester)?;
     assert!(
-        sim.substrate.entities.get(harvester)?.is_useless(),
+        sim.substrate.entities.useless(harvester),
         "a real no-ore Harvest miss writes Techno+3D0"
     );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "useless-harvester-sale", 0);
     let restored = crate::sim::snapshot::GameSnapshot::load(&saved)
         .expect("production save preserves the common Techno useless latch")
         .sim;
+    let _ = restored.substrate.entities.get(harvester)?;
     assert!(
-        restored.substrate.entities.get(harvester)?.is_useless(),
+        restored.substrate.entities.useless(harvester),
         "the serialized Techno+3D0 latch remains set after save/load"
     );
     // Continue the end-to-end service path on the original simulation; this
@@ -248,7 +250,7 @@ fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
     else {
         return;
     };
-    assert!(sim.substrate.entities.get(harvester).unwrap().is_useless());
+    assert!(sim.substrate.entities.useless(harvester));
     sim.substrate
         .entities
         .get_mut(harvester)
@@ -301,7 +303,7 @@ fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
     );
     assert_eq!(entity.archive_target(), None);
     assert!(
-        !entity.is_useless(),
+        !sim.substrate.entities.useless(harvester),
         "the post-scan-miss NavCom read clears Techno+3D0"
     );
 }

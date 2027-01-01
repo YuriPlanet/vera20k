@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    useless: bool,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -122,7 +123,7 @@ pub(super) fn hash_entity(
         b"production-start-price".hash(hasher);
         entity.production_start_price().hash(hasher);
     }
-    if entity.is_useless() {
+    if useless {
         // Native Techno+3D0 affects a later Repair-depot sale (`0x0044C4BC`).
         b"techno-useless-v1".hash(hasher);
     }

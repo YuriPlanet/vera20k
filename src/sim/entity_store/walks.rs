@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's useless latch.
+    #[inline]
+    pub fn useless(&self) -> bool {
+        self.store.useless_at(self.slot)
+    }
 }
 
 impl EntityStore {

@@ -1485,7 +1485,7 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
         // input. This is not a claim that a tank naturally becomes a
         // useless harvester. Real damage, Repair order, contact, service,
         // On_Sold and removal/credit are required; no direct sale call.
-        sim.entities_mut_for_test().get_mut(id).unwrap().set_useless(true);
+        sim.entities_mut_for_test().set_useless(id, true);
         // Rules owns WarheadType allocation. The synthetic world's
         // intern_rule_type_ids only interns techno/superweapon names;
         // direct damage fixtures must intern a resolved warhead explicitly.
@@ -1520,7 +1520,7 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
             let distance=crate::util::native_x87::distance_3d_leptons([p.x,p.z,p.y],[pad.x,pad.z,pad.y]);
             let service=dm.current().known()==Some(MissionType::Repair) && dm.handler_state()==1;
             service_seen|=service;
-            let state=(m.current().raw(),m.queued().raw(),dm.current().raw(),dm.handler_state(),hp,e.is_useless(),contact_seen);
+            let state=(m.current().raw(),m.queued().raw(),dm.current().raw(),dm.handler_state(),hp,sim.entities().useless(id),contact_seen);
             // ArchiveTarget and pending-entry are read-only witnesses:
             // a nearby holding cell is not proof of a completed dock.
             if previous!=Some(state) || step%200==0 {

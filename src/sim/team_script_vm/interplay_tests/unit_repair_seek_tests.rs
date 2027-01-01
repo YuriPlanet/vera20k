@@ -80,16 +80,18 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
         let commands = sim.take_due_commands();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(registry), 33);
     }
+    let _ = sim.entities().get(harvester)?;
     assert!(
-        sim.entities().get(harvester)?.is_useless_for_test(),
+        sim.entities().useless(harvester),
         "a real no-ore Harvest miss writes Techno+3D0"
     );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "useless-harvester-sale", 0);
     let restored = crate::sim::snapshot::GameSnapshot::load(&saved)
         .expect("production save preserves the common Techno useless latch")
         .sim;
+    let _ = restored.entities().get(harvester)?;
     assert!(
-        restored.entities().get(harvester)?.is_useless_for_test(),
+        restored.entities().useless(harvester),
         "the serialized Techno+3D0 latch remains set after save/load"
     );
     // Continue the end-to-end service path on the original simulation; this
@@ -250,6 +252,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
                 building.seldom.radio_contacts.slot(0),
             )
         });
+    let useless = sim.entities().useless(harvester);
     let unit_state = sim
         .entities()
         .get_with_hot(harvester)
@@ -257,7 +260,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
             format!(
                 "owner={:?} useless={} health={} current={:?} queued={:?} nav={:?} contact={:?}",
                 unit.owner(),
-                unit.is_useless_for_test(),
+                useless,
                 unit_hot.health().current(),
                 unit_hot.mission().current().known(),
                 unit_hot.mission().queued().known(),

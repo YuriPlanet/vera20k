@@ -673,8 +673,10 @@ pub struct Seldom {
     /// `0x0073E8FA`/`0x0073E925`, and the repair depot reads it at
     /// `0x0044C4BC`. This belongs to common Techno state, not the optional
     /// `Miner`, because owner changes retain it and the depot consumes it.
-    #[serde(default)]
-    useless: bool,
+    /// The value lives in the entity store's `useless` column; this
+    /// slot keeps its serialized position and `bool` wire form.
+    #[serde(default, rename = "useless")]
+    wire_useless: save_order::UselessSlot,
     /// Techno+300: constructor6F2EA4 initializes zero. Factory StartProduction
     /// 4C9DED retains its owner's Cost_Of quote; Grand_Opening446AF2 consumes
     /// it independently of remaining debt and later House discounts (gamemd).
@@ -2335,11 +2337,6 @@ impl GameEntity {
         })
     }
 
-    /// The native Techno+3D0 useless latch read by Repair depots.
-    pub fn is_useless(&self) -> bool {
-        self.seldom.useless
-    }
-
     /// Whether `house` spied this building's production (Ares
     /// DisplayProductionTo, `sim::spy_infiltration`).
     pub fn shows_production_to(&self, house: InternedId) -> bool {
@@ -2349,12 +2346,6 @@ impl GameEntity {
     /// Ares TechnoExt+9C. Gameplay and drawing read the same driver state.
     pub fn driver_killed(&self) -> bool {
         self.seldom.ares.vehicle_driver.killed()
-    }
-
-    /// `Mission_Harvest`'s two writes to Techno+3D0 (`0x0073E8FA`,
-    /// `0x0073E925`). Other systems only read this shared Techno state.
-    pub fn set_useless(&mut self, useless: bool) {
-        self.seldom.useless = useless;
     }
 
     /// The committed mission read before the class's subsequent Ready/Commence

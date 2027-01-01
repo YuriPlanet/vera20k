@@ -60,6 +60,7 @@ mod records;
 mod rest;
 mod rocking;
 mod turn;
+mod useless;
 mod views;
 mod voxel_recoil;
 mod walks;
@@ -222,6 +223,10 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Techno+3D0 useless latch, slot-aligned with `slots.ids()`. A
+    /// dense value column: `false` is a real value. `insert` installs
+    /// `false` and a load transfers the wire's value by move.
+    useless: Vec<bool>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

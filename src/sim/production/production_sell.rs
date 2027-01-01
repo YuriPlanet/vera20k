@@ -247,13 +247,10 @@ pub(crate) fn sells_useless_repair_contact(
     houses: &Houses,
     id: u64,
 ) -> bool {
-    let Some((owner, useless)) = entities
-        .get(id)
-        .map(|entity| (entity.owner(), entity.is_useless()))
-    else {
+    let Some(owner) = entities.get(id).map(|entity| entity.owner()) else {
         return false;
     };
-    useless
+    entities.useless(id)
         && houses
             .get(&owner)
             .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy()))

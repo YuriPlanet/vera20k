@@ -414,6 +414,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.foot_air(id),
                     // This store never installed parasite state.
                     store.parasite(id),
+                    // Useless, as stored.
+                    store.useless(id),
                 ),
             )
         })

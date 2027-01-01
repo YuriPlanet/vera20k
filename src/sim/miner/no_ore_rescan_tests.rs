@@ -404,7 +404,7 @@ fn parked_harvester_recovers_when_only_its_refinery_can_see_ore() {
     let miner = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 90, 30);
     scene.frames(500);
     assert!(scene.latched());
-    assert!(scene.sim.entities().get(miner).unwrap().is_useless());
+    assert!(scene.sim.entities().useless(miner));
     let ore = (24, 12);
     scene.ore(&[ore]);
     scene.rescan_now();
@@ -434,8 +434,8 @@ fn a_parked_harvester_needs_its_own_route_to_the_refinery_field() {
     let miner = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 90, 30);
     let reachable = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 25, 95);
     scene.frames(500);
-    assert!(scene.sim.entities().get(miner).unwrap().is_useless());
-    assert!(scene.sim.entities().get(reachable).unwrap().is_useless());
+    assert!(scene.sim.entities().useless(miner));
+    assert!(scene.sim.entities().useless(reachable));
     scene.ore(&[(24, 12)]);
     scene.rescan_now();
     assert!(!scene.latched(), "the refinery can reach the field");
@@ -560,7 +560,7 @@ fn successful_rescan_leaves_existing_orders_and_module_timers_alone() {
     let miner = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 20, 25);
     scene.frames(500);
     assert!(scene.latched());
-    assert!(scene.sim.entities().get(miner).unwrap().is_useless());
+    assert!(scene.sim.entities().useless(miner));
     scene.ore(&NEAR_ORE);
     let mission = |scene: &Scene| scene.sim.entities().mission(miner).unwrap();
     let now = scene.sim.session.binary_frame();
