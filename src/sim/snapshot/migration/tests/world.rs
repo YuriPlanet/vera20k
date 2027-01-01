@@ -501,8 +501,9 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // string added to the snapshot header, the House's Phobos limbo
         // plants, limbo-delivery buildings, shot counts, suspended EMPulse
         // entries and AI superweapon timer, the Phobos superweapon metadata
-        // constructor defaults, and a House with no computer in a player's
-        // place, no player sign and Computer Takeover off.
+        // constructor defaults, a House with no computer in a player's place,
+        // no player sign and Computer Takeover off, and the one-byte `None`
+        // tag for the absent saved LaserTrail payload.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -528,6 +529,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + EMPTY_MAP.len()
                 + 1
                 + EMPTY_MAP.len()
+                + NONE_OPTION.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });

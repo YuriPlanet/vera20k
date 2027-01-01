@@ -44,11 +44,15 @@ fn phobos_superweapons_list_part_is_droppable_for_saves_of_its_layout() {
          [BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\nSuperWeapons=SW1\n",
     ))
     .unwrap();
-    let part = LATER_PARTS.last().expect("later parts");
-    assert_eq!(part.tag, "phobos-superweapons-list-v1");
-    let without = rules.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
-    assert_ne!(rules.simulation_config_hash(), without);
-    assert!(rules.matches_save_without_newest_parts(part.under, without));
+    let index = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-superweapons-list-v1")
+        .expect("later parts");
+    let part = &LATER_PARTS[index];
+    let through_layout = &LATER_PARTS[..=index];
+    let without = rules.digest_with(&LATER_PARTS[..index]);
+    assert_ne!(rules.digest_with(through_layout), without);
+    assert!(rules.matches_without_newest(through_layout, part.under, without));
 }
 
 #[test]
@@ -127,6 +131,9 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     // Phobos sidebars draw the weed store as a timer or readiness animation.
     "UseWeeds.StorageTimer",
     "UseWeeds.ReadinessAnimationPercentage",
+    // Phobos LaserTrail ART attachments and VoxelAnim trails: visual effects only.
+    "LaserTrail.Types",
+    "LaserTrail0.Type",
 ];
 
 #[test]
