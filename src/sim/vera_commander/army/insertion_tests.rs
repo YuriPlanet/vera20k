@@ -343,9 +343,33 @@ fn simultaneous_spies_pick_each_upgrade_and_reuse_a_guarded_producer() {
     v.seen.retain(|e| e.id != 41);
     s = plan(&v, s);
     assert_eq!(s.spy_goals, BTreeMap::from([(1, 40), (2, 42), (3, 40)]));
+    // Both spies are closer to the school. Reordering by the distance
+    // to the previous assignment used to swap the two jobs every think.
+    v.seen.iter_mut().find(|e| e.id == 42).unwrap().cell = (18, 15);
+    let assignments = s.spy_goals.clone();
+    for _ in 0..6 {
+        v.frame += 30;
+        s = plan(&v, s);
+        assert_eq!(s.spy_goals, assignments);
+    }
+    let mut linked = v.own[3].clone();
+    assert!(spare_spy_car(&sim, &v, &p, &s, &linked));
+    linked.docked = true;
+    assert!(!spare_spy_car(&sim, &v, &p, &s, &linked));
+    linked.passengers = 1;
+    assert!(!spare_spy_car(&sim, &v, &p, &s, &linked));
+
+    // The first rider staged outside the base before a vehicle arrived.
+    v.own[0].cell = (30, 34);
     let free = v.own[3..].iter().collect::<Vec<_>>();
     let mut o = Orders::new(v.owner, 2, v.frame + 30);
     manage_raids(&sim, &rules, &v, &p, None, &mut s, &mut o, &free, &tuning, true);
+    assert_eq!(s.orders[&4].kind, MOVE);
+    assert_eq!(decode_cell_key(s.orders[&4].target), v.own[0].cell);
+    let mut late = s.clone();
+    late.insertions.truncate(1);
+    late.insertions[0].released = Some(v.frame);
+    late.orders.insert(1, LastOrder { kind: CAPTURE, target: 40, frame: v.frame });
     assert_eq!(s.insertions.iter().filter(|r| r.target == 40).count(), 2);
     assert_eq!(
         s.insertions
@@ -361,6 +385,15 @@ fn simultaneous_spies_pick_each_upgrade_and_reuse_a_guarded_producer() {
     v.seen.retain(|e| e.id == 43);
     v.own.clear();
     assert!(!need(&v, &empty, 4000));
+    // A teammate has just earned vehicle training. Stop the extra dash.
+    v.own.push(agent(1));
+    v.seen.push(Seen { id: 40, type_id: id("WORKS"), ..v.seen[0].clone() });
+    sim.houses_mut_for_test().get_mut(&v.owner).unwrap().grant_veteran_units();
+    let mut o = Orders::new(v.owner, 3, v.frame + 60);
+    manage_raids(&sim, &rules, &v, &p, None, &mut late, &mut o, &[], &tuning, true);
+    assert!(!late.orders.contains_key(&1));
+    assert!(late.insertions.is_empty());
+    assert!(!o.held(1));
 }
 
 #[test]

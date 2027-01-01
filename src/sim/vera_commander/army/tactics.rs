@@ -1338,7 +1338,11 @@ pub(super) fn manage_spies(
         // A new recruit should not take the objective of a spy already at the door.
         spies.sort_by_key(|u| {
             let old = previous.get(&u.id).and_then(|&id| view.contact(id));
-            (old.is_none(), old.map(|b| distance_sq(b.cell, u.cell)), u.id)
+            // Distance to different goals can reverse the order every
+            // think. Only a spy already entering gets to go first.
+            let finishing = u.mission == Some(MissionType::Capture)
+                && old.is_some_and(|b| distance_sq(b.cell, u.cell) <= 8 * 8);
+            (!finishing, old.is_none(), u.id)
         });
     }
     let mut routes = None;

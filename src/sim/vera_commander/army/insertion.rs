@@ -78,6 +78,21 @@ fn carrier(ty: &Profile, kind: Kind, spy: bool) -> bool {
         }
 }
 
+// Both repair bays and producers have a radio link. Only the latter
+// supplies a new empty seat.
+fn spare_spy_car(sim: &Simulation, v: &View, p: &Profiles, s: &ArmyState, u: &Own) -> bool {
+    u.passengers == 0 && (super::super::supply::leaving(sim, v, p, u)
+        || available(v, p, s, u, true))
+}
+
+// A staged spy may have left home before its ride is built.
+fn pickup(sim: &Simulation, v: &View, p: &Profiles, car: &Own, spy: &Own) -> bool {
+    let d = distance_sq(car.cell, spy.cell);
+    d <= 18 * 18 || (d <= 48 * 48 && p.get(car.type_id).is_some_and(|hull|
+        !hull.flies && unit_reaches(sim, p, car, spy.cell, 1)
+            && !v.contacts().any(|e| exposure(p, e, hull, car.cell, spy.cell) > 0)))
+}
+
 // Only request a new ride if both halves of the trip can be built.
 // Reuse the launch survey. In particular, an island alone never warrants a lift.
 pub(crate) fn request_carrier(
@@ -196,7 +211,7 @@ pub(crate) fn request_carrier(
             let ready = if spy {
                 super::super::supply::orders(sim, v.owner).any(|(queued, _)| queued == id)
                     || v.own.iter().any(|u| u.type_id == id
-                        && (u.docked || available(v, p, s, u, true))
+                        && spare_spy_car(sim, v, p, s, u)
                         && !s.insertions.iter().any(|r| r.carrier == u.id && r.released.is_none())
                         && distance_sq(u.cell, v.base_center) <= 24 * 24)
             } else {
@@ -378,6 +393,30 @@ fn exposure(p: &Profiles, e: &Seen, hull: &Profile, from: Cell, to: Cell) -> i64
         .sum()
 }
 
+// The router charges a whole tile for grazing a weapon's range. When
+// that rules out a rush, check the actual legs one cell at a time.
+// The fire table includes remembered defenses and garrisoned weapons.
+fn survives(grid: &Dangers, fire: &[i64], p: &Profiles, way: &route::Way,
+    mut from: Cell, pace: i64, hp: i64) -> bool {
+    // Damage is per 1,000 frames and travel time in hundredths of a frame.
+    let mut remaining = hp * 100_000;
+    for &to in &way.turns {
+        for step in 1..=isqrt(distance_sq(from, to)) {
+            let at = toward(from, to, step);
+            for &index in &way.passes {
+                let i = usize::from(index);
+                let threat = &grid.threats[i];
+                if distance_sq(threat.cell, at) <= threat.range(p).clamp(1, 512).pow(2) {
+                    remaining -= fire[i].max(0) * pace;
+                    if remaining <= 0 { return false; }
+                }
+            }
+        }
+        from = to;
+    }
+    true
+}
+
 // If the spy cannot win the race, check for a gunner with a clear lane.
 fn escort<'a>(
     sim: &Simulation,
@@ -462,8 +501,13 @@ fn entrance(p: &Profiles, e: &Seen, from: Cell) -> Cell {
 /// second cell behind it must be open, and the driver needs room to turn.
 fn ramp(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
     road: Reach, speed: i32, taken: Option<Cell>) -> Option<Cell> {
-    let size = p.get(target.type_id)?.foundation;
-    let mut best = None;
+    ramps(sim, v, p, target, from, road, speed, taken).into_iter().next()
+}
+
+fn ramps(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
+    road: Reach, speed: i32, taken: Option<Cell>) -> Vec<Cell> {
+    let Some(size) = p.get(target.type_id).map(|t| t.foundation) else { return Vec::new() };
+    let mut sites = Vec::new();
     let mut entries = spy_watch::entries(target.cell, size, from, v.map_size);
     // Also try the ends of each side. A parked tank can obstruct the
     // middle of a factory wall without blocking its other entrances.
@@ -497,9 +541,10 @@ fn ramp(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
         }
         let crowded = taken.is_some_and(|other| distance_sq(other, at) <= 9);
         let key = (crowded, distance_sq(at, door), distance_sq(from, at), at);
-        if best.is_none_or(|old| key < old) { best = Some(key); }
+        sites.push(key);
     }
-    best.map(|(_,_,_,at)| at)
+    sites.sort_unstable();
+    sites.into_iter().map(|(_,_,_,at)| at).collect()
 }
 
 fn can_cover(
@@ -520,7 +565,7 @@ pub(super) fn can_drive(
     v.contact(id).is_some_and(|target| {
         distance_sq(target.cell, rider.cell) > 5 * 5 && v.own.iter().any(|u| {
             p.get(u.type_id).is_some_and(|ty| !ty.flies)
-                && distance_sq(u.cell, rider.cell) <= 18 * 18
+                && pickup(sim, v, p, u, rider)
                 && available(v, p, s, u, true)
                 && tech_rides::fits(sim, rules, u, rider)
                 && unit_reaches(sim, p, rider, u.cell, 1)
@@ -720,7 +765,8 @@ pub(super) fn manage_raids(
                         && !raids
                             .iter()
                             .any(|r| r.released.is_none() && r.carrier == u.id)
-                        && distance_sq(rider.cell, u.cell) <= 18 * 18
+                        && (if spy { pickup(sim, v, p, u, rider) }
+                            else { distance_sq(rider.cell, u.cell) <= 18 * 18 })
                         && available(v, p, s, u, spy)
                         && tech_rides::fits(sim, rules, u, rider)
                         && p.get(u.type_id).is_some_and(|t| {
@@ -820,8 +866,16 @@ pub(super) fn manage_raids(
                     && v.contact(r.target).is_some_and(|e| v.enemies.contains(&e.owner))
                     && s.orders.get(&r.passenger).is_some_and(|o| o.kind == CAPTURE && o.target == r.target)
                 {
-                    o.hold(r.passenger);
-                    s.insertions.push(r);
+                    let useful = v.contact(r.target).is_some_and(|e|
+                        sim.interner().object_type(e.type_id, rules).is_some_and(|ty|
+                            rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some()));
+                    if useful {
+                        o.hold(r.passenger);
+                        s.insertions.push(r);
+                    } else {
+                        o.push([Command::Stop { entity_id: r.passenger }]);
+                        s.orders.remove(&r.passenger);
+                    }
                 }
                 continue;
             }
@@ -932,10 +986,12 @@ pub(super) fn manage_raids(
             .and_then(|w| p.get(w.type_ref())).map_or(0, |w| w.speed);
         let dash = |from, door| dash_except(sim, v, p, from,
             target.map_or(door, |e| entrance(p, e, from)), None, pace);
+        let mut alternatives = Vec::new();
         let landing = target.and_then(|e| {
-            if r.spy && !air && let Some(road) = reach_of(sim, p, u)
-                && let Some(at) = ramp(sim, v, p, e, u.cell, road, pace, exits.get(&e.id).copied())
-            {
+            if r.spy && !air && let Some(road) = reach_of(sim, p, u) {
+                alternatives = ramps(sim, v, p, e, u.cell, road, pace, exits.get(&e.id).copied());
+            }
+            if let Some(&at) = alternatives.first() {
                 exits.insert(e.id, at);
                 return Some(at);
             }
@@ -958,7 +1014,14 @@ pub(super) fn manage_raids(
             {
                 // A lift can be close across water. Let it reach the spy's
                 // shore before asking the passenger to walk to it.
-                if air && (distance_sq(w.cell, u.cell) > 25 || !unit_reaches(sim, p, w, u.cell, 1))
+                if r.spy && !air && distance_sq(w.cell, u.cell) > 25 {
+                    if !pickup(sim, v, p, u, w) { continue; }
+                    if matches!(w.mission, Some(MissionType::Move | MissionType::Capture)) {
+                        o.push([Command::Stop { entity_id: w.id }]);
+                        s.orders.remove(&w.id);
+                    }
+                    o.move_to_exact(s, u, w.cell);
+                } else if air && (distance_sq(w.cell, u.cell) > 25 || !unit_reaches(sim, p, w, u.cell, 1))
                 {
                     o.move_to_exact(s, u, w.cell);
                 } else {
@@ -1071,13 +1134,21 @@ pub(super) fn manage_raids(
                         .filter(|way| way.lost <= 100)
                 } else {
                     let pace = super::super::harvester_route::frames_per_cell(ty.speed);
-                    // Ten exposed frames while the ramp opens.
-                    let ramp = v.contacts().map(|e| exposure(p, e, ty, at, at)).sum::<i64>() / 100;
-                    let budget = i64::from(u.hp) - ramp;
-                    reach_of(sim, p, u).filter(|_| budget > 0).and_then(|road| {
-                        route::find_paced(sim, grid, &fire, budget, Some(road),
-                            (pace * i64::from(route::TILE) / 100).max(1), u.cell, at, &[])
-                            .filter(|way| way.lost < 1000)
+                    // Ten frames at the exit. Try a different entrance
+                    // before abandoning a covered approach.
+                    reach_of(sim, p, u).and_then(|road| {
+                        std::iter::once(at).chain(alternatives.iter().copied().skip(1)).find_map(|exit| {
+                            let ramp = v.contacts().map(|e| exposure(p, e, ty, exit, exit)).sum::<i64>() / 100;
+                            let budget = i64::from(u.hp) - ramp;
+                            if budget <= 0 { return None; }
+                            let way = route::find_paced(sim, grid, &fire, budget, Some(road),
+                                (pace * i64::from(route::TILE) / 100).max(1), u.cell, exit, &[])?;
+                            if way.lost >= 1000 && (!r.spy || !survives(grid, &fire, p, &way, u.cell, pace, budget)) {
+                                return None;
+                            }
+                            if r.spy { exits.insert(e.id, exit); }
+                            Some(way)
+                        })
                     })
                 };
                 if let Some(way) = path
