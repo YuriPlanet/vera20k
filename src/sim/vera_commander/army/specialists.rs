@@ -168,6 +168,10 @@ pub(super) fn threats(
     use crate::sim::combat::combat_weapon::weapon_for_index;
     let mut fire = Vec::new();
     for e in view.contacts() {
+        // A frozen victim cannot retaliate against the beam holding it.
+        if sim.entities().get(e.id).is_some_and(|a| a.temporal().is_warped()) {
+            continue;
+        }
         let Some(hull) = profiles.get(e.type_id) else {
             continue;
         };
@@ -411,15 +415,13 @@ pub(super) fn act(
             continue;
         }
         let erase = wh.temporal && p.teleport_move && !p.only_submerged;
-        // Switching targets resets the entire beam, including a defensive
-        // shot already in progress. Keep the unit until the link breaks.
-        if erase && let Some(victim) = sim.entities().get(u.id).and_then(|e| e.temporal().warp_target())
-            && sim.entities().get(victim).is_some_and(|e| e.temporal().is_warped())
-        {
+        // Hold a live beam through target changes. Only an escape can
+        // interrupt it. The last attacker to let go loses all progress.
+        let beam = sim.entities().get(u.id)
+            .and_then(|e| e.temporal().warp_target())
+            .filter(|&id| erase && sim.entities().get(id).is_some_and(|e| e.temporal().is_warped()));
+        if let Some(victim) = beam {
             taken.insert(victim);
-            orders.hold(u.id);
-            reserved.insert(u.id);
-            continue;
         }
         let raider = erase
             || (crate::sim::commander_bridge::teleport_raider(rules, ty) && !p.only_submerged);
@@ -542,14 +544,15 @@ pub(super) fn act(
                 Some((e.cell, range, foe.speed))
             }).collect()
         } else {Vec::new()};
-        // A building takes sustained fire to erase. A pursuer already
-        // closing on this infantryman can reach the firing tile before
-        // the next few decisions, even outside its current weapon range.
-        // Do not break a live link or flee from unrelated passers-by.
+        // A distant pursuit still leaves time to disable the target.
+        // Allow four short raid checks to clear the cell. A new landing
+        // also has to stay safe while the teleporter recovers.
+        const ESCAPE_FRAMES: u32 = 12;
         let pursuers: Vec<_> = if erase {
             view.contacts().filter_map(|e| {
                 let gun = profiles.get(e.type_id)?;
                 if e.kind.building() || gun.speed <= 0 || gun.flies
+                    || sim.entities().get(e.id).is_some_and(|a| a.temporal().is_warped())
                     || distance_sq(u.cell, e.cell) > 26 * 26
                     || sim.entities().attack_target_of(e.id).and_then(|t| t.object_id()) != Some(u.id)
                     || !reach_at(sim, gun.zone, e.cell).is_some_and(|zone| reaches(sim, zone, u.cell, 1))
@@ -566,17 +569,22 @@ pub(super) fn act(
                 "a step beyond the listed guns"
             );
             let mut r = risk(&near, cell);
+            let recovery = if cell == u.cell || (moving.is_empty() && pursuers.is_empty()) {
+                0
+            } else {
+                warp_frames(ty, rules, isqrt(distance_sq(u.cell, cell)) + 1)
+            };
             for &(at, range, speed, rate) in &pursuers {
                 let d = distance_sq(cell, at);
                 // A shot already in reach is included in the ordinary risk.
-                if d > range * range && closes_during_jump(d, range, speed, 120) {
+                if d > range * range
+                    && closes_during_jump(d, range, speed, recovery.saturating_add(ESCAPE_FRAMES))
+                {
                     r.shooters += 1;
                     r.incoming += rate;
                 }
             }
             if !moving.is_empty() && !r.armor {
-                let distance = isqrt(distance_sq(u.cell, cell));
-                let recovery = if cell == u.cell { 0 } else { warp_frames(ty,rules,distance + 1) };
                 for &(at, radius, speed) in &moving {
                     if closes_during_jump(distance_sq(cell, at), radius, speed, recovery) {
                         r.armor = true;
@@ -588,6 +596,12 @@ pub(super) fn act(
             r
         };
         let here = danger(u.cell);
+        let blast = if raider { aimed_blast(sim, rules, u.id, u.cell) } else { 0 };
+        if beam.is_some() && here.incoming == 0 && blast == 0 {
+            orders.hold(u.id);
+            reserved.insert(u.id);
+            continue;
+        }
         let valid = |cell: Tile| {
             reach_at(sim, p.zone, cell).is_some()
                 && !orders.blocks_ground_cell(cell, true)
@@ -609,6 +623,7 @@ pub(super) fn act(
         });
         let target = view
             .contacts()
+            .take_while(|_| beam.is_none())
             .filter(|e| {
                 if (busy && replace.is_none()) || taken.contains(&e.id) || e.invulnerable || e.hp <= 0 {
                     return false;
@@ -712,7 +727,7 @@ pub(super) fn act(
             taken.insert(e.id);
             fronts.push(e.cell);
         }
-        if erase && !recovering && target.is_none() && here.incoming == 0 {
+        if erase && !recovering && target.is_none() && here.incoming == 0 && blast == 0 {
             // No opportunity. Leave the infantry available to the army.
             continue;
         }
@@ -721,11 +736,6 @@ pub(super) fn act(
             reserved.insert(u.id);
             continue;
         }
-        let blast = if raider {
-            aimed_blast(sim, rules, u.id, u.cell)
-        } else {
-            0
-        };
         let planted = wh.ivan_bomb
             && state
                 .orders
