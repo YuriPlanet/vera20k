@@ -823,11 +823,16 @@ pub struct Seldom {
     /// The serialized position of the selection column.
     #[serde(rename = "selection")]
     wire_selection: save_order::SelectionSlot,
-    /// Techno `+0x3D4`, a [`MissionOnly`] that `sim::aircraft` owns.
+    /// The serialized position of the mission-only column
+    /// (Techno `+0x3D4`, a [`MissionOnly`] that `sim::aircraft` owns).
+    /// The column itself lives in `EntityStore::Columns.mission_only`;
+    /// this slot only carries the value through the released save
+    /// order, at its old position between `wire_selection` and
+    /// `on_carryall`.
     ///
     /// [`MissionOnly`]: crate::sim::aircraft::MissionOnly
-    #[serde(default)]
-    pub mission_only: crate::sim::aircraft::aircraft_state::MissionOnly,
+    #[serde(default, rename = "mission_only")]
+    wire_mission_only: save_order::MissionOnlySlot,
     /// Foot `+0x424` IsOnCarryall, an [`OnCarryall`] that
     /// `sim::aircraft::carryall` owns.
     ///
@@ -1938,13 +1943,6 @@ impl GameEntity {
             Some(crate::sim::combat::TargetKind::Cell(rx, ry)) => Some((rx, ry)),
             _ => None,
         }
-    }
-
-    /// Techno `+0x3D4`; see [`MissionOnly`].
-    ///
-    /// [`MissionOnly`]: crate::sim::aircraft::MissionOnly
-    pub fn is_mission_only(&self) -> bool {
-        self.seldom.mission_only.get()
     }
 
     /// Foot `+0x424` IsOnCarryall: a Carryall carries this object

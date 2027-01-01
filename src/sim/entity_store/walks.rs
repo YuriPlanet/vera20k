@@ -141,6 +141,13 @@ impl<'a> LiveSlot<'a> {
     pub fn foot_air(&self) -> crate::sim::game_entity::foot_air_state::FootAirState {
         self.store.foot_air_value_at(self.slot)
     }
+
+    /// The object's mission-only state (`+0x3D4`), from the dense
+    /// mission-only column.
+    #[inline]
+    pub fn mission_only(&self) -> crate::sim::aircraft::aircraft_state::MissionOnly {
+        self.store.mission_only_at(self.slot)
+    }
 }
 
 impl EntityStore {

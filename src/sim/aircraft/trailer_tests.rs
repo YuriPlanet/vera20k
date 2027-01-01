@@ -47,7 +47,7 @@ fn retail_trailer_world(trailer: &str, delay: i32) -> Option<(Simulation, RuleSe
             y: 12 * 256 + 93,
             z: 777,
         });
-    assert!(sim.substrate.entities.get(plane).unwrap().is_mission_only());
+    assert!(sim.substrate.entities.mission_only(plane).get());
     Some((sim, rules, plane))
 }
 

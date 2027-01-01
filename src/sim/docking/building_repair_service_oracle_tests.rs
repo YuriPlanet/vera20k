@@ -450,6 +450,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             .tether
             .set_for_test((int(&before[tether]) != 0).then_some(peer));
     }
+    let mission_only = sim.substrate.entities.mission_only(tank).get();
     {
         let (unit, mut unit_hot) = sim.substrate.entities.hot_slot_mut_for_test(tank).unwrap();
         if let Some(in_playfield) = case["unit_in_playfield"].as_bool() {
@@ -477,7 +478,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
                 foot["in_playfield"].as_bool().unwrap()
             );
             assert_eq!(
-                unit.is_mission_only(),
+                mission_only,
                 foot["mission_only"].as_bool().unwrap()
             );
             assert_eq!(

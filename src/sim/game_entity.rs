@@ -296,6 +296,7 @@ impl GameEntityRuntime for GameEntity {
 /// Phobos `IsALoaner` supplies the whole +3D4 answer when authored.
 pub(crate) fn retain_aircraft_unlimbo_control(
     entity: &mut GameEntity,
+    mission_only: &mut crate::sim::aircraft::aircraft_state::MissionOnly,
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
 ) {
@@ -313,7 +314,7 @@ pub(crate) fn retain_aircraft_unlimbo_control(
     if rules.phobos()
         && let Some(is_a_loaner) = object.phobos_is_a_loaner()
     {
-        entity.seldom.mission_only.apply_is_a_loaner(is_a_loaner);
+        mission_only.apply_is_a_loaner(is_a_loaner);
         return;
     }
     let camera =
@@ -321,7 +322,7 @@ pub(crate) fn retain_aircraft_unlimbo_control(
             .and_then(|id| rules.weapon(id))
             .is_some_and(|weapon| weapon.camera);
     if !object.selectable || !object.landable || camera {
-        entity.seldom.mission_only.mark();
+        mission_only.mark();
     }
 }
 
@@ -517,6 +518,7 @@ mod mission_shadow_tests {
             &crate::util::sparse::Sparse::EMPTY,
             None,
             None,
+            crate::sim::aircraft::aircraft_state::MissionOnly::default(),
         );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
@@ -524,7 +526,7 @@ mod mission_shadow_tests {
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (_, restored_hot, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

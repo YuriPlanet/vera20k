@@ -887,7 +887,7 @@ pub(crate) fn aircraft_can_enter_cell(
     }
     if !session.uses_local_player_shroud()
         || !e.seldom.discovery.owned_by_current_house()
-        || e.is_mission_only()
+        || entities.mission_only(id).get()
     {
         return 0;
     }

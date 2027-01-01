@@ -866,7 +866,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             "{input}"
         );
         assert_eq!(
-            plane.is_mission_only(),
+            sim.entities().mission_only(plane.stable_id()).get(),
             row["plane"]["mission_only"].as_bool().unwrap(),
             "{input}"
         );

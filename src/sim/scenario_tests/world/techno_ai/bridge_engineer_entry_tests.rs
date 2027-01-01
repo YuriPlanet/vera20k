@@ -70,7 +70,7 @@ fn capture_probe(
         "actor": engineer, "hut":hut, "type":sim.test_parts().interner.resolve(actor.type_ref()),
         "movement_zone": object.movement_zone.matrix_row(), "speed_type":format!("{:?}",object.speed_type),
         "position":actor.position, "on_bridge":actor_status.on_bridge(), "in_playfield":actor_status.in_playfield(),
-        "mission_only":actor.is_mission_only(), "lifecycle":actor_status.lifecycle(),
+        "mission_only":sim.test_parts().substrate.entities.mission_only(engineer).get(), "lifecycle":actor_status.lifecycle(),
         "tube":sim.test_parts().substrate.entities.low_bridge_tube_state(engineer), "locomotor":actor.locomotor,
         "mission":actor_hot.mission(), "navigation":actor.navigation,
         "team_present":sim.test_parts().team_script_vm.team_for_member(engineer).is_some(),

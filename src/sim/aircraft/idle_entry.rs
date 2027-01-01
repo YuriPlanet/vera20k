@@ -20,7 +20,7 @@
 //! - The landed arm (`0x00417A38`), for an aircraft on the ground layer
 //!   (vt+0x78), at or below its landing altitude (vt+0x1C8 against
 //!   IFlyControl+0xC) or `MissileSpawn=` (Type `+0xD68`), whatever its layer
-//!   and height. With `+0x3D4` set (`GameEntity::is_mission_only`, which
+//!   and height. With `+0x3D4` set (the mission-only column, which
 //!   Unlimbo sets on every non-Selectable missile), passengers (`+0x118`)
 //!   unload, or guard in a team; a team member keeps the pick; any other
 //!   aircraft drops its Target and its destination, in that order, and
@@ -472,7 +472,7 @@ pub(crate) fn enter_idle_mode_with(
             .mission(id)
             .is_some_and(|m| m.suspended() != MissionId::NONE),
         airstrike: entity.airstrike_link().is_some(),
-        mission_only: entity.is_mission_only(),
+        mission_only: sim.substrate.entities.mission_only(id).get(),
         passengers: entity
             .passenger_role()
             .cargo()
@@ -561,10 +561,11 @@ impl WorldIdle<'_> {
     /// airfield cell under Area Guard. Answers whether it does.
     fn circle_instead_of_crash(&mut self) -> bool {
         let id = self.id;
+        let mission_only = self.sim.substrate.entities.mission_only(id).get();
         let entity = self.entity();
         let circles = self.rules.phobos()
             && !entity.airstrike_link().is_some()
-            && !entity.is_mission_only()
+            && !mission_only
             && entity_object_type(&self.sim.interner, entity, self.rules).is_some_and(|object| {
                 object.extended_aircraft_unland_damage(
                     self.rules.general.extended_aircraft_missions_unland_damage,

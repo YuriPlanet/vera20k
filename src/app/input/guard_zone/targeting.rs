@@ -144,11 +144,11 @@ pub(super) fn guard_unit_orderable_now(
     control: &ControlProjection<'_>,
     rules: &RuleSet,
     id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> bool {
     !sim.entities().berserk_is_active(id)
         && !sim.entities().is_warped_out(id)
-        && !entity.is_mission_only()
+        && !sim.entities().mission_only(id).get()
         && sim.local_techno_controllable_with(control, id, rules)
         && sim.local_techno_is_active_with(control, id, rules)
 }

@@ -196,13 +196,7 @@ fn plane_at(sim: &mut Simulation, rules: &RuleSet, at: (u16, u16), passengers: u
             )
         })
         .unwrap();
-    sim.substrate
-        .entities
-        .get_mut(id)
-        .unwrap()
-        .seldom
-        .mission_only
-        .mark();
+    sim.substrate.entities.set_mission_only_for_test(id, true);
     sim.with_object_placement_scope(|sim| {
         sim.reveal_constructed_object_at_height(
             id,
@@ -698,7 +692,7 @@ fn send_paradrop_planes_matches_native() {
             panic!("one plane: {row}");
         };
         let (entity, hot) = sim.substrate.entities.get_with_hot(plane).unwrap();
-        assert!(entity.is_mission_only());
+        assert!(sim.substrate.entities.mission_only(plane).get());
         assert_eq!(
             hot.mission().current(),
             MissionId::from_known(MissionType::ParadropApproach)

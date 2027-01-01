@@ -712,12 +712,7 @@ pub(crate) fn send_planes(
     let Some(plane) = plane else {
         return false;
     };
-    let entity = sim
-        .substrate
-        .entities
-        .get_mut(plane)
-        .expect("constructed plane");
-    entity.seldom.mission_only.mark();
+    sim.substrate.entities.set_mission_only(plane, true);
     let (authored, waypoint) = sim.houses.get(&owner).map_or((-1, 0), |house| {
         (house.authored_edge(), house.waypoint_edge())
     });

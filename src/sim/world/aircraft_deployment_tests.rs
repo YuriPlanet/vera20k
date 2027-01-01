@@ -44,7 +44,7 @@ fn revealed_mission_only(rules: &RuleSet) -> bool {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    assert!(!sim.substrate.entities.get(id).unwrap().is_mission_only());
+    assert!(!sim.substrate.entities.mission_only(id).get());
     assert!(
         sim.reveal_constructed_object_at_height(
             id,
@@ -58,7 +58,7 @@ fn revealed_mission_only(rules: &RuleSet) -> bool {
         )
         .is_some()
     );
-    sim.substrate.entities.get(id).unwrap().is_mission_only()
+    sim.substrate.entities.mission_only(id).get()
 }
 
 #[test]
@@ -147,16 +147,20 @@ fn mission_only_aircraft_reveal_matches_original_flag_histories() {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
         assert!(
-            !entity.is_mission_only(),
+            !sim.substrate.entities.mission_only(id).get(),
             "construction is not successful Unlimbo"
         );
-        entity
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
             .veterancy
             .set_rank_for_test(input["veterancy"].as_u64().unwrap() as u16 * 100);
         if flag("previous") {
-            entity.seldom.mission_only.mark();
+            sim.substrate
+                .entities
+                .set_mission_only_for_test(id, true);
         }
         let placement = if flag("success") {
             PlacementEvidence::MarkSucceeded
@@ -176,7 +180,7 @@ fn mission_only_aircraft_reveal_matches_original_flag_histories() {
         );
         assert_eq!(result.is_some(), flag("success"), "{row}");
         assert_eq!(
-            sim.substrate.entities.get(id).unwrap().is_mission_only(),
+            sim.substrate.entities.mission_only(id).get(),
             row["mission_only"].as_bool().unwrap(),
             "{row}"
         );
@@ -196,7 +200,7 @@ fn mission_only_survives_snapshot_limbo_and_ordinary_type_reveal() {
     let id = sim
         .spawn_object_at_height("PLANE", "Americans", 10, 10, 0, 0, &special)
         .unwrap();
-    assert!(sim.substrate.entities.get(id).unwrap().is_mission_only());
+    assert!(sim.substrate.entities.mission_only(id).get());
     sim.conceal(id);
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved = GameSnapshot::save(&sim, 0, 0, "deployment", 0);
@@ -211,7 +215,7 @@ fn mission_only_survives_snapshot_limbo_and_ordinary_type_reveal() {
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     for world in [&mut sim, &mut restored] {
-        assert!(world.substrate.entities.get(id).unwrap().is_mission_only());
+        assert!(world.substrate.entities.mission_only(id).get());
         assert!(
             world
                 .reveal_constructed_object_at_height(
@@ -227,7 +231,7 @@ fn mission_only_survives_snapshot_limbo_and_ordinary_type_reveal() {
                 .is_some()
         );
         assert!(
-            world.substrate.entities.get(id).unwrap().is_mission_only(),
+            world.substrate.entities.mission_only(id).get(),
             "ordinary type cannot clear deployment history"
         );
     }
@@ -253,11 +257,7 @@ fn mission_only_has_its_own_hash_fold() {
     let before = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(id)
-        .unwrap()
-        .seldom
-        .mission_only
-        .mark();
+        .set_mission_only_for_test(id, true);
     assert_ne!(sim.state_hash(), before);
 }
 
@@ -336,17 +336,21 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        if flag("mission_only") {
-            entity.seldom.mission_only.mark();
-        }
-        entity
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
             .position
             .put_location(crate::sim::components::DriveCoord {
                 x: i32::from(cell.0) * 256 + 128,
                 y: i32::from(cell.1) * 256 + 128,
                 z: input["input"][2].as_i64().unwrap() as i32,
             });
+        if flag("mission_only") {
+            sim.substrate
+                .entities
+                .set_mission_only_for_test(id, true);
+        }
         let before = (
             sim.substrate.entities.stage(id).unwrap(),
             sim.substrate
@@ -394,7 +398,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
             "fixture floor"
         );
         assert_eq!(
-            entity.is_mission_only(),
+            sim.substrate.entities.mission_only(id).get(),
             row["mission_only"].as_bool().unwrap(),
             "{row}"
         );

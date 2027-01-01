@@ -212,7 +212,7 @@ pub(super) fn object_key_action_with(
         OrderModifier::ForceMove | OrderModifier::GuardArea
     ) || (modifier == OrderModifier::AttackMove && force_move_key);
     let action = if modifier == OrderModifier::Shift {
-        (human && !actor.is_mission_only()).then_some(ObjectKeyAction::ToggleSelect)
+        (human && !sim.entities().mission_only(actor_id).get()).then_some(ObjectKeyAction::ToggleSelect)
     } else if modifier == OrderModifier::GuardArea
         && target.is_some()
         && guard_area_admitted(sim, control, rules, actor_id, target)

@@ -1880,9 +1880,6 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
         entity
             .lift_mut()
             .set_swap_active_for_test(actor.locomotor_swap);
-        if actor.mission_only {
-            entity.seldom.mission_only.mark();
-        }
         if actor.virtual_1d4 {
             entity.set_temporal_for_test(
                 hot.status_mut_for_test(),
@@ -1931,6 +1928,10 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
         }
         sim.entities_mut_for_test()
             .insert_with_hot_for_test(entity, hot);
+        if actor.mission_only {
+            sim.entities_mut_for_test()
+                .set_mission_only_for_test(actor.id, true);
+        }
     }
     // Retained layer state is an input, independent of storage ID order and
     // current sort keys. Use its existing persisted representation. Native

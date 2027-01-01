@@ -117,13 +117,7 @@ impl Simulation {
                 break;
             };
             self.substrate.link_airstrike_aircraft(owner, plane);
-            self.substrate
-                .entities
-                .get_mut(plane)
-                .unwrap()
-                .seldom
-                .mission_only
-                .mark();
+            self.substrate.entities.set_mission_only(plane, true);
             //65E91C..65E94F: Winged, zone -1, Normal, bridge-zone false,
             //1x1, no height/occupation/overlay gate, bridges allowed.
             let cell = nearby_passable_cell(
@@ -284,7 +278,7 @@ mod tests {
             assert_eq!(plane.owner(), owner);
             assert_eq!(plane.airstrike_link(), Some(boris));
             assert!(plane.seldom.spawn_owner_id.owner().is_none());
-            assert!(plane.is_mission_only());
+            assert!(sim.substrate.entities.mission_only(id).get());
             assert_eq!(
                 sim.substrate.entities.attack_target_of(id),
                 Some(TargetKind::Cell((at.x / 256) as u16, (at.y / 256) as u16))

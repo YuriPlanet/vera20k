@@ -71,7 +71,7 @@ pub(crate) struct GuardFacts {
     pub(crate) extended: bool,
     /// `+0x294`, a borrowed AirstrikeClass link (Boris' MiGs).
     pub(crate) airstrike: bool,
-    /// `+0x3D4`, `IsALoaner` (`GameEntity::is_mission_only`): a spawned or
+    /// `+0x3D4`, `IsALoaner` (the mission-only column): a spawned or
     /// borrowed aircraft the extended missions leave alone.
     pub(crate) loaner: bool,
 }

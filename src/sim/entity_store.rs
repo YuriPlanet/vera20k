@@ -54,6 +54,7 @@ mod kratos_aircraft_attitude;
 mod layout;
 mod rare_links;
 mod low_bridge_tube;
+mod mission_only;
 mod mut_views;
 mod records;
 mod rest;
@@ -214,6 +215,11 @@ struct Columns {
     /// as `FootAirState::new(stable_id)`. `insert` installs `None` and a
     /// load transfers the wire's value by move.
     foot_air: Vec<Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>>,
+    /// Mission-only (`+0x3D4`), slot-aligned with `slots.ids()`.
+    /// A dense `Copy` value: `false` is a real, always-present value.
+    /// `insert` installs `MissionOnly::default()` and a load transfers
+    /// the wire's value by move.
+    mission_only: Vec<crate::sim::aircraft::aircraft_state::MissionOnly>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

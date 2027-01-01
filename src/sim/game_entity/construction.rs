@@ -111,7 +111,7 @@ impl GameEntity {
                         construction_frame,
                     ),
                 wire_selection: Default::default(),
-                mission_only: Default::default(),
+                wire_mission_only: Default::default(),
                 on_carryall: Default::default(),
                 removal_facts: Default::default(),
                 kill_record: Default::default(),

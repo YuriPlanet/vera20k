@@ -32,6 +32,7 @@ impl Columns {
         self.rare_links.reserve(additional);
         self.invulnerability.reserve(additional);
         self.foot_air.reserve(additional);
+        self.mission_only.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -52,6 +53,7 @@ impl Columns {
         rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
         invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
         foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
+        mission_only: crate::sim::aircraft::aircraft_state::MissionOnly,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -87,6 +89,7 @@ impl Columns {
         edit.write(&mut self.rare_links, rare_links);
         edit.write(&mut self.invulnerability, invulnerability);
         edit.write(&mut self.foot_air, foot_air);
+        edit.write(&mut self.mission_only, mission_only);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -133,6 +136,7 @@ impl EntityStore {
             Sparse::EMPTY,
             invulnerability,
             None,
+            crate::sim::aircraft::aircraft_state::MissionOnly::default(),
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -190,6 +194,9 @@ impl EntityStore {
         // Reset foot air before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored foot air state.
         let _ = std::mem::replace(&mut cols.foot_air[slot], None);
+        // Reset mission-only before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored mission-only state.
+        cols.mission_only[slot] = crate::sim::aircraft::aircraft_state::MissionOnly::default();
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -225,6 +232,7 @@ impl EntityStore {
             cols.rare_links[dest] = std::mem::take(&mut cols.rare_links[src]);
             cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
             cols.foot_air[dest] = std::mem::take(&mut cols.foot_air[src]);
+            cols.mission_only[dest] = std::mem::take(&mut cols.mission_only[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -243,6 +251,7 @@ impl EntityStore {
         cols.rare_links.truncate(kept);
         cols.invulnerability.truncate(kept);
         cols.foot_air.truncate(kept);
+        cols.mission_only.truncate(kept);
     }
 }
 
@@ -272,6 +281,7 @@ impl serde::Serialize for EntityStore {
                     self.rare_links_sparse_at(slot),
                     self.invulnerability_slot_at(slot).as_ref(),
                     self.foot_air_slot_at(slot).as_deref(),
+                    self.mission_only_at(slot),
                 ),
             )?;
         }
@@ -298,6 +308,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 rare_links,
                 invulnerability,
                 foot_air,
+                mission_only,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -313,6 +324,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 rare_links,
                 invulnerability,
                 foot_air,
+                mission_only,
             );
         }
         Ok(store)

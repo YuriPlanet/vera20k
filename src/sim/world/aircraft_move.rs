@@ -513,7 +513,7 @@ impl move_mission::MoveHost for WorldMove<'_> {
             || !(object.extended_aircraft_smooth_moving(extended)
                 || self.sim.flight_panel(self.id, self.rules).is_some())
             || entity.seldom.airstrike.is_linked()
-            || entity.is_mission_only()
+            || self.sim.substrate.entities.mission_only(self.id).get()
             || self.sim.team_script_vm.team_of(self.id).is_some()
         {
             return false;

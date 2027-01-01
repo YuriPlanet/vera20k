@@ -151,6 +151,7 @@ impl<'a> GameEntityWireRef<'a> {
         rare_links: &'a Sparse<RareEntityLinks>,
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
+        mission_only: crate::sim::aircraft::aircraft_state::MissionOnly,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -234,7 +235,12 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            seldom: save_order::SavedCold(
+                &entity.seldom,
+                hot.rearm_timer(),
+                hot.is_selected(),
+                mission_only,
+            ),
             kratos_aircraft_attitude,
         }
     }
@@ -431,6 +437,7 @@ impl GameEntityWire {
         Sparse<RareEntityLinks>,
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
+        crate::sim::aircraft::aircraft_state::MissionOnly,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -564,6 +571,7 @@ impl GameEntityWire {
             rare_links,
             self.invulnerability,
             foot_air,
+            self.seldom.3,
         )
     }
 }
@@ -591,13 +599,14 @@ mod tests {
                 &Sparse::EMPTY,
                 None,
                 None,
+                crate::sim::aircraft::aircraft_state::MissionOnly::default(),
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -652,12 +661,13 @@ mod tests {
                 &Sparse::EMPTY,
                 None,
                 None,
+                crate::sim::aircraft::aircraft_state::MissionOnly::default(),
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

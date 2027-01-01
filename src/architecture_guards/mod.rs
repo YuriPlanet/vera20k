@@ -1608,6 +1608,71 @@ fn invulnerability_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Mission-only lives only in the `Columns` column
+/// (`sim/entity_store/mission_only.rs`). `Seldom` no longer carries it:
+/// the `wire_mission_only` slot in `sim/game_entity/save_order.rs`
+/// only carries the value through the released save order, and
+/// `sim/aircraft/aircraft_state.rs` owns the pure `MissionOnly`
+/// state. Readers and writers go through the store; `walks.rs`
+/// `LiveSlot::mission_only` is a delegate to the column.
+#[test]
+fn mission_only_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() != "architecture_guards/mod.rs" {
+            assert!(
+                !production.contains("is_mission_only"),
+                "{} still uses the deleted GameEntity::is_mission_only accessor",
+                file.rel
+            );
+            assert!(
+                !production.contains("seldom.mission_only"),
+                "{} still references Seldom.mission_only",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::mission_only` is a delegate; the
+        // store column, the layout that places it, and the wire slot
+        // own their field accesses. `idle_entry.rs` `IdleFacts`
+        // carries a captured `bool` fact, not entity state.
+        if file.rel.as_str() != "sim/aircraft/idle_entry.rs"
+            && file.rel.as_str() != "sim/entity_store/mission_only.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/entity_store/layout.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "sim/aircraft/aircraft_state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn mission_only(",
+                "fn mission_only_at(",
+                "fn set_mission_only(",
+                "fn set_mission_only_for_test(",
+                "fn get_mut_with_hot_and_mission_only(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+            // A `.mission_only` field access (not a store method call)
+            // is forbidden outside the allowlist above.
+            for (at, _) in production.match_indices(".mission_only") {
+                let next = production.as_bytes().get(at + ".mission_only".len());
+                assert!(
+                    matches!(next, Some(b'(') | Some(b'_')),
+                    "{} accesses a mission_only field outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

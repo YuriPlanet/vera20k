@@ -195,11 +195,12 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         mover.set_owner_for_test(ours);
         mover.set_type_ref_for_test(sim.intern("MOVER"));
         mover.set_category_for_test(EntityCategory::Unit);
-        if flag("mission_only") {
-            mover.seldom.mission_only.mark();
-        }
         mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         sim.entities_mut_for_test().insert(mover);
+        if flag("mission_only") {
+            sim.entities_mut_for_test()
+                .set_mission_only_for_test(90, true);
+        }
         sim.entities_mut_for_test()
             .status_mut_for_test(90)
             .unwrap()

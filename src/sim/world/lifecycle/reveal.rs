@@ -178,7 +178,7 @@ fn unlimbo_z(
         EntityCategory::Aircraft => {
             let object = aircraft_type?;
             return Some(
-                if !entity.is_mission_only()
+                if !entities.mission_only(stable_id).get()
                     && reveal_position_is_in_playfield(playfield_bounds, resolved_terrain, position)
                 {
                     ground_z
@@ -944,10 +944,15 @@ impl Simulation {
         //   passengers after Unlimbo, and `superweapon::paradrop` records why
         //   VERA keeps no latch for the paradrop's own writes (`0x0065E7B8`,
         //   `0x0065DCE9`).
-        if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(stable_id) {
+        if let Some((entity, mut hot, mission_only)) =
+            self.substrate
+                .entities
+                .get_mut_with_hot_and_mission_only(stable_id)
+        {
             let type_id = self.interner.resolve(entity.type_ref());
             crate::sim::game_entity::retain_aircraft_unlimbo_control(
                 entity,
+                mission_only,
                 context.rules(),
                 type_id,
             );

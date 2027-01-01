@@ -209,7 +209,7 @@ pub(crate) fn aircraft_find_fire_location(
         .and_then(|d| fire_location_center(entities, voxel_anims, terrain_objects, terrain, d))
         .filter(|c| *c != (DriveCoord { x: 0, y: 0, z: 0 }))
         .unwrap_or_else(|| ground_pose::object_get_coords(entity, status.on_bridge(), terrain));
-    let check_shroud = session.uses_local_player_shroud() && !entity.is_mission_only();
+    let check_shroud = session.uses_local_player_shroud() && !entities.mission_only(id).get();
     let mut claims = None;
     let mut radius = range.wrapping_sub(256);
     while radius > 256 {

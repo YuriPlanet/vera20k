@@ -58,6 +58,9 @@ impl Simulation {
             self.substrate.foot_clear_all_tarcom(id);
         }
         let _ = self.assign_target_represented(id, None, rules, effects);
+        // Pre-capture the mission-only fact: it leaves `GameEntity`, so
+        // it cannot be read inside the `get_mut` hand-out below.
+        let mission_only = self.substrate.entities.mission_only(id).get();
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
         };
@@ -70,7 +73,7 @@ impl Simulation {
         // ground units' arm.
         let own_aircraft = entity.category().is_aircraft()
             && entity.airstrike_link().is_none()
-            && !entity.is_mission_only();
+            && !mission_only;
         if own_aircraft {
             self.phobos_stop_aircraft(id, rules, effects);
             return;

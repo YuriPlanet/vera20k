@@ -396,12 +396,23 @@ fn phobos_stop_halts_a_free_aircraft_ahead() {
             scene.cell(plane).0 >= 10
         }));
         let caller = scene.spawn("TANK", "Americans", (4, 20));
-        let entity = scene.sim.substrate.entities.get_mut(plane).unwrap();
         if mission_only {
-            entity.seldom.mission_only.mark();
+            scene
+                .sim
+                .substrate
+                .entities
+                .set_mission_only_for_test(plane, true);
         }
         if airstrike {
-            entity.seldom.airstrike.attach_link(caller);
+            scene
+                .sim
+                .substrate
+                .entities
+                .get_mut(plane)
+                .unwrap()
+                .seldom
+                .airstrike
+                .attach_link(caller);
         }
         let old = scene.destination(plane);
         assert_eq!(old, Some(NavTargetRef::cell(28, 16)));
@@ -433,7 +444,7 @@ fn phobos_stop_forgets_the_post_and_the_waiting_place() {
         let tank = scene.spawn("TANK", "Americans", (6, 16));
         let [plane, sent, striker] = [8, 10, 12].map(|y| scene.spawn("HELI", "Americans", (6, y)));
         let entities = &mut scene.sim.substrate.entities;
-        entities.get_mut(sent).unwrap().seldom.mission_only.mark();
+        entities.set_mission_only_for_test(sent, true);
         let link = &mut entities.get_mut(striker).unwrap().seldom.airstrike;
         link.attach_link(tank);
         let post = Some(TargetKind::Cell(9, 9));

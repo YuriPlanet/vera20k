@@ -1638,6 +1638,7 @@ fn entity_digest(
         rare_links,
         invulnerability,
         &foot_air,
+        slot.mission_only(),
         slave_managers,
         spawn_managers,
         miners,

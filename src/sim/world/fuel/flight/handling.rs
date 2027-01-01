@@ -280,7 +280,15 @@ fn flight_bomb_run(
 ) -> Option<BombRun> {
     let (plane, core) = entities.get_with_core(id)?;
     let ty = interner.object_type(plane.type_ref(), rules)?;
-    let keys = flight_keys(plane, ty, vars, session, houses, teams)?;
+    let keys = flight_keys(
+        plane,
+        entities.mission_only(id).get(),
+        ty,
+        vars,
+        session,
+        houses,
+        teams,
+    )?;
     if panel(vars, keys, plane, ty, rules)?.loaded != FlightLoad::Bomb {
         return None;
     }
@@ -377,6 +385,7 @@ impl Simulation {
         let plane = self.substrate.entities.get(id)?;
         flight_keys(
             plane,
+            self.substrate.entities.mission_only(id).get(),
             ty,
             vars,
             &self.session,
@@ -415,7 +424,15 @@ pub(crate) fn flight_controls(
     let (plane, core, mission) = entities.get_with_core_and_mission(id)?;
     let ty = interner.object_type(plane.type_ref(), rules)?;
     let vars = modules.vars();
-    let keys = flight_keys(plane, ty, vars, session, houses, teams)?;
+    let keys = flight_keys(
+        plane,
+        entities.mission_only(id).get(),
+        ty,
+        vars,
+        session,
+        houses,
+        teams,
+    )?;
     let controls = Controls::bind(vars)?;
     let holder = Holder::Object(id);
     let old = controls.read(vars, holder);

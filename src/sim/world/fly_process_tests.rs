@@ -396,9 +396,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             serde_json::Value::Bool(true) => Some(NavTargetRef::cell(80, 64)),
             _ => None,
         });
-    if flag(input, "loaner", false) {
-        entity.seldom.mission_only.mark();
-    }
     hot.status_mut()
         .set_in_playfield_for_test(flag(input, "in_playfield", true));
     entity
@@ -436,6 +433,11 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     fly.set_current_speed_bits_for_test(NativeF64Bits::from_bits(
         input["speed"].as_f64().unwrap_or(1.0).to_bits(),
     ));
+    if flag(input, "loaner", false) {
+        sim.substrate
+            .entities
+            .set_mission_only_for_test(AIRCRAFT, true);
+    }
     Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, AIRCRAFT);
     sim.add_entity_occupancy(AIRCRAFT);
     Simulation::submit_entity_display(
@@ -881,7 +883,7 @@ fn fly_map_edge_gate_matches_native_rows() {
         let native = calls.iter().any(|call| call == "to_local");
         let mut sim = Simulation::with_seed(0);
         insert_entity(&mut sim, AIRCRAFT, EntityCategory::Aircraft);
-        let (entity, mut hot) = sim
+        let (_entity, mut hot) = sim
             .substrate
             .entities
             .hot_slot_mut_for_test(AIRCRAFT)
@@ -896,11 +898,13 @@ fn fly_map_edge_gate_matches_native_rows() {
             ai_counter: 0,
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
-        if flag(input, "mission_only", true) {
-            entity.seldom.mission_only.mark();
-        }
         hot.status_mut()
             .set_in_playfield_for_test(flag(input, "in_playfield", true));
+        if flag(input, "mission_only", true) {
+            sim.substrate
+                .entities
+                .set_mission_only_for_test(AIRCRAFT, true);
+        }
         if flag(input, "target", false) {
             sim.substrate
                 .entities

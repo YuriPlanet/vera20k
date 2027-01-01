@@ -144,7 +144,7 @@ fn aircraft_guard_facts(
             object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
         }),
         airstrike: entity.seldom.airstrike.is_linked(),
-        loaner: entity.is_mission_only(),
+        loaner: entities.mission_only(id).get(),
     }
 }
 
@@ -167,7 +167,7 @@ pub(crate) fn aircraft_unlandable_damage(
     if core.health().current() <= 0
         || core.status().is_dying()
         || entity.seldom.airstrike.is_linked()
-        || entity.is_mission_only()
+        || sim.substrate.entities.mission_only(id).get()
     {
         return;
     }

@@ -1822,7 +1822,7 @@ impl Simulation {
         let unloads = !has_destination
             && !miner
             && !armed
-            && entity.is_mission_only()
+            && self.substrate.entities.mission_only(id).get()
             && unit_type.is_some_and(|object| object.passengers > 0)
             && entity
                 .passenger_role()

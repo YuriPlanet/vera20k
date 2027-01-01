@@ -379,7 +379,7 @@ fn send_spy_planes_matches_native() {
             panic!("one plane");
         };
         let (plane, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
-        assert!(plane.is_mission_only());
+        assert!(sim.substrate.entities.mission_only(id).get());
         assert_eq!(
             hot.mission().current(),
             MissionId::from_known(MissionType::SpyplaneApproach)
@@ -562,7 +562,7 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
     };
     let (entity, hot) = sim.substrate.entities.get_with_hot(plane).unwrap();
     assert_eq!(entity.owner(), americans);
-    assert!(entity.is_mission_only());
+    assert!(sim.substrate.entities.mission_only(plane).get());
     assert_eq!(
         hot.mission().current(),
         MissionId::from_known(MissionType::SpyplaneApproach)

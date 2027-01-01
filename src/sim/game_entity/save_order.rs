@@ -9,6 +9,7 @@
 //! Restore the enclosing scope on error, nesting, and unwinding.
 
 use super::Seldom;
+use crate::sim::aircraft::aircraft_state::MissionOnly;
 use crate::sim::combat::{rof::RearmTimer, state::LastFireFrame};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::Cell;
@@ -38,6 +39,7 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
 struct Columns {
     rearm: RearmTimer,
     selected: bool,
+    mission_only: MissionOnly,
 }
 
 // A standalone cold record has no enclosing row to update.
@@ -91,19 +93,46 @@ impl<'de> Deserialize<'de> for RearmSlot {
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool);
+/// The serialized position of the mission-only column. Like the
+/// other slots, it reads the enclosing row on serialize and writes
+/// the row on deserialize; the value itself is deserialized
+/// directly as a `MissionOnly` (one `bool`), never through a
+/// `deserialize_struct` under this slot's name.
+#[derive(Clone, Debug, Default)]
+pub(super) struct MissionOnlySlot;
+
+impl Serialize for MissionOnlySlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .mission_only
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for MissionOnlySlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = MissionOnly::deserialize(deserializer)?;
+        read_column(|row| row.mission_only = value);
+        Ok(Self)
+    }
+}
+
+pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool, pub MissionOnly);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let columns = Columns {
             rearm: self.1,
             selected: self.2,
+            mission_only: self.3,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool);
+pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool, pub MissionOnly);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -111,7 +140,7 @@ impl<'de> Deserialize<'de> for LoadedCold {
             scoped(cell, Some(Columns::default()), || {
                 let cold = Box::<Seldom>::deserialize(deserializer)?;
                 let row = cell.get().expect("active entity row");
-                Ok(Self(cold, row.rearm, row.selected))
+                Ok(Self(cold, row.rearm, row.selected, row.mission_only))
             })
         })
     }

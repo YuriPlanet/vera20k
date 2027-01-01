@@ -2745,6 +2745,7 @@ pub fn foot_allows_outside_playfield(
     let (actor, hot) = entities
         .get_with_hot(id)
         .ok_or("missing Foot edge receiver")?;
+    let mission_only = entities.mission_only(id).get();
     Ok(actor_allows_outside_playfield(
         playfield_bounds,
         actor,
@@ -2755,13 +2756,14 @@ pub fn foot_allows_outside_playfield(
         terrain,
         id,
         is_train,
+        mission_only,
     ))
 }
 
 /// [`foot_allows_outside_playfield`] for `id`'s entity, already looked up.
 fn actor_allows_outside_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
-    actor: &crate::sim::game_entity::GameEntity,
+    _actor: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
     mission: crate::sim::mission::MissionCom,
     session: &ScenarioSession,
@@ -2769,11 +2771,12 @@ fn actor_allows_outside_playfield(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     is_train: bool,
+    mission_only: bool,
 ) -> bool {
     if !status.in_playfield() {
         return false;
     }
-    if is_train || actor.is_mission_only() || mission.effective().raw() == 4 {
+    if is_train || mission_only || mission.effective().raw() == 4 {
         return true;
     }
     teams.member_team_is_moving_outside_playfield(playfield_bounds, session, terrain, id)
@@ -2858,6 +2861,7 @@ pub fn foot_path_zone_precheck(
         *mission,
         destination,
         rules,
+        entities.mission_only(id).get(),
     )
 }
 
@@ -2878,6 +2882,7 @@ pub(super) fn precheck_for_actor(
     mission: crate::sim::mission::MissionCom,
     destination: DriveCoord,
     rules: &RuleSet,
+    mission_only: bool,
 ) -> Result<bool, String> {
     let object = interner
         .object_type(actor.type_ref(), rules)
@@ -2902,6 +2907,7 @@ pub(super) fn precheck_for_actor(
         mission,
         object,
         destination,
+        mission_only,
     )
 }
 
@@ -2942,6 +2948,7 @@ pub(crate) fn foot_can_reach_navigation_cell(
         *mission,
         object,
         destination,
+        entities.mission_only(id).get(),
     )
 }
 
@@ -2961,6 +2968,7 @@ fn actor_can_reach_navigation_cell(
     mission: crate::sim::mission::MissionCom,
     object: &crate::rules::object_type::ObjectType,
     destination: DriveCoord,
+    mission_only: bool,
 ) -> Result<bool, String> {
     let destination = coord_cell(destination);
     let source = super::foot_coordinate::navigation_coordinate(actor, active_tube, resolved_terrain)?;
@@ -2974,6 +2982,7 @@ fn actor_can_reach_navigation_cell(
         resolved_terrain,
         id,
         object.is_train,
+        mission_only,
     );
     let terrain = resolved_terrain.ok_or("Foot precheck requires map cells")?;
     let cells = NativeCellQuery::canonical(terrain);

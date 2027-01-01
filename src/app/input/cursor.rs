@@ -541,6 +541,7 @@ fn find_cursor_feedback_kind(
             sim.entities().get(hover.stable_id).is_some_and(|entity| {
                 !crate::app::input::entity_pick::no_selection_refuses_select(
                     entity,
+                    sim.entities().mission_only(entity.stable_id).get(),
                     fog,
                     player,
                     !sim.viewer_is_defeated(player),

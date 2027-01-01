@@ -412,6 +412,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // Foot air, as stored.
                     store.foot_air(id),
+                    // Mission-only, as stored.
+                    store.mission_only(id),
                 ),
             )
         })

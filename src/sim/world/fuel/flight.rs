@@ -108,6 +108,7 @@ fn panel(
 /// Eligibility is shared by service, flight control and the panel.
 fn flight_keys(
     plane: &GameEntity,
+    mission_only: bool,
     ty: &ObjectType,
     vars: &VarStore,
     session: &ScenarioSession,
@@ -117,7 +118,7 @@ fn flight_keys(
     if ty.flight_weapons.is_none()
         || !ty.airport_bound
         || ty.fuel_range == 0
-        || plane.is_mission_only()
+        || mission_only
         || plane.airstrike_link().is_some()
         || plane.crash.is_crashing()
         || !owner_is_human(session, houses, plane.owner())
@@ -140,7 +141,15 @@ fn flight_panel(
 ) -> Option<FlightPanel> {
     let plane = entities.get(id)?;
     let ty = interner.object_type(plane.type_ref(), rules)?;
-    let keys = flight_keys(plane, ty, vars, session, houses, teams)?;
+    let keys = flight_keys(
+        plane,
+        entities.mission_only(id).get(),
+        ty,
+        vars,
+        session,
+        houses,
+        teams,
+    )?;
     panel(vars, keys, plane, ty, rules)
 }
 
@@ -253,6 +262,7 @@ impl Simulation {
         };
         let Some(keys) = flight_keys(
             plane,
+            self.substrate.entities.mission_only(id).get(),
             ty,
             self.ext_modules.vars(),
             &self.session,

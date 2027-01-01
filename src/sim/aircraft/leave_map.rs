@@ -215,7 +215,7 @@ pub(crate) fn aircraft_may_leave_map(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> bool {
-    let Some((entity, hot)) = entities.get_with_hot(id) else {
+    let Some((_entity, hot)) = entities.get_with_hot(id) else {
         return false;
     };
     let status = hot.status();
@@ -239,6 +239,6 @@ pub(crate) fn aircraft_may_leave_map(
         Some(_) => {
             teams.member_team_is_moving_outside_playfield(playfield_bounds, session, terrain, id)
         }
-        None => entity.is_mission_only(),
+        None => entities.mission_only(id).get(),
     }
 }

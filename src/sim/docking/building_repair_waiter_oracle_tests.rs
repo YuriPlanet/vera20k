@@ -60,7 +60,7 @@ fn compare_foot(scene: &Scene, expected: &Value) {
             "nav_queue_count": actor.navigation.nav_queue().len(), "path": words,
             "head": [head.x, head.y, head.z], "selector": drive.track().turn_index(),
             "valid": u8::from(drive.track_valid()), "in_playfield": actor_status.in_playfield(),
-            "mission_only": actor.is_mission_only()
+            "mission_only": scene.sim.substrate.entities.mission_only(scene.tank).get()
         }),
         *expected,
         "original Foot/Drive state projection"

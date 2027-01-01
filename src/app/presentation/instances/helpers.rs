@@ -1746,6 +1746,7 @@ mod tests {
         assert!(!living_radar.visibility.evaluate(true).visible);
         assert!(no_selection_refuses_select(
             entity,
+            sim.entities().mission_only(bldg_id).get(),
             Some(sim.fog()),
             Some(viewer),
             (&sim).object_fog_active(viewer),
@@ -1788,6 +1789,7 @@ mod tests {
         assert!(defeated_radar.visibility.evaluate(true).visible);
         assert!(!no_selection_refuses_select(
             sim.entities().get(bldg_id).unwrap(),
+            sim.entities().mission_only(bldg_id).get(),
             Some(sim.fog()),
             Some(viewer),
             (&sim).object_fog_active(viewer),

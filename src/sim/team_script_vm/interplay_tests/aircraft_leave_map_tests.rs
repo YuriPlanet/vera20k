@@ -65,11 +65,12 @@ fn world(row: &Value) -> Simulation {
     plane.position.set_sub_x_for_test(SimFixed::from_num(128));
     plane.position.set_sub_y_for_test(SimFixed::from_num(128));
     plane.position.set_exact_z_leptons_for_test(Some(1500));
-    if flag(row, "mission_only") {
-        plane.seldom.mission_only.mark();
-    }
     let mut sim = Simulation::with_seed(0);
     sim.entities_mut_for_test().insert(plane);
+    if flag(row, "mission_only") {
+        sim.entities_mut_for_test()
+            .set_mission_only_for_test(1, true);
+    }
     sim.entities_mut_for_test()
         .mission_mut_for_test(1)
         .unwrap()

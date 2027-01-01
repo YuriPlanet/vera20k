@@ -241,13 +241,7 @@ fn building_mission_only_selection_uses_native_virtual_control_admission() {
             if mission_only {
                 // Explicit original +3D4 state control. No Building producer
                 // for this flag is asserted by this consumer regression.
-                sim.substrate
-                    .entities
-                    .get_mut(ACTOR)
-                    .unwrap()
-                    .seldom
-                    .mission_only
-                    .mark();
+                sim.substrate.entities.set_mission_only_for_test(ACTOR, true);
             }
             let key = if mission_only { "true" } else { "false" };
             assert_eq!(

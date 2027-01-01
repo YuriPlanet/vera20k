@@ -636,7 +636,13 @@ pub fn compute_click_selection_snapshot_for_source(
     let player = local_owner.and_then(|owner| interner.and_then(|i| i.get(owner)));
     let object_fog_active = player.is_none_or(|p| source.object_fog_active(p));
     let admitted = (!current_selection.is_empty()
-        || !no_selection_refuses_select(picked, fog, player, object_fog_active))
+        || !no_selection_refuses_select(
+            picked,
+            entities.mission_only(picked_sid).get(),
+            fog,
+            player,
+            object_fog_active,
+        ))
         && static_selection_gate(picked, picked_core, type_str, rules)
         && rules.is_none_or(|rules| source.can_select_entity(picked_sid, rules));
     // A shift-click adds when the selection it is joining is the local player's,
@@ -2027,6 +2033,7 @@ fn faded_out_unsensed(
 /// reaches the one picked through its anchor from a neighbouring cell.
 pub fn no_selection_refuses_select(
     entity: &crate::sim::game_entity::GameEntity,
+    mission_only: bool,
     fog: Option<&FogState>,
     player: Option<InternedId>,
     object_fog_active: bool,
@@ -2036,7 +2043,7 @@ pub fn no_selection_refuses_select(
         && fog
             .zip(player)
             .is_some_and(|(fog, player)| fog.is_object_fogged(player, entity.stable_id())))
-        || entity.is_mission_only()
+        || mission_only
 }
 
 /// Final object admission shared by selection callers. Ownership and the
@@ -2501,14 +2508,14 @@ mod tests {
         let type_ref = interner.intern("PLANE");
         for row in rows {
             let mut entities = EntityStore::new();
-            let (mut plane, plane_hot) =
+            let (plane, plane_hot) =
                 item83_entity(1, 10, 10, owner, type_ref, EntityCategory::Aircraft, false);
-            if row["mission_only"].as_bool().unwrap() {
-                plane.seldom.mission_only.mark();
-            }
             let (x, y) =
                 crate::render::locomotor_visual::screen_position(&plane, HighTerrainLift::Native);
             entities.insert_with_hot_for_test(plane, plane_hot);
+            if row["mission_only"].as_bool().unwrap() {
+                entities.set_mission_only_for_test(1, true);
+            }
             let result = compute_click_selection_snapshot(
                 &entities,
                 &[1],

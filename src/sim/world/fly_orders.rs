@@ -1143,7 +1143,7 @@ pub(crate) fn fly_stop_order(
     let location = ground_pose::position_world_coord(&entity.position);
     let mut cell = ((location.x / 256) as i16, (location.y / 256) as i16);
     if let Some(bounds) = playfield_bounds
-        && !entity.is_mission_only()
+        && !entities.mission_only(id).get()
         && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(cell.0), i32::from(cell.1)),
             Some(bounds),

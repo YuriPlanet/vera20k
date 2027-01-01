@@ -1037,7 +1037,7 @@ fn fly_landing_trigger(
             });
     if extended
         && !entity.seldom.airstrike.is_linked()
-        && !entity.is_mission_only()
+        && !entities.mission_only(id).get()
         && mission.current().known() != Some(MissionType::Enter)
     {
         return false;

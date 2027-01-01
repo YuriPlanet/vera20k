@@ -1543,6 +1543,7 @@ fn compute_track(
             entity_mission,
             dest,
             view.entry.rules,
+            view.entry.entities.mission_only_at(slot).get(),
         ) {
             return MovePlan::Deferred;
         }

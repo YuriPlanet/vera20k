@@ -657,12 +657,13 @@ fn base_action(
     // unless an armed player's object points at another House's, or at its
     // own loaner. The warp arm (`0x006FFF03..0x006FFF8A`) asks the same
     // without the target's own warp test (`0x007005CD`).
+    let actor_mission_only = sim.entities().mission_only(actor_id).get();
     let selects = |target_id: u64, warp_test: bool| {
         sim.entities()
             .get_with_status(target_id)
             .is_some_and(|(object, object_status)| {
                 !(armed && human && object.owner() != actor.owner())
-                    && !(actor.is_mission_only()
+                    && !(actor_mission_only
                         && actor.seldom.discovery.owned_by_current_house())
                     && sim.object_is_selectable(target_id, rules)
                     && !sim.entities().is_selected(target_id)

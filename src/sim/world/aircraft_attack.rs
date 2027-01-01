@@ -326,6 +326,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> (u8, i32) {
         let entity = self.substrate.entities.get(id).expect("aircraft dispatch");
+        let mission_only = self.substrate.entities.mission_only(id).get();
         let facts = attack_mission::ExitFacts {
             ammo: entity.ammo().map_or(-1, |a| a.current()),
             target: crate::sim::combat::target_present(
@@ -333,7 +334,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.terrain_objects,
             ),
-            leaves_map: entity.is_mission_only(),
+            leaves_map: mission_only,
             human: owner_is_human(&self.session, &self.houses, entity.owner()),
             airstrike: entity.airstrike_link().is_some(),
             extended: self
@@ -343,7 +344,7 @@ impl Simulation {
                     object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
                 }),
             team: self.team_script_vm.team_of(id).is_some(),
-            loaner: entity.is_mission_only(),
+            loaner: mission_only,
             attack_move_destination: entity
                 .seldom
                 .mega_mission

@@ -480,7 +480,7 @@ pub fn can_select_object(
         && object_is_selectable(
             entities, interner, session, fog, alliances, stable_id, rules,
         )
-        && !(entity.is_mission_only()
+        && !(entities.mission_only(stable_id).get()
             && local_techno_controllable(
                 entities,
                 spawn_managers,

@@ -211,13 +211,13 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
     owner
         .veterancy
         .set_rank_for_test((input["veterancy"].as_u64().unwrap_or(0) * 100) as u16);
-    if input["flag_3d4"].as_bool().unwrap_or(false) {
-        owner.seldom.mission_only.mark();
-    }
     if input["carryall_target"].as_bool().unwrap_or(false) {
         owner
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::Object { id: 4 }));
+    }
+    if input["flag_3d4"].as_bool().unwrap_or(false) {
+        sim.substrate.entities.set_mission_only_for_test(1, true);
     }
     if input.get("blocker").is_some() {
         insert(

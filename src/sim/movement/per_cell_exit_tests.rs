@@ -118,9 +118,9 @@ fn infantry_uses_the_foot_exit_but_an_ordinary_aircraft_keeps_its_own_gate() {
         let id = sim
             .spawn_object_at_height(kind, "Russians", 20, 20, 0, 0, &rules)
             .unwrap();
-        let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let (_actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
         assert!(status.in_playfield());
-        assert!(!actor.is_mission_only());
+        assert!(!sim.substrate.entities.mission_only(id).get());
         sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
         sim.per_cell_process(
             id,

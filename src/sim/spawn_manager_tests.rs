@@ -466,12 +466,13 @@ fn a_launch_asks_the_missiles_aircraft_entry_query() {
             }
         }
         sim.fog.by_owner_mut_for_test().insert(owner, view);
+        let mission_only = sim.substrate.entities.mission_only(child_id).get();
         let child = sim.substrate.entities.get_mut(child_id).unwrap();
         child
             .seldom
             .discovery
             .set_owned_by_current_house_for_test(true);
-        assert!(!child.is_mission_only());
+        assert!(!mission_only);
         let before = position_world_coord(&child.position);
         sim.substrate.update_spawn_manager(v3, |manager| {
             manager.set_target(Some(TargetKind::Entity(target)));

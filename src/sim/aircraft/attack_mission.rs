@@ -303,7 +303,7 @@ pub(crate) fn state9_delay(range: i32, speed: i32) -> i32 {
 pub(crate) struct ExitFacts {
     pub ammo: i32,
     pub target: bool,
-    /// Techno `+0x3D4` (`GameEntity::is_mission_only`): Aircraft Unlimbo
+    /// Techno `+0x3D4` (the mission-only column): Aircraft Unlimbo
     /// sets it (`0x004143EB`) for a type that is not Selectable, not Landable
     /// or whose weapon 0 is a Camera, and so do the reinforcement and paradrop
     /// spawners.

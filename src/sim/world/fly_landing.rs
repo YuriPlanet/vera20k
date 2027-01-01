@@ -1263,10 +1263,10 @@ mod tests {
             e.seldom
                 .discovery
                 .set_owned_by_current_house_for_test(input["owned"].as_bool().unwrap_or(true));
-            if input["mission_only"].as_bool().unwrap_or(false) {
-                e.seldom.mission_only.mark();
-            }
             let owner = e.owner();
+            if input["mission_only"].as_bool().unwrap_or(false) {
+                sim.substrate.entities.set_mission_only_for_test(1, true);
+            }
             let visibility = serde_json::to_value(OwnerVisibility::new(128, 128)).unwrap();
             let x = row["exposed"][0].as_u64().unwrap() as usize;
             let y = row["exposed"][1].as_u64().unwrap() as usize;

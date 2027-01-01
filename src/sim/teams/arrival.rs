@@ -35,15 +35,10 @@ pub(crate) fn set_reinforcement_veteran_level(entities: &mut EntityStore, member
 }
 
 /// Marks a constructed carrier (the Droppod plane, an air transport with an
-/// Unload script) so its mission is the only one it takes. Panics for a
-/// carrier that was not constructed.
+/// Unload script) so its mission is the only one it takes. Absent ids do
+/// nothing, as with every store writer.
 pub(crate) fn mark_reinforcement_carrier(entities: &mut EntityStore, carrier: u64) {
-    entities
-        .get_mut(carrier)
-        .expect("constructed carrier")
-        .seldom
-        .mission_only
-        .mark();
+    entities.set_mission_only(carrier, true);
 }
 
 /// The round a Chrono reinforcement member gives up before its landing

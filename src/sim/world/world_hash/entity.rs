@@ -107,6 +107,7 @@ pub(super) fn hash_entity(
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
+    mission_only: vera20k_sim_world::sim::aircraft::aircraft_state::MissionOnly,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -354,7 +355,7 @@ pub(super) fn hash_entity(
         b"techno-sinking-v1".hash(hasher);
         sinking.hash(hasher);
     }
-    entity.is_mission_only().hash(hasher);
+    mission_only.get().hash(hasher);
     if entity.seldom.on_carryall.get() {
         b"foot-on-carryall-v1".hash(hasher);
     }
