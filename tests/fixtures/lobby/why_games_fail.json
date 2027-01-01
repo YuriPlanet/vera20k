@@ -1,0 +1,76 @@
+{
+  "about": "How a game tells of an online match that failed on its side (docs/en/lobby-protocol.md): `report` is the `network_quality` of one that did not load, `failures` is every `outcome.failure` such reports give, and `match_exit` has the words of that command and the `session_id` it gives for a session's `token`. The game's test in src/app/loading/pump/tests.rs writes this file; a lobby takes all of it.",
+  "failures": [
+    "load_assets",
+    "load_rules",
+    "load_map",
+    "load_graphics",
+    "load_sidebar",
+    "load_screen",
+    "load_network",
+    "start_cancelled",
+    "load_other",
+    "graphics_lost"
+  ],
+  "match_exit": {
+    "during": [
+      "start",
+      "load",
+      "play",
+      "over"
+    ],
+    "ended": [
+      "crashed",
+      "closed",
+      "background",
+      "graphics_lost",
+      "signed_out",
+      "stopped"
+    ],
+    "session": {
+      "session_id": "DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo",
+      "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  },
+  "report": {
+    "catch_up": {
+      "episodes": 0,
+      "max_backlog_frames": 0,
+      "seconds": 0.0,
+      "skipped_draws": 0
+    },
+    "game_speed": null,
+    "network": {
+      "command_round_trip_ms": null,
+      "gaps": 0,
+      "link": null,
+      "max_jitter_reserve_ms": 0.0,
+      "max_underrun_wait_ms": 0.0,
+      "repair_pulls": 0,
+      "underrun_wait_ms": 0.0,
+      "underruns": 0
+    },
+    "outcome": {
+      "desync_frame": null,
+      "desync_hash": null,
+      "failure": "load_map",
+      "reconnects": 0,
+      "start_hash": null,
+      "started": false
+    },
+    "pacing": {
+      "slowdowns": 0,
+      "slowed_by": [],
+      "slowed_seconds": 0.0
+    },
+    "performance": {
+      "fps_p5": null,
+      "fps_p50": null,
+      "tick_ms_p50": null,
+      "tick_ms_p99": null,
+      "unfocused_seconds": 0.0
+    },
+    "platform": "linux-x64",
+    "played_seconds": 0.0
+  }
+}

@@ -909,8 +909,8 @@ pub(crate) fn detach_anim_from_owner(
         return Some(terrain);
     }
     let owner = substrate.anims.get(id)?.owner_entity?;
-    if let Some(entity) = substrate.entities.get_mut(owner) {
-        entity.attached_anim_expired(id);
+    if let Some((entity, rare_links)) = substrate.entities.get_mut_with_rare_links(owner) {
+        entity.attached_anim_expired(id, rare_links);
     }
     set_anim_owner_object(
         substrate,
@@ -1007,8 +1007,10 @@ pub(crate) fn anim_pointer_expired(
         .and_then(|anim| anim.owner_entity.or(anim.owner_terrain));
     if owner == Some(expired_id) {
         substrate.display.remove(id);
-        if let Some(entity) = substrate.entities.get_mut(expired_id) {
-            entity.attached_anim_expired(id);
+        if let Some((entity, rare_links)) =
+            substrate.entities.get_mut_with_rare_links(expired_id)
+        {
+            entity.attached_anim_expired(id, rare_links);
         }
         substrate.release_anim_owner_reference(id);
         substrate.mark_anim_display(id, false);
@@ -1141,10 +1143,10 @@ impl crate::sim::world::ObjectSubstrate {
             .get_mut(id)
             .and_then(|anim| anim.take_damage_fire_slot());
         if let Some((owner, slot)) = link
-            && let Some(entity) = self.entities.get_mut(owner)
-            && entity.damage_fires().anim_ids()[usize::from(slot)] == Some(id)
+            && let Some(fires) = self.entities.damage_fires_stored_mut(owner)
+            && fires.anim_ids()[usize::from(slot)] == Some(id)
         {
-            entity.damage_fires_mut().clear_slot(usize::from(slot));
+            fires.clear_slot(usize::from(slot));
         }
     }
     pub(crate) fn mark_anim_display(&mut self, id: AnimId, marked: bool) {

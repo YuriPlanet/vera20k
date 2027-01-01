@@ -223,6 +223,18 @@ impl Houses {
         self.order.iter().map(|name| &self.states[name])
     }
 
+    /// YRpp `HouseClass::FindNeutral`: the first House in registration
+    /// order whose country is `Neutral`; none without one.
+    pub fn find_neutral(
+        &self,
+        interner: &crate::sim::intern::StringInterner,
+    ) -> Option<InternedId> {
+        let neutral = interner.get("Neutral")?;
+        self.in_order()
+            .find(|house| house.house_type_id() == neutral)
+            .map(HouseState::name)
+    }
+
     /// Capture each house in isolation, preserving both the pass stamp
     /// and the cached human control flags.
     pub(crate) fn presentation_copy(&mut self) -> Self {

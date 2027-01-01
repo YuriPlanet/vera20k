@@ -33,6 +33,12 @@ impl RuleSet {
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
         self.source_ini_hash.hash(&mut hasher);
+        // OFF must preserve every old digest. The approved profile belongs
+        // to the deterministic Rules identity, not the controller's state.
+        if let Some(profile) = self.match_cheat() {
+            b"vera-match-cheat-v1".hash(&mut hasher);
+            profile.hash(&mut hasher);
+        }
         // Phobos' attack script actions read `[AITargetTypes]`; a stock game
         // has neither the section nor the actions, so it adds no tag.
         if self.phobos() && !self.ai_target_types.is_empty() {
@@ -372,6 +378,47 @@ impl RuleSet {
             self.phobos_super_weapon_metadata.hash(&mut hasher);
         }
         if self.kratos {
+            if !self.kratos_attach_effect_types.types().is_empty()
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.kratos_attach_effect().has_non_default_config())
+                || self
+                    .weapon_types
+                    .iter()
+                    .any(|weapon| weapon.kratos_attach_effect.has_non_default_config())
+                || self
+                    .warhead_types
+                    .iter()
+                    .any(|warhead| warhead.kratos_attach_effect.has_non_default_config())
+            {
+                b"kratos-attach-effect-v1".hash(&mut hasher);
+                let state = (
+                    &self.kratos_attach_effect_types,
+                    Self::by_upper_id(
+                        self.object_list
+                            .iter()
+                            .map(|object| (&object.id, object.kratos_attach_effect())),
+                    ),
+                    Self::by_upper_id(
+                        self.weapon_types
+                            .iter()
+                            .map(|weapon| (&weapon.id, &weapon.kratos_attach_effect)),
+                    ),
+                    Self::by_upper_id(
+                        self.warhead_types
+                            .iter()
+                            .map(|warhead| (&warhead.id, &warhead.kratos_attach_effect)),
+                    ),
+                );
+                match serde_json::to_vec(&state) {
+                    Ok(bytes) => bytes.hash(&mut hasher),
+                    Err(error) => {
+                        log::warn!("Kratos AttachEffect rules do not serialize: {error}");
+                        b"unserializable".hash(&mut hasher);
+                    }
+                }
+            }
             b"kratos-anim-damage-globals-v1".hash(&mut hasher);
             self.combat_damage
                 .allow_anim_damage_take_over_by_kratos
@@ -379,6 +426,7 @@ impl RuleSet {
             self.combat_damage
                 .allow_damage_if_debris_hit_water
                 .hash(&mut hasher);
+
             b"kratos-infantry-flh-v1".hash(&mut hasher);
             Self::by_upper_id(
                 self.object_list
@@ -1560,11 +1608,13 @@ impl RuleSet {
         // Kratos AircraftAttitude changes simulation pitch and spawn child
         // facings; customized aircraft settings join the digest while Kratos
         // plays so default rules keep their old identity.
-        if self.kratos() && self.object_list.iter().any(|object| {
-            object.category == ObjectCategory::Aircraft
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                object.category == ObjectCategory::Aircraft
                 && *object.kratos_aircraft_attitude()
                     != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
-        }) {
+            })
+        {
             b"kratos-aircraft-attitude-v1".hash(&mut hasher);
             self.object_list
                 .iter()
@@ -3078,8 +3128,7 @@ impl RuleSet {
             &self.general.empulse_warhead,
         )
             .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             if !self.mind_control.mind_control_ignore_size
                 || self.mind_control.mind_control_link_visible_to_house
                     != crate::rules::phobos_shields::AffectedHouse::ALL
@@ -3258,7 +3307,7 @@ impl RuleSet {
         }
         // Routes and the number of re-paths answered in a frame can change.
         if self.general.astar_corridor {
-            let tag: &[u8] = b"astar-corridor-v21";
+            let tag: &[u8] = b"astar-corridor-v22";
             tag.hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
@@ -3555,8 +3604,7 @@ impl RuleSet {
                 self.phobos_warhead_anim.hash(&mut hasher);
             }
         }
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             let control_anims =
                 Self::by_upper_id(self.warhead_entries().filter_map(|(name, wh)| {
                     wh.mind_control_anim
@@ -3790,6 +3838,25 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        if self.kratos() {
+            let extra_fire_art_flh = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let art = self
+                        .art_registry
+                        .get(&object.image)
+                        .or_else(|| self.art_registry.get(&object.id))?;
+                    let pair = &art.kratos_extra_fire_flh;
+                    (pair.base.enabled || pair.elite.enabled)
+                        .then(|| (object.id.to_ascii_uppercase(), pair.clone()))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !extra_fire_art_flh.is_empty() {
+                b"kratos-art-extra-fire-flh-v1".hash(&mut hasher);
+                extra_fire_art_flh.hash(&mut hasher);
+            }
+        }
         self.hash_building_body_config(&mut hasher);
         self.hash_building_slot_config(&mut hasher);
         hasher
@@ -3954,13 +4021,16 @@ impl RuleSet {
     /// `Lightning.CloudHeight` is negative.
     fn lightning_bolt_height_anims(&self) -> impl Iterator<Item = &str> {
         let general = self.general.weather_con_bolts.first().map(String::as_str);
-        let per_weapon = self.ares_super_weapon_metadata.values().filter_map(|metadata| {
-            let lightning = metadata.launch().lightning();
-            if lightning.cloud_height >= 0 {
-                return None;
-            }
-            lightning.bolts.as_deref()?.first().map(String::as_str)
-        });
+        let per_weapon = self
+            .ares_super_weapon_metadata
+            .values()
+            .filter_map(|metadata| {
+                let lightning = metadata.launch().lightning();
+                if lightning.cloud_height >= 0 {
+                    return None;
+                }
+                lightning.bolts.as_deref()?.first().map(String::as_str)
+            });
         general.into_iter().chain(per_weapon)
     }
 

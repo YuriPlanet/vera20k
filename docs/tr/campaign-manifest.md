@@ -107,13 +107,13 @@ Seriyi oyun klasöründe veya etkin modda `campaigns/<seri>/` altına koyun. Her
 
 1. Bir LAN odası açın. Mod listesinde kurulu harekâtlar ve özel seriler bulunur. Haritayı arşivden çıkarmadan ve `campaign.ini` oluşturmadan kurulu harekâtı ve haritayı doğrudan seçebilirsiniz.
 2. Görevi ve zorluk seviyesini seçin. **Ortak taraf** seçiliyken herkes `[Basic] Player` ile belirtilen tarafı yönetir. Aynı rolü birden fazla oyuncuya vererek tarafı ve yetkileri paylaşmalarını sağlayabilirsiniz. `+` işareti alınmış rolleri gösterir. Önce boş roller dağıtılır, sonra ek oyunculara ilk rol verilir. Başlamadan önce dağılımı kontrol edin.
-3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller.
+3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller. Başlatma, görev başlamadan iptal olursa, örneğin bir bilgisayar görevi yükleyemezse, oda aynı görev, aynı zorluk seviyesi ve aktarılan durumla geri gelir. Sunucu görevi yeniden başlatabilir.
 
 İnternet odaları, `campaign_rooms` duyuran ve harekât seçeneklerini kabulde, başlangıçta ve izleyicilere ileten bir WOL lobisi gerektirir. İnternet lobisi harekât odalarının kullanılamadığını bildirirse LAN kullanın. [Ağ başvurusu](../en/Networking.md#multiplayer-campaign-rooms)
 
 Bir rol, diğer fraksiyonlar üzerinde taktik yetki kazanabilir. Yazar, oyundaki **Diplomasi** düğmesine salt okunur bir brifing ve rol özeti ekleyebilir. **Rol** sütunu oyuncular içindir. Bağlantı düzeyindeki izleyicilerin rolü yoktur ve görev kapasitesine sayılmaz. Sunucu olağan lobi satırlarına seyirci yerleştirdiyse harekâtı başlatmadan önce bu satırları temizleyin. Lobide varsa **İzle** eylemini kullanın.
 
-Oyun içi bir ara sahne, oyuncular aynı noktaya ulaşana kadar maçı tutabilir. Sonuç ekranında **Yeniden dene** görevi giriş kaydından başlatır. **Diğer güzergâh** kullanılabilir hedefler arasında geçiş yapar. **Devam** gösterilen hedefe oy verir ve giden görevin seçili durumunu aktarır. Sonuç oylamasındaki her oyuncu aynı eylemi seçmelidir. İzleyiciler oylama sırasında ayrılabilir.
+Oyun içi bir ara sahne, oyuncular aynı noktaya ulaşana kadar maçı tutabilir. Çevrimiçi maçta bağlantısı kopan bir oyuncu yaklaşık yarım dakika beklenir, sonra diğerleri devam eder; o oyuncu dönünce arayı kapatır. Sonuç ekranında **Yeniden dene** görevi giriş kaydından başlatır. **Diğer güzergâh** kullanılabilir hedefler arasında geçiş yapar. **Devam** gösterilen hedefe oy verir ve giden görevin seçili durumunu aktarır. Sonuç oylamasındaki her oyuncu aynı eylemi seçmelidir; çevrimiçi maçta bağlantısı kopan oyuncu beklenmez. İzleyiciler oylama sırasında ayrılabilir.
 
 ## Oynanmış bir görevi yeniden oynatın
 

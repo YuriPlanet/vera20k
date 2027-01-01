@@ -147,7 +147,7 @@ fn lightning_rod(
     id: u64,
 ) -> Option<crate::util::native_x87::NativeF64Bits> {
     let entity = entities.get(id)?;
-    if entity.category() != crate::map::entities::EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let ext = interner

@@ -102,6 +102,24 @@ pub fn facing_step_world_xy(current: [i32; 2], facing: u16, speed: i32) -> [i32;
     ]
 }
 
+/// Kratos `GetFLHAbsoluteCoords(source, flh, dir)`'s offset (`FLH.cpp:15`):
+/// forward along `facing`, lateral left of it, height straight up. The
+/// building and `OnTarget` arms reuse this pure rotation; non-building
+/// Techno arms add the locomotor/turret matrix in `fire_coord`.
+///
+/// Kratos evaluates the rotation with CRT double trig and `lround`; VERA uses
+/// the deterministic retail facing table and truncation instead, which differs
+/// by at most a couple of leptons.
+pub fn kratos_flh_world_delta(flh: [i32; 3], facing: u16) -> (i32, i32, i32) {
+    let forward = facing_step_world_xy([0, 0], facing, flh[0]);
+    let left = facing_step_world_xy([0, 0], facing.wrapping_sub(0x4000), flh[1]);
+    (
+        forward[0].wrapping_add(left[0]),
+        forward[1].wrapping_add(left[1]),
+        flh[2],
+    )
+}
+
 /// The reachable index range on both `TechnoClass::GetFLH` branches.
 ///
 /// `k` is the raw SIGNED step count: `dir32 - 8` on the simple branch, and the

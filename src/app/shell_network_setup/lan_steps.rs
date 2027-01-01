@@ -1,7 +1,7 @@
 //! The LAN service's setup steps: each reads the service and the few owners
 //! it needs and returns what the client does next as data.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -26,6 +26,70 @@ use crate::net::lan_messages::{LanMessage, SessionScope};
 use crate::sim::world::Simulation;
 use crate::ui::shell::in_game_options_state::InGameOptionsState;
 use crate::util::config::GameConfig;
+
+/// Typed error carrying the user-facing refusal text from [`recheck_lan`] so
+/// map-transfer error handlers surface the compatibility reason instead of a
+/// generic scenario-not-found handoff error.
+#[derive(Debug)]
+pub struct LanAgreementMismatchNotice(pub String);
+
+impl std::fmt::Display for LanAgreementMismatchNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LanAgreementMismatchNotice {}
+
+/// Compare the host's Multi-Mod load order against the local Multi-Mod stack
+/// and return a clear room-chat system notice when they differ (called only
+/// after `MultiplayerAgreement` itself has already failed).
+pub fn mod_order_mismatch_message(
+    host_order: Option<&[String]>,
+    local_order: &[String],
+) -> Option<String> {
+    let fmt_list = |list: &[String]| -> String {
+        if list.is_empty() {
+            "none".to_owned()
+        } else {
+            list.join(" -> ")
+        }
+    };
+    let Some(host) = host_order else {
+        if local_order.is_empty() {
+            return None;
+        }
+        return Some(format!(
+            "Your mods differ from the host's. Yours: {}.",
+            fmt_list(local_order),
+        ));
+    };
+    if host.len() == local_order.len()
+        && host
+            .iter()
+            .zip(local_order.iter())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    {
+        return None;
+    }
+    let mut host_sorted: Vec<String> = host.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let mut local_sorted: Vec<String> = local_order.iter().map(|s| s.to_ascii_lowercase()).collect();
+    host_sorted.sort();
+    local_sorted.sort();
+    if host_sorted == local_sorted {
+        Some(format!(
+            "Mod load order differs from host. Host: {}. Yours: {}. Match the order in Mods and restart.",
+            fmt_list(host),
+            fmt_list(local_order),
+        ))
+    } else {
+        Some(format!(
+            "Enabled mods differ from host. Host: {}. Yours: {}.",
+            fmt_list(host),
+            fmt_list(local_order),
+        ))
+    }
+}
 
 /// Why a LAN guest's agreement recheck failed.
 pub enum LanRecheckError {
@@ -63,11 +127,27 @@ pub fn recheck_lan(
         error,
     })?;
     if expected != actual {
+        log::warn!(
+            "LAN selected-mode agreement mismatch: expected={} (version={}), actual={} (version={})",
+            expected.rules_digest,
+            expected.version,
+            actual.rules_digest,
+            actual.version,
+        );
+        agreement::log_rules_parts(session, process_assets);
+        let host_mod_order = service
+            .received_options_for_current_scope()
+            .and_then(|o| o.host_mod_order.as_deref());
+        // The host names its mods only when it plays a mix. One mod against
+        // another is told by what their rules change.
+        let mine = if host_mod_order.is_some() { mods.order() } else { mods.mix() };
+        let message = mod_order_mismatch_message(host_mod_order, mine)
+            .unwrap_or_else(|| agreement::rules_differ_text(mods, process_assets));
         // VERA: say what this game changes. The build is the same: the join
         // refuses another, and so does `options::admit_host_room`.
         return Err(LanRecheckError::Refused {
-            message: agreement::rules_differ_text(mods, process_assets),
-            error: anyhow!("LAN selected-mode agreement mismatch"),
+            message: message.clone(),
+            error: LanAgreementMismatchNotice(message).into(),
         });
     }
     Ok(())
@@ -94,6 +174,14 @@ pub fn lan_go_step(
     now: u32,
     service_ok: bool,
 ) -> LanGoStep {
+    // The driver calls this between incoming packets. A withdrawal cancels
+    // even if a later packet in the same poll makes the player ready again.
+    if let Some(setup) = protocol.as_mut().filter(|p| p.reviewed_go_pending())
+        && !lan_service.as_ref().is_some_and(|service| service.validate_automation_start(session).is_ok())
+    {
+        setup.cancel_reviewed_go();
+        return LanGoStep::Wait;
+    }
     let Some(observation) = lan_service
         .as_ref()
         .and_then(|service| service.go_transport_observation(service_ok))
@@ -196,6 +284,10 @@ pub fn publish_lan_options(
     };
     let service = lan_service.as_ref().expect("LAN visit");
     let admissions = build_extended_admissions(service, session);
+    let host_mod_order = {
+        let order = service.local_mod_order();
+        (!order.is_empty()).then(|| order.to_vec())
+    };
     let payload = serde_json::to_vec(&ExtendedOptions {
         host_inis,
         agreement: agreement.clone(),
@@ -207,6 +299,7 @@ pub fn publish_lan_options(
             .as_ref()
             .filter(|protocol| !protocol.auto_ready())
             .map(|_| false),
+        host_mod_order,
     })?;
     let admitted = queue_payload(
         lan_service.as_mut(),
@@ -256,7 +349,7 @@ pub enum AgreedRequest {
     },
     /// A guest's ready-to-go to the host, once its map is prepared for the
     /// handoff.
-    GuestHandoff { endpoint: SocketAddrV4 },
+    GuestHandoff { endpoint: SocketAddr },
     /// A readiness line to every other participant, with the agreed proof.
     Line(LanMessage),
 }
@@ -452,6 +545,21 @@ pub fn send_agreed_request(
                 })
                 .collect::<Result<Vec<_>>>()?;
             let service = lan_service.as_mut().ok_or_else(closed_visit)?;
+            if protocol.as_ref().is_some_and(|p| p.reviewed_go_pending()) || service.automation_offered() {
+                if service.queued_setup_count() != 0 {
+                    return Ok(false);
+                }
+                if let Err(error) = service.confirm_automation_review(session) {
+                    // A vote may have changed while GO waited for transport.
+                    // Nothing was sent. Consume this request and let the host
+                    // try again, rather than starting on a future Ready vote.
+                    log::warn!(target: "copilot", "LAN start canceled: {error}");
+                    if let Some(setup) = protocol.as_mut() {
+                        setup.cancel_reviewed_go();
+                    }
+                    return Ok(true);
+                }
+            }
             if !service.queue_go(&LanMessage::go(max_ahead_frames), &destinations)? {
                 return Ok(false);
             }
@@ -475,7 +583,7 @@ pub fn send_agreed_request(
 }
 
 /// The host's endpoint, once the guest is admitted.
-fn admitted_host(lan_service: Option<&LanService>) -> Option<SocketAddrV4> {
+fn admitted_host(lan_service: Option<&LanService>) -> Option<SocketAddr> {
     lan_service
         .and_then(LanService::admitted_host)
         .map(|(_, endpoint)| endpoint)
@@ -505,4 +613,45 @@ fn go_queued(protocol: &mut Option<NetworkSetupProtocol>) -> Result<()> {
         crate::app::match_runtime::frame_pacer::wall_clock_ms(),
     );
     super::mark_lan_go_packets_queued(protocol, now)
+}
+
+#[cfg(all(test, tests_app_online))]
+mod mod_order_notice_tests {
+    use super::mod_order_mismatch_message;
+
+    #[test]
+    fn matching_order_is_case_insensitive_and_silent() {
+        let host = vec!["mod-a".into(), "OverlayNet".into()];
+        let local = vec!["Mod-A".into(), "overlaynet".into()];
+        assert_eq!(mod_order_mismatch_message(Some(&host), &local), None);
+        assert_eq!(mod_order_mismatch_message(None, &[]), None);
+    }
+
+    #[test]
+    fn swapped_order_reports_load_order_mismatch() {
+        let host = vec!["mod-a".into(), "mod-b".into(), "overlay".into()];
+        let local = vec!["mod-b".into(), "mod-a".into(), "overlay".into()];
+        let msg = mod_order_mismatch_message(Some(&host), &local).unwrap();
+        assert!(msg.contains("Mod load order differs from host"));
+        assert!(msg.contains("Host: mod-a -> mod-b -> overlay"));
+        assert!(msg.contains("Yours: mod-b -> mod-a -> overlay"));
+    }
+
+    #[test]
+    fn different_mod_set_reports_enabled_mods_differ() {
+        let host = vec!["mod-a".into(), "overlay".into()];
+        let local = vec!["overlay".into()];
+        let msg = mod_order_mismatch_message(Some(&host), &local).unwrap();
+        assert!(msg.contains("Enabled mods differ from host"));
+        assert!(msg.contains("Host: mod-a -> overlay"));
+        assert!(msg.contains("Yours: overlay"));
+    }
+
+    #[test]
+    fn single_mod_host_vs_multimod_guest_does_not_claim_host_none() {
+        let local = vec!["mod-a".into(), "overlay".into()];
+        let msg = mod_order_mismatch_message(None, &local).unwrap();
+        assert!(msg.contains("Your mods differ from the host's. Yours: mod-a -> overlay."));
+        assert!(!msg.contains("Host: none"));
+    }
 }

@@ -622,9 +622,8 @@ fn assert_world_boundary(
         (foreign, "other_tracker_cell", "other_slot_cell"),
     ] {
         if let Some(id) = id {
-            let entity = sim.substrate.entities.get(id).unwrap();
-            let tracker = entity.air_tracker_cell();
-            let slot = entity.air_slot_cell();
+            let tracker = sim.substrate.entities.air_tracker_cell(id);
+            let slot = sim.substrate.entities.air_slot_cell(id);
             assert_eq!(
                 json!([tracker.0, tracker.1]),
                 state[tracker_key],
@@ -685,10 +684,10 @@ fn assert_world_boundary(
     // These fields are the shared tracker's retained membership and insertion
     // order; the test does not infer membership from pose or altitude.
     let mut buckets: BTreeMap<u16, Vec<(u64, &str)>> = BTreeMap::new();
-    for (id, entity) in sim.substrate.entities.iter_sorted() {
-        if let Some(bucket) = entity.air_spatial_bucket() {
+    for (id, _entity) in sim.substrate.entities.iter_sorted() {
+        if let Some(bucket) = sim.substrate.entities.air_spatial_bucket(id) {
             buckets.entry(bucket).or_default().push((
-                entity.air_spatial_enter_order(),
+                sim.substrate.entities.air_spatial_enter_order(id),
                 owner_name(id, actor, foreign),
             ));
         }
@@ -988,12 +987,11 @@ fn stock_shad_state1_scatter_publishes_before_following_translate() {
         steps[52]["draw_end"].as_u64().unwrap() - steps[0]["draw_start"].as_u64().unwrap(),
         1
     );
-    let actor = sim.substrate.entities.get(id).unwrap();
     // These independent native cached cells are checked after the motion
     // prefix, so a delayed class callback fails before cache-owner migration.
     let final_state = &boundaries[steps[52]["after"].as_u64().unwrap() as usize]["state"];
-    let tracker = actor.air_tracker_cell();
-    let slot = actor.air_slot_cell();
+    let tracker = sim.substrate.entities.air_tracker_cell(id);
+    let slot = sim.substrate.entities.air_slot_cell(id);
     assert_eq!(json!([tracker.0, tracker.1]), final_state["tracker_cell"]);
     assert_eq!(json!([slot.0, slot.1]), final_state["slot_cell"]);
     assert_ne!(final_state["tracker_cell"], final_state["slot_cell"]);

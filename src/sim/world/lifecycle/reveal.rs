@@ -116,7 +116,9 @@ impl Simulation {
 ///   Techno+3D4 (`0x00414342`) inside the playfield (`0x005785F0`) takes
 ///   the floor (`0x00414361`); any other the floor plus its FlightLevel
 ///   (type virtual +0xBC, `0x00414383`). Native comparison:
-///   tools/spatial_oracle/aircraft_unlimbo_height.json.
+///   tools/spatial_oracle/aircraft_unlimbo_height.json. With Ares
+///   (`AircraftClass_Put_SpawnHigh`, hook `0x414338`) an aircraft of a spawn
+///   manager keeps its input too, the height of its launcher's muzzle.
 ///
 /// A falling paradrop keeps its drop's Z, and a `MissileSpawn=` aircraft
 /// the Z its caller staged on its limbo Location (the spawn launch's
@@ -140,6 +142,7 @@ fn unlimbo_z(
     use crate::sim::movement::ground_pose::ground_surface_z_at;
 
     let xy = crate::sim::movement::ground_pose::position_world_xy(&position);
+    let in_tube = entities.active_tube(stable_id).is_some();
     let (entity, status) = entities.get_with_status(stable_id)?;
     if entity.is_falling_down() {
         // Paradrop's Unlimbo coordinate is the drop coordinate, which
@@ -149,10 +152,10 @@ fn unlimbo_z(
             .exact_z_leptons()
             .or(entity.position.exact_z_leptons());
     }
-    if entity.active_tube().is_some() {
+    if in_tube {
         return None;
     }
-    let aircraft_type = (entity.category() == EntityCategory::Aircraft)
+    let aircraft_type = (entity.category().is_aircraft())
         .then(|| {
             interner.object_type_in_category(
                 entity.type_ref(),
@@ -161,7 +164,9 @@ fn unlimbo_z(
             )
         })
         .flatten();
-    if aircraft_type.is_some_and(|object| object.missile_spawn) {
+    let spawned_with_ares =
+        context.rules().ares() && entity.seldom.spawn_owner_id.owner().is_some();
+    if aircraft_type.is_some_and(|object| object.missile_spawn || spawned_with_ares) {
         return position
             .exact_z_leptons()
             .or(entity.position.exact_z_leptons());
@@ -611,6 +616,21 @@ impl Simulation {
                 LifecycleTestEvent::UnlimboBodyFacingSnapped,
             );
         }
+        // Phobos `JumpjetLocomotionClass_Unlimbo`: Foot::Unlimbo calls the
+        // locomotor's Unlimbo (`0x004D71A9`) once Techno's has succeeded.
+        // Natively that slot is empty and the locomotor keeps its link-time
+        // east. Nothing between the body snap and that call turns the body.
+        if context.rules().phobos()
+            && let Some(body) = self.substrate.entities.body_facing(stable_id)
+            && let Some(jumpjet) = self
+                .substrate
+                .entities
+                .get_mut(stable_id)
+                .and_then(|entity| entity.locomotor.as_mut())
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        {
+            jumpjet.take_body_facing(body, self.session.binary_frame());
+        }
         // The barrel elevation writes follow the body snap (`0x006F6DC3`).
         if techno_alive_on_entry {
             Self::unlimbo_barrel_elevation(
@@ -749,7 +769,7 @@ impl Simulation {
         let rules = context.rules();
         if context.rules.ares()
             && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
-                (entity.category() != EntityCategory::Structure
+                (!entity.category().is_structure()
                     && rules.is_ares_prerequisite_alternate(
                         entity.category().into(),
                         self.interner.resolve(entity.type_ref()),
@@ -766,7 +786,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() != EntityCategory::Structure)
+            .filter(|entity| !entity.category().is_structure())
             .map(|entity| entity.owner())
         {
             discover_techno(
@@ -800,7 +820,7 @@ impl Simulation {
             && self.substrate.entities.get(stable_id).is_some_and(|e| {
                 self.interner
                     .object_type_in_category(e.type_ref(), e.category().into(), context.rules())
-                    .map_or(e.category() == EntityCategory::Aircraft, |o| {
+                    .map_or(e.category().is_aircraft(), |o| {
                         o.considered_aircraft
                     })
             })
@@ -884,7 +904,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+            .is_some_and(|entity| entity.category().is_unit())
         {
             let object = self.substrate.entities.get(stable_id).and_then(|entity| {
                 self.interner.object_type_in_category(
@@ -931,7 +951,7 @@ impl Simulation {
                 context.rules(),
                 type_id,
             );
-            if entity.category() == EntityCategory::Aircraft
+            if entity.category().is_aircraft()
                 && let Some(object) = context.rules().object_in_category(
                     crate::rules::object_type::ObjectCategory::Aircraft,
                     type_id,
@@ -951,7 +971,7 @@ impl Simulation {
             }
         }
         if let Some(entity) = self.substrate.entities.get_mut(stable_id)
-            && entity.category() == EntityCategory::Infantry
+            && entity.category().is_infantry()
             && entity.seldom.sight.is_zero()
         {
             entity.seldom.discovery.clear_current_discovery();
@@ -963,7 +983,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
+            .filter(|entity| entity.category().is_infantry())
             .map(|entity| {
                 (
                     entity.owner(),
@@ -1013,7 +1033,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
         {
             // BuildingClass::Unlimbo440B81..440C03 freezes an already-fogged
             // foundation before exposing the new building. Its false visibility
@@ -1023,7 +1043,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(stable_id)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
             {
                 for &viewer in fog_viewers(&self.session, &self.houses, &self.reveal_viewers).iter()
                 {
@@ -1057,7 +1077,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(stable_id)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
             {
                 self.ares_update_firewall_links(
                     stable_id,
@@ -1072,7 +1092,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .filter(|entity| entity.category().is_structure())
                 .map(|entity| entity.owner())
             {
                 recalculate_house_base_geometry(
@@ -1100,7 +1120,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .filter(|entity| entity.category().is_structure())
                 .map(|entity| entity.owner())
             {
                 self.houses.request_house_tech_tree_recheck(owner);
@@ -1169,7 +1189,7 @@ impl Simulation {
                 .entities
                 .get(stable_id)
                 .is_some_and(|entity| {
-                    entity.category() == EntityCategory::Structure
+                    entity.category().is_structure()
                         && entity.building.natural_particle_system.system().is_none()
                 })
             {
@@ -1288,7 +1308,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .and_then(|entity| {
                 let object = entity_object_type(&self.interner, entity, rules)?;
                 Some((
@@ -1332,7 +1352,7 @@ impl Simulation {
             return;
         };
         let policy = session.rule_policy();
-        if entity.category() == EntityCategory::Structure
+        if entity.category().is_structure()
             && policy.uses_managed_ai_base()
             && houses.get(&entity.owner()).is_some_and(|house| {
                 !house.is_controlled_by_human(policy) && !house.multiplay_passive()
@@ -1369,7 +1389,7 @@ fn light_building_at_unlimbo(
 ) {
     let Some(entity) = entities
         .get(id)
-        .filter(|entity| entity.category() == EntityCategory::Structure)
+        .filter(|entity| entity.category().is_structure())
     else {
         return;
     };

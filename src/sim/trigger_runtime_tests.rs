@@ -223,7 +223,7 @@ fn all_change_house_dispatch_matches_original_selector_controls() {
 #[test]
 fn action128_retail_foots_use_reverse_shared_sweep_and_finish_the_warp() {
     use crate::sim::superweapon::chronosphere_tests::{retail_world, step, world_with};
-    use crate::sim::superweapon::invulnerability::{InvulnKind, apply_invulnerability};
+    use crate::sim::superweapon::invulnerability::InvulnKind;
     let Some((rules, _, _)) = retail_world() else {
         return;
     };
@@ -258,12 +258,9 @@ fn action128_retail_foots_use_reverse_shared_sweep_and_finish_the_warp() {
     let other = sim
         .spawn_object_at_height("HTNK", "Russians", 10, 10, 0, 0, &rules)
         .unwrap();
-    apply_invulnerability(
-        sim.substrate.entities.get_mut(immune).unwrap(),
-        0,
-        900,
-        InvulnKind::IronCurtain,
-    );
+    sim.substrate
+        .entities
+        .apply_invulnerability(immune, 0, 900, InvulnKind::IronCurtain);
     let map = install_event_ingress_map(
         &mut sim,
         &rules,

@@ -223,7 +223,7 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
             // Building455D50 only archives the pointer; it never asks the
             // destination for a coordinate or otherwise dereferences it.
             && entities.get(receiver).is_some_and(|actor| {
-                actor.category() != crate::map::entities::EntityCategory::Structure
+                !actor.category().is_structure()
             })
         {
             return false;
@@ -243,9 +243,9 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
         }
         // The Aircraft setter reads the same +4C (`0x0041AA80` ends in Foot
         // `0x004D94B0`), and its port expects the coordinate.
-        if (actor.category() == crate::map::entities::EntityCategory::Unit
+        if (actor.category().is_unit()
             && unit_setter_receiver(entities, interner, receiver, rules)
-            || actor.category() == crate::map::entities::EntityCategory::Aircraft)
+            || actor.category().is_aircraft())
             && !matches!(destination, NavTargetRef::Cell { .. })
             && crate::sim::movement::nav_target_coordinate(
                 destination,
@@ -521,7 +521,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             .entities
             .get(prepared.receiver)
             .expect("target-change action retains its receiver");
-        let infantry = entity.category() == crate::map::entities::EntityCategory::Infantry;
+        let infantry = entity.category().is_infantry();
         //51B273..51B299: even an unchanged target or a Health<=0 receiver
         // takes this gate, using Doing AFTER the requested idle action.
         if infantry
@@ -557,6 +557,14 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             requested,
             Some((self.rules, &sim.interner)),
         );
+        if changes {
+            sim.release_lift_for_target(
+                prepared.receiver,
+                stored,
+                self.rules,
+                &mut self.frame_effects,
+            );
+        }
         let mission = sim
             .substrate
             .entities
@@ -581,6 +589,23 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             self.rules.ares_form(),
             self.rules.keeps_interrupted_burst(),
         ) {
+            // Phobos `0x6FCF3E`: `UpdateGattlingRateDownReset` runs right
+            // after the target store, before the spawn-manager clear.
+            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                &sim.terrain_objects,
+                prepared.receiver,
+                self.rules,
+                &mut self.frame_effects,
+            );
             // `0x006FCF38..0x006FCF4E`: a stored NULL target reaches
             // SpawnManagerClass::SetTarget (`0x006B7B90`), dropping only its
             // queued retarget. The world-owned manager applies that write.
@@ -592,6 +617,11 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             {
                 sim.substrate.clear_spawn_manager_target(prepared.receiver);
             }
+            let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses: &sim.houses,
+                bombs: &sim.bombs,
+                occupancy: Some(&sim.substrate.occupancy),
+            };
             assign_target_fire_teardown(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
@@ -604,6 +634,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 prepared.receiver,
                 self.rules,
                 Some(self.rules.overlay_registry()),
+                Some(&selection_world),
             );
             // Wasm module `TargetChanged` after the store (`0x006FCF3E`).
             if let Some(event) = ModuleEvent::target_changed(
@@ -695,7 +726,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             .entities
             .get(prepared.receiver)
             .is_some_and(|actor| {
-                actor.category() == crate::map::entities::EntityCategory::Structure
+                actor.category().is_structure()
             })
         {
             Simulation::set_building_destination(
@@ -879,7 +910,7 @@ pub fn assign_target_commits(
                 core.status().is_object_alive()
                     && core.health().current() != 0
                     && !target.sinking().is_active()
-                    && !(target.category() == crate::map::entities::EntityCategory::Infantry
+                    && !(target.category().is_infantry()
                         && target.mission_leaf.as_infantry().is_some_and(|leaf| {
                             crate::sim::movement::infantry_action::in_death_sequence(leaf.doing())
                         }))
@@ -920,7 +951,7 @@ pub(crate) fn assign_target_stored(
     let mut target = requested;
     if let Some(TargetKind::Entity(id)) = target
         && let Some(object) = entities.get(id)
-        && object.category() != crate::map::entities::EntityCategory::Structure
+        && !object.category().is_structure()
         && let Some(bunker) = object.bunker.link().installed_in()
         && let Some(actor) = entities.get(receiver)
         && (actor.temporal().has_link()
@@ -961,7 +992,7 @@ pub(crate) fn represented_assign_target(
     requested: Option<TargetKind>,
     ares: bool,
     npatch: bool,
-) {
+) -> bool {
     debug_assert!(
         !matches!(requested, Some(TargetKind::Entity(_))),
         "an object target needs assign_target_stored"
@@ -975,7 +1006,7 @@ pub(crate) fn represented_assign_target(
         requested,
         ares,
         npatch,
-    );
+    )
 }
 
 /// The represented `Assign_Target` write set, entity-local; `stored` is

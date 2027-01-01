@@ -285,7 +285,7 @@ impl<'a> ChildContext<'a> {
             .map(|source| source.owner())
             .or(parent.phobos_firer_house())
             .filter(|house| !houses.get(house).is_some_and(|state| state.is_defeated()))
-            .or_else(|| neutral_house(interner, houses))?;
+            .or_else(|| houses.find_neutral(interner))?;
         let mut damage = weapon.damage;
         if ext.apply_firepower_mult(globals) {
             damage = X::ftol_i32_low_masked(X::mul(
@@ -768,16 +768,6 @@ fn trig(angle: f64) -> (f64, f64) {
     (f64::from_bits(sin.bits()), f64::from_bits(cos.bits()))
 }
 
-/// YRpp `HouseClass::FindNeutral`: the first House whose type is the
-/// `Neutral` country (`FindByCountryName`); none without one.
-fn neutral_house(interner: &StringInterner, houses: &Houses) -> Option<InternedId> {
-    let neutral = interner.get("Neutral")?;
-    houses
-        .in_order()
-        .find(|house| house.house_type_id() == neutral)
-        .map(|house| house.name())
-}
-
 /// `CellRangeIterator<CellClass>`: a square of `floor(radius + 0.99) * 2 + 1`
 /// cells around `center`, row-major, keeping only cells whose centre lies
 /// within `radius` and that `TryGetCellAt` accepts.
@@ -892,7 +882,7 @@ fn select_even_clusters(cells: &[ProjectileTarget], cluster_count: i32) -> Vec<P
 
 /// Phobos' copy of `Helpers::Alex::getCellSpreadItemsExt(..., includeInAir =
 /// true, ...)`, returning Technos in native UniqueID order.
-pub(super) fn cell_spread_technos(
+pub(crate) fn cell_spread_technos(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
@@ -904,7 +894,69 @@ pub(super) fn cell_spread_technos(
     spread_cells: f64,
     ignore_height: bool,
 ) -> Vec<u64> {
-    let mut found: BTreeMap<i32, u64> = BTreeMap::new();
+    cell_spread_entries(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        resolved_terrain,
+        rules,
+        coords,
+        spread_cells,
+        ignore_height,
+    )
+    .into_values()
+    .map(|(id, _)| id)
+    .collect()
+}
+
+/// Kratos `FindAndAttachEffect` iterates `GetCellSpreadTechnos`'s distance
+/// ranked `TechnoDistance` list (`Finder.cpp:519..544`), unlike Phobos
+/// airburst's `DistinctCollector` order, which walks `UniqueID`.
+pub(crate) fn cell_spread_technos_by_distance(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    coords: ProjectileCoord,
+    spread_cells: f64,
+    ignore_height: bool,
+) -> Vec<(u64, f64)> {
+    let mut entries: Vec<(u64, f64)> = cell_spread_entries(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        resolved_terrain,
+        rules,
+        coords,
+        spread_cells,
+        ignore_height,
+    )
+    .into_values()
+    .collect();
+    entries.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    entries
+}
+
+fn cell_spread_entries(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    coords: ProjectileCoord,
+    spread_cells: f64,
+    ignore_height: bool,
+) -> BTreeMap<i32, (u64, f64)> {
+    let mut found: BTreeMap<i32, (u64, f64)> = BTreeMap::new();
     let spread_leptons = spread_cells * f64::from(LEPTONS_PER_CELL_I32);
     let spread_squared = spread_leptons * spread_leptons;
     let threshold = spread_leptons + LEPTONS_PER_LEVEL as f64;
@@ -947,7 +999,7 @@ pub(super) fn cell_spread_technos(
             let Some((entity, status)) = entities.get_with_status(id) else {
                 continue;
             };
-            if entity.category() == crate::map::entities::EntityCategory::Structure {
+            let distance_squared = if entity.category().is_structure() {
                 let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                     continue;
                 };
@@ -975,6 +1027,7 @@ pub(super) fn cell_spread_technos(
                 if distance_squared > limit {
                     continue;
                 }
+                distance_squared
             } else {
                 let location = crate::sim::movement::ground_pose::object_get_coords(
                     entity,
@@ -982,13 +1035,17 @@ pub(super) fn cell_spread_technos(
                     terrain,
                 );
                 let location = ProjectileCoord::new(location.x, location.y, location.z);
-                if location.distance_from_squared(coords) > spread_squared {
+                let distance_squared = location.distance_from_squared(coords);
+                if distance_squared > spread_squared {
                     continue;
                 }
-            }
+                distance_squared
+            };
             // `DistinctCollector`'s `operator<` compares UniqueID alone, so a
             // duplicate id collapses to the first insertion.
-            found.entry(entity.native_unique_id()).or_insert(id);
+            found
+                .entry(entity.native_unique_id())
+                .or_insert((id, distance_squared));
         }
     }
 
@@ -1015,6 +1072,7 @@ pub(super) fn cell_spread_technos(
                 &cell_ref,
                 spread_cells as i32,
                 (session.map_width(), session.map_height()),
+                true,
             )
             .collect(),
         _ => Vec::new(),
@@ -1037,17 +1095,19 @@ pub(super) fn cell_spread_technos(
         }
         let location = ProjectileCoord::new(location.x, location.y, location.z);
         let mut distance_squared = location.distance_from_squared(coords);
-        if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+        if entity.category().is_aircraft() {
             distance_squared *= 0.25;
         }
         if distance_squared <= spread_squared {
             // `DistinctCollector`'s `operator<` compares UniqueID alone, so a
             // duplicate id collapses to the first insertion.
-            found.entry(entity.native_unique_id()).or_insert(id);
+            found
+                .entry(entity.native_unique_id())
+                .or_insert((id, distance_squared));
         }
     }
 
-    found.into_values().collect()
+    found
 }
 
 /// `Target->GetCoords()` for the target held by a Bullet: delegate the
@@ -1359,8 +1419,7 @@ fn allowed_splits_target(
         native_cell_content(occupancy, terrain_objects, resolved_terrain, cell).next(),
         Some(crate::sim::occupancy::CellObjectMember::Entity(_))
     );
-    let is_strange_building = entity.category() == crate::map::entities::EntityCategory::Structure
-        && object.is_1x1_with_undeploy();
+    let is_strange_building = entity.category().is_structure() && object.is_1x1_with_undeploy();
     if !super::crit::cell_eligible(
         land,
         targeting.can_target,
@@ -1500,9 +1559,7 @@ fn admit_firing_effects(
         let owner_is_building = substrate
             .entities
             .get(context.source_id)
-            .is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
-            });
+            .is_some_and(|entity| entity.category().is_structure());
         super::electric_bolt::create_effect(
             substrate,
             &*interner,

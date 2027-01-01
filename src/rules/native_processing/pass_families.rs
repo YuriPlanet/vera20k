@@ -18,7 +18,15 @@ impl RulesPassProcessor {
         fixed_art: &IniFile,
         fixed_sounds: &SoundRegistry,
     ) {
-        let mut index = 0;
+        self.process_anim_family_from(0, fixed_art, fixed_sounds);
+    }
+
+    pub(super) fn process_anim_family_from(
+        &mut self,
+        mut index: usize,
+        fixed_art: &IniFile,
+        fixed_sounds: &SoundRegistry,
+    ) {
         while index < self.family_len(RulesTypeFamily::Animation) {
             let native_stored_id = self
                 .families

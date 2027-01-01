@@ -63,15 +63,19 @@ fn new_wave(
     // A fitted shell paints the scaled 800x600 column, so its slide must use
     // the authored 9 tile rows even when the live window is too short for
     // `right_panel_rects(window)` to reach the same count. Retail 640/800
-    // keep the live window's own rows, but for Options where they are too
-    // few for its column: that page is fitted there too.
+    // keep the live window's own rows, but for Options and Mods where they are
+    // too few for the column: those pages are fitted there too.
     let config = gpu.config();
     let (width, height) = (config.width as i32, config.height as i32);
     let fitted = crate::app::frontend::shell_layout::fills_window(gpu)
         || (kind == ShellSlideKind::MainMenu
             && !crate::ui::main_menu_shell::retail_column_fits(width, height))
         || (kind == ShellSlideKind::Options
-            && !crate::ui::main_menu_dialogs::options::shell::retail_column_fits(width, height));
+            && !crate::ui::main_menu_dialogs::options::shell::retail_column_fits(width, height))
+        || (matches!(
+            kind,
+            ShellSlideKind::Mods | ShellSlideKind::MixMods | ShellSlideKind::GetMods
+        ) && !crate::ui::mods_shell::retail_column_fits(width, height));
     let (width, height) = if fitted {
         (
             crate::ui::shell::geom::SHELL_BASE_W,
@@ -537,7 +541,8 @@ pub fn blocks_shell_input(
     ctx.quit_cascade.is_some()
         || ctx.chrome.first_paint_slide().is_some()
         || ctx.shell_exit_active
-        || external_waits_at_main_menu(ctx.chrome, ctx.wol, ctx.network_setup_protocol)
+        || (external_waits_at_main_menu(ctx.chrome, ctx.wol, ctx.network_setup_protocol)
+            && ctx.main_menu.shell_message_box().is_none())
         || update_check_holds_main_menu(ctx.chrome, ctx.updater_holds_main_menu)
 }
 
@@ -657,6 +662,8 @@ pub fn current_shell_slide_target(
         ShellRoute::MovieList => ShellSlideKind::MovieList,
         ShellRoute::Replays => ShellSlideKind::Replays,
         ShellRoute::Mods => ShellSlideKind::Mods,
+        ShellRoute::MixMods => ShellSlideKind::MixMods,
+        ShellRoute::GetMods => ShellSlideKind::GetMods,
         ShellRoute::PlayProfiles => ShellSlideKind::PlayProfiles,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
         ShellRoute::LoadSavedGame => ShellSlideKind::LoadSavedGame,
@@ -722,6 +729,44 @@ mod tests {
             DialogResourceId(0x0103)
         );
         assert!(crate::ui::shell::slide::slide_spec_for(DialogResourceId(0x0103)).is_some());
+    }
+
+    /// A launched game takes no input while it waits at the empty menu, but
+    /// its player can answer a box that says why the match did not begin.
+    #[test]
+    fn a_launched_game_takes_input_only_for_an_open_box() {
+        use crate::app::frontend::frontend_owners::{ShellMessageBox, ShellMessageBoxPurpose};
+        use crate::app::shell_route::ShellRoute;
+        use crate::ui::game_screen::GameScreen;
+        use crate::ui::shell::modal::ShellBox;
+
+        let chrome = ShellChromeOwner::new(GameScreen::MainMenu, ShellRoute::MainMenu);
+        let launched = WolVisit::open_spawned_online();
+        let blocked = |main_menu: &MainMenuOwner| {
+            blocks_shell_input(
+                &ShellSlideContext {
+                    chrome: &chrome,
+                    main_menu,
+                    skirmish_shell_state: &Default::default(),
+                    scores: &Default::default(),
+                    campaign_shell: &Default::default(),
+                    replays: &Default::default(),
+                    updater_holds_main_menu: false,
+                    quit_cascade: None,
+                    wol: Some(&launched),
+                    network_setup_protocol: None,
+                    shell_exit_active: false,
+                },
+                &Default::default(),
+            )
+        };
+        let mut main_menu = MainMenuOwner::default();
+        assert!(blocked(&main_menu));
+        main_menu.set_shell_message_box(Some(ShellMessageBox {
+            shell_box: ShellBox::readable_notice("Why".into(), "OK".into()),
+            purpose: ShellMessageBoxPurpose::Notice,
+        }));
+        assert!(!blocked(&main_menu));
     }
 
     #[test]
@@ -877,6 +922,15 @@ mod tests {
                 false
             )
         );
+        assert_eq!(
+            top_and_bottom(ShellSlideKind::MixMods),
+            (
+                crate::ui::mix_mods_shell::PAGE.stacked.len() as u32,
+                true,
+                false
+            )
+        );
+        assert_eq!(top_and_bottom(ShellSlideKind::GetMods), (1, true, false));
         assert_eq!(
             top_and_bottom(ShellSlideKind::PlayProfiles),
             (

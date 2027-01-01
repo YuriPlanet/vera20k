@@ -1051,6 +1051,117 @@ impl ParticleSystemStore {
         self.gas_cloud_system
     }
 
+    /// Live `GasCloudSys` gas particle density on one cell (currently
+    /// simulated particles whose cell is `(x, y)`; marked deleted excluded).
+    /// A read-only projection for the StandardPlayer gas-cell properties; it
+    /// never exposes particle ids, owners, source weapons or hidden cells.
+    pub fn gas_cloud_density_at(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        x: u16,
+        y: u16,
+    ) -> i32 {
+        let count = self.live_gas_cloud_cells(rules)
+            .filter(|&cell| cell == (x, y))
+            .count();
+        i32::try_from(count).unwrap_or(i32::MAX)
+    }
+
+    /// Native read-only stream of live GasCloudSys particle cells (one cell
+    /// per particle, not one per occupied cell). The caller must apply its
+    /// visibility gate; this is not a guest API or a map visibility claim.
+    /// Both direct reads and bounded seat-query aggregation use this predicate.
+    pub fn live_gas_cloud_cells<'a>(
+        &'a self,
+        rules: &'a crate::rules::ruleset::RuleSet,
+    ) -> impl Iterator<Item = (u16, u16)> + 'a {
+        self.gas_cloud_system
+            .and_then(|id| self.get(id))
+            .into_iter()
+            .flat_map(|system| system.particles.iter())
+            .filter_map(move |particle| {
+                if particle.marked_for_deletion()
+                    || rules.particle_type(particle.type_id).behaves_like
+                        != ParticleBehavesLike::Gas
+                {
+                    return None;
+                }
+                Some((
+                    u16::try_from(particle.coords.x >> 8).ok()?,
+                    u16::try_from(particle.coords.y >> 8).ok()?,
+                ))
+            })
+    }
+
+    /// Test-support: install one live GasCloudSys with synthetic Gas particles
+    /// at the given cells. Used only to exercise positive gas-cell reads;
+    /// real gameplay creates the system through scenario setup/Ares gas spawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_gas_cloud_for_test(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        cells: &[((u16, u16), usize)],
+    ) -> Option<u64> {
+        let gas_type = (0..rules.particle_type_count())
+            .map(|i| ParticleTypeId(i as u32))
+            .find(|id| rules.particle_type(*id).behaves_like == ParticleBehavesLike::Gas)?;
+        let id = self.systems.keys().next_back().copied().unwrap_or(0).saturating_add(1);
+        let mut sys = ParticleSystem::test_fixture(id, ParticleSystemTypeId(0), IVec3::ZERO);
+        let mut next_stable = 1u64;
+        for &((x, y), count) in cells {
+            for _ in 0..count {
+                let mut particle = Particle::test_fixture(
+                    gas_type,
+                    IVec3::new(i32::from(x) << 8, i32::from(y) << 8, 0),
+                );
+                particle.stable_id = next_stable;
+                next_stable += 1;
+                sys.particles.push(particle);
+            }
+        }
+        self.insert(sys);
+        self.gas_cloud_system = Some(id);
+        Some(id)
+    }
+
+    /// Test-support: mark the first fixture particle for deletion without
+    /// physically removing it from the system.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_first_gas_fixture_particle_deleted(&mut self, system_id: u64) -> bool {
+        let Some(particle) = self.systems.get_mut(&system_id)
+            .and_then(|system| system.particles.first_mut()) else { return false };
+        particle.marked_for_deletion = true;
+        true
+    }
+
+    /// Test-support: append one non-Gas particle at `cell` to an existing test
+    /// system, to prove gas-cell density ignores other particle behaviours.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn push_non_gas_particle_for_test(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        system_id: u64,
+        cell: (u16, u16),
+    ) -> bool {
+        let Some(non_gas) = (0..rules.particle_type_count())
+            .map(|i| ParticleTypeId(i as u32))
+            .find(|id| rules.particle_type(*id).behaves_like != ParticleBehavesLike::Gas)
+        else {
+            return false;
+        };
+        let Some(sys) = self.systems.get_mut(&system_id) else {
+            return false;
+        };
+        let next = sys.particles.iter().map(|p| p.stable_id).max().unwrap_or(0).saturating_add(1);
+        let mut particle = Particle::test_fixture(
+            non_gas,
+            IVec3::new(i32::from(cell.0) << 8, i32::from(cell.1) << 8, 0),
+        );
+        particle.stable_id = next;
+        sys.particles.push(particle);
+        true
+    }
+
     /// `DispatchPointerExpiredCleanup @ 0x007258D0` (`0x0072590E..0x0072591F`):
     /// the gas cloud (`0x00A8ED78`) lets go of a system whose expiry is
     /// announced, before any listener runs. What the next gas particle does

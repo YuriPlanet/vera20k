@@ -7,14 +7,16 @@
 //! arrival).
 
 use super::ground_pose;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::BombList;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::combat::{self, TargetKind};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_approach::foot_target_weapon;
 use crate::sim::occupancy::OccupancyGrid;
@@ -43,6 +45,8 @@ pub(super) fn foot_per_cell_range_stop(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -62,7 +66,7 @@ pub(super) fn foot_per_cell_range_stop(
     let Some(target_entity) = entities.get(target_id) else {
         return false;
     };
-    if target_entity.category() == EntityCategory::Structure {
+    if target_entity.category().is_structure() {
         return false;
     }
     let Some(actor_type) = interner.object_type(actor.type_ref(), rules) else {
@@ -79,17 +83,26 @@ pub(super) fn foot_per_cell_range_stop(
     // and line-of-fire checks.
     if !admits
         && (actor_type.open_topped
-            || resolved_terrain
-                .is_none_or(|terrain| terrain.native_fixed_cell_index(target_cell.0, target_cell.1).is_some()))
+            || resolved_terrain.is_none_or(|terrain| {
+                terrain
+                    .native_fixed_cell_index(target_cell.0, target_cell.1)
+                    .is_some()
+            }))
     {
         return false;
     }
     let reached = (|| {
+        let selection_world = WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        };
         let (index, selected) = foot_target_weapon(
             entities,
             interner,
             terrain_objects,
             alliances,
+            Some(&selection_world),
             resolved_terrain,
             overlays,
             binary_frame,
@@ -138,6 +151,5 @@ pub(super) fn foot_per_cell_range_stop(
 /// or Hunt (`0x004D8916..0x004D8950`) with an empty NavQueue (`+0x598`,
 /// `0x004D8956`).
 fn range_stop_admits(entity: &GameEntity, mission: crate::sim::mission::MissionCom) -> bool {
-    [21, 11, 1, 15].contains(&mission.effective().raw())
-        && entity.navigation.nav_queue().is_empty()
+    [21, 11, 1, 15].contains(&mission.effective().raw()) && entity.navigation.nav_queue().is_empty()
 }

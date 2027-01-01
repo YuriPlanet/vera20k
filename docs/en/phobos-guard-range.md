@@ -59,15 +59,11 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
 - `sim/combat/threat_range.rs` — `guard_range_leptons` (the override and zero
   decision), `guard_weapon_range` (the weapon fallback's shape, selected by the
   switch), `stock_guard_weapon_range`/`turret_guard_weapon_range` (the original
-  wider of slots 0/1 and Phobos' current turret) and `threat_range_leptons`
-  (doubling, Patrol floor and cap).
+  wider of slots 0/1, Phobos' current turret, and `GetMultiWeaponRange`'s
+  widest of the `MultiWeapon.SelectCount` slots at `0x6F90DE`) and
+  `threat_range_leptons` (doubling, Patrol floor and cap).
 - `sim/combat/greatest_threat.rs` — decides whether the live weapon ranges are
   needed from the same effective guard value, and the Phobos `AreaThreats`
   target type asks the same owner for `GetGuardRange(1)`.
 - `sim/world/techno_ai/foot_patrol.rs` — Patrol passes its mission to the same
   range owner.
-
-Phobos' `MultiWeapon` weapon-fallback arm takes the widest of
-`MultiWeapon.SelectCount` slots for a type *without* multiple turrets, and the
-same maximum replaces the zero-radius walk bound at `0x6F90DE`
-(`sim/combat/threat_range.rs`, [MultiWeapon](phobos-multiweapon.md)).

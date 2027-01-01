@@ -47,7 +47,6 @@ mod release_tests;
 #[cfg(all(test, tests_sim_a_b))]
 mod trailer_tests;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
@@ -83,7 +82,7 @@ pub(crate) fn attack_state(
     entity: &GameEntity,
     mission: crate::sim::mission::MissionCom,
 ) -> Option<u8> {
-    (entity.category() == EntityCategory::Aircraft
+    (entity.category().is_aircraft()
         && mission.current() == MissionId::from_known(MissionType::Attack))
     .then(|| handler_state(mission))
 }
@@ -143,7 +142,7 @@ pub(crate) fn restart_patrol_after_restore(
     entity: &mut GameEntity,
     mission: &mut crate::sim::mission::MissionCom,
 ) {
-    if entity.category() == EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && mission.current() == MissionId::from_known(MissionType::Patrol)
     {
         restart_patrol(entity, mission);
@@ -215,7 +214,7 @@ pub(crate) fn dispatch_mission(
     let now = sim.session.binary_frame();
     let (entity, hot) = sim.substrate.entities.get_with_hot(id)?;
     let mission = hot.mission();
-    if entity.category() != EntityCategory::Aircraft
+    if !entity.category().is_aircraft()
         || !(hot.status().is_active()
             && hot.is_alive()
             && mission.dispatch_timer().due(now))

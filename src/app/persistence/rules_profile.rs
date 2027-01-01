@@ -1,8 +1,8 @@
 //! VERARULES.INI, retired. The game read the player's own rule keys from it
-//! beside VERA.INI until New Mod gave players the whole rules files to change
-//! (docs/en/modding.md). It is no longer read: a start takes away the commented
-//! starter the game itself wrote, and tells a player whose file still holds
-//! changes where they go now. Nothing else of the player's is touched.
+//! beside VERA.INI until a mod of their own gave players the whole rules files
+//! to change (docs/en/modding.md). It is no longer read: a start takes away the
+//! commented starter the game itself wrote, and tells a player whose file still
+//! holds changes where they go now. Nothing else of the player's is touched.
 
 use std::path::Path;
 

@@ -16,8 +16,8 @@
 use crate::sim::intern::InternedId;
 use crate::util::fixed_math::SimFixed;
 
-pub use crate::sim::movement::position::Position;
 pub use crate::sim::movement::nav_state::NavigationState;
+pub use crate::sim::movement::position::Position;
 pub use crate::sim::nav_target_ref::NavTargetRef;
 
 // MissionCom, MissionLeaf and the private GameEntity body own retained

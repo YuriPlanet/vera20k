@@ -24,7 +24,8 @@ use crate::app::shell_wol::live_service::match_start::{
 use crate::app::shell_wol::live_service::requests::{local_agreement, local_map_status};
 use crate::app::shell_wol::live_service::responses::{decode_relay_grant, decode_watch_grant};
 use crate::app::shell_wol::live_service::{
-    DecodedRelayGrant, LiveService, PendingRelayAck, WatchStart, http, wire,
+    DecodedRelayGrant, EXIT_CLEANUP_TIMEOUT, LiveService, PendingRelayAck, SpawnedVisit,
+    WatchStart, http, wire,
 };
 use crate::app::shell_wol::{WolVisit, lobby};
 use crate::app::strings::Strings;
@@ -35,7 +36,8 @@ use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::json;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
+use std::time::Duration;
 
 /// The steps of a match start that read what the setup events before them
 /// changed.
@@ -102,7 +104,7 @@ pub(super) fn route(
             }
         }
         Step::Held(match_id) => {
-            held(service, match_id);
+            held(state.frontend.wol.as_mut(), service, match_id);
             Vec::new()
         }
         Step::Pending {
@@ -151,7 +153,16 @@ fn timed_start(
         pings,
     )?;
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    external_launch.confirm_rejoin(&match_id, pings);
+    if external_launch.confirm_rejoin(&match_id, pings)
+        && match_state
+            .session
+            .network_setup()
+            .is_some_and(|launch| launch.options.computer_takeover)
+    {
+        match_state
+            .session
+            .set_way_back(crate::app::match_runtime::session::WayBack::Offered);
+    }
     let count = match_state
         .session
         .network_setup()
@@ -168,12 +179,21 @@ fn timed_start(
 
 /// The timed start's barriers are left: a watched match is no match of this
 /// player's, so nothing finishes it.
-fn held(service: &mut LiveService, match_id: String) {
+fn held(wol: Option<&mut WolVisit>, service: &mut LiveService, match_id: String) {
     if service.watching().is_none()
         && service.spawned_watch().is_none()
         && !service.was_spawned_watch()
     {
         service.hold_match(Some(match_id));
+        // Its loading may have failed already.
+        if let Some(report) = wol.and_then(WolVisit::take_start_report) {
+            service.keep_network_report(report);
+        }
+        // A launched game never signs in itself, which is when any other
+        // tells of these.
+        if service.spawned() {
+            service.tell_exits(crate::util::match_exit::left_behind(service.lobby()));
+        }
     }
     let _ = service.take_pending();
 }
@@ -506,7 +526,7 @@ struct RelayStart {
     /// Canonical source order: name and lobby flags (bit 0 room owner).
     users: Vec<(String, u32)>,
     seed: u32,
-    address: SocketAddrV4,
+    address: SocketAddr,
     /// A spawn launch's `[Relay] GatewayUrl`; the built-in lobby uses the compiled one.
     gateway: Option<String>,
     grant: DecodedRelayGrant,
@@ -653,8 +673,10 @@ fn open_spawned_service(
         relay.admission_timeout,
         relay.player_id,
         relay.watch,
+        relay.room.is_some(),
         &relay.match_id,
     );
+    service.set_session_id(http::session_id(&relay.token));
     let (mut resume_pings, resume_cursor) = relay.resume.map_or((None, None), |resume| {
         (Some(resume.pings), Some(resume.cursor))
     });
@@ -697,9 +719,8 @@ pub(crate) fn discard_spawned_visit(frontend: &mut FrontendState) {
     }
 }
 
-/// `finish` with the result after a match, else `leave` for a failed
-/// admission (or `finish` to abort a fresh pending custom-room start without
-/// leaving); the process quits on its acknowledgement or the deadline.
+/// The end of a launched game: the lobby hears of it, then the process quits
+/// ([`spawned_exit_due`]).
 pub(super) fn poll_spawned_exit(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -713,6 +734,7 @@ pub(super) fn poll_spawned_exit(
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
     external_launch: &crate::app::external_launch::ExternalLaunch,
+    reading: bool,
     service: &mut LiveService,
 ) {
     let result = external_launch
@@ -722,14 +744,11 @@ pub(super) fn poll_spawned_exit(
     let Some(spawned) = frontend.wol.as_mut().and_then(|visit| visit.spawned_mut()) else {
         return;
     };
-    let Some(deadline) = spawned.active_exit_deadline() else {
-        return;
-    };
-    let now = Instant::now();
-    if !spawned.mark_cleanup_begun() {
-        begin_spawned_exit_cleanup(service, result, opponents_left, now);
+    if external_launch.place_kept() {
+        service.leave_for_now();
     }
-    if service.cleanup_settled() || now >= deadline {
+    let now = Instant::now();
+    if spawned_exit_due(spawned, service, result, opponents_left, reading, now) {
         spawned.mark_quit();
         crate::app::App::start_quit_cascade(
             platform,
@@ -745,6 +764,41 @@ pub(super) fn poll_spawned_exit(
             settings,
         );
     }
+}
+
+/// How long a launched game waits for its player to answer the box that says
+/// why it stopped loading.
+const READING_TIME: Duration = Duration::from_secs(15);
+
+/// `finish` with the result after a match, else `leave` for a failed
+/// admission (or `finish` to abort a fresh pending custom-room start without
+/// leaving). True on its acknowledgement or the deadline.
+///
+/// Both wait while the player is `reading` that box. A room opens again once
+/// every player's game has finished, and a launcher cannot start its next
+/// match while this game is open, so the game finishes only when it is about
+/// to close. A player who looked away holds up the others for no longer than
+/// [`READING_TIME`]. One who already waited at the start comes here after the
+/// OK of the match's own box, which has no limit.
+fn spawned_exit_due(
+    spawned: &mut SpawnedVisit,
+    service: &mut LiveService,
+    result: crate::app::external_launch::ExternalMatchResult,
+    opponents_left: bool,
+    reading: bool,
+    now: Instant,
+) -> bool {
+    let Some(deadline) = spawned.active_exit_deadline() else {
+        return false;
+    };
+    // The deadline is the exit's beginning plus EXIT_CLEANUP_TIMEOUT.
+    if reading && now + EXIT_CLEANUP_TIMEOUT < deadline + READING_TIME {
+        return false;
+    }
+    if !spawned.mark_cleanup_begun() {
+        begin_spawned_exit_cleanup(service, result, opponents_left, now);
+    }
+    service.cleanup_settled() || now >= deadline
 }
 
 /// The relay admission's progress: the relay socket once it is ready, a
@@ -764,7 +818,9 @@ pub(super) fn poll_relay(
     let now_bucket = crate::app::match_runtime::frame_pacer::frame_bucket(
         crate::app::match_runtime::frame_pacer::wall_clock_ms(),
     );
-    if let Some((transport, host_name)) = service.take_ready_pending_relay(now_bucket) {
+    let departing =
+        crate::app::lan_service::online_retirement_pending(match_state.lan_service.as_ref());
+    if let Some((transport, host_name)) = service.take_ready_pending_relay(now_bucket, departing) {
         crate::app::lan_service::install_online_transport(
             &mut match_state.lan_service,
             match_state.live_network.as_ref(),
@@ -818,6 +874,7 @@ mod tests {
             crate::app::shell_wol::live_service::RELAY_TIMEOUT,
             "11111111-1111-1111-1111-111111111111".into(),
             true,
+            true,
             "m-watch",
         );
         // Simulate same-tick `watch_kicked` clearing `spawned_watch` during admission.
@@ -825,7 +882,112 @@ mod tests {
         assert_eq!(service.spawned_watch(), None);
         assert!(service.was_spawned_watch());
 
-        held(&mut service, "m-watch".into());
+        held(None, &mut service, "m-watch".into());
         assert_eq!(service.match_id(), None);
+    }
+
+    /// The room must not open again while this game is still open, or its
+    /// launcher could not start the next match. So the lobby hears of a
+    /// launched game's end once its player has read why it stopped loading,
+    /// and the game closes then. A player who looked away holds up neither
+    /// for long.
+    #[test]
+    fn a_launched_game_closes_once_its_player_has_read_why() {
+        use crate::app::external_launch::ExternalMatchResult;
+        use crate::app::shell_wol::live_service::RELAY_TIMEOUT;
+
+        let start = Instant::now();
+        let moment = Duration::from_millis(1);
+        for (answered, acknowledged) in [(true, true), (false, true), (true, false)] {
+            let end = start + if answered { moment } else { READING_TIME };
+            let (mut service, input, _output) = LiveService::test_detached();
+            let player = "11111111-1111-1111-1111-111111111111".into();
+            service.configure_spawned(false, RELAY_TIMEOUT, player, false, true, "m");
+            held(None, &mut service, "m".into());
+            let mut spawned = SpawnedVisit::default();
+            let due = |service: &mut LiveService, spawned: &mut SpawnedVisit, reading, now| {
+                let result = ExternalMatchResult::Disconnected;
+                let due = spawned_exit_due(spawned, service, result, false, reading, now);
+                service.poll_cleanup(now);
+                let told = input.try_iter().find_map(|request| match request {
+                    http::Request::Command {
+                        operation: "finish",
+                        payload,
+                        ..
+                    } => Some(payload["result"].clone()),
+                    _ => None,
+                });
+                (due, told)
+            };
+            let playing = due(&mut service, &mut spawned, false, start);
+            assert_eq!(playing, (false, None));
+            spawned.begin_exit(start);
+            let reads = due(&mut service, &mut spawned, true, end - moment);
+            assert_eq!(reads, (false, None));
+
+            let told = due(&mut service, &mut spawned, !answered, end);
+            assert_eq!(told, (false, Some(json!("disconnected"))));
+            let closes = if acknowledged {
+                let finish = service.finishing().expect("a finish").request_id;
+                service.finish_completed(finish);
+                end
+            } else {
+                start + EXIT_CLEANUP_TIMEOUT
+            };
+            assert!(due(&mut service, &mut spawned, !answered, closes).0);
+        }
+    }
+
+    /// A launched game and Quick Match load inside the poll that has the
+    /// service, before it holds the match. What fails there still goes with
+    /// that match's `finish`, and with no other's.
+    #[test]
+    fn a_start_that_fails_in_the_poll_is_told_with_its_finish() {
+        use crate::app::external_launch::ExternalMatchResult;
+        use crate::app::match_runtime::network_quality::NetworkQualityReport;
+        use crate::app::shell_wol::keep_network_report;
+
+        let now = Instant::now();
+        let failure = |launched: bool, watch: bool, polls: u32| {
+            let mut visit = WolVisit::open_spawned_online();
+            let (mut service, input, _output) = LiveService::test_detached();
+            if launched {
+                service.configure_spawned(
+                    false,
+                    crate::app::shell_wol::live_service::RELAY_TIMEOUT,
+                    "11111111-1111-1111-1111-111111111111".into(),
+                    watch,
+                    true,
+                    "m",
+                );
+            }
+            visit.take_live_service();
+            let report = NetworkQualityReport::of_failed_load("load_rules", false);
+            keep_network_report(Some(&mut visit), &report);
+            for _ in 1..polls {
+                visit.set_live_service(service);
+                service = visit.take_live_service().unwrap();
+            }
+            held(Some(&mut visit), &mut service, "m".into());
+            if launched {
+                begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+            } else {
+                service.match_returned((None, None, None), now);
+            }
+            service.poll_cleanup(now);
+            input.try_iter().find_map(|request| match request {
+                http::Request::Command {
+                    operation: "finish",
+                    payload,
+                    ..
+                } => Some(payload["network_quality"]["outcome"]["failure"].clone()),
+                _ => None,
+            })
+        };
+        for launched in [true, false] {
+            assert_eq!(failure(launched, false, 1), Some(json!("load_rules")));
+            assert_eq!(failure(launched, false, 2), Some(json!(null)));
+        }
+        assert_eq!(failure(true, true, 1), None);
     }
 }

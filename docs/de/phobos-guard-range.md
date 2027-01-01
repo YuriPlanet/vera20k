@@ -28,8 +28,6 @@ Quelle: Phobos ersetzt `TechnoClass::GetGuardRange @ 0x00707E60` durch einen Hoo
 - `rules/object_type/reader.rs` — die beiden Phobos-Lesungen, einschließlich der `<default>`-, `none`- und `<none>`-Löschung für `AreaGuardRange`.
 - `rules/ini_value.rs` — `read_phobos_nullable_leptons`, der `Nullable<Leptons>`-Leser und seine `ReadDouble`/F2I-Umwandlung.
 - `rules/ruleset/config_hash.rs` — die nicht standardmäßigen Typwerte im Phobos-Konfigurationshash.
-- `sim/combat/threat_range.rs` — `guard_range_leptons` (Überschreibung und Nullentscheidung), `guard_weapon_range` (wählt die Waffen-Fallback-Form nach dem Schalter), `stock_guard_weapon_range`/`turret_guard_weapon_range` (die native größere von Slot 0/1 und der Phobos-Stromturm) und `threat_range_leptons` (Verdopplung, Patrouillenuntergrenze und Obergrenze).
+- `sim/combat/threat_range.rs` — `guard_range_leptons` (Überschreibung und Nullentscheidung), `guard_weapon_range` (wählt die Waffen-Fallback-Form nach dem Schalter), `stock_guard_weapon_range`/`turret_guard_weapon_range` (die native größere von Slot 0/1, Phobos' Stromturm und `GetMultiWeaponRange` über die `MultiWeapon.SelectCount`-Slots bei `0x6F90DE`) und `threat_range_leptons` (Verdopplung, Patrouillenuntergrenze und Obergrenze).
 - `sim/combat/greatest_threat.rs` — entscheidet anhand desselben effektiven Wachwerts, ob die live Waffenreichweiten gelesen werden müssen; der Phobos-Zieltyp `AreaThreats` fragt denselben Besitzer nach `GetGuardRange(1)`.
 - `sim/world/techno_ai/foot_patrol.rs` — Patrouille übergibt ihren Auftrag an denselben Reichweitenbesitzer.
-
-Der `MultiWeapon`-Waffen-Fallback von Phobos nimmt bei einem Typ *ohne* Mehrfachtürme die größte der `MultiWeapon.SelectCount` Slots, und dasselbe Maximum ersetzt bei `0x6F90DE` die Nullradius-Suchgrenze (`sim/combat/threat_range.rs`, [MultiWeapon](phobos-multiweapon.md)).

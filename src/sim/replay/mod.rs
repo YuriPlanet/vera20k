@@ -84,6 +84,31 @@ mod tests {
     use crate::sim::world::Simulation;
 
     #[test]
+    fn diagnostic_replay_metadata_is_optional_and_round_trips() {
+        let mut log = ReplayLog::new(ReplayHeader {
+            pixel_conversion_bounds: Default::default(),
+            version: REPLAY_VERSION,
+            tick_hz: 45,
+            seed: 7,
+            map_name: "Test.map".to_owned(),
+            rules_hash: 17,
+        });
+        let old = serde_json::to_vec(&log).unwrap();
+        assert!(!String::from_utf8_lossy(&old).contains("metadata"));
+        assert_eq!(ReplayLog::decode_json(&old).unwrap().metadata, None);
+        for commit in [None, Some("abc123".to_owned())] {
+            log.metadata = Some(ReplayMetadata {
+                game_version: "0.5.4".to_owned(),
+                vera20k_commit: commit,
+            });
+            let bytes = serde_json::to_vec(&log).unwrap();
+            let decoded = ReplayLog::decode_json(&bytes).unwrap();
+            assert_eq!(decoded.metadata, log.metadata);
+            assert_eq!(decoded.header.rules_hash, 17);
+        }
+    }
+
+    #[test]
     fn obsolete_diagnostic_replay_versions_are_rejected_before_startup_decode() {
         // Version 6 predates the per-building superweapon launch (0x35).
         let old_log = br#"{"header":{"version":6},"startup":{"version":6},"ticks":[]}"#;
@@ -110,6 +135,45 @@ mod tests {
     }
 
     use crate::sim::command::Command;
+
+    /// VERA AI and the modules give their orders with the command dispatch,
+    /// which a LAN match runs on its send frames only. So does its playback,
+    /// at the rate the match had on that frame.
+    #[test]
+    fn playback_keeps_a_lan_matchs_command_frames() {
+        use crate::sim::world::{NetworkCommandBoundary, NetworkQueueContext, NetworkQueuePass};
+        let dispatched = |sim: &mut Simulation, every_frame_network| {
+            let mut playback = ReplayNetworkBoundary {
+                checksum: Default::default(),
+                every_frame_network,
+            };
+            let mut pass = |frame| {
+                let context = NetworkQueueContext { frame, checksum: 0 };
+                playback
+                    .exchange_commands(context, &mut sim.network_command_queues())
+                    .unwrap()
+            };
+            pass(1)?;
+            let frames = (0..=12).filter(|&frame| match pass(frame) {
+                Some(NetworkQueuePass::Dispatch) => true,
+                Some(NetworkQueuePass::SkipDispatch) => false,
+                other => panic!("{other:?}"),
+            });
+            Some(frames.collect::<Vec<u32>>())
+        };
+        let mut sim = Simulation::with_seed(7);
+        assert_eq!(dispatched(&mut sim, false), None, "an offline match");
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        sim.install_network_timing(10);
+        for (rate, frames) in [(5, vec![5, 10]), (3, vec![3, 6, 9, 12])] {
+            let rate = std::num::NonZeroU8::new(rate).unwrap();
+            sim.network_command_queues().install_timing(0, rate, [0, 1]);
+            assert_eq!(dispatched(&mut sim, false), Some(frames));
+        }
+        // An online room's relay orders every frame, whatever the timing.
+        assert_eq!(dispatched(&mut sim, true), Some((1..=12).collect()));
+    }
 
     #[test]
     fn native_frame_layout_and_unknown_command_bytes_round_trip() {

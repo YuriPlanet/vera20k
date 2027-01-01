@@ -27,7 +27,7 @@ fn takes_allied_building_arm(
     config: &vision::VisionConfig,
 ) -> bool {
     crate::sim::world::Simulation::in_ally_bracket_walk(status)
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && entity.owner() != viewer
         && vision::reveal_admits(alliances, entity.owner(), viewer, config, interner)
 }
@@ -376,7 +376,9 @@ pub(in crate::sim::world) fn update_initial_house_sight(
     context: UninitContext<'_>,
 ) {
     let represented_view = if session.execution_topology().is_lockstep() {
-        houses.get(&owner).is_some_and(|house| house.is_human())
+        houses
+            .get(&owner)
+            .is_some_and(|house| house.is_player_seat())
     } else {
         session.current_house() == Some(owner)
     };
@@ -490,7 +492,7 @@ pub(super) fn walk_map_sight(
         let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             continue;
         };
-        let structure = entity.category() == EntityCategory::Structure;
+        let structure = entity.category().is_structure();
         if !crate::sim::world::Simulation::in_ally_bracket_walk(status)
             || (skip_buildings && structure)
         {
@@ -501,7 +503,11 @@ pub(super) fn walk_map_sight(
         // player's when it counts the owner a human player.
         let owner = entity.owner();
         let human_viewer = if network {
-            Some(owner).filter(|owner| houses.get(owner).is_some_and(|house| house.is_human()))
+            Some(owner).filter(|owner| {
+                houses
+                    .get(owner)
+                    .is_some_and(|house| house.is_player_seat())
+            })
         } else {
             current.filter(|_| house_is_human_player(session, &*houses, owner))
         }

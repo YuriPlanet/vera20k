@@ -227,6 +227,8 @@ enum Owner {
     /// The engine's and the mod's `veraui.ini`.
     Engine,
     Mod,
+    /// Stacked Multi-Mod `ui.wasm` layer (`Origin::External(100 + k)`).
+    ModLayer(u8),
     Map,
     /// The local player's co-pilot module (`Copilots/<name>.wasm`).
     Player,
@@ -236,26 +238,37 @@ impl Owner {
     fn of(origin: Origin) -> Self {
         match origin {
             MOD_MODULE => Owner::Mod,
+            Origin::External(n) if (100..132).contains(&n) => Owner::ModLayer((n - 100) as u8),
             MAP_MODULE | MAP_LAYOUT => Owner::Map,
             PLAYER_MODULE => Owner::Player,
             _ => Owner::Engine,
         }
     }
 
-    fn source(source: Source) -> Self {
-        match source {
-            Source::Mod => Owner::Mod,
-            Source::Map => Owner::Map,
-            Source::Player => Owner::Player,
+    fn for_slot_origin(origin: super::SlotOrigin) -> Self {
+        match origin {
+            super::SlotOrigin::Mod(0) => Owner::Mod,
+            super::SlotOrigin::Mod(k) => Owner::ModLayer(k),
+            super::SlotOrigin::Map => Owner::Map,
+            super::SlotOrigin::Player => Owner::Player,
         }
+    }
+
+    #[cfg(test)]
+    fn source(source: Source) -> Self {
+        Self::for_slot_origin(super::SlotOrigin::of_source(source))
     }
 }
 
-fn module_origin(source: Source) -> Origin {
-    match source {
-        Source::Mod => MOD_MODULE,
-        Source::Map => MAP_MODULE,
-        Source::Player => PLAYER_MODULE,
+fn slot_origin_of(origin: Origin) -> Option<super::SlotOrigin> {
+    match origin {
+        MOD_MODULE => Some(super::SlotOrigin::Mod(0)),
+        Origin::External(n) if (100..132).contains(&n) => {
+            Some(super::SlotOrigin::Mod((n - 100) as u8))
+        }
+        MAP_MODULE => Some(super::SlotOrigin::Map),
+        PLAYER_MODULE => Some(super::SlotOrigin::Player),
+        _ => None,
     }
 }
 
@@ -518,7 +531,7 @@ impl Record {
                 Box::new(Attached {
                     visible: true,
                     restyle: match owner {
-                        Owner::Mod => DecorationRestyle::Always,
+                        Owner::Mod | Owner::ModLayer(_) => DecorationRestyle::Always,
                         Owner::Map => DecorationRestyle::MapFull,
                         Owner::Player | Owner::Engine => DecorationRestyle::Never,
                     },
@@ -657,15 +670,14 @@ pub(crate) struct UiTree {
     /// The node handles given to the modules; [`UiTree::find`] gives an
     /// engine node one the first time a module finds it.
     table: Table,
-    /// The nodes each module made, by `Source as usize`.
-    made: [usize; Source::COUNT],
-    /// Pending client UI events partitioned by destination `Source as usize` so
-    /// `Source::Player` never receives Mod/Map/Engine node events and Mod/Map
-    /// never receive `Source::Player` node events.
-    events: [Vec<ClientEvent>; Source::COUNT],
+    /// The nodes each slot origin made.
+    made: BTreeMap<super::SlotOrigin, usize>,
+    /// Pending client UI events partitioned by destination slot origin so
+    /// `Source::Player` and stacked `Mod(k)` layers stay isolated.
+    events: BTreeMap<super::SlotOrigin, Vec<ClientEvent>>,
     cursor: Cursor,
-    /// Each module's `CaptureMapClick`, by `Source as usize`.
-    capture: [bool; Source::COUNT],
+    /// Each slot origin's `CaptureMapClick`.
+    capture: BTreeMap<super::SlotOrigin, bool>,
     hovered: Option<NodeId>,
     /// The commands the map's buttons gave since the last take.
     commands: Vec<String>,
@@ -695,6 +707,9 @@ pub(crate) struct UiTree {
     /// node slice out of the non-host share without shrinking mod/map limits
     /// in matches without a co-pilot.
     player_loaded: bool,
+    /// Active stacked Multi-Mod `ui.wasm` layer indices (`k >= 1`) that receive
+    /// `Owner::Engine` and `MAP_CLICK` events.
+    active_mod_layers: Vec<u8>,
 }
 
 /// How one of the tree's buttons looks now ([`UiTree::button_look`]).
@@ -718,10 +733,10 @@ impl UiTree {
     pub(crate) fn new() -> Self {
         Self {
             table: Table::default(),
-            made: [0; Source::COUNT],
-            events: std::array::from_fn(|_| Vec::new()),
+            made: BTreeMap::new(),
+            events: BTreeMap::new(),
             cursor: Cursor::default(),
-            capture: [false; Source::COUNT],
+            capture: BTreeMap::new(),
             hovered: None,
             commands: Vec::new(),
             pointed: None,
@@ -733,6 +748,7 @@ impl UiTree {
             attached: 0,
             now_ms: 0,
             player_loaded: false,
+            active_mod_layers: Vec::new(),
         }
     }
 
@@ -877,6 +893,7 @@ impl UiTree {
     }
 
     /// `client_node_create`.
+    #[cfg(test)]
     pub(crate) fn create(
         &mut self,
         gui: &mut Gui,
@@ -886,6 +903,26 @@ impl UiTree {
         parent: i64,
         init: &[NodeInit],
     ) -> Result<(i64, Status), Invalid> {
+        self.create_for_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            map_ui,
+            kind,
+            parent,
+            init,
+        )
+    }
+
+    pub(crate) fn create_for_origin(
+        &mut self,
+        gui: &mut Gui,
+        slot_origin: super::SlotOrigin,
+        map_ui: MapUi,
+        kind: i32,
+        parent: i64,
+        init: &[NodeInit],
+    ) -> Result<(i64, Status), Invalid> {
+        let source = slot_origin.abi_source();
         let kind = match Kind::created(kind)? {
             Ok(kind) => kind,
             Err(status) => return Ok((0, status)),
@@ -893,10 +930,10 @@ impl UiTree {
         if source == Source::Map && map_ui == MapUi::No {
             return Ok((0, Status::Refused));
         }
-        if self.made[source as usize] >= self.cap(gui, source) {
+        if self.made.get(&slot_origin).copied().unwrap_or(0) >= self.cap(gui, source) {
             return Ok((0, Status::Refused));
         }
-        let origin = module_origin(source);
+        let origin = slot_origin.gui_origin();
         if kind.attached() && parent != 0 {
             return Ok((0, Status::Refused));
         }
@@ -937,10 +974,10 @@ impl UiTree {
         let serial = self.table.add(Record::new(
             node,
             kind,
-            Owner::source(source),
+            Owner::for_slot_origin(slot_origin),
             !kind.attached(),
         ));
-        self.made[source as usize] += 1;
+        *self.made.entry(slot_origin).or_insert(0) += 1;
         for value in init {
             if source == Source::Player {
                 match node_prop(value.prop) {
@@ -1009,8 +1046,9 @@ impl UiTree {
             if let Some(serial) = table.by_node.get(&id).copied() {
                 table.forget(serial);
             }
-            if let Some(source) = made_by(gui, id) {
-                let made = &mut self.made[source as usize];
+            if let Some(origin) = gui.origin(id).ok().and_then(slot_origin_of)
+                && let Some(made) = self.made.get_mut(&origin)
+            {
                 *made = made.saturating_sub(1);
             }
             if self.hovered == Some(id) {
@@ -1037,11 +1075,31 @@ impl UiTree {
     /// nodes); for player co-pilots, only their own nodes. Among one source's
     /// nodes, the first made. A `veraui.ini` or `[VeraUI]` part is named by
     /// its part name, a module's node by the `Name` it gave it ([`name`]).
+    /// Record active stacked Multi-Mod `ui.wasm` layer indices (`k >= 1`).
+    pub(crate) fn set_active_mod_layers(&mut self, layers: Vec<u8>) {
+        self.active_mod_layers = layers;
+    }
+
+    #[cfg(test)]
     pub(crate) fn find(&mut self, gui: &Gui, source: Source, name: &str) -> (i64, Status) {
-        let order: &[Owner] = match source {
-            Source::Player => &[Owner::Player],
-            Source::Mod => &[Owner::Mod, Owner::Engine, Owner::Map],
-            Source::Map => &[Owner::Map, Owner::Engine, Owner::Mod],
+        self.find_for_origin(gui, super::SlotOrigin::of_source(source), name)
+    }
+
+    pub(crate) fn find_for_origin(
+        &mut self,
+        gui: &Gui,
+        slot_origin: super::SlotOrigin,
+        name: &str,
+    ) -> (i64, Status) {
+        let storage: [Owner; 3];
+        let order: &[Owner] = match slot_origin {
+            super::SlotOrigin::Player => &[Owner::Player],
+            super::SlotOrigin::Mod(0) => &[Owner::Mod, Owner::Engine, Owner::Map],
+            super::SlotOrigin::Mod(k) => {
+                storage = [Owner::ModLayer(k), Owner::Engine, Owner::Map];
+                &storage
+            }
+            super::SlotOrigin::Map => &[Owner::Map, Owner::Engine, Owner::Mod],
         };
         let table = &mut self.table;
         for &owner in order {
@@ -1049,7 +1107,7 @@ impl UiTree {
                 Owner::Engine => [Origin::Host, Origin::Layout, Origin::Player]
                     .into_iter()
                     .find_map(|origin| gui.find_by(origin, name)),
-                Owner::Mod | Owner::Map | Owner::Player => table
+                Owner::Mod | Owner::ModLayer(_) | Owner::Map | Owner::Player => table
                     .records
                     .values()
                     .filter(|record| record.owner == owner)
@@ -1084,6 +1142,7 @@ impl UiTree {
 
     /// [`Self::get`] with the picture files `pictures` the nodes' `ArtFrame`
     /// and `ArtFrames` read (none: a node shows its first of none).
+    #[cfg(test)]
     pub(crate) fn get_with(
         &self,
         gui: &Gui,
@@ -1092,6 +1151,24 @@ impl UiTree {
         prop: i32,
         pictures: Option<&UiPictures>,
     ) -> Result<(i64, Status), Invalid> {
+        self.get_with_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            reference,
+            prop,
+            pictures,
+        )
+    }
+
+    pub(crate) fn get_with_origin(
+        &self,
+        gui: &Gui,
+        slot_origin: super::SlotOrigin,
+        reference: i64,
+        prop: i32,
+        pictures: Option<&UiPictures>,
+    ) -> Result<(i64, Status), Invalid> {
+        let source = slot_origin.abi_source();
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor) => {
@@ -1099,7 +1176,9 @@ impl UiTree {
                     Some(CursorProp::X) => i64::from(self.cursor.x),
                     Some(CursorProp::Y) => i64::from(self.cursor.y),
                     Some(CursorProp::Cell) => self.cursor.cell.map_or(0, cell_ref),
-                    Some(CursorProp::CaptureMapClick) => i64::from(self.capture[source as usize]),
+                    Some(CursorProp::CaptureMapClick) => {
+                        i64::from(self.capture.get(&slot_origin).copied().unwrap_or(false))
+                    }
                     None => return Ok((0, Status::Unsupported)),
                 };
                 return Ok((value, Status::Ok));
@@ -1199,6 +1278,7 @@ impl UiTree {
         clippy::too_many_arguments,
         reason = "set's, and the pictures it reads"
     )]
+    #[cfg(test)]
     pub(crate) fn set_with(
         &mut self,
         gui: &mut Gui,
@@ -1209,6 +1289,32 @@ impl UiTree {
         value: i64,
         pictures: Option<&UiPictures>,
     ) -> Result<Status, Invalid> {
+        self.set_with_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            map_ui,
+            reference,
+            prop,
+            value,
+            pictures,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "set's, and the pictures it reads"
+    )]
+    pub(crate) fn set_with_origin(
+        &mut self,
+        gui: &mut Gui,
+        slot_origin: super::SlotOrigin,
+        map_ui: MapUi,
+        reference: i64,
+        prop: i32,
+        value: i64,
+        pictures: Option<&UiPictures>,
+    ) -> Result<Status, Invalid> {
+        let source = slot_origin.abi_source();
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor) => {
@@ -1217,7 +1323,7 @@ impl UiTree {
                         Status::Refused
                     }
                     Some(CursorProp::CaptureMapClick) => {
-                        self.capture[source as usize] = value != 0;
+                        self.capture.insert(slot_origin, value != 0);
                         Status::Ok
                     }
                     // Read only.
@@ -1419,6 +1525,7 @@ impl UiTree {
 
     /// `client_set_bytes` on a node: `Name` (see [`name`]), `Label`, `Art`,
     /// `Items` (one entry a line), `ItemTooltips`.
+    #[cfg(test)]
     pub(crate) fn set_bytes(
         &mut self,
         gui: &mut Gui,
@@ -1428,6 +1535,26 @@ impl UiTree {
         prop: i32,
         bytes: &[u8],
     ) -> Result<Status, Invalid> {
+        self.set_bytes_for_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            map_ui,
+            reference,
+            prop,
+            bytes,
+        )
+    }
+
+    pub(crate) fn set_bytes_for_origin(
+        &mut self,
+        gui: &mut Gui,
+        slot_origin: super::SlotOrigin,
+        map_ui: MapUi,
+        reference: i64,
+        prop: i32,
+        bytes: &[u8],
+    ) -> Result<Status, Invalid> {
+        let source = slot_origin.abi_source();
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor | Target::OtherGlobal) => {
@@ -1447,7 +1574,7 @@ impl UiTree {
             return Ok(Status::Refused);
         }
         if prop == Some(NodeProp::Name) {
-            return Ok(name(gui, table, source, serial, text));
+            return Ok(name_for_origin(gui, table, slot_origin, serial, text));
         }
         let Some(record) = table.records.get_mut(&serial) else {
             return Ok(Status::Gone);
@@ -1540,8 +1667,17 @@ impl UiTree {
     /// one of its nodes (for the mod also the engine's and its
     /// `veraui.ini` parts), or a `MapClick` while it captures map clicks.
     /// Player co-pilots (`Source::Player`) never receive input-order exemptions.
+    #[cfg(test)]
     pub(crate) fn module_input(&self, source: Source, event: &ClientEvent) -> bool {
-        if source == Source::Player {
+        self.module_input_for_origin(super::SlotOrigin::of_source(source), event)
+    }
+
+    pub(crate) fn module_input_for_origin(
+        &self,
+        origin: super::SlotOrigin,
+        event: &ClientEvent,
+    ) -> bool {
+        if origin.is_player() {
             return false;
         }
         match event.kind {
@@ -1550,27 +1686,40 @@ impl UiTree {
                 self.table
                     .records
                     .get(&serial)
-                    .is_some_and(|record| match source {
-                        Source::Mod => matches!(record.owner, Owner::Mod | Owner::Engine),
-                        Source::Map => record.owner == Owner::Map,
-                        Source::Player => false,
+                    .is_some_and(|record| match origin {
+                        super::SlotOrigin::Mod(0) => {
+                            matches!(record.owner, Owner::Mod | Owner::Engine)
+                        }
+                        super::SlotOrigin::Mod(k) => record.owner == Owner::ModLayer(k),
+                        super::SlotOrigin::Map => record.owner == Owner::Map,
+                        super::SlotOrigin::Player => false,
                     })
             }
-            client_event::MAP_CLICK => self.capture[source as usize],
+            client_event::MAP_CLICK => self.capture.get(&origin).copied().unwrap_or(false),
             _ => false,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn remove_source(&mut self, gui: &mut Gui, source: Source) {
+        self.remove_origin_slot(gui, super::SlotOrigin::of_source(source));
+    }
+
+    pub(crate) fn remove_origin_slot(&mut self, gui: &mut Gui, origin: super::SlotOrigin) {
         self.attached += 1;
-        gui.remove_origin(module_origin(source));
+        gui.remove_origin(origin.gui_origin());
         self.table.prune(gui);
         self.drop_lost_drag(gui);
-        self.made[source as usize] = 0;
-        self.capture[source as usize] = false;
-        self.events[source as usize].clear();
-        if source == Source::Player {
+        self.made.remove(&origin);
+        self.capture.remove(&origin);
+        self.events.remove(&origin);
+        if origin.is_player() {
             self.player_loaded = false;
+        }
+        if let super::SlotOrigin::Mod(k) = origin
+            && k > 0
+        {
+            self.active_mod_layers.retain(|&layer| layer != k);
         }
         if self
             .hovered
@@ -1662,15 +1811,23 @@ impl UiTree {
 
     /// The frame's `Click`, `Hover`, `Dismiss`, `ArtEnded`, and `MapClick`
     /// events, partitioned per destination source.
+    #[cfg(test)]
     pub(crate) fn take_events(&mut self) -> [Vec<ClientEvent>; Source::COUNT] {
+        let mut by_origin = self.take_events_by_origin();
+        [
+            by_origin.remove(&super::SlotOrigin::Mod(0)).unwrap_or_default(),
+            by_origin.remove(&super::SlotOrigin::Map).unwrap_or_default(),
+            by_origin.remove(&super::SlotOrigin::Player).unwrap_or_default(),
+        ]
+    }
+
+    pub(crate) fn take_events_by_origin(&mut self) -> BTreeMap<super::SlotOrigin, Vec<ClientEvent>> {
         std::mem::take(&mut self.events)
     }
 
     /// Drops queued tree events when no client Wasm slots are loaded.
     pub(crate) fn clear_events(&mut self) {
-        for queue in &mut self.events {
-            queue.clear();
-        }
+        self.events.clear();
     }
 
     /// The `Command=`s of the map's buttons clicked since the last take, for
@@ -1696,14 +1853,43 @@ impl UiTree {
     }
 
     fn push_for(&mut self, source: Source, kind: i32, reference: i64, value: i32) {
-        self.events[source as usize].push(event(kind, reference, -1, value));
+        self.push_for_origin(super::SlotOrigin::of_source(source), kind, reference, value);
+    }
+
+    fn push_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
+        kind: i32,
+        reference: i64,
+        value: i32,
+    ) {
+        self.events
+            .entry(origin)
+            .or_default()
+            .push(event(kind, reference, -1, value));
     }
 
     /// Routes node-scoped UI events (`Click`, `Hover`, `Dismiss`, `ArtEnded`,
     /// the drags') to the [`listeners`] of the node's `owner`.
     fn push_node_event(&mut self, owner: Owner, kind: i32, serial: u64, value: i32) {
-        for &source in listeners(owner) {
-            self.push_for(source, kind, handle(serial), value);
+        match owner {
+            Owner::ModLayer(k) => {
+                self.push_for_origin(super::SlotOrigin::Mod(k), kind, handle(serial), value);
+            }
+            Owner::Engine => {
+                for &source in listeners(Owner::Engine) {
+                    self.push_for(source, kind, handle(serial), value);
+                }
+                let layers = self.active_mod_layers.clone();
+                for k in layers {
+                    self.push_for_origin(super::SlotOrigin::Mod(k), kind, handle(serial), value);
+                }
+            }
+            other => {
+                for &source in listeners(other) {
+                    self.push_for(source, kind, handle(serial), value);
+                }
+            }
         }
     }
 
@@ -1713,8 +1899,9 @@ impl UiTree {
     /// fill the frame's events.
     fn push_drag(&mut self, drag: Drag, kind: i32, (x, y): (i32, i32)) {
         let told = event(kind, handle(drag.serial), x, y);
-        for &source in listeners(drag.owner) {
-            let queue = &mut self.events[source as usize];
+        let push_one = |events: &mut BTreeMap<super::SlotOrigin, Vec<ClientEvent>>,
+                        origin: super::SlotOrigin| {
+            let queue = events.entry(origin).or_default();
             match queue.last_mut() {
                 Some(last)
                     if kind == client_event::DRAG_MOVED
@@ -1724,6 +1911,22 @@ impl UiTree {
                     *last = told.clone();
                 }
                 _ => queue.push(told.clone()),
+            }
+        };
+        match drag.owner {
+            Owner::ModLayer(k) => push_one(&mut self.events, super::SlotOrigin::Mod(k)),
+            Owner::Engine => {
+                for &source in listeners(Owner::Engine) {
+                    push_one(&mut self.events, super::SlotOrigin::of_source(source));
+                }
+                for &k in &self.active_mod_layers {
+                    push_one(&mut self.events, super::SlotOrigin::Mod(k));
+                }
+            }
+            other => {
+                for &source in listeners(other) {
+                    push_one(&mut self.events, super::SlotOrigin::of_source(source));
+                }
             }
         }
     }
@@ -1937,8 +2140,17 @@ impl UiTree {
         if !handled && let Some(cell) = cell {
             let reference = cell_ref(cell);
             let button = i32::from(button);
-            let captured = self.capture.contains(&true);
+            let captured = self.capture.values().copied().any(|on| on);
             self.push_for(Source::Mod, client_event::MAP_CLICK, reference, button);
+            let layers = self.active_mod_layers.clone();
+            for k in layers {
+                self.push_for_origin(
+                    super::SlotOrigin::Mod(k),
+                    client_event::MAP_CLICK,
+                    reference,
+                    button,
+                );
+            }
             self.push_for(Source::Map, client_event::MAP_CLICK, reference, button);
             if !captured {
                 self.push_for(Source::Player, client_event::MAP_CLICK, reference, button);
@@ -2247,16 +2459,25 @@ impl UiTree {
 /// name taken, or a node of the engine, of `veraui.ini` or of the other
 /// module: `Refused`. `veraui.ini` and `[VeraUI]` parts keep their part
 /// names, read only.
-fn name(gui: &mut Gui, table: &Table, source: Source, serial: u64, text: &str) -> Status {
+fn name_for_origin(
+    gui: &mut Gui,
+    table: &Table,
+    slot_origin: super::SlotOrigin,
+    serial: u64,
+    text: &str,
+) -> Status {
     let Some(record) = table.records.get(&serial) else {
         return Status::Gone;
     };
     let node = record.node;
     let named = |node: NodeId| matches!(gui.get(node, Prop::Name), Ok(Some(Value::Text(_))));
-    if text.is_empty() || made_by(gui, node) != Some(source) || named(node) {
+    let node_origin = gui.origin(node).ok().and_then(slot_origin_of);
+    let owned_here = node_origin == Some(slot_origin)
+        || (slot_origin == super::SlotOrigin::Map && gui.origin(node) == Ok(MAP_LAYOUT));
+    if text.is_empty() || !owned_here || named(node) {
         return Status::Refused;
     }
-    let own = Owner::source(source);
+    let own = Owner::for_slot_origin(slot_origin);
     let taken = table.records.values().any(|other| {
         other.owner == own
             && matches!(
@@ -2295,7 +2516,9 @@ fn takes_press(gui: &Gui, record: &Record) -> bool {
 fn listeners(owner: Owner) -> &'static [Source] {
     match owner {
         Owner::Player => &[Source::Player],
-        Owner::Engine | Owner::Mod | Owner::Map => &[Source::Mod, Source::Map],
+        Owner::Engine | Owner::Mod | Owner::ModLayer(_) | Owner::Map => {
+            &[Source::Mod, Source::Map]
+        }
     }
 }
 
@@ -2312,9 +2535,11 @@ fn event(kind: i32, reference: i64, id: i32, value: i32) -> ClientEvent {
 }
 
 /// The module whose node `node` is.
+#[cfg(test)]
 fn made_by(gui: &Gui, node: NodeId) -> Option<Source> {
     match gui.origin(node) {
         Ok(MOD_MODULE) => Some(Source::Mod),
+        Ok(Origin::External(n)) if (100..132).contains(&n) => Some(Source::Mod),
         Ok(MAP_MODULE) => Some(Source::Map),
         Ok(PLAYER_MODULE) => Some(Source::Player),
         _ => None,
@@ -2632,7 +2857,7 @@ mod tests {
             tree.get(&gui, Source::Mod, button, prop("X")).unwrap(),
             (0, Status::Gone)
         );
-        assert_eq!(tree.made, [0, 0, 0]);
+        assert_eq!(tree.made.values().sum::<usize>(), 0);
         // A cameo grid is the layout's alone; an unknown kind is invalid.
         assert_eq!(
             tree.create(
@@ -3335,7 +3560,7 @@ mod tests {
             .unwrap(),
             (0, Status::Refused)
         );
-        assert_eq!(tree.made[Source::Player as usize], 0);
+        assert_eq!(tree.made.get(&super::super::SlotOrigin::Player).copied().unwrap_or(0), 0);
         assert_eq!(
             tree.create(
                 &mut gui,
@@ -3348,7 +3573,7 @@ mod tests {
             .unwrap(),
             (0, Status::Refused)
         );
-        assert_eq!(tree.made[Source::Player as usize], 0);
+        assert_eq!(tree.made.get(&super::super::SlotOrigin::Player).copied().unwrap_or(0), 0);
 
         // Invalid init property for Player rolls back the created node and `made` count.
         assert!(
@@ -3362,7 +3587,7 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(tree.made[Source::Player as usize], 0);
+        assert_eq!(tree.made.get(&super::super::SlotOrigin::Player).copied().unwrap_or(0), 0);
         assert!(gui.roots(Layer::Overlay).is_empty());
         assert!(tree.table.records.is_empty());
 

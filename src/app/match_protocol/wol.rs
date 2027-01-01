@@ -72,6 +72,10 @@ pub struct WolLoginAccepted {
     /// VERA: the lobby takes the host's Auto-ready in a room's options
     /// (`auto_ready_option`, docs/en/lobby-protocol.md "Auto-ready").
     pub auto_ready_option: bool,
+    /// VERA: the lobby takes Computer Takeover in a room's options, and lets
+    /// a player who left such a match back into it (`computer_takeover`,
+    /// docs/en/lobby-protocol.md "Computer Takeover").
+    pub computer_takeover: bool,
     /// VERA: the lobby turns the in-match chat box on in its matches
     /// (`chat_box`, docs/en/lobby-protocol.md "Chat box").
     pub chat_box: bool,
