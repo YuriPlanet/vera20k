@@ -83,8 +83,6 @@ fn amphibious_runner(p: &Profile) -> bool {
         && super::super::production::crosses_water(p)
 }
 
-/// A remote pickup is a reason to unlock a collector independently
-/// of the fleet's target. Check the real vehicle and factory coastline.
 // A map can place or spawn crates even when random crates are disabled.
 // Existing units can collect them. Only budget special recruits for a
 // game that replenishes crates.
@@ -96,6 +94,8 @@ fn recruitment_targets(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
     }
 }
 
+/// A remote pickup is a reason to unlock a collector independently
+/// of the fleet's target. Check the real vehicle and factory coastline.
 pub(crate) fn remote_pickups(
     sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, ty: InternedId,
 ) -> usize {
