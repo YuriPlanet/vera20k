@@ -945,6 +945,9 @@ pub struct ReceiverRun<'a> {
     /// The projectile whose detonation is being committed, for Wasm module
     /// events only ([`ModuleEvent::hits`]).
     shot: Option<ModuleShot>,
+    /// Test-only hook: deliver one nested receiver's under-attack warning.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) injected_under_attack_ping: Option<(u64, UnderAttackEvent)>,
     effects: FrameEffects<'a>,
 }
 
@@ -1145,6 +1148,15 @@ pub(crate) fn commit_receiver(
 ) -> (DeathEffects, i32) {
     match receiver {
         combat_aoe::AreaDamageReceiver::Entity(event) => {
+            #[cfg(any(test, feature = "test-support"))]
+            if run
+                .injected_under_attack_ping
+                .as_ref()
+                .is_some_and(|(target, _)| *target == event.target_id)
+                && let Some((_, injected)) = run.injected_under_attack_ping.take()
+            {
+                pings.push(injected);
+            }
             let frame =
                 ReceiverFrame::capture(&world.session, &world.debug_tools, &world.receiver_fixture);
             let mut death = DeathEffects::default();
@@ -4812,6 +4824,7 @@ fn apply_detonate_on_all_map_objects(
                 reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
             };
             let commit = commit_projectiles(world, run, &[nested], rules, overlay_registry);
+            #[cfg(any(test, feature = "test-support"))]
             emit.damage_events.extend(commit.damage_events);
             emit.effects.append(commit.effects);
             under_attack_events.extend(commit.under_attack_events);

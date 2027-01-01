@@ -118,6 +118,81 @@ fn detonation(
     }
 }
 
+fn shoot_with_options(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    warhead: &str,
+    source: u64,
+    target: u64,
+    damage: i32,
+    live_projectile_id: Option<u64>,
+    ping_holder: Option<u64>,
+) -> super::LogicProjectileCommit {
+    let detonation = detonation(sim, warhead, source, target, damage);
+    if let Some(projectile_id) = live_projectile_id {
+        sim.projectiles.spawn(
+            projectile_id,
+            crate::sim::projectile::ProjectileSpawn {
+                native_unique_id: 0,
+                line_trail: None,
+                flat: false,
+                source_id: source,
+                origin: detonation.impact,
+                target: detonation.target,
+                initial_target_position: detonation.impact,
+                payload: detonation.payload,
+                speed_leptons_per_frame: 0,
+                velocity: crate::sim::projectile::ProjectileVelocity::new(0, 0, 0),
+                trajectory: crate::sim::projectile::ProjectileTrajectory::Straight,
+                guidance: None,
+                visual: crate::sim::projectile::ProjectileVisualState::new(0, 0, 0),
+                arm_frames: 0,
+                fuse_frames: None,
+                ranged_fuse: false,
+                tracks_target: false,
+                target_expiry: crate::sim::projectile::TargetExpiryPolicy::Expire,
+                collision: crate::sim::projectile::ProjectileCollisionPolicy::NONE,
+            },
+        );
+    }
+    let detonation = match live_projectile_id {
+        Some(projectile_id) => ProjectileDetonation {
+            projectile_id,
+            ..detonation
+        },
+        None => detonation,
+    };
+    let mut run = ReceiverRun::default();
+    if let Some(holder) = ping_holder {
+        let (owner, victim_type, rx, ry) = {
+            let (entity, _) = sim
+                .entities()
+                .get_with_status(holder)
+                .expect("nested ping holder");
+            (
+                entity.owner(),
+                entity.type_ref(),
+                entity.position.rx(),
+                entity.position.ry(),
+            )
+        };
+        run.injected_under_attack_ping = Some((
+            holder,
+            crate::sim::combat::UnderAttackEvent {
+                rx,
+                ry,
+                owner,
+                victim_type,
+                own_alert: true,
+                line: crate::sim::combat::UnderAttackLine::OreMiner,
+            },
+        ));
+    }
+    let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
+    run.finish();
+    commit
+}
+
 fn shoot(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -126,11 +201,7 @@ fn shoot(
     target: u64,
     damage: i32,
 ) -> super::LogicProjectileCommit {
-    let detonation = detonation(sim, warhead, source, target, damage);
-    let mut run = ReceiverRun::default();
-    let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
-    run.finish();
-    commit
+    shoot_with_options(sim, rules, warhead, source, target, damage, None, None)
 }
 
 /// Like [`shoot`], but registers a live `Bullet` so detonation hooks that
@@ -144,39 +215,16 @@ fn shoot_live(
     damage: i32,
     projectile_id: u64,
 ) -> super::LogicProjectileCommit {
-    let detonation = detonation(sim, warhead, source, target, damage);
-    sim.projectiles.spawn(
-        projectile_id,
-        crate::sim::projectile::ProjectileSpawn {
-            native_unique_id: 0,
-            line_trail: None,
-            flat: false,
-            source_id: source,
-            origin: detonation.impact,
-            target: detonation.target,
-            initial_target_position: detonation.impact,
-            payload: detonation.payload,
-            speed_leptons_per_frame: 0,
-            velocity: crate::sim::projectile::ProjectileVelocity::new(0, 0, 0),
-            trajectory: crate::sim::projectile::ProjectileTrajectory::Straight,
-            guidance: None,
-            visual: crate::sim::projectile::ProjectileVisualState::new(0, 0, 0),
-            arm_frames: 0,
-            fuse_frames: None,
-            ranged_fuse: false,
-            tracks_target: false,
-            target_expiry: crate::sim::projectile::TargetExpiryPolicy::Expire,
-            collision: crate::sim::projectile::ProjectileCollisionPolicy::NONE,
-        },
-    );
-    let detonation = ProjectileDetonation {
-        projectile_id,
-        ..detonation
-    };
-    let mut run = ReceiverRun::default();
-    let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
-    run.finish();
-    commit
+    shoot_with_options(
+        sim,
+        rules,
+        warhead,
+        source,
+        target,
+        damage,
+        Some(projectile_id),
+        None,
+    )
 }
 
 /// A zero-spread direct `DamageAreaWithTarget` whose collected cell omits
@@ -1727,6 +1775,32 @@ fn phobos_return_warhead_hits_the_firer() {
 }
 
 #[test]
+fn phobos_return_warhead_non_full_keeps_nested_under_attack_pings() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nReturnWarhead=RWH\nReturnWarhead.Damage=10\n\
+         ReturnWarhead.FullDetonation=no\n",
+        "",
+        "[Warheads]\n1=RWH\n[RWH]\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        "Russians",
+    );
+    let (firer_owner, firer_type) = {
+        let entity = sim.entities().get(firer).expect("firer");
+        (entity.owner(), entity.type_ref())
+    };
+    let commit = shoot_with_options(&mut sim, &rules, "WH", firer, target, 0, None, Some(firer));
+    assert!(
+        commit
+            .effects
+            .under_attack_events
+            .iter()
+            .any(|event| event.owner == firer_owner && event.victim_type == firer_type),
+        "non-full ReturnWarhead keeps pings from its nested receiver"
+    );
+}
+
+#[test]
 fn phobos_apply_per_target_off_runs_effects_in_receive_damage() {
     let (mut sim, rules, firer, target) = scene(
         "",
@@ -1791,6 +1865,41 @@ fn phobos_unlimbo_detonate_ignores_an_unrepresented_detonation() {
     assert!(
         status.in_limbo(),
         "a synthetic detonation without a represented bullet does not unlimbo its source"
+    );
+}
+
+#[test]
+fn phobos_unlimbo_detonate_failure_keeps_nested_under_attack_pings() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\nUnlimboDetonate.ForceLocation=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    let (firer_owner, firer_type) = {
+        let entity = sim.entities().get(firer).expect("firer");
+        (entity.owner(), entity.type_ref())
+    };
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    let commit = shoot_with_options(
+        &mut sim,
+        &rules,
+        "WH",
+        firer,
+        target,
+        0,
+        Some(9004),
+        Some(firer),
+    );
+    assert!(
+        commit
+            .effects
+            .under_attack_events
+            .iter()
+            .any(|event| event.owner == firer_owner && event.victim_type == firer_type),
+        "failed UnlimboDetonate self-damage keeps its nested receiver pings"
     );
 }
 
@@ -1890,6 +1999,53 @@ fn phobos_penetrates_transport_damages_eligible_passenger() {
     assert!(
         health(&sim, passenger) < before,
         "PenetratesTransport damages an eligible passenger inside a transport"
+    );
+}
+
+#[test]
+fn phobos_penetrates_transport_keeps_nested_under_attack_pings() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         PenetratesTransport.Level=1\nPenetratesTransport.DamageAll=yes\n\
+         PenetratesTransport.PassThrough=1.0\n",
+        "Passengers=1\nPenetratesTransport.Level=0\n",
+        "[InfantryTypes]\n0=PAX\n[PAX]\nStrength=100\nArmor=none\n\
+         PenetratesTransport.Level=0\n\
+         [CombatDamage]\nPenetratesTransport.Level=0\n",
+        "Russians",
+    );
+    let passenger = sim
+        .spawn_object("PAX", "Russians", 21, 20, 0, &rules)
+        .expect("passenger");
+    let (passenger_owner, passenger_type) = {
+        let entity = sim.entities().get(passenger).expect("passenger");
+        (entity.owner(), entity.type_ref())
+    };
+    let mut cargo = crate::sim::passenger::PassengerCargo::new(1, 0.0);
+    cargo.set_passengers_for_test(vec![passenger]);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    let commit = shoot_with_options(
+        &mut sim,
+        &rules,
+        "WH",
+        firer,
+        target,
+        10,
+        None,
+        Some(passenger),
+    );
+    assert!(
+        commit
+            .effects
+            .under_attack_events
+            .iter()
+            .any(|event| event.owner == passenger_owner && event.victim_type == passenger_type),
+        "PenetratesTransport keeps pings from its nested passenger receiver"
     );
 }
 
