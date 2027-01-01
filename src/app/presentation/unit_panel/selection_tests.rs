@@ -70,6 +70,7 @@ fn fixture() -> Fixture {
         superweapon_sidebar_required_significance: 0,
         software_cursor: None,
         ra2_shell_cursor: None,
+        hide_laser_trail_effects: false,
     });
     let widths: Vec<_> = (32u16..128).map(|c| (c, 6)).collect();
     Fixture {
