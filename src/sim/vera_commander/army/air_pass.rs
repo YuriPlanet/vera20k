@@ -7,15 +7,13 @@ const TRACK_LIMIT: u32 = 450;
 const MISSED: u32 = 2700;
 const ESCAPED: u32 = MISSED / 2;
 
-// Waiting alone does not fix a failed shot at a sentry that simply
-// stepped aside and returned to the same post. A new location or
-// damage to the target can change the odds.
+// Damage can make a partial strike worthwhile, but it does not make a
+// target that dodged at this post any easier to hit on the next pass.
 fn unchanged(miss: &MissedStrike, target: &Seen, frame: u32) -> bool {
-    target.hp >= miss.hp
-        && (frame < miss.retry
-            || miss
-                .escaped_from
-                .is_some_and(|at| distance_sq(at, target.cell) <= 12 * 12))
+    match miss.escaped_from {
+        Some(at) => frame < miss.retry || distance_sq(at, target.cell) <= 12 * 12,
+        None => frame < miss.retry && target.hp >= miss.hp,
+    }
 }
 
 fn record(state: &mut ArmyState, pass: AirPass, frame: u32, delay: u32) {
@@ -201,7 +199,7 @@ pub(in crate::sim::vera_commander) fn shelter(
     orders: &mut Orders<'_>,
     watch: &spy_watch::Watch,
 ) {
-    for &id in &watch.watchers {
+    for (&id, &post) in watch.watchers.iter().zip(&watch.posts) {
         let Some(u) = v.unit(id) else { continue };
         if orders.held(id)
             || u.docked
@@ -215,6 +213,10 @@ pub(in crate::sim::vera_commander) fn shelter(
             && v.frame.saturating_sub(last.frame) < 90
         {
             orders.hold(id);
+            continue;
+        }
+        // Do not let a single chasing jet pull a lookout across the map.
+        if distance_sq(u.cell, post) > 9 * 9 {
             continue;
         }
         let Some(p) = ps

@@ -1314,6 +1314,11 @@ fn air_pass_remembers_a_late_diversion_before_the_pilot_switches_targets() {
     assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 420));
     a.view.seen[0].cell = (19, 12);
     assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 5000));
+    // A scratch from a different fight does not slow an evasive sentry.
+    a.view.seen[0].hp -= 30;
+    a.view.frame += 5000;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame));
     a.view.seen[0].cell = (40, 12);
     assert!(!air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 5000));
     assert!(s.air_passes.is_empty());
