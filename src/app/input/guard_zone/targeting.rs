@@ -239,11 +239,12 @@ fn actor_weapon_against<'r>(
     actor: ActorRef<'r>,
     target_id: u64,
 ) -> Option<&'r WeaponType> {
-    let facts = combat_weapon::attacker_facts_with_gattling_stage(
+    let facts = combat_weapon::attacker_facts_with_drain_target_active(
         actor.entity,
         sim.entities().mission(actor.id).unwrap_or_default(),
         actor.object,
         sim.entities().gattling(actor.id).stage(),
+        sim.entities().drain(actor.id).target().is_some(),
     );
     let target_kind = TargetKind::Entity(target_id);
     if let Some((_, Some(selected))) = combat_weapon::select_weapon_against_in_query(

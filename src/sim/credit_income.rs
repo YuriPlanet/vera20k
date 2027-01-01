@@ -1060,12 +1060,12 @@ pub(crate) fn drain_common_step(
     stable_id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(stable_id) else {
+    let Some((slot, entity)) = substrate.entities.get_in_hot_slot(stable_id) else {
         return;
     };
     let owner = entity.owner();
-    let draining_me = substrate.entities.drain(stable_id).draining_me();
-    let drain_target = substrate.entities.drain(stable_id).target();
+    let draining_me = substrate.entities.drain_at(slot).draining_me();
+    let drain_target = substrate.entities.drain_at(slot).target();
     let type_ref = entity.type_ref();
 
     if let Some(drainer_id) = draining_me
@@ -1166,11 +1166,11 @@ pub(crate) fn drain_unit_ai_step(
     stable_id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(stable_id) else {
+    let Some((slot, entity)) = substrate.entities.get_in_hot_slot(stable_id) else {
         return;
     };
-    let target = substrate.entities.drain(stable_id).target();
-    let anim = substrate.entities.drain(stable_id).anim();
+    let target = substrate.entities.drain_at(slot).target();
+    let anim = substrate.entities.drain_at(slot).anim();
     let rx = entity.position.rx();
     let ry = entity.position.ry();
     if let Some(target) = target

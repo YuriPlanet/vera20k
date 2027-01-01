@@ -570,7 +570,7 @@ fn attack_cursor(
     out_of_range: bool,
 ) -> i32 {
     use crate::sim::combat::combat_weapon::{
-        attacker_facts_with_gattling_stage, get_weapon_against, select_weapon_against_in_query,
+        attacker_facts_with_drain_target_active, get_weapon_against, select_weapon_against_in_query,
     };
     let sim = query.sim;
     let weapon = sim.entities().get_with_hot(actor_id).and_then(|(actor, actor_hot)| {
@@ -579,9 +579,10 @@ fn attack_cursor(
             rules,
             actor,
             object,
-            &attacker_facts_with_gattling_stage(
+            &attacker_facts_with_drain_target_active(
                 actor, actor_hot.mission(), object,
                 sim.entities().gattling(actor_id).stage(),
+                sim.entities().drain(actor_id).target().is_some(),
             ),
             Some(&target),
             sim.entities(),

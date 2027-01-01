@@ -185,11 +185,12 @@ pub(super) fn object_attack_is_admitted(
         rules,
         actor,
         kind,
-        &combat_weapon::attacker_facts_with_gattling_stage(
+        &combat_weapon::attacker_facts_with_drain_target_active(
             actor,
             sim.entities().mission(actor.stable_id()).unwrap_or_default(),
             kind,
             sim.entities().gattling(actor.stable_id()).stage(),
+            sim.entities().drain(actor.stable_id()).target().is_some(),
         ),
         Some(&TargetKind::Entity(target_id)),
         sim.entities(),
@@ -1068,9 +1069,10 @@ pub fn resolved_unit_in_range(
         rules,
         actor,
         object,
-        &crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+        &crate::sim::combat::combat_weapon::attacker_facts_with_drain_target_active(
             actor, actor_hot.mission(), object,
             sim.entities().gattling(actor_id).stage(),
+            sim.entities().drain(actor_id).target().is_some(),
         ),
         selection_target,
         sim.entities(),
