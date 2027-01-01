@@ -213,17 +213,17 @@ pub(super) fn clear(
                 return None;
             }
             let p = ps.get(unit.type_id)?;
-            if p.flies
-                || p.naval
-                || p.speed <= 0
-                || unit.hp < p.hp / 2
-                || !unit_reaches(sim, ps, unit, at, 1)
-            {
+            if p.flies || p.naval || p.speed <= 0 || unit.hp < p.hp / 2 {
                 return None;
             }
             let run = planned_drive(sim, rules, ps, state, unit, at);
             let last = state.orders.get(&unit.id);
-            if run.is_none() && (p.bridge_blow <= 0 || !p.hits_land || p.only_submerged) {
+            if run.is_none()
+                && (p.bridge_blow <= 0
+                    || !p.hits_land
+                    || p.only_submerged
+                    || !unit_reaches(sim, ps, unit, at, 1))
+            {
                 return None;
             }
             let committed = sim.entities().attack_target_of(unit.id)
@@ -275,21 +275,28 @@ pub(super) fn planned_drive(
     unit: &Own,
     at: Cell,
 ) -> Option<(Cell, Cell)> {
-    let mut run = drive(sim, rules, ps, unit, at);
-    let last = state.orders.get(&unit.id);
-    if let Some((a, b)) = run
-        && let Some(order) = last
-        && order.kind == DRIVE_THROUGH
-        && [cell_key(a), cell_key(b)].contains(&order.target)
+    // The vehicle can be on the wall for a tick before the overlay
+    // disappears. Its ordinary zone is invalid there. Preserve the actual
+    // navigation target instead of falling back to a shot under its hull.
+    let last = state
+        .orders
+        .get(&unit.id)
+        .filter(|o| o.kind == DRIVE_THROUGH);
+    if let Some(order) = last
+        && unit.mission == Some(MissionType::Move)
+        && let Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) =
+            sim.entities().get(unit.id)?.navigation.nav_com()
+        && order.target == cell_key((rx, ry))
+        && unit.cell != (rx, ry)
+        && distance_to_way_sq(at, unit.cell, (rx, ry)) <= 1
     {
-        if unit.mission == Some(MissionType::Move) && unit.cell != decode_cell_key(order.target) {
-            run = Some((unit.cell, decode_cell_key(order.target)));
-        } else {
-            run = None;
-        }
+        return Some((unit.cell, (rx, ry)));
     }
-
-    run
+    let (a, b) = drive(sim, rules, ps, unit, at)?;
+    if last.is_some_and(|o| [cell_key(a), cell_key(b)].contains(&o.target)) {
+        return None;
+    }
+    Some((a, b))
 }
 
 pub(super) fn issue(
