@@ -5752,6 +5752,7 @@ fn fill_carriers(
     // nor counts in the odds.
     state.crew_wait.retain(|id, _| view.unit(*id).is_some());
     if barracks {
+        let mut posts = BTreeSet::new();
         for &carrier in free {
             if carrier.docked || crewing.contains(&carrier.id) || !can_board(state, carrier) {
                 continue;
@@ -5802,7 +5803,15 @@ fn fill_carriers(
             }
             if !orders.reserve(carrier.id, Duty::Crew) { continue; }
             if distance_sq(carrier.cell, state.rally) > CREW_RALLY_CELLS * CREW_RALLY_CELLS {
-                orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], state.rally));
+                let post = if tuning.next_gen {
+                    fire_team::crew_post(sim, profiles, state, orders, carrier, &posts)
+                } else {
+                    Some(state.rally)
+                };
+                if let Some(at) = post {
+                    posts.insert(at);
+                    orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], at));
+                }
             }
             crewing.push(carrier.id);
         }

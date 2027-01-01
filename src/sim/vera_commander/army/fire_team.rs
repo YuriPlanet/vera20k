@@ -246,6 +246,58 @@ pub(super) fn waiting(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, u:
             })
 }
 
+// An empty vehicle only needs to come within boarding distance.
+// Stacking moves on the rally cell can leave it with no navigation
+// target for the entire time it waits for a passenger.
+pub(super) fn crew_post(
+    sim: &Simulation,
+    profiles: &Profiles,
+    state: &ArmyState,
+    orders: &Orders<'_>,
+    car: &Own,
+    taken: &BTreeSet<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    let rally = state.rally;
+    if sim.zone_grid().is_none() {
+        return Some(rally);
+    }
+    let free = |at: (u16, u16)| {
+        !taken.contains(&at)
+            && !orders.blocks_ground_cell(at, false)
+            && unit_reaches(sim, profiles, car, at, 0)
+            && sim
+                .occupancy()
+                .get(at.0, at.1)
+                .is_none_or(|c| c.iter_layer(MovementLayer::Ground).next().is_none())
+    };
+    let old = state
+        .orders
+        .get(&car.id)
+        .filter(|o| o.kind == MOVE)
+        .map(|o| decode_cell_key(o.target));
+    if let Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) = sim
+        .entities()
+        .get(car.id)
+        .and_then(|e| e.navigation.nav_com())
+        && old == Some((rx, ry))
+        && distance_sq((rx, ry), rally) <= 9
+        && free((rx, ry))
+    {
+        return old;
+    }
+    (-3i16..=3)
+        .flat_map(|dx| (-3i16..=3).map(move |dy| (dx, dy)))
+        .filter(|&(dx, dy)| dx * dx + dy * dy <= 9)
+        .filter_map(|(dx, dy)| {
+            Some((
+                rally.0.checked_add_signed(dx)?,
+                rally.1.checked_add_signed(dy)?,
+            ))
+        })
+        .filter(|&at| free(at))
+        .min_by_key(|&at| (Some(at) == old, distance_sq(at, car.cell), at))
+}
+
 /// Unit CAN_LOAD rejects a vehicle whose center is over a building,
 /// including walkable factory exits. Keep the same post while approaching.
 pub(super) fn loading_post(
@@ -598,6 +650,54 @@ pub(super) fn overrun(
 #[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_carrier_joins_its_crew_beside_an_occupied_rally_and_keeps_its_route() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = &retail.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        sim.set_input_delay_ticks(0);
+        sim.run_commanders_idle_for_test();
+        let id = sim
+            .spawn_object("FV", "Americans", 50, 68, 0, rules)
+            .unwrap();
+        sim.spawn_object("GGI", "Americans", 46, 36, 0, rules)
+            .unwrap();
+        let owner = sim.interner().get("Americans").unwrap();
+        let ps = Profiles::new(sim.interner(), rules);
+        let mut state = ArmyState::default();
+        state.rally = (46, 36);
+        let mut moves = vec![];
+        for f in 0..600 {
+            if f % 30 == 0 {
+                let view = View::read(&sim, rules, &ps, owner, true, true).unwrap();
+                let car = view.unit(id).unwrap();
+                if distance_sq(car.cell, state.rally) <= 36 {
+                    break;
+                }
+                let mut orders = Orders::new(owner, sim.session().tick(), f);
+                let at = crew_post(&sim, &ps, &state, &orders, car, &BTreeSet::new()).unwrap();
+                assert_ne!(at, state.rally);
+                assert_ne!(
+                    crew_post(&sim, &ps, &state, &orders, car, &BTreeSet::from([at])),
+                    Some(at)
+                );
+                orders.move_to(&mut state, &[car], at);
+                for cmd in orders.into_groups().into_iter().flatten() {
+                    moves.push(at);
+                    assert!(sim.apply_command("Americans", &cmd.payload, Some(rules)));
+                }
+            }
+            sim.advance_tick(&[], Some(rules), None, None, 67);
+        }
+        let v = View::read(&sim, rules, &ps, owner, true, true).unwrap();
+        assert!(distance_sq(v.unit(id).unwrap().cell, state.rally) <= 36);
+        assert_eq!(moves.len(), 1, "{moves:?}");
+    }
 
     #[test]
     fn a_local_loading_post_is_issued_once_per_destination() {
