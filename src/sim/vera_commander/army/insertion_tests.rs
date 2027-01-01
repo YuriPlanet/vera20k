@@ -659,6 +659,9 @@ fn a_raid_can_cross_fire_but_must_survive_the_drop() {
         assert!(route(&damaged, exposed).is_none());
         assert!(route(&damaged, safe).is_some());
     }
+    let walker = p.get(id("ENGINEER")).unwrap();
+    assert!(can_enter(&v, &p, walker, 1, (23, 20), (25, 20)));
+    assert!(!can_enter(&v, &p, walker, 1, (36, 20), (38, 20)));
     let alt = alternate_drop(&sim, rules, &v, &p, &grid, &car, 902, 4, &BTreeMap::new());
     assert_eq!(alt.map(|r| r.0), Some(target.id));
 }

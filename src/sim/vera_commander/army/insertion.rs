@@ -590,6 +590,21 @@ fn drive_to_door(
     best.map(|(_, way)| way)
 }
 
+// Engineers are visible on the last steps. Price the exposed walk
+// separately from the hull and the disguised spy's detector race.
+fn can_enter(v: &View, p: &Profiles, walker: &Profile, hp: i32, exit: Cell, goal: Cell) -> bool {
+    let pace = super::super::harvester_route::frames_per_cell(walker.speed);
+    let steps = isqrt(distance_sq(exit, goal)).max(1);
+    let mut remaining = i64::from(hp) * 100_000;
+    for n in 0..steps {
+        let at = toward(exit, goal, n);
+        let rate = v.contacts().map(|e| exposure(p, e, walker, at, at)).sum::<i64>();
+        remaining = remaining.saturating_sub(rate.saturating_mul(pace));
+        if remaining <= 0 { return false; }
+    }
+    true
+}
+
 // The chosen door can close after boarding. Try other upgrades from the
 // current position before spending the only safe window on the return trip.
 fn alternate_drop(
@@ -1082,14 +1097,19 @@ pub(super) fn manage_raids(
         let rider = v.unit(r.passenger).filter(|u| !u.in_team && !u.docked);
         if let Some(t) = r.released {
             if r.spy {
-                // Let an accepted dash finish even when the detector closes.
-                if frame.saturating_sub(t) < 90 && rider.is_some()
-                    && v.contact(r.target).is_some_and(|e| v.enemies.contains(&e.owner))
+                // Finishing the automatic exit step can take most of the
+                // initial grace period. Keep a live capture at the door,
+                // but release a stalled or redirected passenger.
+                let elapsed = frame.saturating_sub(t);
+                if let Some(w) = rider
+                    && let Some(e) = v.contact(r.target)
+                    && v.enemies.contains(&e.owner)
+                    && (elapsed < 90 || elapsed < 300 && w.mission == Some(MissionType::Capture)
+                        && distance_sq(w.cell, entrance(p, e, w.cell)) <= 16)
                     && s.orders.get(&r.passenger).is_some_and(|o| o.kind == CAPTURE && o.target == r.target)
                 {
-                    let useful = v.contact(r.target).is_some_and(|e|
-                        sim.interner().object_type(e.type_id, rules).is_some_and(|ty|
-                            rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some()));
+                    let useful = sim.interner().object_type(e.type_id, rules).is_some_and(|ty|
+                        rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some());
                     if useful {
                         o.hold(r.passenger);
                         s.insertions.push(r);
@@ -1179,12 +1199,19 @@ pub(super) fn manage_raids(
             .and_then(|w| p.get(w.type_ref())).map_or(0, |w| w.speed);
         let dash = |from, door| dash_except(sim, v, p, from,
             target.map_or(door, |e| entrance(p, e, from)), None, pace);
+        let on_foot = |e: &Seen, at| {
+            r.spy || air || sim.entities().get(r.passenger)
+                .and_then(|unit| p.get(unit.type_ref()))
+                .zip(sim.entities().health(r.passenger))
+                .is_none_or(|(walker, health)|
+                    can_enter(v, p, walker, health.current(), at, entrance(p, e, at)))
+        };
         let mut alternatives = Vec::new();
         let landing = target.and_then(|e| {
             if !air && let Some(road) = reach_of(sim, p, u) {
                 alternatives = ramps(sim, v, p, e, u.cell, road, r.spy.then_some(pace), exits.get(&e.id).copied());
                 if let Some(hull) = p.get(u.type_id) {
-                    alternatives.retain(|&at| !control_risk(v, p, hull, at, at));
+                    alternatives.retain(|&at| !control_risk(v, p, hull, at, at) && on_foot(e, at));
                 }
             }
             if let Some(&at) = alternatives.first() {
@@ -1196,7 +1223,7 @@ pub(super) fn manage_raids(
         let mut cover = None;
         let site = landing.filter(|&at| {
             let Some(e) = target else { return false };
-            if !r.spy || air { return true; }
+            if !r.spy || air { return on_foot(e, at); }
             if p.get(u.type_id).is_some_and(|hull| control_risk(v, p, hull, at, at)) {
                 return false;
             }
