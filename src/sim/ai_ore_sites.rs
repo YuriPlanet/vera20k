@@ -64,6 +64,98 @@ pub(crate) struct OreWorld<'a> {
     pub harvest_zones: Option<&'a ZoneMap>,
 }
 
+/// Local ore access for the automatic harvester choice. Read only when
+/// the original quota would actually order another conventional miner.
+#[derive(Clone, Copy)]
+pub(crate) struct HarvestMap<'a> {
+    pub terrain: &'a ResolvedTerrainGrid,
+    pub overlays: &'a OverlayGrid,
+    pub zones: &'a crate::sim::pathfinding::zone::ZoneGrid,
+}
+
+impl HarvestMap<'_> {
+    pub(crate) fn capacity(
+        self, entities: &EntityStore, interner: &StringInterner, rules: &RuleSet,
+        owner: InternedId, miner: &crate::rules::object_type::ObjectType,
+    ) -> Option<i32> {
+        use crate::sim::commander_bridge::{income_post_access, stationary_refinery};
+        use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
+        if !miner.harvester || miner.weeder || miner.enslaves.is_some() || miner.dock.is_empty() {
+            return None;
+        }
+        let storage = u16::try_from(miner.storage.max(0)).ok()?;
+        let load = Miner::new(miner_kind_for_object(miner)?, &MinerConfig::default(), storage);
+        let map = self.zones.map_for(miner.movement_zone)?;
+        let mut docks = Vec::new();
+        for &id in entities.owned_ids(owner, crate::map::entities::EntityCategory::Structure) {
+            let Some((e, core)) = entities.get_with_core(id) else { continue };
+            if !core.is_alive() || core.status().in_limbo() || core.status().is_dying() {
+                continue;
+            }
+            let Some(ty) = interner.object_type(e.type_ref(), rules) else { continue };
+            if !stationary_refinery(ty) || !miner.dock.iter().any(|n| n.eq_ignore_ascii_case(&ty.id)) {
+                continue;
+            }
+            let center = middle((e.position.rx(), e.position.ry()), ty);
+            if let Some(zone) = income_post_access(map, center) {
+                docks.push((center, zone));
+            }
+        }
+        if docks.is_empty() { return None; }
+
+        // Allow a field to extend a few cells past a normal transfer.
+        // Two docks serving it still see just one set of ore cells.
+        let mut ore = std::collections::BTreeMap::new();
+        let radius = crate::sim::commander_bridge::LOCAL_HAUL + 4;
+        for ((x, y), zone) in docks {
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx * dx + dy * dy > radius * radius { continue; }
+                    let (Some(x), Some(y)) = (x.checked_add_signed(dx as i16), y.checked_add_signed(dy as i16)) else { continue };
+                    if x >= self.overlays.width() || y >= self.overlays.height()
+                        || self.terrain.hot_cell_at(x, y).is_none_or(|h|
+                            h.land_type != crate::rules::terrain_rules::LandType::Tiberium.as_index()
+                            || h.raw_flags & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0)
+                        || map.zone_at(x, y, MovementLayer::Ground) != zone
+                        || self.terrain.cell(x, y).is_none_or(|c| c.outside_playfield)
+                    { continue; }
+                    if let Some(cell) = crate::sim::tiberium::tiberium_cell_view(
+                        self.overlays, rules.overlay_registry(), &rules.tiberium_types, (x, y),
+                    ).ok().flatten().filter(|c| c.overlay_data > 0 && c.nominal_value > 0) {
+                        ore.insert((x, y), i64::from(cell.overlay_data));
+                    }
+                }
+            }
+        }
+        Some(field_capacity(ore, i64::from(load.capacity_bales())))
+    }
+}
+
+// Use the same gap as the route survey. Fragments with less than two
+// loads still feed existing miners but cannot justify another purchase.
+fn field_capacity(mut ore: std::collections::BTreeMap<(u16, u16), i64>, load: i64) -> i32 {
+    use crate::sim::commander_bridge::{ORE_GAP, field_workers};
+    let mut slots = 0;
+    while let Some((first, mut bales)) = ore.pop_first() {
+        let mut open = vec![first];
+        let mut cells = 0;
+        while let Some((x, y)) = open.pop() {
+            cells += 1;
+            for dy in -ORE_GAP..=ORE_GAP {
+                for dx in -ORE_GAP..=ORE_GAP {
+                    let (Some(x), Some(y)) = (x.checked_add_signed(dx as i16), y.checked_add_signed(dy as i16)) else { continue };
+                    if let Some(amount) = ore.remove(&(x, y)) {
+                        bales += amount;
+                        open.push((x, y));
+                    }
+                }
+            }
+        }
+        slots += field_workers(cells, bales, load);
+    }
+    slots
+}
+
 /// One site a refinery could stand on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Candidate {

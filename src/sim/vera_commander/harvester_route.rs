@@ -59,7 +59,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::Simulation;
 
 /// Ore cells this close (across or down, in cells) belong to one field.
-pub(crate) const FIELD_GAP: i32 = 2;
+pub(crate) const FIELD_GAP: i32 = crate::sim::commander_bridge::ORE_GAP;
 /// Frames a harvester takes to load one bale, moves between cells included.
 pub(crate) const LOAD_FRAMES_PER_BALE: i64 = 20;
 /// Frames it takes to dock and unload at a refinery.
@@ -328,6 +328,11 @@ impl Field {
         self.cells
             .iter()
             .any(|cell| distance_sq(cell.cell, at) <= reach)
+    }
+
+    fn full(&self, workers: i64, load: i64) -> bool {
+        let slots = crate::sim::commander_bridge::field_workers(self.cells.len() as i64, self.bales, load);
+        workers >= i64::from(slots.max(1))
     }
 
     fn holds_gems(&self) -> bool {
@@ -1331,8 +1336,9 @@ fn next_dock(
         for (f, field) in fields.iter().enumerate() {
             if dangers[f].is_some() || current == Some(f) {continue;}
             let (n, claimed) = load[f];
+            if field.full(n, worker.capacity) { continue; }
             if let Some(choice) = weigh(sim, &outbound, f, field, &[center], n, claimed, &|_,_| false)
-                && distance_sq(center,choice.cell) <= 16*16 && choice.rate > rate
+                && distance_sq(center,choice.cell) <= crate::sim::commander_bridge::LOCAL_HAUL.pow(2) && choice.rate > rate
             {
                 next = Some(f);
                 rate = choice.rate;
@@ -1374,6 +1380,16 @@ fn actively_working(harvester: &Harvester<'_>) -> bool {
             harvester.state,
             Some(MinerState::SearchOre | MinerState::Harvest)
         )
+}
+
+// Keep a working pair. Beyond it allow a miner to cut while another
+// unloads, and keep the extra pad if the remaining ones would queue.
+fn spare_pad(remaining: usize, workers: usize, ore: bool) -> bool {
+    match remaining {
+        0 => false,
+        1 => !ore && workers < 2,
+        n => workers <= n.saturating_mul(2),
+    }
 }
 
 /// One lazy field index for all commanders thinking on this frame. Never
@@ -1474,11 +1490,16 @@ impl OreScan {
                     }
                 }
             }
-            // Keep a busy pair and any dock that alone serves a paid load.
-            if unique >= super::NEEDS_ORE_VALUE || (others.len() == 1
-                && (total > 0 || view.own.iter().filter(|u| u.kind == Kind::Harvester
-                    && shared_refinery_area(zones, center, u.cell)).nth(1).is_some()))
-            {
+            // A free pad between two deliveries is not necessarily spare.
+            // Count compatible miners across the whole shared collection area.
+            let workers = view.own.iter().filter(|u| {
+                u.kind == Kind::Harvester && u.hp > 0
+                    && sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
+                        ty.dock.iter().any(|n| n.eq_ignore_ascii_case(sim.interner().resolve(dock.type_id))))
+                    && (shared_refinery_area(zones, center, u.cell)
+                        || others.iter().any(|&at| shared_refinery_area(zones, at, u.cell)))
+            }).count();
+            if unique >= super::NEEDS_ORE_VALUE || !spare_pad(others.len(), workers, total > 0) {
                 return None;
             }
             Some((unique, total, std::cmp::Reverse(id)))
@@ -1806,6 +1827,7 @@ fn send(
         let at = working[index];
         let mut best: Option<Choice> = None;
         let mut current: Option<Choice> = None;
+        let mut overflow: Option<Choice> = None;
         for (field, field_data) in fields.iter().enumerate() {
             let field_data = match &local[field] {
                 Some(part) => part,
@@ -1836,6 +1858,13 @@ fn send(
             ) else {
                 continue;
             };
+            // Split empty departures before sending more workers to a
+            // saturated seam. Keep partial loads moving and use the busiest
+            // field if there is no productive alternative.
+            if adaptive && harvester.cargo == 0 && field_data.full(others, harvester.capacity) {
+                if overflow.is_none_or(|top| choice.rate > top.rate) { overflow = Some(choice); }
+                continue;
+            }
             if let Some(part) = &local[field] {
                 if let Some(cell) = destinations[index].filter(|&cell| part.within(cell, 0)) {
                     current = Some(Choice { cell, ..choice });
@@ -1848,6 +1877,16 @@ fn send(
             }) {
                 best = Some(choice);
             }
+        }
+        // A nearly spent or very distant alternative need not draw a
+        // miner away from a field still paying twice as much per frame.
+        if let Some(extra) = overflow
+            && best.is_none_or(|free| extra.rate > 2 * free.rate)
+        {
+            if at == Some(extra.field) && matches!(why, Why::Review | Why::SetsOut) {
+                current = Some(extra);
+            }
+            best = Some(extra);
         }
         if adaptive && (why == Why::Stranded || harvester.jumps_back
             && can_transfer)

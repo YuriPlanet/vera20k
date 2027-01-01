@@ -376,6 +376,18 @@ pub fn income_post_access(
     .find(|&id| id != ZONE_INVALID)
 }
 
+/// Ore connectivity and maximum normal transfer distance, in cells.
+pub const ORE_GAP: i32 = 2;
+pub const LOCAL_HAUL: i32 = 16;
+
+/// One mining lane per four cells, with room for at least two loads
+/// per worker. A broad seam can keep a fourth miner busy while the
+/// other three rotate through cutting, returning and docking.
+pub fn field_workers(cells: i64, bales: i64, load: i64) -> i32 {
+    let lanes = if cells >= 24 { 4 } else { 3 };
+    (cells / 4).min(bales / load.max(1) / 2).clamp(0, lanes) as i32
+}
+
 /// Two overlapping collection areas can share a pair of docks only on
 /// the same bank. Unknown connectivity never justifies selling a dock.
 pub fn shared_refinery_area(

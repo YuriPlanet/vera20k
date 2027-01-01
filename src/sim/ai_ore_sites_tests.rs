@@ -676,3 +676,46 @@ fn an_old_refinery_node_needs_fresh_demand_after_the_opening_pair() {
     assert_eq!(exit_building(&mut sim, &rules, yard, product, None, &mut effects),
         BuildingExit::Failed, "the requested field is no longer productive");
 }
+
+#[test]
+fn harvest_capacity_counts_a_shared_field_once_and_uses_effective_docking_rules() {
+    use crate::sim::ai_ore_sites::HarvestMap;
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(20, 42), (51, 42)]);
+    // A synthetic miner with an explicit compatible dock, no stock miner ID.
+    let mut miner = rules.object("GAWEAP").unwrap().clone();
+    miner.id = "NewWorker".into();
+    miner.category = crate::rules::object_type::ObjectCategory::Vehicle;
+    miner.harvester = true;
+    miner.storage = 20;
+    miner.movement_zone = crate::rules::locomotor_type::MovementZone::Crusher;
+    miner.dock = vec!["GAREFN".into()];
+    let capacity = |sim: &Simulation, ty: &crate::rules::object_type::ObjectType| HarvestMap {
+        terrain: sim.resolved_terrain().unwrap(),
+        overlays: sim.overlay_grid().unwrap(),
+        zones: sim.zone_grid().unwrap(),
+    }.capacity(sim.entities(), sim.interner(), &rules, owner, ty);
+    assert_eq!(capacity(&sim, &miner), None);
+    for (x, slots) in [(16, 4), (24, 4), (46, 8)] {
+        sim.spawn_object("GAREFN", "Russians", x, 35, 0, &rules).unwrap();
+        assert_eq!(capacity(&sim, &miner), Some(slots));
+    }
+    miner.storage = 65;
+    assert_eq!(capacity(&sim, &miner), Some(4));
+    miner.harvester = false;
+    assert_eq!(capacity(&sim, &miner), None);
+    miner.harvester = true;
+    miner.dock = vec!["OTHER".into()];
+    assert_eq!(capacity(&sim, &miner), None);
+}
+
+#[test]
+fn fragments_do_not_justify_extra_workers() {
+    use crate::sim::ai_ore_sites::field_capacity;
+    let strip = |n, bales| (0..n).map(|x| ((x, 2), bales)).collect();
+    assert_eq!(field_capacity(strip(3, 20), 20), 0);
+    assert_eq!(field_capacity(strip(12, 3), 20), 0);
+    assert_eq!(field_capacity(strip(12, 6), 20), 1);
+    assert_eq!(field_capacity(strip(12, 10), 20), 3);
+    assert_eq!(field_capacity(strip(30, 10), 20), 4);
+}

@@ -592,7 +592,10 @@ pub(crate) fn update_production_choices(
     ) {
         return;
     }
-    let demand = ai_unit_choice::TeamDemand::new(teams, &substrate.entities, owner);
+    let mut demand = ai_unit_choice::TeamDemand::new(teams, &substrate.entities, owner);
+    if let (Some(terrain), Some(overlays), Some(zones)) = (terrain, overlays, zone_grid) {
+        demand.ore = Some(crate::sim::ai_ore_sites::HarvestMap { terrain, overlays, zones });
+    }
     let choose_units = |rng: &mut SimRng, houses: &mut Houses, kinds: &[UnitChoiceKind]| {
         let mut choose = |kind| {
             ai_unit_choice::choose(

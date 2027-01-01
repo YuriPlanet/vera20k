@@ -2738,3 +2738,44 @@ fn a_richer_remote_dock_does_not_interrupt_a_productive_partial_load() {
         assert_eq!(docks, load == 0, "{load} {groups:?}");
     }
 }
+
+#[test]
+fn pressure_on_the_remaining_pads_can_keep_an_idle_duplicate() {
+    use super::spare_pad;
+    assert!(!spare_pad(0, 0, false));
+    assert!(!spare_pad(1, 0, true));
+    assert!(!spare_pad(1, 2, false));
+    assert!(spare_pad(1, 1, false));
+    assert!(!spare_pad(2, 5, true));
+    assert!(spare_pad(2, 4, true));
+}
+
+#[test]
+fn full_fields_count_room_to_cut_and_remaining_loads() {
+    let rich = square(ORE, 11, 25);
+    assert!(!rich.full(2, 20));
+    assert!(!rich.full(3, 20));
+    assert!(rich.full(4, 20));
+    let thin = square(ORE, 2, 25);
+    assert!(!thin.full(0, 20));
+    assert!(thin.full(1, 20));
+}
+
+#[test]
+fn a_second_empty_miner_uses_open_ore_instead_of_crowding_a_small_gem_seam() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    // Plenty for two immediate trips, but less than two rounds apiece.
+    for x in GEMS.0..GEMS.0 + 8 {
+        place_tiberium_on_map(&mut sim, (x, GEMS.1), ResourceType::Gem, 11);
+    }
+    for y in [PAD.1, PAD.1 + 1] {
+        harvester(&mut sim, &rules, (PAD.0, y), MissionType::Harvest, MinerState::SearchOre, 0);
+    }
+    let mut brain = tuning(true);
+    brain.next_gen = true;
+    let orders = sent(&sim, &rules, owner, &brain, &mut explored_state(), &mut Routes::default());
+    assert_eq!(orders.len(), 2, "{orders:?}");
+    assert_eq!(orders.iter().filter(|(_, at)| near(*at, ORE)).count(), 1, "{orders:?}");
+    assert_eq!(orders.iter().filter(|(_, at)| at.0 >= GEMS.0).count(), 1, "{orders:?}");
+}
