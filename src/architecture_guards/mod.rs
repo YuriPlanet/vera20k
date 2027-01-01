@@ -835,6 +835,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/stand_in.rs", 5),
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
+                // Phobos ApplyLinkedSW skips the current observer before rolls;
+                // each peer holds the same observer list from the room.
+                ("sim/superweapon/phobos_launch.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
                 // Telemetry reports mark seated observers passive so dashboard
                 // tables exclude them from combatant party rows.
@@ -1652,6 +1655,53 @@ fn parasite_is_owned_only_by_the_entity_store_column() {
                 "fn parasite_facts_at(",
                 "fn with_entity_and_parasite(",
                 "fn hot_slot_with_parasite_mut(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Production start price lives only in the `Columns` column
+/// (`sim/entity_store/production_start_price.rs`). `Seldom` no longer
+/// carries it; its serialized position is a
+/// `save_order::ProductionStartPriceSlot` placeholder, and no other
+/// production file defines a production-start-price accessor or writer:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::production_start_price` is a delegate to the column.
+#[test]
+fn production_start_price_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("\n    production_start_price:"),
+                "{} still carries a plain Seldom.production_start_price field",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::production_start_price` is a delegate, and
+        // `save_order.rs` keeps only the wire slot for the column.
+        if file.rel.as_str() != "sim/entity_store/production_start_price.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn production_start_price(",
+                "fn production_start_price_at(",
+                "fn is_match_free_clone(",
+                "fn is_match_free_clone_at(",
+                "fn set_production_start_price(",
+                "fn record_match_free_clone(",
+                "fn record_production_start_price(",
             ] {
                 assert!(
                     !production.contains(accessor),

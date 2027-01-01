@@ -335,6 +335,12 @@ impl Simulation {
                                 rules,
                                 effects,
                             );
+                            let selection_world =
+                                crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                                    houses: &self.houses,
+                                    bombs: &self.bombs,
+                                    occupancy: Some(&self.substrate.occupancy),
+                                };
                             assign_target_fire_teardown(
                                 &self.substrate.occupancy,
                                 &mut self.substrate.entities,
@@ -347,6 +353,7 @@ impl Simulation {
                                 firer,
                                 rules,
                                 registry,
+                                Some(&selection_world),
                             );
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).
@@ -2068,7 +2075,6 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         ctx: &mut crate::sim::world::ObjectAiCtx<'_>,
-        bridge_state_changed: &mut bool,
     ) -> bool {
         let registry = ctx.overlay_registry;
         let Some((category, untouched)) = self
@@ -2158,9 +2164,8 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.active_chrono_warp().is_some())
             {
-                match self.process_chrono_warp(id, rules, ctx) {
-                    Ok(changed) => *bridge_state_changed |= changed,
-                    Err(error) => log::warn!("chrono warp {id} prologue Process: {}", error.cause),
+                if let Err(error) = self.process_chrono_warp(id, rules, ctx) {
+                    log::warn!("chrono warp {id} prologue Process: {}", error.cause);
                 }
             } else {
                 // Infantry51BB81..51BBC0 runs the ordinary Teleport's extra

@@ -180,6 +180,11 @@ fn allow_win_gates_live_and_restored_victory_waits() {
         );
         assert_eq!(sim.houses[&player].allow_win_tag_state().0, 1);
 
+        // Give the frame all three frame-end navigation notices in the same
+        // tick that suspends at the outcome wait, so the snapshot has to
+        // carry them in its frame continuation.
+        sim.mark_navigation_requests_for_test();
+
         let mut vox = VoxIdle(std::cell::Cell::new(false));
         let frame = sim
             .advance_app_frame(
@@ -193,6 +198,8 @@ fn allow_win_gates_live_and_restored_victory_waits() {
         assert!(sim.houses[&player].has_won());
         assert_eq!(frame.outcome_waiting, waits_for_vox);
         assert_eq!(frame.tick.frame_committed, !waits_for_vox);
+        assert!(frame.tick.bridge_state_changed);
+        assert!(frame.tick.destroyed_structure);
         if !waits_for_vox {
             continue;
         }
@@ -226,6 +233,16 @@ fn allow_win_gates_live_and_restored_victory_waits() {
             )
             .unwrap();
         assert!(!frame.outcome_waiting);
+        assert!(
+            frame.tick.bridge_state_changed,
+            "the suspended frame's bridge notice survives snapshot restore"
+        );
+        assert!(
+            frame.tick.destroyed_structure,
+            "the suspended frame's structure notice survives snapshot restore"
+        );
+        assert!(!restored.navigation_requests_bridges_for_test());
+        assert!(!restored.navigation_requests_structures_for_test());
         assert_eq!(
             restored
                 .ready_outcome_for_owner(player)

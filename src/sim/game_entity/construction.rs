@@ -88,7 +88,7 @@ impl GameEntity {
                 debug_log: None,
                 native_unique_id,
                 useless: false,
-                production_start_price: 0,
+                wire_production_start_price: Default::default(),
                 ares: Sparse::default(),
                 saved_shield: None,
                 phobos_attach_effects: Sparse::default(),

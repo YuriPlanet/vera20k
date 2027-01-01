@@ -838,12 +838,9 @@ fn hunter_seeker_light_chance_draws_after_damage_follow_ups() {
             arg6: true,
         };
         for (victim, attacker) in [(prey, hunter), (hunter, RAD_NO_ATTACKER)] {
-            control
-                .substrate
-                .call_follow_ups
-                .damage(DamageNote::Object(EntityDamageEvent::direct_receiver(
-                    victim, 200, 0, attacker, None, warhead, flags,
-                )));
+            control.substrate.call_follow_ups.damage(DamageNote::Object(
+                EntityDamageEvent::direct_receiver(victim, 200, 0, attacker, None, warhead, flags),
+            ));
         }
         control.apply_call_follow_ups_for_test(&rules);
         assert!(control.combat_light_requests.is_empty());

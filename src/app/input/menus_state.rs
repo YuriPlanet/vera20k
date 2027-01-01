@@ -26,7 +26,7 @@ pub struct MatchMenusState {
     /// cleared by a confirmed Abort; checked before opening any in-match modal.
     modal_latch: bool,
     pause_menu_has_saves: bool,
-    /// Panel visibility at menu entry, absent when the match disallows cheats.
+    /// Current panel visibility, absent when the match disallows cheats.
     pause_cheat_menu: Option<bool>,
     pause_menu_viewer_gifts: bool,
     /// Phobos `uimd.ini [Sidebar] CenterPauseMenuBackground` (default no),

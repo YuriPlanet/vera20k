@@ -79,7 +79,6 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-        bridge_state_changed: &mut bool,
     ) -> Result<TrackProcessEntry, crate::sim::world::FrameAdvanceError> {
         let frame = self.session.binary_frame();
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
@@ -212,7 +211,7 @@ impl Simulation {
             return Ok(TrackProcessEntry::Tail);
         }
         if completed {
-            *bridge_state_changed |= self.per_cell_process(
+            self.per_cell_process(
                 id,
                 super::per_cell::PerCellReason::TurnComplete,
                 rules,
@@ -272,13 +271,16 @@ pub(crate) fn track_process_rest_tail(
     id: u64,
     rules: &RuleSet,
 ) {
-    if !entities.get_with_status(id).is_some_and(|(entity, status)| {
-        status.is_object_alive()
-            && entity
-                .locomotor
-                .as_ref()
-                .is_some_and(|loco| TrackFamily::from_kind(loco.active_kind()).is_some())
-    }) {
+    if !entities
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| {
+            status.is_object_alive()
+                && entity
+                    .locomotor
+                    .as_ref()
+                    .is_some_and(|loco| TrackFamily::from_kind(loco.active_kind()).is_some())
+        })
+    {
         return;
     }
     // A PerCell/idle callback's restored destination ran synchronously in

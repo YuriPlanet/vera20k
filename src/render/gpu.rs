@@ -271,7 +271,12 @@ pub struct GpuContext {
     /// The window a swapchain is made from; `None` for an offscreen context.
     window: Option<Arc<Window>>,
     /// The logical GPU device — used to create buffers, textures, pipelines.
-    device: wgpu::Device,
+    ///
+    /// Kept in an `Arc` so the device's own error handler can hold a `Weak`
+    /// back to it instead of a strong `wgpu::Device` clone, which would form a
+    /// reference cycle inside wgpu-core and keep the device alive after
+    /// `GpuContext` is dropped.
+    device: Arc<wgpu::Device>,
     /// The selected adapter, kept so a second window (the startup recovery
     /// dialog) can configure a swapchain on the same device.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -393,6 +398,7 @@ impl GpuContext {
         // OpenGL gets the WebGL2 fallback's device, as a windowed start does.
         let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
         let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
+        let device = Arc::new(device);
         watch_device_loss(&device);
         // RGBA renders on every backend; the readback hands it over as BGRA
         // (`PendingTextureReadback`).
@@ -561,6 +567,9 @@ impl GpuContext {
                 vendor: adapter_info.vendor,
                 device: adapter_info.device,
                 name: adapter_info.name.clone(),
+                device_type: adapter_info.device_type,
+                driver: adapter_info.driver.clone(),
+                driver_info: adapter_info.driver_info.clone(),
             });
         }
         on_adapter(&adapter_info);
@@ -621,6 +630,7 @@ impl GpuContext {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let fallback = gl_fallback;
+        let device = Arc::new(device);
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         log::info!(
             "GPU startup phase: storage probe done at {:?}",
@@ -809,7 +819,7 @@ impl GpuContext {
     /// The logical GPU device, which buffers, textures and pipelines are
     /// made on.
     pub fn device(&self) -> &wgpu::Device {
-        &self.device
+        self.device.as_ref()
     }
 
     /// The command queue. Each use waits for the frame on its way to the
@@ -1345,6 +1355,24 @@ pub struct DeviceIdentity {
     pub vendor: u32,
     pub device: u32,
     pub name: String,
+    pub device_type: wgpu::DeviceType,
+    pub driver: String,
+    pub driver_info: String,
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+impl DeviceIdentity {
+    /// The adapter info this identity was recorded from, reconstructed for
+    /// the GPU memory report without keeping a second global copy.
+    pub fn adapter_info(&self) -> wgpu::AdapterInfo {
+        let mut info = wgpu::AdapterInfo::new(self.device_type, self.backend);
+        info.name = self.name.clone();
+        info.vendor = self.vendor;
+        info.device = self.device;
+        info.driver = self.driver.clone();
+        info.driver_info = self.driver_info.clone();
+        info
+    }
 }
 
 /// The last adapter chosen wins: a start whose first API could not start goes
@@ -1364,6 +1392,16 @@ pub fn device_identity() -> Option<DeviceIdentity> {
         .clone()
 }
 
+/// Whether the chosen adapter draws from shared system memory.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn device_shared_memory() -> bool {
+    DEVICE_IDENTITY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|identity| shared_memory_graphics(identity.backend, identity.device_type))
+}
+
 /// The driver's message once the graphics device is lost; `None` while it
 /// works. See [`GpuContext::device_lost`].
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1379,7 +1417,7 @@ pub fn lost_device() -> Option<&'static str> {
 /// Before a loss an error still ends the game, as wgpu's default handler
 /// (`default_error_handler`) does.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn watch_device_loss(device: &wgpu::Device) {
+fn watch_device_loss(device: &Arc<wgpu::Device>) {
     device.set_device_lost_callback(move |reason, message| {
         // Mark the loss before logging or starting any background work, so
         // validation errors raised on other threads during the loss are never
@@ -1392,9 +1430,15 @@ fn watch_device_loss(device: &wgpu::Device) {
         vera20k_util::util::diagnostics::request_system_events_for_current_run("GPU device lost");
     });
     let logged = std::sync::atomic::AtomicBool::new(false);
+    // `wgpu-core` stores this handler inside the device's error sink. A strong
+    // `wgpu::Device` clone here would keep the device alive through its own
+    // handler and leak it after `GpuContext` drops; the handler only borrows
+    // the device while `GpuContext` still owns it.
+    let error_device = Arc::downgrade(device);
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
         if lost_device().is_none() {
-            fatal_gpu_error(error);
+            let device = error_device.upgrade();
+            fatal_gpu_error(error, device.as_deref());
         }
         if !logged.swap(true, std::sync::atomic::Ordering::Relaxed) {
             log::warn!("Ignoring wgpu errors on the lost device, the first: {error}");
@@ -1403,9 +1447,22 @@ fn watch_device_loss(device: &wgpu::Device) {
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn fatal_gpu_error(error: wgpu::Error) -> ! {
+fn fatal_gpu_error(error: wgpu::Error, device: Option<&wgpu::Device>) -> ! {
+    let (crumb, detail) = match &error {
+        wgpu::Error::OutOfMemory { .. } => ("gpu/oom", 1),
+        wgpu::Error::Validation { .. } => ("gpu/error", 2),
+        wgpu::Error::Internal { .. } => ("gpu/error", 3),
+    };
+    crate::util::crash::breadcrumb(crumb, detail);
+    if matches!(&error, wgpu::Error::OutOfMemory { .. }) {
+        vera20k_util::util::diagnostics::request_system_events_for_current_run(
+            "wgpu out of memory",
+        );
+    }
+    let report = super::gpu_memory::fatal_report(device, &error);
     log::error!("Handling wgpu errors as fatal by default");
-    panic!("wgpu error: {error}\n");
+    log::error!("{report}");
+    panic!("wgpu error: {error}\n{report}\n");
 }
 
 /// The device and queue `adapter` gives the renderers: the native ones', or

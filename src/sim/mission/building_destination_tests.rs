@@ -144,7 +144,11 @@ fn building_destination_matches_64_native_mode_one_rows_for_all_target_shapes() 
                 "{input}, target shape {shape}"
             );
             assert_eq!(actor.navigation, navigation, "{input}");
-            assert_eq!(sim.substrate.entities.mission(1).unwrap(), mission, "{input}");
+            assert_eq!(
+                sim.substrate.entities.mission(1).unwrap(),
+                mission,
+                "{input}"
+            );
             assert_eq!(sim.scenario_rng.state(), rng, "{input}");
         }
     }
@@ -176,7 +180,11 @@ fn factory_stop_matches_24_native_event_destination_rows() {
             "{input}"
         );
         assert_eq!(actor.navigation, navigation, "{input}");
-        assert_eq!(sim.substrate.entities.mission(1).unwrap(), mission, "{input}");
+        assert_eq!(
+            sim.substrate.entities.mission(1).unwrap(),
+            mission,
+            "{input}"
+        );
         assert_eq!(sim.scenario_rng.state(), rng, "{input}");
     }
 }

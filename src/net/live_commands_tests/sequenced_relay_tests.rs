@@ -162,10 +162,19 @@ impl LoopbackRelay {
     fn received(&self) -> Vec<(SocketAddr, Vec<u8>)> {
         settle_loopback();
         let mut bytes = [0; crate::net::udp::test_support::MAX_DATAGRAM + 1];
-        std::iter::from_fn(|| match self.socket.recv_from(&mut bytes) {
-            Ok((length, from)) => Some((from, bytes[..length].to_vec())),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
-            Err(error) => panic!("{error}"),
+        std::iter::from_fn(|| {
+            loop {
+                match self.socket.recv_from(&mut bytes) {
+                    Ok((length, from)) => return Some((from, bytes[..length].to_vec())),
+                    Err(error) => match error.kind() {
+                        std::io::ErrorKind::WouldBlock => return None,
+                        // Winsock tells the sender here that an earlier reply
+                        // went to a game that has closed.
+                        std::io::ErrorKind::ConnectionReset if cfg!(windows) => {}
+                        _ => panic!("{error}"),
+                    },
+                }
+            }
         })
         .collect()
     }

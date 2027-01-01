@@ -490,16 +490,15 @@ impl Simulation {
     ///
     /// An Infantry owner's notice (the Rocketeer's) keeps the infantryman
     /// instead: [`crate::sim::movement::infantry_action::infantry_crash_impact`].
-    /// Returns whether the falling damage changed a bridge.
     pub(crate) fn jumpjet_crash_impact(
         &mut self,
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
+            return;
         };
         let category = entity.category();
         debug_assert!(matches!(
@@ -513,7 +512,7 @@ impl Simulation {
                 (object.crashable, object.balloon_hover)
             });
         self.substrate.aircraft_tracker_remove(id);
-        let bridge_state_changed = if category.is_aircraft() {
+        if category.is_aircraft() {
             if lifted {
                 self.falling_damage(
                     id,
@@ -521,9 +520,7 @@ impl Simulation {
                     rules,
                     overlay_registry,
                     frame_effects,
-                )
-            } else {
-                false
+                );
             }
         } else if crashable {
             self.set_object_height(id, 0, rules, frame_effects);
@@ -549,7 +546,6 @@ impl Simulation {
                 );
             }
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
-            false
         } else if self
             .substrate
             .entities
@@ -562,16 +558,13 @@ impl Simulation {
                 rules,
                 overlay_registry,
                 frame_effects,
-            )
-        } else {
-            // The notice goes unanswered: the wreck rests in State 6.
-            false
-        };
+            );
+        }
+        // The notice goes unanswered: the wreck rests in State 6.
         // `0x0054D097..0x0054D0A7`: after the notice, the drop's credit goes.
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.seldom.drop_credit.forget();
         }
-        bridge_state_changed
     }
 
     /// The shared falling-damage transaction for Unit's lifted, non-Crashable
@@ -579,7 +572,6 @@ impl Simulation {
     /// (`0x0041BC30..0x0041BDC0`). Neither body tests the notice code.
     /// The caller selects the first impact's warhead: Unit uses Crush,
     /// Aircraft uses C4 (`0x0041BCA0`); both use C4 for the second impact.
-    /// Returns whether a bullet changed a bridge.
     ///
     /// The damage is the owner's Health (`CurrentStrengthDamage=`) or its
     /// type's `Strength=`, times `FallingDamageMultiplier=`, through
@@ -612,10 +604,10 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits};
         let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
-            return false;
+            return;
         };
         let status = core.status();
         let combat = &rules.combat_damage;
@@ -649,7 +641,6 @@ impl Simulation {
             .and_then(|weapon| rules.weapon(weapon));
         let ground_warhead = self.interner.intern(ground_warhead);
         let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
-        let mut bridge_state_changed = false;
         for (index, (warhead, z)) in [
             (ground_warhead, coords.z.wrapping_sub(height)),
             (c4, coords.z),
@@ -702,8 +693,7 @@ impl Simulation {
                     payload: bullet.payload(),
                     reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
                 };
-                bridge_state_changed |=
-                    self.commit_projectile_detonations(rules, registry, &[detonation], effects);
+                self.commit_projectile_detonations(rules, registry, &[detonation], effects);
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
                 destroy_unfired_projectile(&mut self.substrate, &self.projectiles, bullet_id);
@@ -715,7 +705,6 @@ impl Simulation {
             self.free_slaves_before_fall_removal(id, id, rules, effects);
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         }
-        bridge_state_changed
     }
 }
 

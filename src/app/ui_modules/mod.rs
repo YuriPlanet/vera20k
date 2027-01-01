@@ -798,6 +798,13 @@ fn copilot_storage_stem(file: &str) -> &str {
         .unwrap_or(file)
 }
 
+/// Match the policy used by the game when loading a map's client module.
+pub fn allows_map_ui(assets: &ProcessAssets) -> bool {
+    assets.native_rules().is_none_or(|rules| {
+        MapUi::read(rules.selected_rules_root()) != MapUi::No
+    })
+}
+
 /// Whether this match may load the local player's `[VERA] Copilot=` module
 /// (`Source::Player`). Co-pilots run only where they may give orders: in
 /// offline single-player matches with Allow Automation on, never in
@@ -1104,6 +1111,17 @@ pub fn install(
             viewer.spectator,
         )
     };
+    // Even without UI modules the match may have a separately configured
+    // controller. LAN installs its approved guest later in startup.
+    let controller_keys = copilot_allowed
+        && crate::app::input::hotkeys::offline_controller_configured()
+        && ctx.match_state.sim_runtime.runtime().is_some_and(|runtime| {
+            crate::sim::ext_modules::player_proxy::PlayerAuthority::check_offline(
+                &runtime.simulation,
+            )
+            .is_ok()
+        });
+    ctx.match_state.input.set_controller_keys(controller_keys);
     let copilot_file = if copilot_allowed {
         ctx.settings.copilot().trim()
     } else {
@@ -1244,7 +1262,7 @@ pub fn install(
         })
         .collect();
     ui.local.set_active_origins(&active_origins);
-    ui.tree.set_player_loaded(player_loaded);
+    ui.tree.set_player(player_loaded.then_some(copilot_file));
     ui.tree.set_active_mod_layers(mod_layers);
     let map_layout = sources.map_layout.filter(|_| map_allowed);
     if let Some(layout) = map_layout.as_ref() {
@@ -1797,7 +1815,8 @@ pub fn key_unused(
 /// match's start and whenever the player rebinds (game hotkeys win, RFC 10).
 pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputState) {
     if let Some(ui) = ui_modules.as_mut() {
-        ui.local.set_game_keys(input.hotkey_bindings().bound_keys());
+        ui.local
+            .set_game_keys(input.hotkey_bindings().bound_keys(input.controller_keys()));
     }
 }
 
@@ -2169,7 +2188,7 @@ mod tests {
             .create(&mut gui, Source::Mod, MapUi::Full, node_kind::BUTTON, 0, &[])
             .unwrap();
         assert_eq!(status_mod, Status::Ok);
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
         let (player_node, status_player) = tree
             .create(
                 &mut gui,
@@ -2344,7 +2363,7 @@ mod tests {
 
         let mut gui = Gui::new(64);
         let mut tree = UiTree::new();
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
         let (player_btn, _) = tree
             .create(&mut gui, Source::Player, MapUi::Full, node_kind::BUTTON, 0, &[])
             .unwrap();

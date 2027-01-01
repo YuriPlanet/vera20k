@@ -887,6 +887,15 @@ impl App {
             if let Some(series) = rematch {
                 panel.resume_audience(series);
             }
+            if state.match_state.menus.in_game_menu()
+                == crate::ui::pause_menu::InGameMenuState::GameControls
+            {
+                crate::app::menus_driver::refresh_panel_controls(
+                    state.frontend.chrome.screen(),
+                    &mut state.match_state,
+                    &state.settings,
+                );
+            }
         }
         #[cfg(feature = "debug-tools")]
         if !fast_catch_up_pass {
@@ -2005,6 +2014,7 @@ impl App {
             }
             ScreenPage::InGameShell(InGameMenuState::Menu | InGameMenuState::GameControls) => {
                 let buttons = crate::app::input::pause_menu::button_states(
+                    platform,
                     &match_state.sim_runtime,
                     &match_state.match_presentation,
                     match_state.live_network.as_ref(),

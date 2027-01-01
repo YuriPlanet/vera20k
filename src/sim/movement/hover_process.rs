@@ -39,6 +39,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -99,7 +100,6 @@ use std::sync::Arc;
 pub(crate) struct HoverProcessOutcome {
     /// Per_Cell_Process(2) ran (0x005146CA or 0x00515A1C).
     pub(crate) per_cell_ran: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The `HoverLocomotionClass` object behind the Foot's Locomotor (`+0x674`).
@@ -499,7 +499,8 @@ impl Simulation {
                 rules,
             ))
         });
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let desired =
             facing16_from_delta(head.x.wrapping_sub(start.x), head.y.wrapping_sub(start.y));
         //5143DE..5144B9: a stopped Foot facing its head exactly restarts.
@@ -531,7 +532,8 @@ impl Simulation {
         let Some(location) = hover_location(&self.substrate.entities, id) else {
             return Ok(false);
         };
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let reach = native_xy_distance(
             location.x.wrapping_sub(head.x),
             location.y.wrapping_sub(head.y),
@@ -842,8 +844,7 @@ impl Simulation {
         };
         let at_contact =
             coord_cell(ground_pose::position_world_coord(&entity.position)) == contact_cell;
-        let has_destination =
-            runtime(entity).is_some_and(|hover| hover.destination().is_some());
+        let has_destination = runtime(entity).is_some_and(|hover| hover.destination().is_some());
         if !has_destination && !at_contact {
             return Ok(Arrival::Step);
         }
@@ -866,7 +867,7 @@ impl Simulation {
                     rules.ares_form(),
                 );
             }
-            out.bridge_state_changed |= self.per_cell_process(
+            self.per_cell_process(
                 id,
                 super::super::PerCellReason::Arrival,
                 rules,
@@ -1323,6 +1324,8 @@ fn hover_trim_path(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -1346,6 +1349,8 @@ fn hover_trim_path(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         binary_frame,
@@ -1376,6 +1381,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1500,6 +1507,7 @@ impl Simulation {
             &mut self.sound_events,
             &mut *self.team_script_vm,
             &self.houses,
+            &self.bombs,
             &self.map,
             &self.ares_firestorm,
             &self.ares_tunnels,
@@ -1755,6 +1763,7 @@ fn hover_failed_path(
     sounds: &mut FrameChannel<SimSoundEvent>,
     teams: &mut dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
     ares_tunnels: &AresTunnels,
@@ -1922,6 +1931,7 @@ fn hover_failed_path(
             alliances,
             teams,
             houses,
+            bombs,
             map,
             id,
             rules,
@@ -2223,7 +2233,7 @@ impl Simulation {
         match code {
             0 => {
                 //515A1C: Per_Cell_Process(2), then the claim and the shift.
-                out.bridge_state_changed |= self.per_cell_process(
+                self.per_cell_process(
                     id,
                     super::super::PerCellReason::Arrival,
                     rules,
