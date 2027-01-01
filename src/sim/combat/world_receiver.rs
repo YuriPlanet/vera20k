@@ -4573,6 +4573,7 @@ fn apply_unlimbo_detonate(
             impact_coord
         }
     };
+    let hidden_selected = world.substrate.entities.parasite(owner_id).limbo_selected();
     let facing = world
         .substrate
         .entities
@@ -4605,7 +4606,19 @@ fn apply_unlimbo_detonate(
             None
         };
         let _ = world.assign_target_represented(owner_id, requested, rules, run.effects());
+        if let Some(owner) = world.substrate.entities.parasite_mut(owner_id) {
+            owner.set_limbo_selected(false);
+        }
+        if hidden_selected {
+            world
+                .substrate
+                .entities
+                .set_selected_without_waking(owner_id, true);
+        }
     } else {
+        if let Some(owner) = world.substrate.entities.parasite_mut(owner_id) {
+            owner.set_limbo_selected(false);
+        }
         crate::sim::movement::ground_pose::foot_set_location(
             &mut world.substrate.entities,
             owner_id,

@@ -249,8 +249,9 @@ ApplyPerTargetEffectsOnDetonate=yes ; boolean, default yes
   at a nearby passable 1x1 cell unless `ForceLocation=yes`; `KeepTarget`
   keeps the original bullet target, an airborne target makes the unit fall
   with the Phobos parachute marker, and a refused placement moves the owner to
-  the target coordinate and applies C4 self-damage. `KeepSelected` is read
-  but the hidden limbo-launcher selection is not retained across flight.
+  the target coordinate and applies C4 self-damage. With `KeepSelected=yes`, a
+  selected limbo launcher keeps a hidden selection memo while in flight and is
+  reselected on a successful unlimbo; `UnselectAll` clears that memo.
 - `ApplyPerTargetEffectsOnDetonate=no` skips the detonation-time per-target
   pass after the detonation prefix and runs it from the damage receiver for
   each target that receives non-zero damage, with fresh crit and return

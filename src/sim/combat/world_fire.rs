@@ -3003,10 +3003,15 @@ fn fireat_tail(
         // Phobos `TechnoClass_Fire_UnlimboDetonate` (`Ext/WarheadType/Hooks.cpp:644..671`):
         // capture whether the firer can attach its owner to the bullet for
         // `UnlimboDetonate` before the Limbo clears its on-map state.
-        let unlimbo_owner_bullet = bullet.filter(|_| {
+        let unlimbo_warhead = if weapon.limbo_launch {
             rules
                 .weapon_warhead(weapon)
-                .is_some_and(|warhead| warhead.unlimbo_detonate && !warhead.parasite)
+                .filter(|warhead| warhead.unlimbo_detonate && !warhead.parasite)
+        } else {
+            None
+        };
+        let unlimbo_owner_bullet = bullet.filter(|_| {
+            unlimbo_warhead.is_some()
                 && world
                     .substrate
                     .entities
@@ -3018,6 +3023,10 @@ fn fireat_tail(
                             && core.health().current() > 0
                     })
         });
+        let unlimbo_keep_selected =
+            unlimbo_warhead.is_some_and(|warhead| warhead.unlimbo_detonate_keep_selected);
+        let unlimbo_was_selected =
+            unlimbo_owner_bullet.is_some() && world.substrate.entities.is_selected(snap.stable_id);
         world.techno_limbo_with_context(
             snap.stable_id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
@@ -3039,6 +3048,9 @@ fn fireat_tail(
         );
         if let Some(bullet_id) = unlimbo_owner_bullet {
             world.projectiles.set_owner(bullet_id, snap.stable_id);
+            if let Some(firer) = world.substrate.entities.parasite_mut(snap.stable_id) {
+                firer.set_limbo_selected(unlimbo_keep_selected && unlimbo_was_selected);
+            }
         }
     }
     // FireAt6FF872..6FF8EB uses its explicit argument, on both successful

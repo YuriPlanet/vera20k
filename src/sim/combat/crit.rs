@@ -23,9 +23,9 @@
 //!   `CreateGap` arm is implemented in `shroud_refresh`; `InterceptBullets`
 //!   is still not ported. `Reveal`, `TransactMoney`, `SpawnsCrate`, `LaunchSW`
 //!   and their display keys are.
-//! - `UnlimboDetonate.KeepSelected` is parsed but VERA does not retain the
-//!   hidden `LimboLaunchers` selection state across flight, so a selected
-//!   limbo launcher is not reselected on unlimbo.
+//! - `UnlimboDetonate.KeepSelected` keeps its hidden limbo-launcher selection
+//!   in the per-unit `FootParasite` link memo; `MapClass::UnselectAll` clears
+//!   that memo with the ordinary selection.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;

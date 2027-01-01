@@ -1711,12 +1711,22 @@ fn phobos_unlimbo_detonate_returns_a_limboed_owner_to_the_map() {
     );
     sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
     assert!(sim.entities().get_with_status(firer).unwrap().1.in_limbo());
+    sim.substrate
+        .entities
+        .parasite_mut(firer)
+        .unwrap()
+        .set_limbo_selected(true);
     shoot(&mut sim, &rules, "WH", firer, target, 0);
     let (_, status) = sim.entities().get_with_status(firer).expect("firer");
     assert!(
         !status.in_limbo(),
         "UnlimboDetonate places its limboed bullet owner back on the map"
     );
+    assert!(
+        sim.entities().is_selected(firer),
+        "KeepSelected restores the hidden limbo-launcher selection"
+    );
+    assert!(!sim.substrate.entities.parasite(firer).limbo_selected());
 }
 
 #[test]

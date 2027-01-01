@@ -163,7 +163,7 @@ ApplyPerTargetEffectsOnDetonate=yes ; 布尔，默认 yes
 
 - `PenetratesTransport` 在弹头等级高于目标运输工具等级（未设置时取全局默认值）时伤害其乘客。`PassThrough` 与 `FatalRate` 每个目标各掷一次并乘以运输类型倍率；`DamageAll=yes` 按货舱顺序处理所有合格乘客，否则随机选一名乘客。致命命中按乘客 `Strength` 并无视防御造成伤害；非致命命中为 `ceil(伤害 * 弹头倍率 * 运输倍率)`。击倒 `Gunner=yes` 地面运输工具的第一名炮手会把炮手位交给剩余乘客队首；清空货舱后播放 `CleanSound`。
 - `CreateGap > 0` 在开火方与当前玩家敌对且当前玩家未开启间谍卫星时，清空当前玩家在 `CreateGap + 0.5` 格范围内的已探明与地面清晰位，并写入遮蔽计数 1、敌方缺口计数 0。负值会对所有非盟友、未被击败且未开间谍卫星的所属方重新遮蔽地图。
-- `UnlimboDetonate=yes` 让 `LimboLaunch` 武器把处于 limbo 的开火者重新挂到子弹上。爆炸时在命中点或（未设置 `ForceLocation=yes` 时）附近可通行的 1x1 格解除 limbo；`KeepTarget` 保留原子弹目标，空中目标会让单位带 Phobos 降落伞标记下落，放置被拒绝时把开火者移到目标坐标并施加 C4 自伤。`KeepSelected` 会被读取，但 VERA 不跨飞行保存隐藏的 limbo 发射器选择状态。
+- `UnlimboDetonate=yes` 让 `LimboLaunch` 武器把处于 limbo 的开火者重新挂到子弹上。爆炸时在命中点或（未设置 `ForceLocation=yes` 时）附近可通行的 1x1 格解除 limbo；`KeepTarget` 保留原子弹目标，空中目标会让单位带 Phobos 降落伞标记下落，放置被拒绝时把开火者移到目标坐标并施加 C4 自伤。`KeepSelected=yes` 时，被选中的 limbo 发射器在飞行中保留隐藏选中记忆，成功解除 limbo 后恢复选中；`UnselectAll` 会清除该记忆。
 - `ApplyPerTargetEffectsOnDetonate=no` 在爆炸前缀之后跳过爆炸时的每目标流程，改由受伤目标的接收方在非零伤害时逐个执行，并重新掷暴击与反击弹头概率。
 
 ## 原生位置
