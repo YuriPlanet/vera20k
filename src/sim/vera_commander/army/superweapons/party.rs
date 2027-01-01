@@ -613,15 +613,26 @@ fn one_charge_frees_the_formation_and_dispatches_distinct_hosts() {
             invulnerable: false,
         });
     }
-    let victim = &view.seen[0];
-    assert!(host(&sim, rules, victim));
+    // The nearest tank is already occupied. All nine recruits should
+    // attack other hosts even though this one would win on distance.
+    let occupied = sim
+        .spawn_object("MTNK", "Americans", 50, 51, 0, rules)
+        .unwrap();
+    let eater = sim
+        .spawn_object("DRON", "Russians", 49, 51, 0, rules)
+        .unwrap();
+    let victim = Seen {
+        id: occupied,
+        cell: (50, 51),
+        ..view.seen[0].clone()
+    };
+    assert!(host(&sim, rules, &victim));
     sim.entities_mut_for_test()
-        .parasite_mut(victim.id)
+        .parasite_mut(occupied)
         .unwrap()
-        .set_eater_for_test(Some(party.members[0]));
-    assert!(!host(&sim, rules, victim));
-    sim.entities_mut_for_test().parasite_mut(victim.id).unwrap().set_eater_for_test(None);
-    assert!(host(&sim, rules, victim));
+        .set_eater_for_test(Some(eater));
+    assert!(!host(&sim, rules, &victim));
+    view.seen.push(victim);
     let mut state = ArmyState {
         curtain_party: Some(party),
         ..Default::default()
@@ -657,6 +668,12 @@ fn one_charge_frees_the_formation_and_dispatches_distinct_hosts() {
         }
     }
     assert_eq!((casts, hits.len()), (1, 9));
+    assert!(!hits.contains(&occupied));
+    sim.entities_mut_for_test()
+        .parasite_mut(occupied)
+        .unwrap()
+        .set_eater_for_test(None);
+    assert!(host(&sim, rules, view.seen.last().unwrap()));
     // The following observation rebuilds ownership without a party.
     for u in &mut view.own {
         u.in_team = false;
