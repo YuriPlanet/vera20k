@@ -67,7 +67,7 @@ use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
 pub(super) mod sniper;
-mod gunner_cover;
+pub(super) mod gunner_cover;
 pub(super) mod specialists;
 mod kite;
 mod home_guard;
@@ -5088,7 +5088,7 @@ fn gunner_carriers(
 /// Production needs the current fleet's limit for repairers and the
 /// expanded fleet's limit when planning a new carrier with its crew.
 pub(super) struct FreeSeats {
-    pub gunners: Vec<InternedId>,
+    pub gunners: Vec<(u64, InternedId)>,
     pub riders: Vec<fire_team::Vacancy>,
     pub can_crew_existing: bool,
     pub can_crew_new: bool,
@@ -5158,7 +5158,7 @@ pub(super) fn free_seats(
                 kept -= 1;
                 continue;
             }
-            gunners.push(unit.type_id);
+            gunners.push((unit.id, unit.type_id));
         } else if profile.open_topped && left > 0 {
             let need = if tuning.next_gen && tuning.crew_plan && fire_team::carrier(profile)
                 && fire_team::at_home(view, profiles, unit.cell)
@@ -5462,6 +5462,7 @@ fn fill_carriers(
         }
     }
 
+    let mut declined = BTreeSet::new();
     let carriers: Vec<(&Own, &Profile)> = free
         .iter()
         .copied()
@@ -5544,6 +5545,7 @@ fn fill_carriers(
                     if profile.gunner && tuning.next_gen && tuning.crew_plan
                         && gunner_cover::keep_missiles(sim, rules, profiles, view, carrier, unit.type_id)
                     {
+                        declined.insert(carrier.id);
                         continue;
                     }
                     if !unit_reaches(sim, profiles, unit, carrier.cell, 2) {
@@ -5666,6 +5668,11 @@ fn fill_carriers(
             // Past ten, a `Gunner=` carrier waits only for a seat that leaves
             // more than half of them empty; those kept for repairers have one.
             if profile.gunner && !kept.contains(&carrier.id) {
+                // A declined gunner cannot justify an empty trip to rally.
+                if declined.contains(&carrier.id) {
+                    state.crew_wait.remove(&carrier.id);
+                    continue;
+                }
                 if !crew_room(crewed) {
                     continue;
                 }

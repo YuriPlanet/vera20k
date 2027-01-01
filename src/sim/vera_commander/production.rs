@@ -134,7 +134,7 @@ pub(crate) struct Situation {
     /// Seats free in the army's carriers that infantry fires from
     /// ([`super::army::free_seats`]), by carrier type: each `Gunner=` carrier
     /// without its gunner, and each seat of `OpenTopped=` ones.
-    pub gunner_seats: Vec<InternedId>,
+    pub gunner_seats: Vec<(u64, InternedId)>,
     pub rider_seats: Vec<super::army::fire_team::Vacancy>,
     /// With `CrewPlan=`, one more `Gunner=` carrier would leave half of them
     /// or fewer empty past ten ([`super::army::free_seats`]): a new one
@@ -774,6 +774,7 @@ fn crewed_worth(
     reason = "a candidate's inputs, kept explicit"
 )]
 fn seat_worth(
+    view: &View,
     sim: &Simulation,
     rules: &RuleSet,
     army: &Force,
@@ -788,7 +789,16 @@ fn seat_worth(
 ) -> Option<(i128, InternedId)> {
     let mut best: Option<(i128, InternedId)> = None;
     let mut tried: Vec<InternedId> = Vec::new();
-    let seats = situation.gunner_seats.iter().copied().chain(
+    // Check each hull before grouping by type. A promoted vehicle can
+    // decline a gunner that another vehicle of its type still needs.
+    let seats = situation.gunner_seats.iter().filter_map(|&(id, car)| {
+        if tuning.next_gen && tuning.crew_plan && view.unit(id).is_some_and(|unit| {
+            super::army::gunner_cover::keep_missiles(sim, rules, profiles, view, unit, type_id)
+        }) {
+            return None;
+        }
+        Some(car)
+    }).chain(
         situation.rider_seats.iter().filter(|s| s.fits(sim, rules, profiles, type_id)).map(|s| s.car)
     );
     for carrier in seats {
@@ -1353,7 +1363,7 @@ pub(crate) fn plan_with_roster(
             // a `Gunner=` one empty where more than half must stay so.
             let crewed = (profile.gunner || profile.open_topped)
                 && !profile.no_manual_enter
-                && !situation.gunner_seats.contains(&type_id)
+                && !situation.gunner_seats.iter().any(|&(_, car)| car == type_id)
                 && !situation.rider_seats.iter().any(|s| s.car == type_id)
                 && !(profile.gunner && situation.gunners_full);
             let boarding;
@@ -1390,6 +1400,7 @@ pub(crate) fn plan_with_roster(
             if seats
                 && profile.kind == Kind::Infantry
                 && let Some((value, carrier)) = seat_worth(
+                    view,
                     sim,
                     rules,
                     army,

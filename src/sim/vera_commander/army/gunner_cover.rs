@@ -3,7 +3,7 @@ use super::*;
 
 /// A promoted hull can gain a stronger missile than its anti-armor gunner.
 /// Keep specialist crews on the normal boarding path.
-pub(super) fn keep_missiles(
+pub(in super::super) fn keep_missiles(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &Profiles,
@@ -61,9 +61,27 @@ pub(super) fn keep_missiles(
             return false;
         }
         let d = distance_sq(car.cell, enemy.cell);
+        let high = target.flies
+            && sim
+                .entities()
+                .get_with_status(enemy.id)
+                .is_some_and(|(entity, status)| {
+                    let Some(terrain) = sim.resolved_terrain() else {
+                        return false;
+                    };
+                    let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+                    crate::sim::movement::air_movement::is_high_flying_in_query(
+                        entity,
+                        status,
+                        &cells,
+                        Some((rules, sim.interner())),
+                    )
+                });
         let can_hit = |p: &Profile| {
-            let reach = if target.flies {
+            let reach = if high {
                 p.air_range.saturating_add(p.high_air_bonus)
+            } else if target.flies {
+                p.air_range
             } else {
                 p.ground_range
             };

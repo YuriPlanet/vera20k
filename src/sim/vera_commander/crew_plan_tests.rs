@@ -896,7 +896,7 @@ fn plan_notes(
         land_reach: true,
         gunner_seats: gunner_seats
             .iter()
-            .map(|name| sim.interner().get(name).unwrap())
+            .map(|name| (0, sim.interner().get(name).unwrap()))
             .collect(),
         gunners_full,
         ..Situation::default()
@@ -1339,4 +1339,23 @@ fn an_oversized_mechanic_cannot_reserve_a_car() {
         assert_eq!(profiles.repairs_in(car,gunner),allowed);
         assert_eq!(profiles.repair_kit().is_some(),allowed);
     }
+}
+
+#[test]
+fn declining_a_weaker_missile_does_not_send_the_promoted_car_back_to_barracks() {
+    let units = crew_rules()
+        .replace("Weapon1=HoverMissile", "Weapon1=HoverMissile\nEliteWeapon1=Salvo")
+        + "[Salvo]\nDamage=80\nROF=50\nBurst=4\nRange=6\nProjectile=AAHeatSeeker2\nWarhead=HE\n";
+    let (rules, mut sim, owner, state, ids) = home_arena_vs(
+        &units,
+        &[("FV", 14, 10), ("GGI", 14, 11), ("GAPILE", 12, 12)],
+        &FAR_TANKS,
+    );
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true, crew_plan: true, next_gen: true, ..Default::default()
+    };
+    sim.entity_mut_for_test(ids[0]).unwrap().veterancy.set_elite();
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert!(!next.army.boarding.contains_key(&ids[1]));
+    assert!(!next.army.crew_wait.contains_key(&ids[0]));
 }
