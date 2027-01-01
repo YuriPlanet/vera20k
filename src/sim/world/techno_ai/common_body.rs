@@ -3009,7 +3009,7 @@ pub(super) fn unit_techno_bracket(
     // (start = current frame, delay = handler return). One committed-selector
     // match routes Harvest, Attack and the other represented Foot handlers.
     match dispatch_foot_mission(sim, id, rules, ctx) {
-        Ok(()) => outcome.record_structure_changes(sim),
+        Ok(()) => outcome.record_structure_changes(&sim.navigation_requests),
         Err(error) => {
             outcome.frame_error = Some(super::FrameAdvanceError::new(
                 sim.session.tick(),

@@ -71,7 +71,9 @@ pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 pub use target_scan::passive_acquire_step;
 
 use super::{FrameAdvanceError, techno_ai_cloak, turret_rotate_sound};
-use super::{FrameEffects, ObjectKind, ObjectSubstrate, Simulation, bounce_terrain};
+use super::{
+    FrameEffects, NavigationRequests, ObjectKind, ObjectSubstrate, Simulation, bounce_terrain,
+};
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -124,17 +126,17 @@ impl ObjectAiOutcome {
         }
     }
 
-    fn visited_for(sim: &Simulation) -> Self {
+    fn visited_for(navigation: &NavigationRequests) -> Self {
         Self {
-            structure_generation_at_entry: Some(sim.navigation_requests.structure_generation()),
+            structure_generation_at_entry: Some(navigation.structure_generation()),
             ..Self::visited()
         }
     }
 
-    fn record_structure_changes(&mut self, sim: &Simulation) {
+    fn record_structure_changes(&mut self, navigation: &NavigationRequests) {
         self.destroyed_structure |= self
             .structure_generation_at_entry
-            .is_some_and(|entry| sim.navigation_requests.structure_generation() != entry);
+            .is_some_and(|entry| navigation.structure_generation() != entry);
     }
 
     pub(super) fn ownership_changed(&self) -> bool {
@@ -533,7 +535,7 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        let mut outcome = ObjectAiOutcome::visited_for(self);
+        let mut outcome = ObjectAiOutcome::visited_for(&self.navigation_requests);
         // BulletClass::AI opens with ObjectClass::AI, which Ares'
         // `ObjectClass_Update_AlphaLight` (`0x005F3E70`, `10047730`) heads.
         if rules.ares() {
@@ -845,7 +847,7 @@ impl Simulation {
             detonations,
             &mut ctx.effects,
         );
-        outcome.record_structure_changes(self);
+        outcome.record_structure_changes(&self.navigation_requests);
         if terminal {
             let retired = self.retire_non_entity_object(
                 id,
@@ -868,7 +870,7 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BULLETS);
-        let mut outcome = ObjectAiOutcome::visited_for(self);
+        let mut outcome = ObjectAiOutcome::visited_for(&self.navigation_requests);
         let (updated, detonations) = prepared.into_commit();
         self.projectiles.commit_pure_flight(id, updated);
         // A prepared turn always detonated or expired.
@@ -1004,7 +1006,7 @@ impl Simulation {
         let _visit_guard = crate::sim::world::unit_ai_profile::Guard::new(
             crate::sim::world::unit_ai_profile::VISIT,
         );
-        let mut outcome = ObjectAiOutcome::visited_for(self);
+        let mut outcome = ObjectAiOutcome::visited_for(&self.navigation_requests);
         let kind = {
             #[cfg(feature = "unit-ai-split")]
             let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
@@ -1247,7 +1249,7 @@ impl Simulation {
                 &mut ctx.effects,
                 || {},
             );
-            outcome.record_structure_changes(self);
+            outcome.record_structure_changes(&self.navigation_requests);
         }
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.
@@ -1787,7 +1789,7 @@ fn infantry_ai_body(
         return;
     }
     match dispatch_foot_mission(sim, id, rules, ctx) {
-        Ok(()) => outcome.record_structure_changes(sim),
+        Ok(()) => outcome.record_structure_changes(&sim.navigation_requests),
         Err(error) => {
             outcome.frame_error = Some(super::FrameAdvanceError::new(
                 sim.session.tick(),
@@ -1976,7 +1978,7 @@ fn structure_ai_body(
         return;
     }
     building_missions::dispatch(sim, id, rules, ctx);
-    outcome.record_structure_changes(sim);
+    outcome.record_structure_changes(&sim.navigation_requests);
     if sim
         .substrate
         .entities
@@ -2041,7 +2043,7 @@ fn structure_ai_tail(
     // computer's low-credit sale or auto-repair start, then the
     // repair step.
     building_missions::process_delayed_fire(sim, id, rules, ctx);
-    outcome.record_structure_changes(sim);
+    outcome.record_structure_changes(&sim.navigation_requests);
     Simulation::update_tesla_charge(
         &sim.interner,
         &mut sim.substrate,
@@ -2359,7 +2361,7 @@ fn aircraft_ai_body(
     // MissionClass::AI, inside this slot and before Fly Process
     // (FootClass::AI4DA530). A Mission_Attack strike fires here.
     let _ = crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx);
-    outcome.record_structure_changes(sim);
+    outcome.record_structure_changes(&sim.navigation_requests);
     passive_acquire_step(sim, id, rules, ctx);
     if !techno_after_acquisition(sim, id, rules, ctx, outcome) {
         return;

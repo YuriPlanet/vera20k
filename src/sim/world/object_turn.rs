@@ -13,7 +13,7 @@ mod movement_phase;
 #[cfg(all(test, tests_sim_world_t_z))]
 pub(super) use movement_phase::serial_arrivals_for_test;
 
-use super::{Simulation, techno_ai};
+use super::{NavigationRequests, Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -200,8 +200,8 @@ pub(super) struct ObjectTurnOutcome {
 
 /// Whether a structure was removed since `generation` was sampled, so a phase
 /// reacts only to its own events and not to earlier phases' frame-wide flag.
-fn structure_changed_since(sim: &Simulation, generation: u64) -> bool {
-    sim.navigation_requests.structure_generation() != generation
+fn structure_changed_since(navigation: &NavigationRequests, generation: u64) -> bool {
+    navigation.structure_generation() != generation
 }
 
 /// Phase salts for independent per-object, per-phase deterministic RNG streams
@@ -1870,7 +1870,10 @@ impl Simulation {
                             building_entries_changed: self.substrate.occupancy.building_entries()
                                 != building_entries_before,
                             destroyed_structure: outcome.destroyed_structure
-                                || structure_changed_since(self, pass_start_structures),
+                                || structure_changed_since(
+                                    &self.navigation_requests,
+                                    pass_start_structures,
+                                ),
                             zone_grid_changed: self
                                 .map
                                 .zone_grid
@@ -1934,8 +1937,10 @@ impl Simulation {
                                         let _ =
                                             pending.commit(self, rules, &mut object_ctx.effects);
                                     }
-                                    outcome.destroyed_structure |=
-                                        structure_changed_since(self, pass_start_structures);
+                                    outcome.destroyed_structure |= structure_changed_since(
+                                        &self.navigation_requests,
+                                        pass_start_structures,
+                                    );
                                     changes = None;
                                 }
                                 continue;
@@ -2022,8 +2027,10 @@ impl Simulation {
                         .flush_sound(|| self.client_world(), rules);
                     if let Some(pending) = DamageConsequences::no_fire(&self.map) {
                         let _ = pending.commit(self, rules, &mut object_ctx.effects);
-                        outcome.destroyed_structure |=
-                            structure_changed_since(self, pass_start_structures);
+                        outcome.destroyed_structure |= structure_changed_since(
+                            &self.navigation_requests,
+                            pass_start_structures,
+                        );
                     }
                     // A later turn can remove a mover and reinsert it as a new
                     // registration. Only the appended pass owns its new turn.
@@ -2080,7 +2087,7 @@ impl Simulation {
                 {
                     let _ = pending.commit(self, rules, &mut object_ctx.effects);
                     outcome.destroyed_structure |=
-                        structure_changed_since(self, pass_start_structures);
+                        structure_changed_since(&self.navigation_requests, pass_start_structures);
                 }
 
                 // Fused Phase 2 post-move & Phase 3 post-turn parallel compute,
@@ -2292,8 +2299,10 @@ impl Simulation {
                             walked = Err(error);
                             break;
                         }
-                        flight.destroyed_structure |=
-                            structure_changed_since(self, phase4_structures_before);
+                        flight.destroyed_structure |= structure_changed_since(
+                            &self.navigation_requests,
+                            phase4_structures_before,
+                        );
                     }
                     outcome.destroyed_structure |= flight.destroyed_structure;
                     outcome.ownership_changed |= flight.ownership_changed;
@@ -2881,8 +2890,8 @@ impl Simulation {
                 if let Some(error) = ai.frame_error.take() {
                     return Err(error);
                 }
-                outcome.destroyed_structure |=
-                    ai.destroyed_structure || structure_changed_since(sim, structures_at_entry);
+                outcome.destroyed_structure |= ai.destroyed_structure
+                    || structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 outcome.ownership_changed |= ai.ownership_changed();
                 // One read serves the three gates after the AI visit.
                 let Some((entity, status)) = sim.substrate.entities.get_with_status(stable_id)
@@ -2956,7 +2965,7 @@ impl Simulation {
                             let _ = pending.commit(sim, rules, &mut object_ctx.effects);
                         }
                         outcome.destroyed_structure |=
-                            structure_changed_since(sim, structures_at_entry);
+                            structure_changed_since(&sim.navigation_requests, structures_at_entry);
                     }
                     return Ok(outcome);
                 }
@@ -3047,7 +3056,7 @@ impl Simulation {
                         || {},
                     );
                     outcome.destroyed_structure |=
-                        structure_changed_since(sim, structures_at_entry);
+                        structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 }
                 // Foot4DA62F reloads Object+90 after the synchronous receiver.
                 if !tube_active_at_entry
@@ -3423,7 +3432,8 @@ impl Simulation {
                     entity_id: stable_id,
                     cause,
                 })?;
-                outcome.destroyed_structure |= structure_changed_since(sim, structures_at_entry);
+                outcome.destroyed_structure |=
+                    structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 if !sim.substrate.entities.is_ai_alive(stable_id) {
                     break 'post;
                 }
@@ -3520,7 +3530,8 @@ impl Simulation {
                         &mut object_ctx.effects,
                     )
                 };
-                outcome.destroyed_structure |= structure_changed_since(sim, structures_at_entry);
+                outcome.destroyed_structure |=
+                    structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 // Unit73666B..736685: a visceroid's UpdateVisceroid737180.
                 unit_update_visceroid(
                     sim.playfield_bounds(),
