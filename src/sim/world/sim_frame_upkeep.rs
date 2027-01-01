@@ -62,7 +62,7 @@ use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
 /// the House-rung edge detector; consumers read the persisted house latch.
 /// `HouseClass::Update_SpySat @ 0x00508F60` walks the House's building
 /// list (House+0x68, items `+0x6C`, count `+0x78`) in its order.
-fn house_has_spy_sat_provider(
+pub(crate) fn house_has_spy_sat_provider(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -74,6 +74,15 @@ fn house_has_spy_sat_provider(
     let selling =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
     let house = &houses[&owner];
+    if rules.phobos()
+        && house.phobos_limbo_buildings().iter().any(|building| {
+            interner
+                .object_type(building.type_id, rules)
+                .is_some_and(|object| object.spy_sat)
+        })
+    {
+        return true;
+    }
     let require_discovery = building_services_require_discovery(session, house);
     for &stable_id in house.base_projection().buildings() {
         let Some((entity, hot)) = entities.get_with_hot(stable_id) else {
@@ -449,7 +458,7 @@ pub(crate) fn announce_super_weapon_building_complete(
 ) {
     let Some((building, _)) = entities
         .get_with_status(stable_id)
-        .filter(|(e, status)| e.category() == EntityCategory::Structure && !status.is_dying())
+        .filter(|(e, status)| e.category().is_structure() && !status.is_dying())
     else {
         return;
     };
@@ -534,7 +543,11 @@ impl Simulation {
             rules,
             sid,
             production::RepairControl::Stop,
+            production::RepairToggleSource::Selling,
         );
+        // A selling building switching off repair is a real 1->0 transition
+        // even without a Repair command; raise it as the same exact event.
+        self.drain_repair_toggles(rules, effects);
         let spawned = match visit {
             PackUpFrame::StageZero => {
                 production::sell_stage_zero(self, rules, sid, effects);
@@ -637,6 +650,7 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = object.underwater;
             let (world, name) = wake_anchor_for(
                 entity,
+                substrate.entities.active_tube(slot.id()),
                 slot.body_facing(),
                 false,
                 object,

@@ -9,6 +9,7 @@ use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
+use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::world::ControlProjection;
 
@@ -58,7 +59,7 @@ pub fn queue_stop_for_selected(
         );
         return;
     }
-    if !bus.has_selection_capacity(sounds, selected_ids.len()) {
+    if !has_key_order_capacity(bus, sounds, &selected_ids) {
         return;
     }
     // VERA ferry & guard zone: Stop also ends active local routes/assignments.
@@ -76,6 +77,35 @@ pub fn queue_stop_for_selected(
     }
 }
 
+/// Whether everything Stop or Guard sends for `selected` still fits the order
+/// queue. If not, the player is told and nothing is sent.
+fn has_key_order_capacity(
+    bus: &mut CommandBus<'_>,
+    sounds: &mut UiSounds,
+    selected: &[u64],
+) -> bool {
+    let runtime = bus.sim_runtime.runtime();
+    let orders = runtime
+        .zip(bus.rules())
+        .map_or(selected.len(), |(runtime, rules)| {
+            key_order_count(&runtime.simulation, rules, selected)
+        });
+    bus.has_selection_capacity(sounds, orders)
+}
+
+/// How many orders Stop or Guard sends for `selected`: one each, and one for
+/// every companion ordered with it (`Simulation::stands_ordered_with`).
+pub(super) fn key_order_count(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    selected: &[u64],
+) -> usize {
+    selected
+        .iter()
+        .map(|&id| 1 + sim.stands_ordered_with(id, selected, rules).len())
+        .sum()
+}
+
 /// Whether the Stop walk issues to this object: one it may control (vt+0xA0)
 /// or that is active (vt+0x9C, `0x00730ECD..0x00730EE3`), so an offline
 /// Robot Tank a click selected stays put. Ares 3.0
@@ -89,11 +119,7 @@ pub fn stop_qualifies(
 ) -> bool {
     (sim.local_techno_controllable_with(control, id, rules)
         || sim.local_techno_is_active_with(control, id, rules))
-        && !(rules.stop_skips_berserk()
-            && sim
-                .entities()
-                .get(id)
-                .is_some_and(|entity| entity.berserk().is_active()))
+        && !(rules.stop_skips_berserk() && sim.entities().berserk_is_active(id))
 }
 
 /// The Stop walk, then its cue `PlayGlobal(Rules+720, 0x2000, 1.0)`
@@ -101,10 +127,12 @@ pub fn stop_qualifies(
 /// (`0x00730EAB`); the walk's result starts true, so a selection where
 /// nothing qualified still plays it. Events are sent as the player's house
 /// (`ClickedEvent 0x006FFE00`), as Guard and Scatter do.
+/// Each stopped unit's unselected companions get a Stop of their own right
+/// after it.
 pub(super) fn queue_stop_orders(
     sim: &mut crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
-    mut selected: Vec<u64>,
+    selected: Vec<u64>,
 ) -> Vec<crate::audio::events::GameSoundEvent> {
     if selected.is_empty() {
         return Vec::new();
@@ -116,8 +144,12 @@ pub(super) fn queue_stop_orders(
     let owner = sim.interner().resolve(owner).to_owned();
     // A qualifying Stop actor already passed the same tactical check as
     // the ordinary issue gate. Release the read before writing the OutList.
-    selected.retain(|&id| stop_qualifies(sim, &control, rules, id));
-    for entity_id in selected {
+    let stopped: Vec<u64> = selected
+        .iter()
+        .filter(|&&id| stop_qualifies(sim, &control, rules, id))
+        .flat_map(|&id| std::iter::once(id).chain(sim.stands_ordered_with(id, &selected, rules)))
+        .collect();
+    for entity_id in stopped {
         let payload = Command::Stop { entity_id };
         if super::commands::schedule_command_in_sim(sim, &owner, payload).is_none() {
             // A refused Rust schedule fails closed, as Guard's does.
@@ -171,7 +203,7 @@ pub fn queue_guard_for_selected(
         input.selection_order(),
         input.selection_order_pending(),
     );
-    if !bus.has_selection_capacity(sounds, selected.len()) {
+    if !has_key_order_capacity(bus, sounds, &selected) {
         return;
     }
     // VERA guard zone: pressing Guard cancels any active zone assignment on
@@ -289,6 +321,8 @@ pub(super) fn queue_scatter_orders(
 /// caller preserves list order, leaves the voice latch enabled for every
 /// actor, and emits GuardSound even if a nonempty selection was all skipped.
 /// Planning-mode637AA0/63A0D0 is handled before this ordinary producer.
+/// Each guarding unit's unselected companions then guard their own cells,
+/// silently.
 pub(super) fn queue_area_guard_orders(
     sim: &mut crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
@@ -315,6 +349,7 @@ pub(super) fn queue_area_guard_orders(
             sim,
             rules,
             entity_id,
+            None,
             voices_enabled,
         ) {
             sounds.push(event);
@@ -324,6 +359,22 @@ pub(super) fn queue_area_guard_orders(
             // closed. This invariant boundary is not native issuer false;
             // Planning Mode is the separate native false-return route.
             return sounds;
+        }
+        for stand in sim.stands_ordered_with(entity_id, selected, rules) {
+            let Some(target) = sim
+                .entities()
+                .get(stand)
+                .map(|stand| TargetKind::Cell(stand.position.rx(), stand.position.ry()))
+            else {
+                continue;
+            };
+            let payload = Command::Guard {
+                entity_id: stand,
+                target: Some(target),
+            };
+            if super::commands::schedule_command_in_sim(sim, &owner, payload).is_none() {
+                return sounds;
+            }
         }
     }
     if let Some(sound_id) = rules.general.guard_sound.as_deref() {
@@ -443,7 +494,7 @@ pub(super) fn deploy_key_commands(
         .next()
         .and_then(|id| sim.entities().get(id));
     if let Some(building) = first.filter(|entity| {
-        entity.category() == EntityCategory::Structure
+        entity.category().is_structure()
             && entity.passenger_role().occupants().count() > 0
     }) {
         return deploy_key_command_with(sim, &control, rules, building.stable_id(), local_owner)
@@ -470,10 +521,8 @@ pub(super) fn deploy_key_commands(
                 (sim.local_techno_controllable_with(&control, id, rules)
                     || sim.local_techno_is_active_with(&control, id, rules))
                     && sim.can_deploy_slash_unload(id, rules)
-            }) && sim
-                .entities()
-                .get(id)
-                .is_some_and(|entity| !entity.berserk().is_active())
+            }) && sim.entities().get(id).is_some()
+                && !sim.entities().berserk_is_active(id)
                 && !(mixed && deployed(id) == Some(true))
         })
         .filter_map(|id| deploy_key_command_with(sim, &control, rules, id, local_owner))
@@ -545,7 +594,7 @@ pub fn panel_deployment(
 ) -> Option<Deployment> {
     let entity = sim.entities().get(id)?;
     let object = sim.interner().object_type(entity.type_ref(), rules)?;
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return deploy_key_command_with(sim, control, Some(rules), id, Some(owner))
             .map(|_| Deployment::Unload);
     }
@@ -560,7 +609,7 @@ pub fn panel_deployment(
     {
         return None;
     }
-    if entity.berserk().is_active()
+    if sim.entities().berserk_is_active(id)
         || !(sim.local_techno_controllable_with(control, id, rules)
             || sim.local_techno_is_active_with(control, id, rules))
         || !sim.can_deploy_slash_unload(id, rules)

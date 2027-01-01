@@ -75,7 +75,15 @@ impl ZoneGrid {
             parts.extend(row.chunks(CELLS).map(Region::Ids));
         }
         (self.maps.len() as u64).hash(&mut header);
-        for (movement, map) in &self.maps {
+        // Hash the same ordered rows regardless of which movement types
+        // were queried. Fill missing rows in parallel on large maps.
+        if pooled && self.maps.values().any(|row| row.get().is_none()) {
+            parallel::map(super::MovementZone::all_ground(), |&movement| {
+                let _ = self.map_for(movement);
+            });
+        }
+        for movement in self.maps.keys() {
+            let map = self.map_for(*movement).expect("known movement row");
             (movement.matrix_row().expect("concrete movement row") as u32).hash(&mut header);
             map.width.hash(&mut header);
             map.height.hash(&mut header);

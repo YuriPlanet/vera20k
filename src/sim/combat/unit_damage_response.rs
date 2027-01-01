@@ -17,7 +17,6 @@
 //! writes no timer; the destination setter, the radio and the mission queue it
 //! calls keep their own.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
@@ -289,7 +288,7 @@ pub(crate) fn unit_damage_response(
         return;
     };
     let owner = unit.owner();
-    if unit.category() != EntityCategory::Unit
+    if !unit.category().is_unit()
         || teams.team_of(id).is_some()
         || unit.seldom.tether.partner().is_some()
         || crate::sim::combat::combat_weapon::is_ally_by_object(
@@ -436,8 +435,11 @@ fn unit_should_crush(
     };
     let terrain = resolved_terrain;
     let coords = |entity: &GameEntity, status: crate::sim::entity_store::HotStatus| {
-        let coord =
-            crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         [coord.x, coord.y, coord.z]
     };
     CrushCharge {
@@ -449,6 +451,7 @@ fn unit_should_crush(
                 victim,
                 entities.mover_facts(source).unwrap_or_default(),
                 binary_frame,
+                entities.invulnerability(source),
             ),
             |owner| {
                 crate::sim::combat::combat_weapon::is_ally_by_object(

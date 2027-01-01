@@ -542,6 +542,7 @@ fn replay(row: &Value) {
                         &scene.sim.substrate.occupancy,
                         &mut scene.sim.substrate.entities,
             &scene.sim.substrate.miners,
+            &mut scene.sim.substrate.call_follow_ups,
                         &scene.sim.interner,
                         &scene.sim.houses,
                         scene.sim.map.resolved_terrain.as_ref(),

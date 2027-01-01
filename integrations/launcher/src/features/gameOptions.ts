@@ -234,7 +234,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     if (current === 'Quick settings') return quick.flatMap(id => rows.get(id) ?? []);
     const items = [...rows.values()].filter(row => category(row) === current);
     if (current === 'Audio') {
-      const order = ['AudioOutput','InGameMusic','MixEditionPlaylists','Playback','Score','Sound','Voice'];
+      const order = ['AudioOutput','InGameMusic','MixEditionPlaylists','Playback','Score','Sound','DistanceSound','Voice'];
       items.sort((a,b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
     return items;
@@ -288,7 +288,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
       return;
     }
     const change = (next: GameValue) => {
-      if (next === row.value) edits.delete(row.id);
+      if (next === row.value && !row.missingSelection) edits.delete(row.id);
       else edits.set(row.id, next);
       line.toggleAttribute('data-edited', edits.has(row.id));
       if (['ExperimentalMaster','LeftSupportPowerBar','ChatBox','Zoom','FullScreen','Display','OriginalShape'].includes(row.id)) {
@@ -311,6 +311,13 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
         fallback.disabled = true;
       }
       select.value = String(current);
+      if (row.missingSelection && !edits.has(row.id)) {
+        // Keep Off a distinct, deliberate choice when a saved file is gone.
+        const missing = element(select, 'option', '', msg('Not installed','未安装'));
+        missing.disabled = true;
+        missing.hidden = true;
+        missing.selected = true;
+      }
       select.onchange = () => change(select.value);
       control = select;
     } else {

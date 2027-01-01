@@ -75,6 +75,10 @@ pub struct RulesSettings {
     /// keep their original parts and digest.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unit_rebalance: bool,
+    /// The Dropships switch. Left out while off, so stock games keep their
+    /// original parts and digest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dropship_loadout: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
     /// Experimental per-factory independent queues. Left out while off.
@@ -124,6 +128,18 @@ pub struct RulesSettings {
     /// without it has the parts it had before the setting was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ra2: bool,
+    /// Skirmish crate and tiberium overrides. Absent while the scenario's own
+    /// rules stand, so older games keep their original parts and digest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crate_maximum: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crate_minimum: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crate_regen_minutes: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiberium_value_percent: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiberium_growth_percent: Option<u16>,
     /// The INI roots and archive names players' games compare, when a mod
     /// requires Ares or any of them is not YR's; absent otherwise. The rules
     /// digest compares them then.
@@ -147,7 +163,7 @@ pub type AgreedIni =
 /// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
 /// Mode)
 /// and the player's own rule switches that match plays (`spawn_launch::start_spawn`,
-/// which leaves the Building Production Queue off). A new
+/// which leaves the Building Production Queue and Dropships off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
 pub fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
@@ -158,7 +174,7 @@ pub fn agreed_ini(
     personal: &crate::rules::personal_rules::PersonalRules,
 ) -> AgreedIni {
     let yes_no = |on: bool| if on { "yes" } else { "no" }.to_owned();
-    let vera = std::collections::BTreeMap::from([
+    let mut vera = std::collections::BTreeMap::from([
         ("Ares", ares.ini_value().to_owned()),
         ("Kratos", kratos.ini_value().to_owned()),
         ("NPatch", npatch.ini_value().to_owned()),
@@ -170,6 +186,23 @@ pub fn agreed_ini(
         ("UnitRebalance", yes_no(personal.unit_rebalance())),
         ("WasmBudget", personal.wasm_budget().to_string()),
     ]);
+    // Only insert the crate/tiberium keys when set, so a game without these
+    // options keeps the exact VERA.INI digest older builds recorded.
+    if let Some(max) = personal.crate_maximum() {
+        vera.insert("CrateMaximum", max.to_string());
+    }
+    if let Some(min) = personal.crate_minimum() {
+        vera.insert("CrateMinimum", min.to_string());
+    }
+    if let Some(regen) = personal.crate_regen_minutes() {
+        vera.insert("CrateRegen", regen.to_string());
+    }
+    if let Some(percent) = personal.tiberium_value_percent() {
+        vera.insert("TiberiumValuePercent", percent.to_string());
+    }
+    if let Some(percent) = personal.tiberium_growth_percent() {
+        vera.insert("TiberiumGrowthPercent", percent.to_string());
+    }
     AgreedIni::from([("VERA", vera)])
 }
 
@@ -299,6 +332,7 @@ impl RulesParts {
                 building_production_queue: false,
                 fix_original_bugs: false,
                 unit_rebalance: false,
+                dropship_loadout: false,
                 retail_pathfinding: false,
                 per_factory_queues: false,
                 production_queue_limit: None,
@@ -312,6 +346,11 @@ impl RulesParts {
                 phobos: false,
                 ini_roots_stock: true,
                 ra2: false,
+                crate_maximum: None,
+                crate_minimum: None,
+                crate_regen_minutes: None,
+                tiberium_value_percent: None,
+                tiberium_growth_percent: None,
                 resources: None,
                 mod_in_use: None,
                 ini: AgreedIni::new(),
@@ -435,6 +474,7 @@ mod tests {
         all.building_production_queue = true;
         all.fix_original_bugs = true;
         all.unit_rebalance = true;
+        all.dropship_loadout = true;
         all.retail_pathfinding = true;
         all.per_factory_queues = true;
         all.production_queue_limit = Some(250);
@@ -445,6 +485,7 @@ mod tests {
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_fix_original_bugs(true);
         own.set_unit_rebalance(true);
+        own.set_dropship_loadout(true);
         own.set_production_queue_limit(250);
         own.set_retail_pathfinding(true);
         let personal = serde_json::to_value(own).unwrap();
@@ -534,5 +575,55 @@ mod tests {
             parts.digest,
             &crate::util::sha256::sha256_hex(canonical.as_bytes())[..16]
         );
+    }
+
+    #[test]
+    fn agreed_ini_names_crate_and_tiberium_keys_as_vera_ini_does() {
+        let call = |rules: &crate::rules::personal_rules::PersonalRules| {
+            agreed_ini(
+                crate::util::ares_launch::AresSetting::Auto,
+                crate::util::kratos_launch::KratosSetting::Auto,
+                crate::util::npatch_launch::NpatchSetting::Auto,
+                crate::util::phobos_launch::PhobosSetting::Auto,
+                false,
+                rules,
+            )
+        };
+        let base = call(&crate::rules::personal_rules::PersonalRules::default());
+        for key in [
+            "CrateMaximum",
+            "CrateMinimum",
+            "CrateRegen",
+            "TiberiumValuePercent",
+            "TiberiumGrowthPercent",
+        ] {
+            assert!(!base["VERA"].contains_key(key), "unexpected {key}");
+        }
+
+        let mut rules = crate::rules::personal_rules::PersonalRules::default();
+        rules.set_crate_maximum(64);
+        rules.set_crate_minimum(4);
+        rules.set_crate_regen_minutes(5);
+        rules.set_tiberium_value_percent(200);
+        rules.set_tiberium_growth_percent(0);
+        let agreed = call(&rules);
+        let mut profile =
+            crate::app::persistence::options_profile::RetailOptionsProfile::default();
+        profile.set_crate_and_tiberium_settings(64, 4, 5, 200, 0);
+        let written_bytes = profile.transform_settings(b"");
+        let written = String::from_utf8_lossy(&written_bytes);
+        for (key, value) in [
+            ("CrateMaximum", "64"),
+            ("CrateMinimum", "4"),
+            ("CrateRegen", "5"),
+            ("TiberiumValuePercent", "200"),
+            ("TiberiumGrowthPercent", "0"),
+        ] {
+            assert_eq!(agreed["VERA"].get(key).map(String::as_str), Some(value));
+            assert!(
+                written.lines().any(|line| line == &format!("{key}={value}")),
+                "VERA.INI is missing {key}={value}: {written}"
+            );
+        }
     }
 }

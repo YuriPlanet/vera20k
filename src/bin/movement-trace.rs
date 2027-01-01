@@ -12,7 +12,6 @@ use std::{
 };
 use vera20k_core::{
     headless_scenario,
-    map::entities::EntityCategory,
     sim::{
         components::NavTargetRef,
         movement::{
@@ -86,7 +85,7 @@ fn main() -> Result<()> {
         let waits: BTreeMap<_, _> = sim.movement_waits().collect();
         let mut units = BTreeMap::new();
         for (id, actor, core) in sim.entities().iter_with_core() {
-            if actor.category() != EntityCategory::Unit
+            if !actor.category().is_unit()
                 || !core.is_alive()
                 || core.status().in_limbo()
                 || !sim

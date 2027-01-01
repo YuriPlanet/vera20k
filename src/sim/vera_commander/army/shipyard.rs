@@ -1,0 +1,153 @@
+//! Pick a launch coast for the current ship, or the first planned ship when idle.
+use super::*;
+use crate::rules::object_type::FactoryType;
+use crate::sim::ai_unit_choice::UnitChoiceKind;
+
+/// Enemies tried per yard and think for one its ships could fire on.
+const MOST_TARGETS: usize = 32;
+
+pub(in super::super) fn select_primary_yard(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    current: Option<InternedId>,
+    planned: Option<i32>,
+    orders: &mut Orders<'_>,
+) {
+    let Some(ship) = current.and_then(|id| profiles.get(id)).or_else(|| {
+        let index = usize::try_from(planned?).ok()?;
+        profiles
+            .production_candidates(UnitChoiceKind::NavalUnit)
+            .iter()
+            .find(|entry| entry.0 == index)
+            .map(|entry| profiles.profile_at(entry.2))
+    }) else {
+        return;
+    };
+    // Amphibious transports have their own pickup and landing routes.
+    if ship.kind != Kind::Naval {
+        return;
+    }
+    let primary = |id| sim.production().is_primary_factory(id);
+    let best = view
+        .own
+        .iter()
+        .filter_map(|yard| {
+            let p = profiles.get(yard.type_id)?;
+            if !p.naval_factory || p.factory != Some(FactoryType::UnitType) {
+                return None;
+            }
+            let e = sim.entities().get(yard.id)?;
+            if !e.building_online() || e.in_construction_bstate() {
+                return None;
+            }
+            let from = zone_cell(sim, MovementZone::Water, yard.cell)?;
+            let sea = reach_at(sim, MovementZone::Water, from)?;
+            let mut exposed = false;
+            let mut near = Vec::new();
+            for target in &view.seen {
+                let Some(t) = profiles.get(target.type_id) else {
+                    continue;
+                };
+                let dist = isqrt(distance_sq(yard.cell, target.cell));
+                exposed |= t.hits_ships && t.ground_range > 0 && dist <= t.ground_range + 2;
+                let range = if target.kind == Kind::Air && ship.air_range > 0 {
+                    ship.air_range
+                } else if t.naval
+                    && (if t.underwater {
+                        ship.hits_submerged
+                    } else {
+                        ship.hits_ships
+                    })
+                {
+                    ship.ground_range
+                } else if !t.naval
+                    && target.kind.building()
+                    && ship.hits_land
+                    && !t.is_wall
+                    && !t.is_insignificant
+                {
+                    ship.ground_range.max(ship.siege_range)
+                } else {
+                    continue;
+                };
+                if !target.invulnerable {
+                    near.push((dist, target.cell, range.clamp(2, 32)));
+                }
+            }
+            // Each miss searches the whole range round the target, so try
+            // only the nearest ones.
+            near.sort_unstable();
+            let nearest = near
+                .into_iter()
+                .take(MOST_TARGETS)
+                .find(|&(_, cell, range)| reaches(sim, sea, cell, range))
+                .map(|(dist, _, _)| dist);
+            Some((
+                exposed,
+                nearest? + if primary(yard.id) { 0 } else { 4 },
+                !primary(yard.id),
+                yard.id,
+            ))
+        })
+        .min();
+    if let Some((_, _, true, entity_id)) = best {
+        orders.push([Command::TogglePrimaryFactory { entity_id }]);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn switch_only_to_the_sea_with_a_reachable_ship() {
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[BuildingTypes]\n0=YARD\n[YARD]\nFactory=UnitType\nNaval=yes\nStrength=500\n[VehicleTypes]\n0=BOAT\n[BOAT]\nStrength=400\nSpeed=6\nMovementZone=Water\nSpeedType=Float\nNaval=yes\nPrimary=Gun\n[Gun]\nDamage=40\nROF=20\nRange=5\nProjectile=Shell\nWarhead=AP\n[Shell]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64).flat_map(|y| (12..24).chain(40..54).map(move |x| (x, y))),
+    );
+    let owner = sim.interner().get("Russians").unwrap();
+    let ids = [16, 44].map(|x| {
+        sim.spawn_object("YARD", "Russians", x, 24, 0, &rules)
+            .unwrap()
+    });
+
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let boat = sim.interner().get("BOAT");
+    view.seen.push(Seen {
+        id: 99,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: boat.unwrap(),
+        kind: Kind::Naval,
+        cell: (46, 40),
+        hp: 400,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    let run = |s: &Simulation, current| {
+        let mut orders = Orders::new(owner, 1, 0);
+        select_primary_yard(s, &view, &profiles, current, Some(0), &mut orders);
+        orders
+            .into_groups()
+            .into_iter()
+            .flatten()
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        run(&sim, boat),
+        vec![Command::TogglePrimaryFactory { entity_id: ids[1] }]
+    );
+    assert_eq!(run(&sim, None), run(&sim, boat));
+    sim.production_mut_for_test().clear_primary_factory(ids[0]);
+    sim.production_mut_for_test().mark_primary_factory(ids[1]);
+    assert!(run(&sim, boat).is_empty());
+}

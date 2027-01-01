@@ -425,6 +425,7 @@ fn recalc_target<H: AuthoredOverlayLoadHost>(
         terrain.recalc_authored_load_cell(recalc, index, current, &mut effects)
     }
     .map_err(map_recalc_error)?;
+    cells.slope_loaded[index] = true;
     cells.write(
         cell.target,
         outcome.finalized.identity(),
@@ -766,6 +767,9 @@ impl<H: AuthoredOverlayLoadHost> OverlayMarkHost for FinalizerMarkHost<'_, '_, H
     }
 
     fn slope(&self, cell: NativeOverlayCellTarget) -> u8 {
+        if self.cells.slope_is_unloaded(cell) {
+            return 0;
+        }
         self.terrain.native_cell_ground_fields(cell).1
     }
 
@@ -936,6 +940,12 @@ pub struct LiveOverlayCells {
     /// Exact real-cell `CellClass+0x122` contribution made by authored walls.
     /// True-dummy increments are output-inert and deliberately not exported.
     authored_wall_neighbor_counts: Vec<u8>,
+    /// The real cells this load has recalculated. The IsoMapPack5 reader
+    /// stores a cell's tile, sub-tile and level (`0x0056BAC0`) but not its
+    /// slope: `CellClass+0x11C` keeps the constructor's 0 (`0x0047BD10`)
+    /// until the cell's first `RecalcAttributes @ 0x0047D2B0`, while
+    /// `terrain` already holds the tile's slope.
+    slope_loaded: Vec<bool>,
     shared_dummy: SharedCellDummy,
 }
 
@@ -949,6 +959,7 @@ impl LiveOverlayCells {
             native_allocated: terrain.native_allocation_mask().map(<[bool]>::to_vec),
             cells: vec![FinalizedOverlayCell::default(); usize::from(width) * usize::from(height)],
             authored_wall_neighbor_counts: vec![0; usize::from(width) * usize::from(height)],
+            slope_loaded: vec![false; usize::from(width) * usize::from(height)],
             shared_dummy: terrain.shared_cell_dummy(),
         }
     }
@@ -987,6 +998,10 @@ impl LiveOverlayCells {
                 FinalizedOverlayCell { identity, state }
             }
         }
+    }
+
+    fn slope_is_unloaded(&self, target: NativeOverlayCellTarget) -> bool {
+        matches!(target, NativeOverlayCellTarget::Real(index) if !self.slope_loaded[index])
     }
 
     pub fn write_identity(&mut self, target: NativeOverlayCellTarget, identity: i32) {
@@ -1508,33 +1523,91 @@ mod tests {
     }
 
     #[test]
-    fn authored_wall_slope_rejects_before_stamp_or_effect() {
+    fn mark_reads_slope_zero_until_the_load_recalculates_the_cell() {
         let mut terrain = flat_terrain(3, 3);
         terrain.cell_mut_for_test(1, 1).expect("anchor").slope_type = 5;
         let registry = wall_registry();
+        let tiberium_types = TiberiumTypeRegistry::default();
+        let shape = NativeOverlayMapShape::new(3, 3);
         let mut live = LiveOverlayCells::empty_for_terrain(&terrain);
         let mut host = LoadHost::default();
-
-        assert_eq!(
+        let mut mark = |live: &mut LiveOverlayCells, host: &mut LoadHost, id| {
             mark_live(
                 &mut terrain,
-                &mut live,
-                NativeOverlayMapShape::new(3, 3),
+                live,
+                shape,
                 &registry,
-                &TiberiumTypeRegistry::default(),
-                &mut host,
+                &tiberium_types,
+                host,
                 (1, 1),
-                0,
+                id,
             )
-            .expect("Mark"),
+            .expect("Mark")
+        };
+
+        // 0x005FC5CD reads the constructor's 0; the common tail's Recalc then
+        // stores the tile's slope 5.
+        assert_eq!(mark(&mut live, &mut host, 1), OverlayMarkOutcome::Marked);
+        assert_eq!(live.real_cell(4).overlay_id(), Some(1));
+
+        // A second Mark on the recalculated cell reads that 5 and writes nothing.
+        host.events.clear();
+        assert_eq!(
+            mark(&mut live, &mut host, 0),
             OverlayMarkOutcome::SlopeRefused
         );
         assert!(host.events.is_empty());
-        assert_eq!(live.real_cell(4), FinalizedOverlayCell::default());
+        assert_eq!(live.real_cell(4).overlay_id(), Some(1));
         assert!(
             live.authored_wall_neighbor_counts
                 .iter()
                 .all(|&count| count == 0)
         );
+    }
+
+    #[test]
+    fn a_map_keeps_steep_rocks_and_walls_and_drops_steep_ore() {
+        let ini = IniFile::from_str(
+            "[OverlayTypes]\n0=ROCK\n1=WALL\n2=ORE\n\
+             [ROCK]\nIsARock=yes\nLand=Rock\nNoUseTileLandType=yes\n\
+             [WALL]\nWall=yes\nLand=Wall\n\
+             [ORE]\nTiberium=yes\nLand=Tiberium\n",
+        );
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let tiberium_types = TiberiumTypeRegistry::default();
+        let shp_ids = BTreeSet::from([0, 1, 2]);
+        let mut terrain = flat_terrain(9, 9);
+        for (x, slope) in [(3, 8), (4, 11), (5, 5)] {
+            let cell = terrain.cell_mut_for_test(x, 4).expect("steep cell");
+            cell.slope_type = slope;
+            cell.land_type = 0;
+        }
+        let mut host = LoadHost::default();
+
+        let payload = AuthoredOverlayFinalizer::new(
+            &mut terrain,
+            NativeOverlayMapShape::new(4, 4),
+            &registry,
+            &tiberium_types,
+            &shp_ids,
+            4,
+            AuthoredCratePolicy::Keep,
+            &mut host,
+        )
+        .run(raw_packs(&[(3, 4, 0), (4, 4, 1), (5, 4, 2)], &[]))
+        .expect("steep overlay rows");
+
+        let (_, _, cells, wall_counts) = payload.into_parts();
+        assert_eq!(cells[4 * 9 + 3].overlay_id(), Some(0));
+        assert_eq!(cells[4 * 9 + 4].overlay_id(), Some(1));
+        assert_eq!(
+            cells[4 * 9 + 5].overlay_id(),
+            None,
+            "Recalc 0x0047D82A removes ore above slope 4"
+        );
+        assert_eq!(wall_counts[4 * 9 + 3], 1);
+        for (x, slope) in [(3, 8), (4, 11), (5, 5)] {
+            assert_eq!(terrain.cell(x, 4).unwrap().slope_type, slope);
+        }
     }
 }

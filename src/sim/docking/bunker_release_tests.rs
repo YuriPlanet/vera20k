@@ -2,6 +2,7 @@
 //! Saved independent reads: .local/bunker-release-native.txt. These are Rust
 //! integration tests, not native executable comparisons or exit-search parity.
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::docking::bunker_install::BunkerState;
 use crate::sim::movement::ground_pose::position_world_coord;

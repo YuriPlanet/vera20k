@@ -18,9 +18,15 @@ use crate::sim::aircraft::attack_mission::{
 use crate::sim::aircraft::fire_at::{
     FireAtAct, ShroudedClient, drops_payload, fire_at_acts, shrouded_client,
 };
+use crate::sim::bomb::BombList;
 use crate::sim::combat::combat_weapon::SelectedWeapon;
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_with_world,
+    select_weapon_index_against_in_query_with_world,
+};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -47,6 +53,9 @@ fn select_shot_against<'r>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -56,11 +65,21 @@ fn select_shot_against<'r>(
     let (slot, entity) = entities.get_in_hot_slot(id)?;
     let obj = interner.object_type(entity.type_ref(), rules)?;
     let target = entities.attack_target_at(slot).target();
-    combat_weapon::select_weapon_against(
+    let world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    };
+    select_weapon_against_with_world(
         rules,
         entity,
         obj,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            entities.mission_at(slot),
+            obj,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -69,6 +88,7 @@ fn select_shot_against<'r>(
         interner,
         resolved_terrain,
         Some(alliances),
+        Some(&world),
     )
 }
 
@@ -89,6 +109,9 @@ fn live_shot<'r>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -100,6 +123,9 @@ fn live_shot<'r>(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
+        occupancy,
         resolved_terrain,
         overlays,
         binary_frame,
@@ -142,6 +168,7 @@ fn live_shot<'r>(
             target.unwrap(),
             None,
         ),
+        attacker_override: None,
         obj,
         selected,
         target_coords,
@@ -242,14 +269,20 @@ fn strike_answers(
         let (slot, _) = subject
             .entities
             .get_in_hot_slot(subject.firer.stable_id())?;
-        combat_weapon::select_weapon_index_against_in_query(
+        let world = WeaponSelectionWorld {
+            houses: subject.houses,
+            bombs: subject.bombs,
+            occupancy: Some(subject.occupancy),
+        };
+        select_weapon_index_against_in_query_with_world(
             subject.rules,
             subject.firer,
             subject.obj,
-            &combat_weapon::attacker_facts(
+            &combat_weapon::attacker_facts_with_gattling_stage(
                 subject.firer,
                 subject.entities.mission_at(slot),
                 subject.obj,
+                subject.entities.gattling_at(slot).stage(),
             ),
             subject.target.as_ref(),
             subject.entities,
@@ -259,6 +292,7 @@ fn strike_answers(
             subject.interner,
             cells.as_ref(),
             Some(subject.alliances),
+            Some(&world),
         )
     };
     let mut code = fire_error::FireError::Illegal;
@@ -371,6 +405,9 @@ pub(super) fn visit(
                         &world.interner,
                         &world.terrain_objects,
                         &world.house_alliances,
+                        &world.houses,
+                        &world.bombs,
+                        &world.substrate.occupancy,
                         world.map.resolved_terrain.as_ref(),
                         world.map.overlay_grid.as_ref(),
                         binary_frame,
@@ -414,6 +451,7 @@ pub(super) fn visit(
                             &world.interner,
                             &world.terrain_objects,
                             &world.houses,
+                            world.session.rule_policy(),
                             &world.map.resolved_terrain,
                             id,
                             target,
@@ -504,27 +542,25 @@ fn kicks_out_passengers(
 /// `ROT=0`'s course: Fly's Apparent_Speed (`0x004CFE20`) along
 /// SecondaryFacing. RESIDUAL: another Locomotor answers its own speed
 /// natively and 0 here; no aircraft that fires flies one (the Rocket missiles
-/// carry no weapon).
+/// carry no weapon). Phobos `AircraftClass_FireAt_SpeedModifiers` (hook
+/// `0x415F5C`) applies the speed bonuses the aircraft flies with.
 ///
 /// An aircraft's SecondaryFacing is its `barrel_facing`, which every
 /// aircraft gets at construction (`world_spawn::construction`); a
 /// fixture without one stands in with its body.
 fn level_course(
     entities: &EntityStore,
+    houses: &crate::sim::houses::Houses,
+    rules: &RuleSet,
     obj: &ObjectType,
     id: u64,
     frame: u32,
 ) -> AircraftBulletCourse {
     let aircraft = entities.get_in_hot_slot(id);
-    let fraction = aircraft
-        .and_then(|(_, entity)| entity.locomotor.as_ref())
-        .and_then(|locomotor| locomotor.fly_runtime())
-        .map_or(NativeF64Bits::POSITIVE_ZERO, |fly| fly.current_speed());
     AircraftBulletCourse::Level {
-        apparent_speed: crate::sim::movement::air_movement::current_fly_speed(
-            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),
-            fraction,
-        ),
+        apparent_speed: aircraft.map_or(0, |(_, entity)| {
+            crate::sim::world::fly_process::paid_fly_speed(houses, entity, Some(obj), rules)
+        }),
         facing: aircraft.map_or(0, |(slot, entity)| {
             entity.barrel_facing.map_or_else(
                 || entities.body_facing_current_at(slot, frame),
@@ -652,6 +688,9 @@ fn shoot(
         &world.interner,
         &world.terrain_objects,
         &world.house_alliances,
+        &world.houses,
+        &world.bombs,
+        &world.substrate.occupancy,
         world.map.resolved_terrain.as_ref(),
         world.map.overlay_grid.as_ref(),
         binary_frame,
@@ -683,6 +722,7 @@ fn shoot(
             out,
             Some(rules.overlay_registry()),
             run.effects(),
+            true,
         )
         .map(|bullet| (bullet, rot));
     }
@@ -704,7 +744,14 @@ fn shoot(
                     if let Some(bomb) = world.flight_bomb_run(id, rules) {
                         world.projectiles.redirect(bullet, bomb.release_velocity());
                     } else {
-                        let course = level_course(&world.substrate.entities, obj, id, binary_frame);
+                        let course = level_course(
+                            &world.substrate.entities,
+                            &world.houses,
+                            rules,
+                            obj,
+                            id,
+                            binary_frame,
+                        );
                         set_course(&mut world.projectiles, bullet, course);
                     }
                 }

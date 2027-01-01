@@ -23,7 +23,6 @@
 //! gamemd has no merge: two small visceroids come together and stay small.
 //! Ares merges them ([`ares_visceroid_merge`], hook `0x00739F21`).
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -85,7 +84,7 @@ pub(crate) fn unit_update_visceroid(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if entity.category() != EntityCategory::Unit
+    if !entity.category().is_unit()
         || !(object.small_visceroid || object.large_visceroid)
     {
         return;
@@ -236,7 +235,7 @@ fn first_ground_unit(
     match first_ground_cell_object(occupancy, terrain_objects, cell)? {
         CellObjectMember::Entity(id) => entities
             .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Unit)
+            .filter(|entity| entity.category().is_unit())
             .map(|_| id),
         _ => None,
     }
@@ -329,7 +328,7 @@ pub(crate) fn ares_visceroid_merge(
     rules: &RuleSet,
 ) -> bool {
     let small = |interner: &StringInterner, entity: &crate::sim::game_entity::GameEntity| {
-        entity.category() == EntityCategory::Unit
+        entity.category().is_unit()
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.small_visceroid)

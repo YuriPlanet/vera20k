@@ -12,7 +12,7 @@ support:
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-这个 Phobos 功能在每个构建中都包含。Phobos 在该局运行时，它会替换原版的军衔绘制；仅当游戏数据打开 Phobos 时才生效（[Phobos](phobos.md#the-phobos-switch)）。Phobos 关闭时，保留 Ares 军衔绘制（如果规则按 Ares 方式读取）或原版 PIPS 军衔绘制。两者同时开启时 Phobos 优先。
+这个 Phobos 功能在每个构建中都包含。Phobos 在该局运行时，它会替换原版的军衔绘制；仅当游戏数据打开 Phobos 时才生效（[Phobos](phobos.md#the-phobos-switch)）。Phobos 关闭时，保留 Ares 军衔绘制（Ares 运行时）或原版 PIPS 军衔绘制。Ares 的单位军衔键在两种规则读取模式下都会读取，因此当 Ares 因其他键在没有 `ares.mix` 时运行时，其军衔绘制仍会使用自定义 SHP；Ares 关闭时保留原版军衔绘制。两者同时开启时 Phobos 优先。
 
 原生身份是 Phobos `TechnoExt::DrawInsignia`（`src/Ext/Techno/Body.Visuals.cpp`），挂在 `TechnoClass_DrawExtras_Insignia @ 0x6F534E`；该钩子在 `0x6F5388` 跳过原版军衔绘制并调用 `DrawInsignia`。类型注册表是 Phobos `InsigniaTypeClass`（`src/New/Type/InsigniaTypeClass.cpp`）。
 

@@ -245,6 +245,42 @@ fn each_layout_named_save_resumes_and_saves_again() {
     assert!(failed.is_empty(), "these frozen saves failed: {failed:?}");
 }
 
+#[test]
+fn an_older_layout_save_loads_directly_without_manual_conversion() {
+    crate::test_fixture::on_game_stack(|| {
+        let name = "8FD1415D";
+        let original = frozen_saves::decoded(name);
+        let header = GameSnapshot::read_metadata(&original).unwrap();
+        assert!(!header.is_compatible(), "{name} is an older layout");
+        assert!(
+            SaveRepository::can_load_older(&header),
+            "{name} must be loadable without Convert"
+        );
+        let directory = TestDirectory::new("direct-older-layout-load");
+        let mut assets = theater_assets(&directory);
+        let owner = fixture_owner();
+        let main = MainRng::new(1);
+        let mut prepared = assets
+            .prepare_saved_load(|assets| {
+                StagedPlayerSave::load_for_player(&original, SimDrivers::NONE)?.prepare_world(
+                    None,
+                    &main,
+                    &owner,
+                    &TileVariantSelectorCache::default(),
+                    assets,
+                )
+            })
+            .unwrap_or_else(|error| panic!("loading {name} directly: {error}"));
+        prepared.simulation.run_commanders_idle_for_test();
+        assert_eq!(prepared.simulation.session().map_name(), "compat.map");
+        assert_eq!(
+            GameSnapshot::read_metadata(&original).unwrap().layout,
+            header.layout,
+            "the in-memory upgrade leaves the source bytes untouched"
+        );
+    });
+}
+
 /// Writes the frozen save of the layout this build writes when no frozen save
 /// holds it: the frozen save of the newest layout in the save history,
 /// converted to this one and named for it, with its line in `SHA256SUMS`.
@@ -378,6 +414,251 @@ fn exercise(
 }
 
 #[test]
+fn offline_profile_checks_the_saved_digest_before_rebuilding_terrain() {
+    use crate::rules::personal_rules::{MatchCheatProfile, PersonalRules};
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+    use crate::sim::snapshot::migration::migrate_named;
+    use crate::sim::snapshot::player_restore::rules_after_loads;
+
+    crate::test_fixture::on_game_stack(|| {
+        let directory = TestDirectory::new("profile-terrain");
+        let mut assets = theater_assets(&directory);
+        let original = migrate_named(fixture("v0.4.0"), "fixture").unwrap();
+        let mut snapshot = GameSnapshot::load_with_resources(&original).unwrap();
+        let view = snapshot.take_local_view().unwrap();
+        let donor = snapshot.take_scenario_resources().unwrap();
+        let sim = snapshot.into_simulation_for_test();
+        let player = sim.session().current_house().unwrap();
+        let seat = sim
+            .houses()
+            .order()
+            .iter()
+            .position(|&id| id == player)
+            .unwrap();
+        let profile = MatchCheatProfile::approve(
+            seat.try_into().unwrap(),
+            sim.interner().resolve(player).to_owned(),
+            2,
+            0,
+            1,
+        )
+        .unwrap();
+        let mut owner = fixture_owner();
+        owner.use_personal_rules(PersonalRules::default().with_match_cheat(profile.clone()));
+        let (mut fresh, _, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
+            .unwrap()
+            .into_parts();
+        // A type first discovered in the map gets its occupation list on load.
+        owner
+            .find_or_allocate_map_terrain_type("MAPTREE", &mut fresh)
+            .unwrap()
+            .unwrap();
+        let rules = rules_after_loads(&owner, &fresh, 0, &assets, "TEMPERATE").unwrap();
+        assert!(
+            !rules
+                .terrain_object_type_case_insensitive("MAPTREE")
+                .unwrap()
+                .has_occupy_list()
+        );
+        let hash = rules.simulation_config_hash();
+        let resources = SimResources::new(rules);
+        let saved = SavedScenarioResourcesRef::capture(
+            &resources,
+            owner.saved_scenario_rules().unwrap(),
+            owner.fixed_art().content_hash(),
+            donor.terrain().clone(),
+            donor.map().clone(),
+        );
+        let bytes = GameSnapshot::save_validated_with_presentation(
+            &sim,
+            donor.map().map_hash(),
+            hash,
+            "With map terrain",
+            123,
+            &[],
+            &[],
+            None,
+            None,
+            Some(&view),
+            Some(&saved),
+        )
+        .unwrap();
+        let mut load = |bytes: &[u8]| {
+            assets.prepare_saved_load(|assets| {
+                StagedPlayerSave::load(bytes, SimDrivers::NONE)?.prepare_world(
+                    None,
+                    &MainRng::new(1),
+                    &owner,
+                    &TileVariantSelectorCache::default(),
+                    assets,
+                )
+            })
+        };
+        let mut old = GameSnapshot::load_with_resources(&bytes).unwrap();
+        let convert = |snapshot: &GameSnapshot| {
+            let previous = snapshot
+                .serialize_previous_for_test(0xA26B_8549, &[])
+                .unwrap()
+                .unwrap();
+            migrate_named(previous, "Converted terrain").unwrap()
+        };
+        for input in [bytes, convert(&old)] {
+            let loaded = load(&input).expect("an approved profile survives terrain binding");
+            let rules = &loaded.resources.rules;
+            assert_eq!(rules.match_cheat(), Some(&profile));
+            assert!(
+                rules
+                    .terrain_object_type_case_insensitive("MAPTREE")
+                    .unwrap()
+                    .has_occupy_list()
+            );
+            assert_ne!(rules.simulation_config_hash(), hash);
+        }
+        old.rules_hash ^= 1;
+        assert!(matches!(
+            load(&convert(&old)),
+            Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { found, .. }))
+                if found == old.rules_hash
+        ));
+    });
+}
+
+#[test]
+fn old_and_new_silo_saves_load_and_match_fresh_replay_rules() {
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+    use crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase;
+    use crate::sim::snapshot::player_restore::rules_after_loads;
+
+    crate::test_fixture::on_game_stack(|| {
+        let directory = TestDirectory::new("silo-launch-save");
+        let mut assets = theater_assets(&directory);
+        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+            IniFile::from_str(
+                "[General]\nNukeTakeOff=COMPATGLOW\n[Animations]\n0=FIRST\n1=ELECTRO\n2=COMPATGLOW\n\
+                 [VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=4\n",
+            ),
+            None,
+            IniFile::from_str("[COMPATGLOW]\n"),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
+            .unwrap();
+        let processed = owner.saved_scenario_rules().unwrap();
+        let original =
+            crate::sim::snapshot::migration::migrate_named(fixture("v0.4.0"), "fixture").unwrap();
+        let mut snapshot = GameSnapshot::load_with_resources(&original).unwrap();
+        let view = snapshot.take_local_view().unwrap();
+        let donor = snapshot.take_scenario_resources().unwrap();
+        let sim = snapshot.into_simulation_for_test();
+        let mut older = None;
+        for bound in [false, true] {
+            let mut rules = owner.project_saved_scenario_rules(processed).unwrap();
+            bind_rules_art_metadata(&mut rules, owner.fixed_art(), &assets, "tem", "TEMPERATE");
+            // The previous writer knew the launch animation's name but
+            // never requested it when binding the scenario's artwork.
+            let name = rules.general.nuke_take_off.clone();
+            assert_eq!(name, "COMPATGLOW");
+            if !bound {
+                rules.general.nuke_take_off.clear();
+            }
+            bind_rules_asset_closure(
+                &mut rules,
+                &[],
+                &[],
+                &assets,
+                "tem",
+                "TEMPERATE",
+                TerrainAssetLoadPhase::Fresh,
+            )
+            .unwrap();
+            rules.general.nuke_take_off = name;
+            assert_eq!(
+                rules.art().scheduler_anim_types().contains("COMPATGLOW"),
+                bound
+            );
+            let hash = rules.simulation_config_hash();
+            // Verify the incoming digest before the load updates image
+            // history. The resumed world must then agree with replay.
+            let incoming = rules_after_loads(&owner, &rules, 0, &assets, "TEMPERATE").unwrap();
+            assert_eq!(incoming.simulation_config_hash(), hash);
+            // Playback starts from the fresh scenario, even when the
+            // recording began by resuming a save from an older build.
+            let playback = bound.then(|| {
+                rules_after_loads(&owner, &rules, 1, &assets, "TEMPERATE")
+                    .unwrap()
+                    .simulation_config_hash()
+            });
+            let resources = SimResources::new(rules);
+            let saved = SavedScenarioResourcesRef::capture(
+                &resources,
+                processed,
+                owner.fixed_art().content_hash(),
+                donor.terrain().clone(),
+                donor.map().clone(),
+            );
+            let mut load = |digest| {
+                let bytes = GameSnapshot::save_validated_with_presentation(
+                    &sim,
+                    donor.map().map_hash(),
+                    digest,
+                    "Silo launch",
+                    123,
+                    &[],
+                    &[],
+                    None,
+                    None,
+                    Some(&view),
+                    Some(&saved),
+                )
+                .unwrap();
+                assets.prepare_saved_load(|assets| {
+                    StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
+                        None,
+                        &MainRng::new(1),
+                        &owner,
+                        &TileVariantSelectorCache::default(),
+                        assets,
+                    )
+                })
+            };
+            let loaded = load(hash).unwrap();
+            let restored = &loaded.resources.rules;
+            assert!(restored.art().scheduler_anim_types().contains("COMPATGLOW"));
+            let resumed = restored.simulation_config_hash();
+            if let Some((old, resumed_old)) = older {
+                let expected = playback.unwrap();
+                assert_eq!(resumed_old, expected);
+                assert_eq!(resumed, expected);
+                assert_ne!(hash, old);
+                // An ordinary single-player load keeps the retained processed
+                // rules even when the recorded digest differs.
+                let loaded_old = load(old).expect("ordinary load accepts a different digest");
+                assert_eq!(loaded_old.resources.rules.simulation_config_hash(), resumed);
+                assert!(
+                    loaded_old
+                        .resources
+                        .rules
+                        .art()
+                        .scheduler_anim_types()
+                        .contains("COMPATGLOW")
+                );
+            }
+            older = Some((hash, resumed));
+        }
+    });
+}
+
+#[test]
 fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
     crate::test_fixture::on_game_stack(|| {
         // The pre-fix RA2 writer used the same empty construction receipt as YR.
@@ -476,8 +757,18 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
             1
         );
         assert_ne!(old_hash, current.simulation_config_hash());
-        assert!(
-            matches!(load(old_hash ^ 1), Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { found, .. })) if found == (old_hash ^ 1))
+        let loaded_with_other_digest = load(old_hash ^ 1).expect(
+            "an ordinary single-player save loads its retained rules even when the current rules digest differs",
+        );
+        assert_eq!(
+            loaded_with_other_digest
+                .resources
+                .rules
+                .art()
+                .anim_runtime_config("COMPATGLOW")
+                .unwrap()
+                .end,
+            1
         );
         crate::util::ra2_launch::clear_override();
     });
@@ -679,7 +970,7 @@ fn released_transit_reaches_one_exit_and_saves_again() {
 fn check_released_transit() {
     let check_exit = |sim: &Simulation| {
         let unit = sim.entities().get(1).expect("saved APC");
-        assert!(unit.active_tube().is_none());
+        assert!(sim.entities().active_tube(1).is_none());
         assert_eq!((unit.position.rx(), unit.position.ry()), (2, 0));
         let exit = sim.occupancy().get(2, 0).expect("APC occupies the exit");
         assert_eq!(
@@ -693,27 +984,12 @@ fn check_released_transit() {
         TUNNEL_FIXTURE,
         0xFD30_A463,
         |runtime| {
-            assert!(
-                runtime
-                    .simulation
-                    .entities()
-                    .get(1)
-                    .unwrap()
-                    .active_tube()
-                    .is_some()
-            );
+            assert!(runtime.simulation.entities().active_tube(1).is_some());
             keep_fixture_apcs_alive(&mut runtime.simulation);
             for _ in 0..400 {
                 let commands = runtime.simulation.take_due_commands();
                 runtime.advance_frame_for_tooling(&commands, 67).unwrap();
-                if runtime
-                    .simulation
-                    .entities()
-                    .get(1)
-                    .unwrap()
-                    .active_tube()
-                    .is_none()
-                {
+                if runtime.simulation.entities().active_tube(1).is_none() {
                     check_exit(&runtime.simulation);
                     return;
                 }
@@ -789,8 +1065,7 @@ fn resume_player_file(
             // The manager-store writer drops the six entity caches and appends
             // its table block; those bytes are peeled off before the body
             // comparison so every other historical byte is still audited.
-            let original_body =
-                &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
+            let original_body = GameSnapshot::read_stored_header(&original).unwrap().1;
             let converted_body =
                 &converted[crate::util::save_codec::serialize(&converted_header)
                     .unwrap()
@@ -820,11 +1095,29 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // The Phobos ForceWeapon selection defaults: thirteen unset (-1)
+            // weapon IDs, unset options, and NoAmmoWeapon=-1 with
+            // NoAmmoWeapons.IgnoreNeverUse=true.
+            let phobos_weapon_selection_default = crate::util::save_codec::serialize(
+                &crate::rules::object_type::PhobosWeaponSelection::default(),
+            )
+            .unwrap();
+            // No target yet for the Phobos Gattling rate-down reset (`LastTargetID`).
+            let rate_down_no_target: &[u8] = &[0xFF; 4];
+            // The Kratos AttachEffect fields default to an empty per-entity
+            // state and an empty rules catalog (`Some(catalog)`).
+            let ae_state_default = crate::sim::snapshot::migration::KRATOS_AE_STATE_DEFAULT;
+            let ae_catalog_default = crate::sim::snapshot::migration::KRATOS_AE_CATALOG_DEFAULT;
+            let superweapon_metadata_default =
+                crate::sim::snapshot::migration::PHOBOS_SUPER_WEAPON_METADATA_DEFAULT;
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
-            // the stock `MissingCameo=XXICON.SHP` name or the third `[Colors]`
-            // entry `TimerBlinkColorScheme=5`.
+            // the stock `MissingCameo=XXICON.SHP` name, the third `[Colors]`
+            // entry `TimerBlinkColorScheme=5`, the Phobos rate-down
+            // `LastTargetID=0xFFFFFFFF` sentinel, the Kratos AttachEffect
+            // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`),
+            // or the Phobos superweapon metadata constructor defaults.
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
@@ -836,6 +1129,11 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == phobos_weapon_selection_default.as_slice()
+                        || fill == rate_down_no_target
+                        || fill == ae_state_default
+                        || fill == ae_catalog_default
+                        || fill == superweapon_metadata_default
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

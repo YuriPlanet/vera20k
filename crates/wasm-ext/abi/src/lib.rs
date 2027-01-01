@@ -18,7 +18,9 @@ pub use action_kinds::{
 };
 pub use client::{ClientEvent, ClientEventRecord, ClientHost, NodeInit, Source};
 pub use decide::DecideRecord;
-pub use event_kinds::{DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id};
+pub use event_kinds::{
+    DECISION_EVENT_NAMES, DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id,
+};
 pub use sections::{
     Delivery, MAX_NOTIFY_NAMES, MAX_VARS, VarDecl, VarScope, Visibility, notify_collision,
     notify_id,
@@ -27,6 +29,20 @@ pub use triggers::{EventRecord, TriggerDef};
 
 /// The import module name for API 1.0 (`vera:sim@<major>.<minor>`).
 pub const SIM_IMPORT_MODULE: &str = "vera:sim@1.0";
+
+/// The import module name of the Copilot API. Only a module the host loads as
+/// a Copilot guest (`SimModule::load_copilot`) may import from it, beside
+/// [`SIM_IMPORT_MODULE`]; `rules.wasm`, map modules and ordinary bots may not.
+pub const COPILOT_IMPORT_MODULE: &str = "vera:copilot@1.0";
+
+/// The provisional imports of [`COPILOT_IMPORT_MODULE`].
+pub const COPILOT_IMPORTS: &[(&str, &str)] = &[
+    ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("copilot_intents", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("async_submit", "(ptr: ptr, len: i32, out: ptr) -> status"),
+    ("async_receipt", "(ticket: i64, ack: i32, out: ptr) -> status"),
+    ("order_at", "(frame: i32, ordinal: i32, ptr, len: i32, out: ptr) -> status"),
+];
 
 /// The simulation imports this engine provides, with their core Wasm
 /// signatures as text (`params -> results`).
@@ -297,7 +313,643 @@ pub const PROPERTIES: &[&str] = &[
     // Client node input and image sizing.
     "Draggable",
     "ArtFit",
+    // Provisional standard player observation (append only).
+    "BuildCost",
+    "VisibleBombAttachment",
+    // The carrier a query's viewpoint object may enter; exact factories of a
+    // house or building, which `Factory.<Kind>.Type/Progress/Ready/Queued`
+    // also read of a building; `NativeFactory` is a building's own native one.
+    "CanEnter", "IsPrimaryFactory", "PerFactoryQueues", "UsesPerFactoryQueues",
+    "Factory.Building.Exists", "Factory.Building.Generation", "Factory.Building.BalanceOwed",
+    "Factory.Building.Suspended", "Factory.Building.OnHold", "Factory.Building.Waiting",
+    "Factory.Defense.Exists", "Factory.Defense.Generation", "Factory.Defense.BalanceOwed",
+    "Factory.Defense.Suspended", "Factory.Defense.OnHold", "Factory.Defense.Waiting",
+    "Factory.Infantry.Exists", "Factory.Infantry.Generation", "Factory.Infantry.BalanceOwed",
+    "Factory.Infantry.Suspended", "Factory.Infantry.OnHold", "Factory.Infantry.Waiting",
+    "Factory.Vehicle.Exists", "Factory.Vehicle.Generation", "Factory.Vehicle.BalanceOwed",
+    "Factory.Vehicle.Suspended", "Factory.Vehicle.OnHold", "Factory.Vehicle.Waiting",
+    "Factory.Naval.Exists", "Factory.Naval.Generation", "Factory.Naval.BalanceOwed",
+    "Factory.Naval.Suspended", "Factory.Naval.OnHold", "Factory.Naval.Waiting",
+    "Factory.Aircraft.Exists", "Factory.Aircraft.Generation", "Factory.Aircraft.BalanceOwed",
+    "Factory.Aircraft.Suspended", "Factory.Aircraft.OnHold", "Factory.Aircraft.Waiting",
+    "NativeFactory.Exists", "NativeFactory.Generation", "NativeFactory.BalanceOwed",
+    "NativeFactory.Suspended", "NativeFactory.OnHold", "NativeFactory.Type",
+    "NativeFactory.Progress", "NativeFactory.Ready", "NativeFactory.Queued",
+    "Factory.Building.ProductEntity",
+    "Factory.Defense.ProductEntity",
+    "Factory.Infantry.ProductEntity",
+    "Factory.Vehicle.ProductEntity",
+    "Factory.Naval.ProductEntity",
+    "Factory.Aircraft.ProductEntity",
+    "NativeFactory.ProductEntity",
+    // StandardPlayer current-sight resource amount (stage + 1, not credits).
+    "OreStock",
+    // StandardPlayer native economic statistics and shared factory estimates.
+    "PowerBlackout",
+    "SpentCredits",
+    "BuildDuration",
+    "ExtraFactoryDuration",
+    "Factory.Infantry.RunningProduct",
+    "Factory.Vehicle.RunningProduct",
+    "ServiceLinkClear",
+    // StandardPlayer own-object / public-projectile observations (append only).
+    "ActiveWeapon",
+    "OccupiedReach",
+    "Controller",
+    "ControlledByOwn",
+    "ControlImmune",
+    "FactoryHandoff",
+    "RepairBay",
+    "Repairing",
+    "Warping",
+    "InvulnerabilityLeft",
+    "ImpactCell",
+    "Homing",
+    // StandardPlayer own building native repair switch (BuildingClass+0x6E8).
+    "BuildingRepairing",
+    // StandardPlayer own-object exact native refund quote (TechnoClass::GetRefund).
+    "GrinderRefund",
+    // StandardPlayer own-building native repair quote cost (`own_repair_quote`).
+    "RepairQuoteCost",
+    // Reserved provisional 333/334: the local player's selection and control
+    // groups differ between the machines of a network game, so no simulation
+    // seat can read them. Reads return Unsupported.
+    "OwnSelected",
+    "OwnControlGroup",
+    // StandardPlayer own-actor authority fact (AUTH-01/04): same-house
+    // TeamClass script membership (own-only).
+    "TeamScriptMember",
+    // StandardPlayer W02 economy / map geometry / repack facts (append only).
+    "Earned",
+    "InPlayfield",
+    "HasGroundGrid",
+    "MapWidth",
+    "MapHeight",
+    "CanRepackYard",
+    // StandardPlayer KNOW-09 rule version facts (append only).
+    "RulesDigest",
+    "RulesComplete",
+    // StandardPlayer W02/W13 ground extent facts (append only).
+    "PlayfieldWidth",
+    "PlayfieldHeight",
+    // StandardPlayer W13 own aircraft sortie dock (append only).
+    "AirSortieDock",
+    // StandardPlayer W11/W12 own parasite and tank-bunker facts (append only).
+    "HasParasite",
+    "TankBunker",
+    // StandardPlayer public stock superweapon warning cell projection (append only).
+    // StrikeKind is a bitmask: 1=Nuclear, 2=Lightning, 4=Dominator; StrikeRadius
+    // is the maximum radius in cells among strikes at the currently visible cell.
+    "StrikeKind",
+    "StrikeRadius",
+    // StandardPlayer own-building static sell admission (append only).
+    "OwnSellable",
+    // StandardPlayer own-only broad authored weapon reach (append only).
+    "ObservedWeaponRange",
+    "ObservedMindControlRange",
+    // StandardPlayer stock strike centre-hit damage estimates on a visible
+    // building (append only). -1 = no public warning of that kind at the
+    // building's cell; >=0 = stock receiver centre-hit HP delta.
+    "StrikeNuclearDamage",
+    "StrikeLightningDamage",
+    "StrikeDominatorDamage",
+    // Reserved provisional 357: historical strategy-filtered sale forecast.
+    // New StandardPlayer own reads return Unsupported; use 349..356 facts.
+    "StrikeSaleForecast",
+    // StandardPlayer visible hostile spyable building projection (append only).
+    // 1 = currently visible live enemy Spyable= building of a non-passive,
+    // non-allied house; 0 otherwise; foreign/unseen/disguised refused.
+    "Spyable",
+    // StandardPlayer visible liberation target projection (append only).
+    // On a currently visible hostile mind-controlled victim whose original
+    // owner is this seat and whose controller is also currently visible
+    // hostile, returns the controller serial; 0 otherwise.
+    "LiberationTarget",
+    // StandardPlayer own-actor repair-bay availability existential projection
+    // (append only). 1 when an own live UnitRepair bay is free or already
+    // assigned to this own actor; 0 otherwise.
+    "RepairBayAvailable",
+    // StandardPlayer own building undeploy origin cell reference (append only).
+    // 0 when the own type has no UndeploysInto=; otherwise cell_ref(origin).
+    "UndeployOrigin",
+    // StandardPlayer visible live crate overlay/slot on a currently sighted
+    // cell (append only). 1 = crate overlay (or crate slot without overlay
+    // grid), 0 = no crate; fogged/unseen cells HIDDEN.
+    "VisibleCrate",
+    // StandardPlayer own-actor repair-bay visit availability existential
+    // projection (append only). 1 when an own grounded Unit can visit some
+    // own available UnitRepair bay (native can_visit_own_repair_bay predicate
+    // over own bays, CanLoad Roger included); 0 otherwise.
+    "RepairBayVisitAvailable",
+    // StandardPlayer own-actor bunker-entry availability existential projection
+    // (append only). 1 when an own actor can enter some own free bunker
+    // (native can_enter_own_bunker predicate over own sites, CanLoad Roger).
+    "BunkerEntryAvailable",
+    // StandardPlayer own-infantry garrison availability existential projection
+    // (append only). 1 when this own infantry can garrison some own building
+    // (native building_can_be_occupied_by over own buildings).
+    "OwnGarrisonAvailable",
+    // StandardPlayer visible bridge-repair hut needing repair (append only).
+    // 1 = own/currently visible, non-disguised BridgeRepairHut= building whose
+    // native bridge_hut_can_repair is true; 0 = visible non-hut or no repair
+    // needed; fogged/unseen HIDDEN/Gone.
+    "VisibleBridgeNeedsRepair",
+    // Reserved provisional 367: historical strategy-filtered engineering site.
+    // New StandardPlayer reads return Unsupported; ID/name are not reused.
+    "EngineeringSite",
+    // StandardPlayer own-factory queued entries' current Cost_Of total (append
+    // only). Excludes the active held product (use BalanceOwed for that);
+    // each queued entry is valued at the seat owner's current Cost_Of,
+    // clamped nonnegative and summed with saturation at i32::MAX. Hidden/
+    // foreign factory state is never read. Old hosts Unsupported.
+    "Factory.Building.QueuedCost",
+    "Factory.Defense.QueuedCost",
+    "Factory.Infantry.QueuedCost",
+    "Factory.Vehicle.QueuedCost",
+    "Factory.Naval.QueuedCost",
+    "Factory.Aircraft.QueuedCost",
+    // StandardPlayer own-object mind-control facts (append only).
+    // ControlledByForeign: 1 when this own object has a live controller
+    // owned by another house; 0 otherwise. Own objects only.
+    "ControlledByForeign",
+    // OwnLiberationController: for this own object with a live foreign
+    // controller, the controller serial only when that controller is currently
+    // a visible non-disguised hostile object; 0 otherwise (never a hidden
+    // controller). Own objects only; visible victim originals use
+    // LiberationTarget (359).
+    "OwnLiberationController",
+    // VisibleEnemyInvulnerable: 1 when this currently visible non-disguised
+    // hostile foreign object is invulnerable this frame; 0 for own/non-hostile/
+    // visible non-invulnerable; hidden/unseen Gone, disguised HIDDEN. No timer
+    // or internal mechanism is exposed.
+    "VisibleEnemyInvulnerable",
+    // GrinderEnterAvailable: own actor existential projection of native
+    // can_enter_grinder: 1 when this own live order-admitted actor has some own
+    // grinding building whose actual module entry click action is Grind;
+    // 0 otherwise. Own only; no grinder identity; the Enter receiver decides.
+    "GrinderEnterAvailable",
+    // StandardPlayer Pair/Spatial Query (DR-12H-04/07; append only, subject =
+    // queried cell/object, viewpoint object = own actor):
+    // CanReachBy (Cell): 1 = own viewpoint actor's MovementZone can reach this
+    // map cell through the static map ZoneGrid (terrain/path/bridge topology,
+    // no entity occupancy or dynamic path search), 0 = unreachable; Unsupported
+    // when no zone grid/zone map or no own viewpoint actor (Unknown); never a
+    // hidden-unit/obstacle side channel.
+    "CanReachBy",
+    // PairCanTakeBuilding (Object target building, viewpoint own actor): 1 when
+    // native can_take_building rules admit this own actor against the target
+    // (engineer Capture/Damage/Repair(true), bridge-repair hut needing repair,
+    // spy infiltrator, own-building garrison); 0 otherwise. Visible foreign
+    // targets are computed without hidden occupants/upgrades; foreign actor
+    // viewpoint HIDDEN; no viewpoint Unsupported.
+    "PairCanTakeBuilding",
+    // CanGarrisonBy (Object own building target, viewpoint own infantry actor):
+    // 1 when native building_can_be_occupied_by admits this own actor; 0
+    // otherwise. Own building only (foreign target HIDDEN); no hidden occupant,
+    // upgrade or inventory read; foreign/unseen actor HIDDEN/Gone; no viewpoint
+    // Unsupported.
+    "CanGarrisonBy",
+    // StandardPlayer Pair/Spatial Query (append only):
+    // ShoreReachBy (Cell): subject = target front cell, viewpoint = own afloat
+    // water actor. 1 when at least one native long shore water-post offset
+    // (1,2,4,6,8,10,12,16,20,24 with d=r or r*2/3 diagonals) around the target
+    // is an open-water cell in the same static Water ZoneGrid zone as the
+    // actor; 0 otherwise; Unsupported (Unknown) when no zone grid/Water zone
+    // map, actor not in valid water zone, or no own viewpoint. Static map only,
+    // never entity occupancy/visible-hostile status (Guest combines visible
+    // safety); hidden entities cannot alter it.
+    "ShoreReachBy",
+    // GrinderAcceptBy (Object own grinder building, viewpoint own actor):
+    // 1 when this own live healthy Grinding= structure answers the real module
+    // entry click action Select == Grind for this own actor; 0 otherwise.
+    // Own target/actor only; foreign target/actor HIDDEN; unseen target Gone;
+    // no viewpoint Unsupported; Enter receiver still decides.
+    "GrinderAcceptBy",
+    // StandardPlayer Pair/Spatial and safe public GAP_ABI observations
+    // (append only):
+    // CanControlNeutralBy (Object visible neutral vehicle target, viewpoint own
+    // controller actor): 1 when native can_control_neutral rules admit this own
+    // controller against the visible passive neutral vehicle using the public
+    // current-weapon mind-control warhead and fire-error can_engage answer;
+    // 0 for a valid public rejection; foreign/absent viewpoint Unsupported/
+    // HIDDEN; target hidden Gone/disguised HIDDEN; no hidden occupant/upgrade/
+    // inventory is read.
+    "CanControlNeutralBy",
+    // IsCampaign (Global): 1 when the match plays a campaign mission,
+    // cooperative ones included, 0 otherwise. Public session fact only.
+    "IsCampaign",
+    // WallAt (Cell): on a currently visible cell, 1 when the overlay stands a
+    // wall (rules overlay flags wall), 0 when visible and not wall; fogged/
+    // unseen cells HIDDEN (no hidden-overlay disclosure); no overlay grid
+    // Unsupported.
+    "WallAt",
+    // WallOwnerAt (Cell): on a currently visible cell with a wall overlay, the
+    // owning house reference (house_ref(index)), or 0 when no wall/owner;
+    // fogged/unseen HIDDEN; no overlay grid Unsupported.
+    "WallOwnerAt",
+    // VisiblePassiveStructure (Object): 1 when this currently visible
+    // non-disguised foreign Structure is alive/non-limbo/health>0 and its owner
+    // house has MultiplayPassive=; own/non-structure/non-passive 0; unseen
+    // Gone/disguised HIDDEN.
+    "VisiblePassiveStructure",
+    // Safe GAP_ABI observations (append only):
+    // CanDisarmOwnBombBy (Object own bomb carrier target, viewpoint own actor):
+    // 1 when native can_disarm_own_bomb public conditions admit (own visible
+    // bomb carrier with bomb seen & detachable, own engineer infantry whose
+    // non-never_use weapons all carry BombDisarm warhead, public can_engage);
+    // 0 otherwise; own-only target/actor, foreign HIDDEN, unseen Gone, no
+    // viewpoint Unsupported. Does not read Guest owned_by_hand/manual holds;
+    // consumer must also require !owned_by_hand(actor) before commanding.
+    "CanDisarmOwnBombBy",
+    // OwnRearmStart (Object own-only): native own_rearm_start start frame of
+    // this own live actor's rearm timer; -1 when no core/timer start; own-only,
+    // foreign HIDDEN, unseen Gone. Not a fire/hit receipt.
+    "OwnRearmStart",
+    // Reserved provisional 390: historical prospective easy-capture filter.
+    // New StandardPlayer reads return Unsupported; use raw public rules/facts.
+    "EasyCaptureCandidate",
+    // NavalContactVisible (Object visible hostile foreign): 1 when this
+    // currently visible non-disguised hostile foreign object is a live naval
+    // contact (not fully cloaked, or own-house sensor covers its cell); 0 for
+    // own/non-hostile/visible non-contact; unseen Gone/disguised HIDDEN.
+    "NavalContactVisible",
+    // NavalContactSensedAt (Cell): on a currently visible cell, 1 when the
+    // seat house has a sensor at the cell, 0 when visible without sensor;
+    // fogged/unseen cells HIDDEN (never reveals sensor coverage through fog).
+    "NavalContactSensedAt",
+    // SpyUniformMatchesVisibleEnemyBy (Object visible hostile observer target,
+    // viewpoint own actor): 1 when this visible hostile observer's owner and
+    // the own actor's public disguise state satisfy spy_uniform_matches_
+    // visible_enemy; 0 otherwise; foreign target/actor HIDDEN, unseen Gone, no
+    // viewpoint Unsupported; no hidden spy identity is exposed.
+    "SpyUniformMatchesVisibleEnemyBy",
+    // Remaining safe GAP_ABI facts (append only):
+    // OwnBunkerContact (Object own site target, viewpoint own actor): 1 when
+    // both are own objects, actor radio slot 0 == site, and site is alive
+    // (health > 0, non-limbo) with site radio slot 0 == actor; 0 otherwise.
+    // Own-only target/actor; no foreign radio or hidden occupant exposure.
+    "OwnBunkerContact",
+    // IntelligenceContact (Object visible foreign object): 1 for a currently
+    // observable non-disguised hostile live foreign object (cell visible,
+    // not invisible/invisible_in_game, not fully cloaked unless sensor covers
+    // it); 0 for own/non-hostile/invisible/cloaked; unseen Gone/disguised
+    // HIDDEN. Never exposes a hidden or disguised real identity.
+    "IntelligenceContact",
+    // OwnSuperEta (SuperWeapon own reference): -1 no ETA (not granted/inactive,
+    // suspended, manual control, timer not positive, or absent), 0 ready to
+    // fire, >0 native remaining charge frames. Own superweapon only; foreign
+    // superweapon HIDDEN; old hosts Unsupported.
+    "OwnSuperEta",
+    // ChronoSourceCell (SuperWeapon own reference): cell_ref of native
+    // SuperClass+0x62 Chronosphere source cell (default (0,0) encoded as a
+    // cell reference); Gone for an absent superweapon; foreign HIDDEN.
+    "ChronoSourceCell",
+    // OwnChronoEligible (SuperWeapon own reference, viewpoint own actor): 1
+    // when the own actor satisfies the native non-Ares own_chrono_eligible
+    // conditions (own live Unit, not organic/naval/jumpjet/balloon_hover,
+    // not warping/warped-out, not invulnerable, not in contact war factory,
+    // no cargo/inside transport, order-admitted); 0 otherwise; own-only,
+    // foreign HIDDEN/Gone, no viewpoint Unsupported. Guest owned_by_hand must
+    // be combined by the consumer; Ares form answers Unsupported (Unknown).
+    "OwnChronoEligible",
+    // Remaining safe GAP_ABI facts (append only):
+    // OwnPrimaryFactory (Object own building): 1 when this own present
+    // structure is the production registry's primary factory for its holder
+    // (same existence+owner gate as native owns_object; no extra liveness); 0 else.
+    // Own-only; foreign HIDDEN, unseen Gone.
+    "OwnPrimaryFactory",
+    // OwnPrimarySelectable (Object own building): 1 when this own live
+    // structure is a valid primary-factory switch target under native
+    // can_select_factory_primary (structure, not already primary, type has a
+    // factory and is not InvisibleInGame); 0 else. Does not include Guest
+    // owned_by_hand/peer manual-hold authority; consumer combines Guest
+    // authority + OwnPrimarySameGroupBy peers before switching.
+    "OwnPrimarySelectable",
+    // OwnPrimarySameGroupBy (Object own primary peer subject, viewpoint own
+    // candidate building): 1 when subject is an own live primary factory and
+    // native same_primary_group(subject type, candidate type) is true; both
+    // own only; no foreign/peer identity or Guest manual state is read.
+    "OwnPrimarySameGroupBy",
+    // SuperActorObservable (Object own/visible foreign object): 1 when the
+    // native super_actor_observable predicate holds (alive/non-limbo/healthy;
+    // own always, foreign requires cell in sight, not invisible/invisible_in_
+    // game, not fully cloaked unless sensor-covered); 0 else; unseen Gone,
+    // disguised HIDDEN. Safe paged projection for super_area_actors; public
+    // visible fields only, never hidden entity state.
+    "SuperActorObservable",
+    // Remaining safe GAP_ABI facts (append only):
+    // CellVisible (Cell, current seat house): 1 when the seat's own house
+    // currently sees this cell in line of sight (the simulation's sight, the
+    // same on every machine), 0 when explored-but-not-currently-visible or
+    // unseen. Off-map NotFound; no fog Unsupported. Current live sight only,
+    // never Revealed memory, another seat's fog, or hidden unit state.
+    "CellVisible",
+    // GroundWalkable (Cell, current seat house): ground walkability of a cell
+    // in sight (else HIDDEN). In sight is what a player in the seat would see:
+    // current sight with Fog of War on, explored ground with it off. Requires
+    // resolved terrain, playfield membership and the current
+    // canonical PathGrid::is_walkable (native Observation::is_ground_walkable).
+    // 1/0 for an in-playfield cell in sight; off-map NotFound; no terrain or
+    // ground grid Unsupported. Never exposes remembered/hidden terrain or
+    // hidden structures; PathGrid includes static structure blocking.
+    "GroundWalkable",
+    // Remaining safe GAP_ABI facts (append only):
+    // BunkerEntryBy (Object own bunker building subject, viewpoint own actor):
+    // 1 when both own and native can_enter_own_bunker(site, actor) holds:
+    // actor/site order-admitted, site type Bunker=, empty bunker occupant,
+    // not building up/down, and can_load_query(site, actor) == Roger; 0 else.
+    // Own-only: foreign site/actor HIDDEN, no viewpoint Unsupported, no hidden
+    // occupant read. Selects one site unlike existential BunkerEntryAvailable.
+    "BunkerEntryBy",
+    // CurrentProducer (TechnoType subject, own seat house): own selected online
+    // buildable factory entity for this product type (native current_producer
+    // via Simulation::find_factory(false, true, true)), as an own object handle;
+    // 0 when none; invalid TechnoType NotFound; old hosts Unsupported. Own-only:
+    // never scans or exposes foreign/hidden factories.
+    "CurrentProducer",
+    // PendingProductionCommands (House own): 1 when this own house has queued
+    // production/placement input that may change its active production
+    // (native has_pending_production_commands), else 0; foreign houses HIDDEN.
+    "PendingProductionCommands",
+    // PendingPrimaryCommands (House own): 1 when this own house has a queued
+    // TogglePrimaryFactory command (native has_pending_primary_commands), else
+    // 0; foreign houses HIDDEN.
+    "PendingPrimaryCommands",
+    // Remaining safe GAP_ABI facts (append only):
+    // SpyClassEffectMask (House own): bitmask of permanent spy class gains:
+    // bit 1 veteran infantry, bit 2 veteran units, bit 3 allied tech, bit 4
+    // soviet tech, bit 5 third tech (native spy_class_effect_observed classes
+    // 1..=5); other bits 0. Own house only; foreign houses HIDDEN. Reads the
+    // retained House spy gains, never spy death/en-route events.
+    "SpyClassEffectMask",
+    // EngineerTakesInOne (Object pair: building target subject, own engineer
+    // actor viewpoint): 1 when native engineer_takes_in_one holds (own actor,
+    // observed target, engineer_building_action == Capture); target may be own
+    // or visible non-disguised; unseen Gone, disguised/foreign actor HIDDEN;
+    // no viewpoint Unsupported. Conservative Unknown (Unsupported) for foreign
+    // capturable targets whose native capture branch would read hidden Warping
+    // (passive occupied building) or Ares unexposed initial_owner; plain non-Ares
+    // non-passive public health/type capture remains 0/1.
+    "EngineerTakesInOne",
+    // ParasiteReachAgainst (Object pair: victim subject, attacker viewpoint):
+    // 1 when native parasite_reach_against(rules,attacker,victim) > 0 for an
+    // own victim and own attacker (observed live; parasite infection admission;
+    // can_engage; parasite warhead armor can_fire and multiplier > 0; projectile
+    // ag/aa by aircraft/jumpjet-deployed rule; ceil range > 0); 0 incompatible
+    // for own objects; unseen Gone/disguised/non-visible HIDDEN; visible foreign
+    // victim or attacker Unsupported (Unknown) because HasParasite/TankBunker and
+    // native can_infect/fire_error target state are own-only/HIDDEN; no viewpoint
+    // Unsupported. Boolean reach-compatibility only, not numeric cells.
+    "ParasiteReachAgainst",
+    // Remaining safe GAP_ABI facts (append only):
+    // CanEngageBy (Object pair: target subject, own firer viewpoint): own
+    // target uses exact native Observation::can_engage multi-slot fire-error
+    // query (check_range=false); visible foreign non-disguised target uses a
+    // public-safe compatibility predicate that never calls native fire_error
+    // and never reads hidden infection/tank-bunker state: own firer weapon
+    // slots, public target type/armor/air/ag-aa/visible/VisibleEnemyInvulnerable
+    // facts. Ordinary visible foreign vehicle/building answers public-safe 0/1;
+    // Unsupported (Unknown) when a publicly compatible slot is parasitic,
+    // psychedelic or spawner, a short-range <384-lepton slot targets a Unit
+    // (hidden infection/bunker could change native T24/T26/T50), or a foreign
+    // jumpjet (hidden Deployed) is targeted. Disguised target HIDDEN, unseen
+    // Gone, foreign/missing firer HIDDEN, no viewpoint Unsupported.
+    "CanEngageBy",
+    // C4PlantableBy (Object pair: target building subject, own C4 attacker
+    // viewpoint): 1 when the Host PlantC4 admission gate holds for an own
+    // live/non-deployed attacker with native holds_c4(rank,type), and an own
+    // or currently visible non-disguised live, non-dying CanC4 building that
+    // is not InvisibleInGame, not invulnerable and has a valid navigation
+    // target coordinate; 0 else. Disguised target HIDDEN, unseen Gone,
+    // foreign/missing attacker HIDDEN, no viewpoint Unsupported. Read-only;
+    // no command issued, no hidden occupant/upgrade/map state read.
+    "C4PlantableBy",
+    // Remaining safe GAP_ABI facts (append only):
+    // CanHurtBy (Object pair: target subject own or currently visible
+    // non-disguised, own firer viewpoint): safe native can_hurt compatibility
+    // over public rules: visible hostile invulnerable excluded; target air rule
+    // (Aircraft/balloon_hover; own jumpjet uses own Deployed; **foreign jumpjet
+    // target returns Unsupported/Unknown** because Deployed is own-only/HIDDEN);
+    // weapon slots (gunner live
+    // current_weapon else weapon_for_index); !never_use; projectile ag/aa;
+    // warhead armor interaction multiplier != 0; spawner missile warhead when
+    // modeled; conservative 0 for naval special targeting/unmodeled. Returns
+    // 0/1 only, never target IDs or hidden state. Disguised target HIDDEN,
+    // unseen Gone, foreign/missing firer HIDDEN, no viewpoint Unsupported.
+    "CanHurtBy",
+    // CanFireAtBy (Object pair: target subject, own firer viewpoint): own
+    // target uses exact selected-weapon fire-error-with-range (same gate as
+    // CanFireAtTarget, never revealing a foreign TarCom); visible foreign
+    // non-disguised target uses the same public-safe compatibility predicate
+    // as CanEngageBy plus a conservative public lepton range check (no native
+    // fire_error / hidden infection/tank-bunker read). Ordinary visible foreign
+    // vehicle/building answers public-safe 0/1; Unsupported (Unknown) for the
+    // risky parasitic/psychedelic/spawner/short-range Unit (<384) or foreign
+    // jumpjet cases above. Disguised target HIDDEN, unseen Gone, foreign/missing
+    // firer HIDDEN, no viewpoint Unsupported; no hidden target ID returned.
+    "CanFireAtBy",
+    // KnownPlaceable (416, Cells query with a building TechnoType and an own-seat
+    // viewpoint): placement preview over ground in sight (as GroundWalkable):
+    // 1 only when every foundation cell is on-map, in sight, GroundWalkable/
+    // in-playfield and clear by the native per-cell check, in own/visible-allied
+    // build area; 0 when blocked, non-walkable or outside that area. Whatever
+    // stands on the site blocks, so a cloaked or disguised unit answers like
+    // any other. A footprint out of sight answers HIDDEN; missing terrain/path/
+    // overlay/playfield authority answers Unsupported (Unknown). Never returns
+    // IDs; old Hosts lack the property (Unsupported). A StandardPlayer seat's
+    // `Placeable` (97) answers the same; other modules keep its whole-map answer.
+    "KnownPlaceable",
+    // GAP_ABI safe subset 417..421 (append only; standard-only):
+    // BuildingPerimeterRows (417, Cell property, own building viewpoint): 1 when
+    // this currently visible in-playfield ground-walkable cell lies on the
+    // native perimeter ring around the own viewpoint structure foundation
+    // (dy-major/dx-minor geometry; no hidden entity read).
+    "BuildingPerimeterRows",
+    // ClearForDeploy (418, Cell property, building type from query type_ref):
+    // conservative visible-footprint clear-to-build preview at the native deploy
+    // origin derived from the queried unit cell and foundation (w>2||h>2 shifts
+    // NW by one); out of sight HIDDEN, missing authority Unsupported; no
+    // build-area requirement; not full deploy admission.
+    "ClearForDeploy",
+    // WallSiteAdmits (419, Cell property, building/wall type from query type_ref):
+    // conservative visible-footprint clear-to-build preview with no build-area
+    // requirement; 1/0 for a footprint in sight, else HIDDEN; missing
+    // authority Unsupported.
+    "WallSiteAdmits",
+    // OccupiableBuildings (420, Object property, own buildings only): 1 when the
+    // own live non-limbo structure has CanBeOccupied=yes and positive room
+    // (MaxOccupants minus own occupants); foreign visible targets Unsupported
+    // (occupant room is own-only), unseen Gone and disguised HIDDEN.
+    "OccupiableBuildings",
+    // PlacementAdmits (421, Cell property, building type from query type_ref):
+    // conservative visible-footprint placement preview including own/visible
+    // allied build-area and safe per-cell clear-to-build; out of sight
+    // HIDDEN, missing authority Unsupported; not full hidden
+    // world admission.
+    "PlacementAdmits",
+    // Incoming shot public observations (422..429, Object properties, own target
+    // only; append-only standard-only): derive from visible live projectiles
+    // targeting the own object, excluding hidden/fog-aim foreign shots. Primary
+    // shot for single-shot fields is earliest arriving (min frames, ties lowest
+    // projectile id). Empty values: Count 0, MinFrames/Damage/Homing -1, refs 0.
+    "IncomingShotCount",
+    "IncomingShotMinFrames",
+    "IncomingShotDamage",
+    "IncomingShotWarhead",
+    "IncomingShotImpactCell",
+    "IncomingShotSource",
+    "IncomingShotProjectile",
+    "IncomingShotHoming",
+    // Round23 F17/F16/F19 safe host facts (append-only standard-only):
+    // EligibleFactory (Cell; query.type_ref is the product TechnoType): 1 at an
+    // own factory anchor cell when native eligible_factories admits it for that
+    // product; visible-cell only, missing product type Unsupported.
+    "EligibleFactory",
+    // WallUpperDamage (Cell): visible wall overlay_data >> 4 nibble; 0 for a
+    // visible non-wall/undamaged cell; fogged HIDDEN, missing overlay grid Unsupported.
+    "WallUpperDamage",
+    // ForeignYard (Object, own or visible non-disguised): public rules country/type
+    // owner-mask predicate from native foreign_yard; no captured/provenance state.
+    "ForeignYard",
+    // Round24 deploy safe facts (append-only standard-only, Cell; query.type_ref is
+    // the yard building type, viewpoint is the own live DeploysInto maker):
+    // DeployAdmitsAt (433): queried cell is the prospective maker cell, native
+    // deploy origin + visible-footprint safe clear check with only that maker
+    // lifted (no build-area); DeploySiteAdmits (434): membership projection of
+    // native deploy_site_admits at the maker's current cell (1 only at that cell
+    // when admitted, other visible cells 0).
+    "DeployAdmitsAt",
+    "DeploySiteAdmits",
+    // Round28 superweapon public facts (append-only standard-only):
+    // SuperTargetAdmits (435, Cell; query.type_ref = SuperWeapon TypeRef): own
+    // house target check + in-playfield for a currently visible cell; hidden
+    // cell HIDDEN, unknown type/extension policy Unsupported, otherwise native
+    // super_weapon_target_check.is_ok() 1/0.
+    "SuperTargetAdmits",
+    // SuperAffected (436, Object; query.type_ref = SuperWeapon TypeRef): native
+    // Observation::super_affected for own or currently visible non-disguised
+    // super-actor-observable objects; stock non-Ares true for observable, Ares
+    // targeting/metadata/techno_affected gates; hidden/disguised Gone/HIDDEN.
+    "SuperAffected",
+    // SuperCaptureEligible (437, Object; query.type_ref = SuperWeapon TypeRef):
+    // native Observation::super_capture_eligible using can_be_perma_mind_controlled
+    // and (Ares) dominator metadata/subset gates for observable own/visible objects.
+    "SuperCaptureEligible",
+    // Round31 append-only semantics (438..465, StandardPlayer-only):
+    // 438 Cell RadiationLevel; 439 Object RadiationExposed;
+    // 440/441 Cell VisibleGasCloud / GasDensity;
+    // 442/443 Object BerserkActive / BerserkRemaining;
+    // 444/445 Object TemporalTargeted / TemporalWarpRemaining;
+    // 446/447 Object EmpActive / EmpRemaining;
+    // 448/449 Object Operational / OperationalReason;
+    // 450..454 Object EffectiveArmor/Firepower/Speed/ROF/WeaponRangeMultiplier;
+    // 455..457 Object AttachEffectActive / AttachEffectCount / AttachEffectRemaining;
+    // 458..460 Object InvulnerabilityKind / ForceShieldActive / IronCurtainActive;
+    // each is own-only (foreign visible uses VisibleEnemyInvulnerable bool);
+    // 461..465 Object Prone / Webbed / WebRemaining / FearLevel / Psycho.
+    "RadiationLevel", "RadiationExposed", "VisibleGasCloud", "GasDensity",
+    "BerserkActive", "BerserkRemaining", "TemporalTargeted", "TemporalWarpRemaining",
+    "EmpActive", "EmpRemaining", "Operational", "OperationalReason",
+    "EffectiveArmorMultiplier", "EffectiveFirepowerMultiplier", "EffectiveSpeedMultiplier",
+    "EffectiveROFMultiplier", "EffectiveWeaponRangeMultiplier",
+    "AttachEffectActive", "AttachEffectCount", "AttachEffectRemaining",
+    "InvulnerabilityKind", "ForceShieldActive", "IronCurtainActive",
+    "Prone", "Webbed", "WebRemaining", "FearLevel", "Psycho",
+    // Proposed append-only 466..468: immutable public rules, not AI choices.
+    // EngineerTargetFlags (TechnoType): 0 building, 1 repairable, 2 considered
+    // vehicle, 3 bridge hut, 4 occupiable, 5 capturable (bit positions).
+    // ConditionRedBits: Global resolved native f64 bits (i64 wire).
+    // EngineerCaptureLevelBits: Global stock resolved native f32 bits as u32;
+    // Unsupported under Ares (actor-dependent native action instead).
+    "EngineerTargetFlags", "ConditionRedBits", "EngineerCaptureLevelBits",
+    // 469: ordinary native engineer repair-entry branch (not click cursor).
+    "EngineerRepairsBuildingBy",
+    // Provisional Fast Track candidates 470..488 (appended only; NOT stable
+    // ABI, upstream review may renumber/rename): StandardPlayer own facts.
+    // 470..473 own-house super-weapon target bookkeeping:
+    //   SuperNukeTarget / SuperEmpTarget / SuperPreferredTarget = cell ref;
+    //   SuperPreferredKind = signed i32. Foreign house HIDDEN.
+    // 474/475 SuperDefenseCell / SuperDefenseFrame are reserved: they would
+    //   tell a bot that a launched superweapon is aimed near its base, which
+    //   no player is told. Reads return Unsupported.
+    "SuperNukeTarget", "SuperEmpTarget", "SuperPreferredTarget",
+    "SuperPreferredKind", "SuperDefenseCell", "SuperDefenseFrame",
+    // 476..481 own SuperWeapon instance state: SuperSuspended / SuperOneTime /
+    //   SuperCanLose = 0/1; SuperChargeDrainState = -1/0/1/2; SuperChargeOwner =
+    //   charging building object ref or 0; SuperBuildingChargeCount = count.
+    "SuperSuspended", "SuperChargeDrainState", "SuperOneTime", "SuperCanLose",
+    "SuperChargeOwner", "SuperBuildingChargeCount",
+    // 482..488 own-house outcome lifecycle: HouseHasWon / HouseHasLost /
+    //   HouseLeftGame / HouseToDie / HouseCiviliansEvacuated = 0/1;
+    //   HouseOutcome: 0 none, 1 victory, 2 defeat; HouseOutcomeTimerLeft:
+    //   remaining AllowWin frames, -1 when no outcome or paused/stopped timer.
+    "HouseHasWon", "HouseHasLost", "HouseOutcome", "HouseOutcomeTimerLeft",
+    "HouseLeftGame", "HouseToDie", "HouseCiviliansEvacuated",
 ];
+
+/// The properties only a standard player's seat reads; for every other
+/// module they do not exist.
+pub fn standard_only_property(name: &str) -> bool {
+    matches!(name, "BuildCost" | "VisibleBombAttachment" | "CanEnter" | "IsPrimaryFactory"
+        | "PerFactoryQueues" | "UsesPerFactoryQueues" | "OreStock"
+        | "PowerBlackout" | "SpentCredits" | "BuildDuration" | "ExtraFactoryDuration"
+        | "ServiceLinkClear" | "Controller" | "ControlledByOwn" | "ControlImmune"
+        | "FactoryHandoff" | "RepairBay" | "Repairing" | "Warping"
+        | "InvulnerabilityLeft" | "ImpactCell" | "Homing" | "BuildingRepairing"
+        | "GrinderRefund" | "RepairQuoteCost"
+        | "TeamScriptMember" | "Earned" | "InPlayfield" | "HasGroundGrid"
+        | "MapWidth" | "MapHeight" | "CanRepackYard" | "RulesDigest" | "RulesComplete"
+        | "PlayfieldWidth" | "PlayfieldHeight" | "AirSortieDock" | "HasParasite"
+        | "TankBunker" | "StrikeKind" | "StrikeRadius" | "OwnSellable"
+        | "ObservedWeaponRange" | "ObservedMindControlRange" | "StrikeNuclearDamage"
+        | "StrikeLightningDamage" | "StrikeDominatorDamage" | "StrikeSaleForecast"
+        | "Spyable" | "LiberationTarget" | "RepairBayAvailable" | "UndeployOrigin"
+        | "VisibleCrate" | "RepairBayVisitAvailable" | "BunkerEntryAvailable"
+        | "OwnGarrisonAvailable" | "VisibleBridgeNeedsRepair" | "EngineeringSite"
+        | "ControlledByForeign" | "OwnLiberationController"
+        | "VisibleEnemyInvulnerable" | "GrinderEnterAvailable"
+        | "CanReachBy" | "PairCanTakeBuilding" | "CanGarrisonBy"
+        | "ShoreReachBy" | "GrinderAcceptBy"
+        | "CanControlNeutralBy" | "IsCampaign" | "WallAt" | "WallOwnerAt"
+        | "VisiblePassiveStructure" | "CanDisarmOwnBombBy" | "OwnRearmStart"
+        | "EasyCaptureCandidate" | "NavalContactVisible" | "NavalContactSensedAt"
+        | "SpyUniformMatchesVisibleEnemyBy" | "OwnBunkerContact"
+        | "IntelligenceContact" | "OwnSuperEta" | "ChronoSourceCell"
+        | "OwnChronoEligible" | "OwnPrimaryFactory" | "OwnPrimarySelectable"
+        | "OwnPrimarySameGroupBy" | "SuperActorObservable"
+        | "CellVisible" | "GroundWalkable" | "BunkerEntryBy"
+        | "CurrentProducer" | "PendingProductionCommands" | "PendingPrimaryCommands"
+        | "SpyClassEffectMask" | "EngineerTakesInOne" | "ParasiteReachAgainst"
+        | "CanEngageBy" | "C4PlantableBy" | "CanHurtBy" | "CanFireAtBy"
+        | "KnownPlaceable" | "BuildingPerimeterRows" | "ClearForDeploy"
+        | "WallSiteAdmits" | "OccupiableBuildings" | "PlacementAdmits"
+        | "IncomingShotCount" | "IncomingShotMinFrames" | "IncomingShotDamage"
+        | "IncomingShotWarhead" | "IncomingShotImpactCell" | "IncomingShotSource"
+        | "IncomingShotProjectile" | "IncomingShotHoming"
+        | "EligibleFactory" | "WallUpperDamage" | "ForeignYard"
+        | "DeployAdmitsAt" | "DeploySiteAdmits"
+        | "SuperTargetAdmits" | "SuperAffected" | "SuperCaptureEligible"
+        | "RadiationLevel" | "RadiationExposed" | "VisibleGasCloud" | "GasDensity"
+        | "BerserkActive" | "BerserkRemaining" | "TemporalTargeted" | "TemporalWarpRemaining"
+        | "EmpActive" | "EmpRemaining" | "Operational" | "OperationalReason"
+        | "EffectiveArmorMultiplier" | "EffectiveFirepowerMultiplier"
+        | "EffectiveSpeedMultiplier" | "EffectiveROFMultiplier"
+        | "EffectiveWeaponRangeMultiplier" | "AttachEffectActive" | "AttachEffectCount"
+        | "AttachEffectRemaining" | "InvulnerabilityKind" | "ForceShieldActive"
+        | "IronCurtainActive" | "Prone" | "Webbed" | "WebRemaining" | "FearLevel" | "Psycho"
+        | "EngineerTargetFlags" | "ConditionRedBits" | "EngineerCaptureLevelBits"
+        | "EngineerRepairsBuildingBy"
+        | "SuperNukeTarget" | "SuperEmpTarget" | "SuperPreferredTarget"
+        | "SuperPreferredKind"
+        | "SuperSuspended" | "SuperChargeDrainState" | "SuperOneTime" | "SuperCanLose"
+        | "SuperChargeOwner" | "SuperBuildingChargeCount"
+        | "HouseHasWon" | "HouseHasLost" | "HouseOutcome" | "HouseOutcomeTimerLeft"
+        | "HouseLeftGame" | "HouseToDie" | "HouseCiviliansEvacuated")
+        || name.starts_with("NativeFactory.")
+        || name.starts_with("Factory.") && ([".Exists", ".Generation", ".BalanceOwed",
+            ".Suspended", ".OnHold", ".Waiting", ".ProductEntity", ".RunningProduct"].iter().any(|field| name.ends_with(field))
+            || name.ends_with(".QueuedCost"))
+}
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
 pub const DOMAIN_PRODUCTION: i64 = 1 << 0;
@@ -356,6 +1008,77 @@ pub mod routine_kind {
 pub const FACTORY_KINDS: [&str; 6] = [
     "Building", "Defense", "Infantry", "Vehicle", "Naval", "Aircraft",
 ];
+
+/// Detached observation wire v1. Header: version:u32, frame:u32,
+/// seat:i64, object_count:u32, reserved:u32, then five house values.
+/// Each value is i64 plus i32 status (little endian, non-Ok value zero).
+/// Object rows are reference:i64 then eleven values, in increasing ref order.
+/// Not a world/save dump. Only listed objects and gate-approved scalars.
+/// Optional detached Copilot-only observation; distinct from snapshot_v1.
+/// Header: version:u32, frame:u32, generation:u64, active:u32,
+/// beacon_count:u32, eligible_count:u32, reserved:u32.
+/// Beacon row: id:u64, kind:u32 (1..3), priority:u32 (0..100),
+/// target_kind:u32 (0=unavailable,1=entity,2=cell,3=region),
+/// reserved:u32, payload:u64 (unavailable=0, cell=standard Cell ref,
+/// region= x,y,width,height in four low-to-high u16 fields).
+/// Tail: strictly increasing eligible owned unit references, u64 each.
+/// This is local intent, not a synchronized game-state component.
+pub mod copilot_intents_v1 {
+    pub const VERSION:u32=1;
+    pub const HEADER_BYTES:usize=32;
+    pub const ROW_BYTES:usize=32;
+    pub const MAX_BEACONS:usize=64;
+    /// At most one eligible actor per visible object. A valid snapshot
+    /// always fits in the corresponding intent message.
+    pub const MAX_ACTORS: usize = super::snapshot_v1::MAX_VISIBLE_ROWS;
+    pub const MAX_BYTES:usize=HEADER_BYTES+MAX_BEACONS*ROW_BYTES+MAX_ACTORS*8;
+}
+
+pub mod snapshot_v1 {
+    pub const VERSION: u32 = 1;
+    pub const HOUSE_FIELDS: [&str; 5] =
+        ["Money", "PowerOutput", "PowerDrain", "LowPower", "IsDefeated"];
+    pub const OBJECT_FIELDS: [&str; 11] = [
+        "Owner", "Type", "Cell", "OnMap", "Visible", "Relation", "HealthPercent",
+        "Mission", "Storage", "Kills", "VisibleBombAttachment",
+    ];
+    pub const VALUE_BYTES: usize = 12;
+    pub const HEADER_BYTES: usize = 24 + HOUSE_FIELDS.len() * VALUE_BYTES;
+    pub const ROW_BYTES: usize = 8 + OBJECT_FIELDS.len() * VALUE_BYTES;
+    /// Image allocation/wire bound, not a scan/APM quota. Oversize is
+    /// explicit Refused (no partial image or leaked hidden count).
+    pub const MAX_VISIBLE_ROWS: usize = 32_768;
+    pub const MAX_BYTES: usize = HEADER_BYTES + ROW_BYTES * MAX_VISIBLE_ROWS;
+}
+
+/// Standard synchronous ingress admission codes, written with Status::Ok.
+    /// They describe submission only, never native execution.
+pub mod ingress_v1 {
+    pub const QUEUED: i64 = 1;
+    pub const DUPLICATE: i64 = 2;
+    pub const BACKPRESSURE: i64 = 3;
+    pub const STALE_FRAME: i64 = 4;
+    pub const SEQUENCE_GAP: i64 = 5;
+    pub const CONFLICT: i64 = 6;
+}
+
+/// Experimental offline worker transport. Positive submit value is a
+/// worker-local ticket (sequence + 1). A negative value is a retry/refusal,
+/// never an accepted native command. Receipt codes describe transport and
+/// actual native receiver outcomes, not eventual world effects.
+pub mod async_v1 {
+    pub const BUSY: i64 = -1;
+    pub const BACKPRESSURE: i64 = -2;
+    pub const STALE: i64 = -3;
+    pub const REVOKED: i64 = -4;
+    pub const QUEUED: i64 = 1;
+    pub const SEALED: i64 = 2;
+    pub const EXECUTING: i64 = 3;
+    pub const APPLIED: i64 = 4;
+    pub const REFUSED: i64 = 5;
+    pub const CANCELLED: i64 = 6;
+    pub const INDETERMINATE: i64 = 7;
+}
 
 /// A property's ID by name, ASCII case-insensitive.
 pub fn property_id(name: &str) -> Option<i32> {
@@ -787,6 +1510,16 @@ pub trait SimHost {
     fn name_of(&mut self, kind: i32, id: i32) -> Result<(String, Status), Invalid>;
     /// A property's effective value; `prop` is a [`PROPERTIES`] ID.
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid>;
+    /// A detached standard observation v1, encoded in snapshot_v1 format.
+    /// The sandbox copies this only if the guest buffer fits the entire image.
+    fn snapshot_capture(&mut self) -> Result<(std::sync::Arc<[u8]>, Status), Invalid> {
+        Ok((std::sync::Arc::from([]), Status::Unsupported))
+    }
+    /// Optional Copilot intent image from the same immutable callback
+    /// observation. Ordinary Bot/client/live-world hosts do not expose it.
+    fn copilot_intents(&mut self) -> Result<(Vec<u8>, Status), Invalid> {
+        Ok((Vec::new(), Status::Unsupported))
+    }
     /// Writes a property through its owner; `prop` is a [`PROPERTIES`] ID.
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid>;
     /// Up to `cap` (at least 1) matches of `query`, from sort key
@@ -873,6 +1606,21 @@ pub trait SimHost {
     /// Queues `order` for computer house `house` (RFC 6g).
     fn order(&mut self, _house: i64, _order: &Order) -> Result<Status, Invalid> {
         Ok(Status::Unsupported)
+    }
+    /// Offline worker-only mailbox. The authenticated observation frame and
+    /// seat are implicit. Synchronous and non-worker hosts refuse by default.
+    fn async_submit(&mut self, _order: &Order) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
+    /// Query a worker-local ticket, optionally retire a terminal receipt.
+    fn async_receipt(&mut self, _ticket: i64, _ack: bool) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
+    /// Current-frame, zero-based queue ordinal tied to the authenticated
+    /// standard seat. Non-Ok statuses retain native admission semantics.
+    /// An old frame is never accepted as a fresh order.
+    fn order_at(&mut self, _frame: u32, _ordinal: u32, _order: &Order) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
     }
     /// Registers an INI name (`ini_register`, only from `vera_init`, which
     /// the sandbox checks along with the name's form): returns the event

@@ -900,6 +900,62 @@ fn ra2_try_fire_has_no_arm_past_amer_para_drop() {
     assert_eq!(arms[1], 0);
 }
 
+#[test]
+fn a_staging_order_holds_only_the_first_available_converter() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::commander_state::{LastOrder, STAGE_MUTATION};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::superweapon::chronosphere_tests::charge_super;
+
+    let rules = catalog_rules(oracle(), None, concat!(
+        "[SuperWeaponTypes]\n0=FIRST\n1=SECOND\n",
+        "[FIRST]\nType=GeneticConverter\n[SECOND]\nType=GeneticConverter\n",
+    ));
+    let mut sim = Simulation::with_seed(5);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.intern(COMPUTER);
+    let house = sim.houses.register(HouseState::new(owner, 0, None, false, 0, 10));
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    house.vera_commander_mut().unwrap().army.orders.insert(1, LastOrder {
+        kind: STAGE_MUTATION, frame: 0, target: 0,
+    });
+    let first = charge_super(&mut sim, owner, "FIRST");
+    let second = charge_super(&mut sim, owner, "SECOND");
+    let fire = |sim: &mut Simulation| {
+        AI_FIRE_LOG.set(Some(Vec::new()));
+        try_fire(sim, &rules, owner, None, &mut FrameEffects::default());
+        AI_FIRE_LOG.take().unwrap().into_iter().filter_map(|event| match event {
+            AiFireEvent::TailArm(AiFireArm::GeneticMutator, id) => Some(id),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let mut playback = sim.clone();
+    sim.begin_action_capture().unwrap();
+    playback.play_computer_inputs().unwrap();
+    assert_eq!(fire(&mut sim), [second]);
+    let recorded = sim.take_frame_actions().computers;
+    assert_eq!(recorded.len(), 1);
+    playback.queue_computer_inputs(&recorded).unwrap();
+    assert_eq!(fire(&mut playback), [second]);
+    playback.check_computer_inputs().unwrap();
+
+    // Earlier recordings reserved both weapons for the same gathering order.
+    for weapon in [first, second] {
+        assert!(sim.computer_inputs.hold_converter(owner, weapon, true));
+    }
+    let earlier = sim.take_frame_actions().computers;
+    assert_eq!(earlier.len(), 2);
+    playback.queue_computer_inputs(&earlier).unwrap();
+    assert!(fire(&mut playback).is_empty());
+    playback.check_computer_inputs().unwrap();
+    assert_eq!(fire(&mut playback), [first, second]);
+
+    sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().army.orders.clear();
+    assert_eq!(fire(&mut sim), [first, second]);
+}
+
 /// VERA's Tiberian Sun Ion Cannon (`Type=IonCannon`, docs/en/ts-ion-cannon.md)
 /// is a type neither game.exe nor gamemd has: RA2 Mode's computers keep
 /// firing it, as game.exe's switch leaves only the original types out.

@@ -1,3 +1,4 @@
+import { modPickerHtml } from './mods';
 import { playText } from '../features/playText';
 import {
   isTauriRuntime,
@@ -106,7 +107,9 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
       <div class="w-full max-w-[1040px] mx-auto flex flex-col lg:flex-1 lg:min-h-0 lg:justify-center">
         ${statusAlertsHtml}
         <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          <div class="flex items-center flex-wrap gap-3"><h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          ${modPickerHtml()}
+        </div>
         </div>
 
         <div id="vera-online-login-screen" class="floating-glass rounded-[6px] lg:flex-1 min-h-0 md:min-h-[360px] lg:min-h-0 lg:max-h-[620px] overflow-hidden flex flex-col md:flex-row">
@@ -188,7 +191,9 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
       `
       ${statusAlertsHtml}
       <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+        <div class="flex items-center flex-wrap gap-3"><h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          ${modPickerHtml()}
+        </div>
         <button id="empty-lobby-refresh" class="ghost-action h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#9ec4ea] hover:text-white cursor-pointer">
           <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
           <span>${esc(tr().engineUi.refreshBtn)}</span>
@@ -358,7 +363,9 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
     <div class="match-heading">
       ${statusAlertsHtml}
       <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+        <div class="flex items-center flex-wrap gap-3"><h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          ${modPickerHtml()}
+        </div>
         <div class="flex items-center gap-4 text-xs text-[#b8d8f8]">
           <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
             <input id="chk-hide-full" type="checkbox" ${state.lobbyFilter.hideFull ? 'checked' : ''} class="accent-[#48a8ff]" />

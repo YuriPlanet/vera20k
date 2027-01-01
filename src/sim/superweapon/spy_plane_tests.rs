@@ -172,6 +172,7 @@ fn launch_spy_planes(
         &mut sim.substrate.call_follow_ups,
         &mut sim.sound_events,
         &sim.map,
+        &sim.super_weapons,
         rules,
         owner,
         sw_type,

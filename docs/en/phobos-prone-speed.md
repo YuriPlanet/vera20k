@@ -22,6 +22,10 @@ InfantryType key, when present, overrides both. Any one of the keys is a Phobos
 input, so it turns the extension on by itself, while `[General] Phobos=no` keeps
 it off whatever the keys say.
 
+## Walking pace
+
+With the Phobos switch on, a walking unit reaches each point of its path by its own speed, without any key. The original puts it there as soon as it is within 16 leptons (15 with the mech locomotor), which skips the end of every cell and saves a frame. Ordinary infantry (`Speed=4`) therefore takes about 4% longer over straight open ground. Units faster than 16 leptons a frame, such as dogs and Terror Drones, keep about their pace (`WalkLocomotionClass_ProcessMoving_SlowdownDistance`, hook `0x0075BD70`; `MechLocomotionClass_ProcessMoving_SlowdownDistance`, hook `0x005B11DD`).
+
 ## Native site
 
 `InfantryClass::GetMovementSpeed @ 0x00521D80` reads the prone byte

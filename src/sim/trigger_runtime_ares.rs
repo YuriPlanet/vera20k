@@ -196,9 +196,14 @@ pub(super) fn ares_has_occurred(
         // or KeepAlive Buildings (88) left. Native reads a missing House
         // through a null pointer; VERA answers false.
         87 | 88 => event_value_house(interner, session, houses, value, rules)
-            .and_then(|house| houses.get(&house))
-            .is_some_and(|house| {
-                let (all, buildings) = house.tracking().keep_alive_counts();
+            .and_then(|house_id| houses.get(&house_id).map(|house| (house_id, house)))
+            .is_some_and(|(house_id, house)| {
+                let (mut all, mut buildings) = house.tracking().keep_alive_counts();
+                let limbo = crate::sim::house_tracking::phobos_limbo_keep_alive_count(
+                    houses, house_id, interner, rules,
+                );
+                all = all.saturating_add(limbo);
+                buildings = buildings.saturating_add(limbo);
                 (if kind == 87 { all } else { buildings }) <= 0
             }),
         _ => return None,
@@ -239,8 +244,7 @@ fn ares_tech_type_exists(
         let found = entities
             .values_of_category(category)
             .filter(|entity| {
-                entity.type_ref() == type_id
-                    && house.is_none_or(|house| entity.owner() == house)
+                entity.type_ref() == type_id && house.is_none_or(|house| entity.owner() == house)
             })
             .take(count as usize)
             .count();
@@ -428,11 +432,9 @@ pub(super) fn ares_execute_action(
             let Some(value) = value else {
                 return Some(false);
             };
-            if let Some((entity, _)) = context
-                .input
-                .actor
-                .and_then(|id| entities.get_mut_if_with_status(id, |_, status| status.is_object_alive()))
-            {
+            if let Some((entity, _)) = context.input.actor.and_then(|id| {
+                entities.get_mut_if_with_status(id, |_, status| status.is_object_alive())
+            }) {
                 entity.assign_object_group(value);
             }
             true

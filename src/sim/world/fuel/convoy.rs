@@ -249,7 +249,7 @@ struct Truck {
 impl Simulation {
     fn truck_dispatch(&self, id: u64, rules: &RuleSet) -> Option<Dispatch> {
         let actor = self.substrate.entities.get(id)?;
-        if actor.category() != crate::map::entities::EntityCategory::Unit {
+        if !actor.category().is_unit() {
             return None;
         }
         let ty = self.interner.object_type(actor.type_ref(), rules)?;

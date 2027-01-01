@@ -69,7 +69,8 @@ the digest such a launch is checked against. The effective launch policy is part
 the network agreement where it decides the game ([Networking](Networking.md#room-rules)):
 a player set to Off plays the original game with players set to Auto, and is refused
 only where an Ares key would turn Ares on for them. A save keeps the answer it was
-started with.
+started with. It loads only while the game reads its INIs the same way, with Ares or
+without; otherwise the error box says which setting to go back to.
 
 A save records no Ares capability; a save from an older build with the retired `ares`
 feature does not load.
@@ -271,8 +272,8 @@ Supported extensions:
   follow in parts 2 to 4, and part 5 is the DropPod launch with its AI target.
 - [Prism forwarding](ares-prism-forwarding.md): `PrismForwarding.*` networks
   with support weapons, chain and network limits, damage bonus, charge delay,
-  allied feeds and support breaking. Radiation-beam and electric-bolt support
-  visuals remain outside this chain.
+  allied feeds and support breaking, including laser, radiation-beam and
+  electric-bolt support visuals.
 - [Trigger events and actions](ares-triggers.md): events 62..88 with
   TechTypeExists and the Player@X lookups, their damage, kill, spotlight,
   abduction and superweapon raise sites, and actions 98 and 146..149.

@@ -254,7 +254,22 @@ pub fn encode_sprite_pass(
     label: &str,
     draws: &[TexturedDraw<'_>],
 ) {
-    let (width, height) = (gpu.config().width as f32, gpu.config().height as f32);
+    let size = (gpu.config().width, gpu.config().height);
+    encode_sprite_pass_at(gpu, batch, encoder, targets, size, label, draws);
+}
+
+/// [`encode_sprite_pass`] for a target that is not the game's main surface
+/// (the startup recovery dialog's own window and swapchain).
+pub fn encode_sprite_pass_at(
+    gpu: &crate::render::gpu::GpuContext,
+    batch: &crate::render::batch::BatchRenderer,
+    encoder: &mut wgpu::CommandEncoder,
+    targets: (&wgpu::TextureView, &wgpu::TextureView),
+    size: (u32, u32),
+    label: &str,
+    draws: &[TexturedDraw<'_>],
+) {
+    let (width, height) = (size.0.max(1) as f32, size.1.max(1) as f32);
     let flat = crate::render::batch::DepthAxis::NONE;
     batch.update_camera(gpu, width, height, 0.0, 0.0, 1.0, flat);
     let buffers: Vec<_> = draws

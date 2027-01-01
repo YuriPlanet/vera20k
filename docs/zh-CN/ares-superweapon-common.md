@@ -61,4 +61,4 @@ Text.Ready=TXT_RELEASE
 
 ## 未包含
 
-`Type=DropPod`（需要 DropPod 移动器）、`NoCursor`/`Cursor`（Ares 的 `[MouseCursors]` 光标类型）、`Light.*`、`Message.Abort`，以及原版类型重定向（经 Protect 转发的 `IronCurtain`/`ForceShield` 与其他原版处理程序），都不在本次移植范围内；AI 的 Stealth 与 IronCurtain 目标选择器同样不在（电脑阵营不会自行发射 SonarPulse 或 Protect）。激活与停用时引发的触发事件见 [ares-triggers.md](ares-triggers.md)。
+`Type=DropPod`（需要 DropPod 移动器）、`NoCursor`/`Cursor`（Ares 的 `[MouseCursors]` 光标类型）、`Light.*`、`Message.Abort`，以及原版 `ForceShield` 转交 Protect 的其余部分（只移植了它罩住哪些建筑），都不在本次移植范围内；AI 的 Stealth 与 IronCurtain 目标选择器同样不在（电脑阵营不会自行发射 SonarPulse 或 Protect）。激活与停用时引发的触发事件见 [ares-triggers.md](ares-triggers.md)。

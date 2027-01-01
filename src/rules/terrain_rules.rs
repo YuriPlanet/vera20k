@@ -279,6 +279,16 @@ impl Default for TerrainRules {
 }
 
 impl TerrainRules {
+    /// On the ice variant, use the spare naval speed column for icebreakers.
+    /// Keep the ordinary ship cost on every other surface, including beach.
+    pub(crate) fn prepare_icebreaker_speeds(&mut self) {
+        for row in &mut self.rows {
+            row.speed_costs.float_beach = row.speed_costs.float;
+        }
+        self.rows[usize::from(LandType::Ice.as_index())].speed_costs.float_beach =
+            Some(NativeF32Bits::from_bits(0.4_f32.to_bits()));
+    }
+
     pub fn from_ini(ini: &IniFile) -> Self {
         let mut rules = Self::default();
         rules.apply_pass(ini);

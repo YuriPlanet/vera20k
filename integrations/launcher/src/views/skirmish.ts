@@ -1,3 +1,4 @@
+import { modPickerHtml } from './mods';
 import {
   isTauriRuntime,
   type HdMapPreview,
@@ -193,7 +194,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     `
     ${renderPreflightBannerHtml(state.lang, getPreflightSnapshot(), isTauriRuntime(), state.engine.preflightBannerDismissed)}
     <div class="shrink-0 mb-3 flex flex-wrap items-end justify-between gap-3">
-      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+      <div class="flex items-center flex-wrap gap-3"><h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+          ${modPickerHtml()}
+        </div>
       <button id="sk-presets" type="button" class="btn-steel mode-presets">${esc(playText('presets'))} <span aria-hidden="true">▾</span></button>
     </div>
 

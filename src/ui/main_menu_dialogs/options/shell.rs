@@ -979,9 +979,18 @@ impl LauncherOptionsLayout {
                     });
                     mix_row += LIST_PITCH;
                 }
-                let mix = Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists);
-                if mix.available() {
-                    controls.push((Control::Setting(mix), px(dlu_rect(230, mix_row, 120, 10))));
+                for (row, id) in [
+                    LauncherCheckboxId::MixEditionPlaylists,
+                    LauncherCheckboxId::DistanceSound,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let check = Setting::Checkbox(id);
+                    if check.available() {
+                        let y = mix_row + BOX_PITCH * row as i32;
+                        controls.push((Control::Setting(check), px(dlu_rect(230, y, 120, 10))));
+                    }
                 }
             }
             return layout;
@@ -1541,12 +1550,17 @@ impl OptionsDialogState {
                 |m| m.label(),
                 E::ColorVisionModeSelected,
             ),
-            LauncherComboId::HdLook if !v.hd_look_available => LauncherList::new(
-                super::HdLook::choices_without_pack(),
-                &super::HdLook::Off,
-                |look| look.label(),
-                E::HdLookSelected,
-            ),
+            // Without a pack Off is all there is, and picking it is no choice:
+            // saved, it would keep a later pack off.
+            LauncherComboId::HdLook if !v.hd_look_available => {
+                let off = super::HdLook::Off.label();
+                LauncherList {
+                    rows: vec![off.clone()],
+                    shown: Some(0),
+                    face: off,
+                    picks: Vec::new(),
+                }
+            }
             LauncherComboId::HdLook => LauncherList::new(
                 super::HdLook::choices(),
                 &v.hd_look,
@@ -1669,12 +1683,7 @@ impl OptionsDialogState {
             ),
             LauncherComboId::Copilot => {
                 let choices = self.copilot_choices();
-                let saved = self.copilot();
-                let shown = choices
-                    .iter()
-                    .find(|file| file.eq_ignore_ascii_case(saved))
-                    .cloned()
-                    .unwrap_or_else(|| saved.to_owned());
+                let shown = self.copilot().to_owned();
                 LauncherList::new(
                     choices,
                     &shown,
@@ -1929,6 +1938,14 @@ impl OptionsDialogState {
         layout
             .controls
             .iter()
+            .filter(|(control, _)| match control {
+                Control::Label(PageLabel::Localized("VERA:Copilot"))
+                | Control::Setting(Setting::List(LauncherComboId::Copilot)) => self.has_copilot(),
+                Control::Setting(Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)) => {
+                    self.shows_automation()
+                }
+                _ => true,
+            })
             .map(|&(control, rect)| (control, control_spec(control, rect)))
             .collect()
     }
@@ -2443,20 +2460,83 @@ mod tests {
     }
 
     #[test]
+    fn copilot_controls_follow_installed_files_and_prior_permission() {
+        use LauncherCheckboxId::AutomationAllowed;
+        use LauncherComboId::Copilot;
+        let label = Control::Label(PageLabel::Localized("VERA:Copilot"));
+        let picker = Control::Setting(Setting::List(Copilot));
+        let permission = Control::Setting(Setting::Checkbox(AutomationAllowed));
+        for layout in [
+            page(Category::Extensions),
+            LauncherOptionsLayout::responsive(1280, 720, Category::Extensions),
+            LauncherOptionsLayout::wide(1920, 1080, Category::Extensions).unwrap(),
+        ] {
+            let mut dialog = state();
+            dialog.select_category(Category::Extensions);
+            let contains = |dialog: &OptionsDialogState, control| {
+                dialog.shell.built.iter().any(|(id, _)| *id == control)
+            };
+            let face = layout.combo_rect(Copilot).unwrap();
+            for saved in ["", "Removed.wasm"] {
+                dialog.set_copilots(vec![], saved.into());
+                dialog.shell_sync(&layout);
+                assert!(!contains(&dialog, label));
+                assert!(!contains(&dialog, picker));
+                assert!(!contains(&dialog, permission));
+                dialog.shell_mouse_down(face.x + 5, face.y + 5, &layout);
+                dialog.shell_mouse_up(face.x + 5, face.y + 5, &layout);
+                assert!(!dialog.shell_list_open());
+                assert!(dialog.drain_output().events.is_empty());
+            }
+
+            // A different module or a grant the player can revoke needs only the checkbox.
+            for (other, granted) in [(true, false), (false, true)] {
+                dialog.set_other_automation(other);
+                dialog.values[AutomationAllowed] = granted;
+                dialog.shell_sync(&layout);
+                assert!(contains(&dialog, permission));
+                assert!(!contains(&dialog, picker));
+                assert!(!contains(&dialog, label));
+            }
+            dialog.values[AutomationAllowed] = false;
+            dialog.set_copilots(vec!["Helper.wasm".into()], "Removed.wasm".into());
+            dialog.shell_sync(&layout);
+            assert!(contains(&dialog, label));
+            assert!(contains(&dialog, picker));
+            assert!(contains(&dialog, permission));
+            assert_eq!(dialog.copilot(), "");
+            assert_eq!(dialog.copilot_choices(), ["", "Helper.wasm"]);
+            let off = LauncherOptionsEvent::CopilotSelected(String::new());
+            dialog.publish(off.clone());
+            assert_eq!(dialog.drain_output().events, [off]);
+            dialog.set_copilots(vec!["Helper.wasm".into()], "HELPER.wasm".into());
+            assert_eq!(dialog.copilot(), "Helper.wasm");
+
+            dialog.set_copilots(vec![], "Helper.wasm".into());
+            dialog.shell_sync(&layout);
+            assert!(!contains(&dialog, label));
+            assert!(!contains(&dialog, picker));
+            assert!(!contains(&dialog, permission));
+        }
+    }
+
+    #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
         use LauncherComboId::{Ares, Copilot, HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            assert!(layout.combo_rect(Copilot).is_none());
-            let [ares, kratos, npatch, phobos, hd] =
-                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd, copilot] =
+                [Ares, Kratos, Npatch, Phobos, HdLook, Copilot]
+                    .map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
             assert!(npatch.y + npatch.h < phobos.y);
+            assert_eq!((copilot.x, copilot.w), (hd.x, hd.w));
+            assert_eq!((copilot.y, copilot.h), (phobos.y, phobos.h));
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| match setting {
@@ -2464,13 +2544,20 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(checks.len(), 4 * usize::from(cfg!(target_os = "android")));
-            assert!(
-                checks
-                    .iter()
-                    .all(|&(id, _)| id != LauncherCheckboxId::AutomationAllowed)
+            assert_eq!(
+                checks.len(),
+                1 + 4 * usize::from(cfg!(target_os = "android"))
             );
             for (id, rect) in checks {
+                if id == LauncherCheckboxId::AutomationAllowed {
+                    assert!(rect.y >= copilot.y + copilot.h);
+                    #[cfg(target_os = "android")]
+                    assert!(disjoint(
+                        rect,
+                        button(&layout, LauncherButton::ResetPlacementOffset)
+                    ));
+                    continue;
+                }
                 #[cfg(target_os = "android")]
                 if id == LauncherCheckboxId::ClassicTouch {
                     assert_eq!(rect.x, phobos.x);
@@ -2495,10 +2582,14 @@ mod tests {
                 (Npatch, npatch),
                 (Phobos, phobos),
                 (HdLook, hd),
+                (Copilot, copilot),
             ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
+                // More than fit, so the list must stop at its neighbours.
+                let files = (1..=9).map(|n| format!("copilot_{n}.wasm")).collect();
+                dialog.set_copilots(files, "copilot_2.wasm".to_owned());
                 dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
                 let popup = dialog.shell_popup(&layout).unwrap();
                 assert_eq!(popup.combo, id);
@@ -2522,6 +2613,29 @@ mod tests {
                 assert_eq!(dialog.drain_output().events.len(), 1);
             }
         }
+    }
+
+    /// Without an HD art pack the list holds Off alone, and picking it changes
+    /// nothing: saved, it would keep a later pack off.
+    #[test]
+    fn picking_off_without_an_hd_art_pack_is_no_choice() {
+        let id = LauncherComboId::HdLook;
+        let layout = LauncherOptionsLayout::responsive(800, 600, Category::Extensions);
+        let face = layout.combo_rect(id).unwrap();
+        let mut dialog = state();
+        dialog.select_category(Category::Extensions);
+        assert!(!dialog.values.hd_look_available);
+        let list = dialog.shell_list(id, &layout);
+        assert_eq!(list.rows, [super::super::HdLook::Off.label()]);
+        assert_eq!((list.shown, &list.face), (Some(0), &list.rows[0]));
+
+        dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
+        let popup = dialog.shell_popup(&layout).unwrap();
+        assert_eq!(popup.combo, id);
+        let off = popup.row_rect(0);
+        dialog.shell_mouse_down(off.x + 2, off.y + 2, &layout);
+        assert!(dialog.shell_popup(&layout).is_none());
+        assert!(dialog.drain_output().events.is_empty());
     }
 
     #[test]
@@ -3371,6 +3485,34 @@ mod tests {
                 .iter()
                 .any(|(prop, _)| *prop == Prop::DisabledColor)
         );
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn discord_presence_toggles_in_both_menus_without_experimental_features() {
+        use LauncherCheckboxId::{DiscordPresence, ExperimentalMaster};
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            LauncherOptionsLayout::responsive(640, 480, Category::General),
+            in_game((640, 480), Category::General, false),
+            in_game((640, 480), Category::General, true),
+        ] {
+            let mut dialog = state();
+            dialog.select_category(layout.category);
+            let rect = checkbox(&layout, DiscordPresence);
+            assert!(!dialog.shell_checkbox_checked(ExperimentalMaster));
+            assert!(dialog.shell_checkbox_checked(DiscordPresence));
+            for on in [false, true] {
+                dialog.shell_mouse_down(rect.x + 4, rect.y + 4, &layout);
+                dialog.shell_mouse_up(rect.x + 4, rect.y + 4, &layout);
+                assert_eq!(dialog.shell_checkbox_checked(DiscordPresence), on);
+                assert_eq!(
+                    dialog.drain_output().events,
+                    [LauncherOptionsEvent::Toggled(DiscordPresence, on)]
+                );
+            }
+        }
     }
 
     /// The in-game column has no row for the Experimental page: General links
@@ -4339,26 +4481,28 @@ mod tests {
     }
 
     #[test]
-    fn offline_in_game_general_exposes_mix_edition_playlists() {
+    fn offline_in_game_general_exposes_the_sound_boxes() {
         for size in [(640, 480), (1920, 1080)] {
             let layout = in_game(size, Category::General, false);
-            assert!(
-                layout
-                    .settings()
-                    .any(|(setting, _)| {
-                        setting == Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists)
-                    }),
-                "MixEditionPlaylists must be reachable in offline in-game pause options at {size:?}"
-            );
+            for id in [
+                LauncherCheckboxId::MixEditionPlaylists,
+                LauncherCheckboxId::DistanceSound,
+            ] {
+                assert!(
+                    layout
+                        .settings()
+                        .any(|(setting, _)| setting == Setting::Checkbox(id)),
+                    "{id:?} must be reachable in offline in-game pause options at {size:?}"
+                );
+            }
         }
     }
 
     #[test]
-    fn copilot_and_automation_controls_stay_hidden_in_options_and_in_game_menus() {
+    fn copilot_and_automation_controls_sit_on_extensions_alone_and_never_in_game() {
         for (w, h) in [(800, 600), (1920, 1080)] {
             for category in [
                 Category::LauncherMain,
-                Category::Extensions,
                 Category::Enhancements,
                 Category::Experimental,
                 Category::General,
@@ -4378,7 +4522,7 @@ mod tests {
             }
         }
         for internet in [false, true] {
-            for category in [Category::Gameplay, Category::Extensions] {
+            for category in Category::ALL {
                 let layout = in_game((800, 600), category, internet);
                 assert!(
                     layout.settings().all(|(setting, _)| {

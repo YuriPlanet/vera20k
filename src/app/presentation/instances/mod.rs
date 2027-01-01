@@ -18,6 +18,8 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+mod effect_sight;
+pub(crate) use effect_sight::MatchEffectSight;
 mod helpers;
 pub(crate) use helpers::*;
 #[cfg(any(test, feature = "test-support"))]

@@ -9,7 +9,7 @@
 //! `map::source`; UI/AppState orchestration lives in `lan_service_driver::maps`.
 
 use crate::util::time::{Duration, Instant};
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
@@ -291,7 +291,7 @@ struct SendWindow {
     end: usize,
 }
 struct Peer {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     next_offsets: [usize; 4],
     window: Option<SendWindow>,
 }
@@ -848,9 +848,9 @@ impl Transfers {
         &mut self,
         settings_dir: Option<&Path>,
         current_scope: Option<SessionScope>,
-        admitted_host: Option<SocketAddrV4>,
+        admitted_host: Option<SocketAddr>,
         session: &MatchSession,
-        source: SocketAddrV4,
+        source: SocketAddr,
         bytes: &[u8],
     ) -> Result<Option<(u32, u32)>> {
         let packet = Packet::decode(bytes)?;
@@ -987,7 +987,7 @@ mod tests {
         }
     }
     fn transport() -> LanUdpTransport {
-        let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let endpoint = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         LanUdpTransport::bind(
             UdpBindConfig {
                 primary: endpoint,

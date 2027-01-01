@@ -1445,6 +1445,13 @@ impl Simulation {
         substrate_mut_for_test(&mut self.substrate)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn particle_systems_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::particles::ParticleSystemStore {
+        &mut self.substrate.particle_systems
+    }
+
     /// The world-owned harvester record of `id`.
     pub fn miner(&self, id: u64) -> Option<&crate::sim::miner::Miner> {
         self.substrate.miners.get(id)
@@ -1594,6 +1601,15 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolved_terrain_mut_for_test(&mut self) -> &mut Option<ResolvedTerrainGrid> {
         &mut self.map.resolved_terrain
+    }
+
+    /// Install/remove a canonical path-grid fixture, including intentional
+    /// absence for Unknown-vs-Unreachable contract tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn path_grid_mut_for_test(
+        &mut self,
+    ) -> &mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>> {
+        &mut self.map.path_grid
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1773,10 +1789,27 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_bridges_for_test(&self) -> bool {
+        self.navigation_requests.bridges
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_structures_for_test(&self) -> bool {
+        self.navigation_requests.structures
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_navigation_requests_for_test(&mut self) {
+        self.navigation_requests.land_changed();
+        self.navigation_requests.bridge_changed();
+        self.navigation_requests.structure_left();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn solidify_ice_for_test(&mut self, rules: &RuleSet) {
         super::ice::solidify_ice(
             self.playfield_bounds,
-            &self.substrate.entities,
+            &self.substrate,
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
@@ -1831,6 +1864,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             &self.map,
             &mut self.planning,
             id,
@@ -2022,6 +2056,7 @@ impl Simulation {
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
         self.approach_threat_memos.clear();
+        self.map.ice_charges.clear();
         install_resolved_terrain_for_new_map(
             &mut self.terrain_objects,
             &mut self.houses,

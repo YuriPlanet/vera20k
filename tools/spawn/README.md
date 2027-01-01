@@ -33,6 +33,13 @@ directories (docs/en/spawn.md). Nothing here is used by ordinary play.
   line carries its `network_quality` (catch-up seconds, largest backlog,
   slowdowns).
   `run.sh` takes `RELAY_PORT` and `SERVICE_PORT` when 5000 or 8787 is in use.
+* `SCREEN_HZ=N` (`VERA20K_SPAWN_SCREEN_HZ`) gives every client's hidden window
+  the screen it lacks: one that refreshes N times a second with VSync, showing
+  a picture that always changes. The window then takes a visible one's steps
+  through the event loop. Without it a hidden window seldom draws and waits
+  for nothing, so a run cannot show a match that falls behind because its
+  draws wait for the screen. `SPEED=0 SCREEN_HZ=59.94 SLOW=1
+  SLOW_TICK_MS=5` is a player on an ordinary 60 Hz monitor in a large battle.
 * `run.sh relay` with `WATCHERS=N` also writes `OUT/w0..` (docs/en/spawn.md "Watching"): source 0's
   file with a watch ticket and a watch token, which the mock answers on `/v1/events` with
   `watch_renewed` and refuses everywhere else. The watchers start `WATCH_AFTER` seconds (default
@@ -50,6 +57,15 @@ directories (docs/en/spawn.md). Nothing here is used by ordinary play.
   exit status and `spawn_result.json` (docs/en/spawn.md "Results"; exit status 0
   `quit`, 1 `failed`, 10 `won`, 11 `lost`, 12 `draw`, 13 `disconnected`).
   The mock records `finish.result` and `finish.opponents_left`.
+
+* `TAKEOVER=on` plays with [Computer Takeover](../../docs/en/computer-takeover.md), and
+  `TEAMS=A,B,...` seats the players, then the computers, in teams. In relay mode every
+  player may then come back as from the launcher (docs/en/spawn.md "Coming back"):
+  `RETURN=S` starts the source that `KILL` or `LEAVER` names again S seconds after its
+  game ended, with a fresh `spawn.ini` from the mock (`/return?source=K`). Each client's
+  log says `House Some(K) changes hands at frame N` and who plays it from there. One
+  player who crashes at 40 seconds and is back a minute later:
+  `TAKEOVER=on TEAMS=0,0,1 PLAYERS=3 KILL=1 RETURN=60 BOUND=180 run.sh relay OUT RA2 40 600`.
 
 * `run.sh browser` is relay mode with browser players: it also starts the
   WebSocket gateway (`tools/wasm/gateway`, forwarding to the local relay) and

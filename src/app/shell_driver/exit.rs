@@ -80,6 +80,15 @@ pub(crate) enum ShellExitThen {
     OpenUpdateOffer,
     /// Mods' Back: Options again.
     CloseMods,
+    /// Mods' Mix Mods.
+    OpenMixMods,
+    /// Mix Mods' Back: Mods again.
+    CloseMixMods,
+    /// Mods' Get Mods.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    OpenGetMods,
+    /// Get Mods' Back: Mods again.
+    CloseGetMods,
     /// The replay list's Back.
     CloseReplays,
     /// A replay starts loading.
@@ -236,19 +245,25 @@ impl ShellExitThen {
                     );
                 }
             }
-            Self::OpenLauncherOptions => crate::app::shell_main_menu::open_launcher_options_dialog(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.audio,
-                &state.settings,
-            ),
+            Self::OpenLauncherOptions => {
+                let has_map_module = crate::app::ui_modules::allows_map_ui(&state.process_assets)
+                    && state.maps.catalog().records().iter()
+                        .any(|map| !map.is_online() && map.has_ui_module);
+                state.frontend.main_menu.set_options_have_map_module(has_map_module);
+                crate::app::shell_main_menu::open_launcher_options_dialog(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.audio,
+                    &state.settings,
+                )
+            }
             Self::ConfirmQuit => {
                 let rules_source = state.frontend.chrome.rules_source();
                 App::confirm_quit(
@@ -341,6 +356,37 @@ impl ShellExitThen {
                     &mut state.dialogs,
                 );
                 Self::OpenLauncherOptions.run(state);
+            }
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Self::OpenGetMods => crate::app::shell_get_mods::open_get_mods_page(
+                state.config.game_config(),
+                &state.renderer.gpu,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+            ),
+            Self::OpenMixMods => crate::app::shell_mix_mods::open_mix_mods_page(
+                state.config.game_config(),
+                &state.renderer.gpu,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+            ),
+            Self::CloseMixMods | Self::CloseGetMods => {
+                state.frontend.mods.library_mut().close();
+                crate::app::shell_mods::open_mods_page(
+                    state.config.game_config(),
+                    &state.renderer.gpu,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                );
             }
             Self::CloseReplays => {
                 crate::app::shell_movies_credits::commit_replays_back(

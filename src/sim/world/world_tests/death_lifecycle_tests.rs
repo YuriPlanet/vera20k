@@ -921,8 +921,12 @@ fn dead_unit_skips_post_foot_repair_seek_and_visceroid_rng() {
     drone.set_owner_for_test(enemy);
     drone.set_type_ref_for_test(sim.interner.intern("DRON"));
     drone.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    drone.parasite_mut().allocate_class(0);
     sim.substrate.entities.insert(drone);
+    sim.substrate
+        .entities
+        .parasite_mut(30)
+        .unwrap()
+        .allocate_class(0);
     let _ = sim.reveal_entity_with_rules(30, &rules);
 
     let mut effects = crate::sim::world::FrameEffects::default();
