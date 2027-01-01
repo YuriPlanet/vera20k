@@ -153,6 +153,22 @@ fn content_any_match_checks_other_members_against_their_own_limits() {
 }
 
 #[test]
+fn group_member_count_ignores_deploy_partner_before_owned_reaches_cap() {
+    let (mut sim, rules, owner) = world_with(
+        "[Countries]\n0=C0\n[VehicleTypes]\n0=MCV\n[BuildingTypes]\n0=YARD\n\
+         [MCV]\nStrength=100\nDeploysInto=YARD\n\
+         BuildLimitGroup.Types=MCV\nBuildLimitGroup.Nums=1\n\
+         [YARD]\nStrength=1000\nUndeploysInto=MCV\n",
+    );
+    sim.spawn_object("YARD", "H", 8, 8, 0, &rules).unwrap();
+    // A deployed partner is not part of the owned count; only an owned MCV
+    // fills the group.
+    assert_eq!(can(&sim, &rules, owner, "MCV"), CanBuild::Yes);
+    sim.spawn_object("MCV", "H", 12, 8, 0, &rules).unwrap();
+    assert_eq!(can(&sim, &rules, owner, "MCV"), CanBuild::AtLimit);
+}
+
+#[test]
 fn extra_limit_nums_apply_per_owned_extra_with_max_count_and_max_num() {
     let (mut sim, rules, owner) = world_with(
         "[Countries]\n0=C0\n[VehicleTypes]\n0=A\n[BuildingTypes]\n0=FACTORY\n\

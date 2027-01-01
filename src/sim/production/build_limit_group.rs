@@ -262,7 +262,7 @@ fn reached_with_extra(
             continue;
         };
         let member_factor = i64::from(member.build_limit_group.factor.max(1));
-        let owned = owned_for_group_member(entities, interner, rules, house, member);
+        let owned = owned_now(entities, interner, rules, house, member);
         let queued = if include_queued {
             let Some(type_id) = interner.get(&member.id) else {
                 continue;
@@ -314,42 +314,9 @@ fn reached_with_extra(
         .all(|(index, &(is_target, contribution))| reached(index, is_target, contribution))
 }
 
-/// Owned count for a `BuildLimitGroup.Types` member: installed upgrades for
-/// a building upgrade type, otherwise `CountOwnedIncludeDeploy` (owned plus
-/// `DeploysInto`/`UndeploysInto` partner).
-fn owned_for_group_member(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    rules: &RuleSet,
-    house: &HouseState,
-    obj: &ObjectType,
-) -> i64 {
-    if is_upgrade_building(obj) {
-        return installed_upgrade_count(entities, interner, rules, house, obj);
-    }
-    let tracked = |member: &ObjectType| -> i64 {
-        interner.get(&member.id).map_or(0, |type_id| {
-            i64::from(
-                house
-                    .tracking()
-                    .owned_count(EntityCategory::from(member.category), type_id),
-            )
-        })
-    };
-    let mut total = tracked(obj);
-    for partner in [&obj.deploys_into, &obj.undeploys_into]
-        .into_iter()
-        .flatten()
-    {
-        if let Some(member) = rules.object(partner) {
-            total = total.saturating_add(tracked(member));
-        }
-    }
-    total
-}
-
-/// `CountOwnedNow` for `ExtraLimit.Types`: owned only (no deploy partner),
-/// installed upgrades for a building upgrade type.
+/// Owned count for a `BuildLimitGroup.Types` member and `ExtraLimit.Types`:
+/// owned units only (no `DeploysInto`/`UndeploysInto` partner), or installed
+/// upgrades for a building upgrade type.
 fn owned_now(
     entities: &EntityStore,
     interner: &StringInterner,

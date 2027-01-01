@@ -37,7 +37,8 @@ BuildLimitGroup.ExtraLimit.MaxNum=100              ; 提升后每项上限的最
 - `Nums` 只有一个数值时，所有成员的 `拥有数量 * Factor` 累加到一个共享
   总数中；多个数值时与 `Types` 按位置一一对应，每个成员使用自己的上限。
 - `Factor` 默认为 1，表示每个实例占用多少上限（例如枪兵 1 人口、狂热者
-  2 人口）。
+  2 人口）。统计成员拥有数量时不会把 `DeploysInto`/`UndeploysInto`
+  部署伙伴额外计入。
 - `ContentIfAnyMatch` 默认为 false。`Nums` 有多个数值时，设为 true 时任一
   成员的“拥有数量 * Factor”达到其对应上限（待建造成员还会计入新单位的占用）
   就视为整组达到上限；为 false 时只有所有成员都满足各自的上限条件才视为达到

@@ -40,7 +40,9 @@ BuildLimitGroup.ExtraLimit.MaxNum=100              ; Obergrenze jedes Limits (0 
   aller Mitglieder); mehrere Werte entsprechen der Reihe nach `Types` und
   geben jedem Mitglied ein eigenes Limit.
 - `Factor` ist standardmäßig 1 und gibt an, wie viel Platz eine eigene
-  Einheit belegt (z. B. Infanterie 1, Zelot 2).
+  Einheit belegt (z. B. Infanterie 1, Zelot 2). Beim Zählen der Einheiten
+  eines Mitglieds wird kein `DeploysInto`/`UndeploysInto`-Partner zusätzlich
+  angerechnet.
 - `ContentIfAnyMatch` ist standardmäßig false. Bei mehreren `Nums`-Werten
   gilt die Gruppe bei true als voll, sobald ein Mitglied mit
   `Anzahl * Factor` sein zugeordnetes Limit erreicht (beim Zieltyp zählt

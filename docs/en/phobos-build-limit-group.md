@@ -39,7 +39,8 @@ BuildLimitGroup.ExtraLimit.MaxNum=100              ; per-limit cap after extras 
   one shared total. With several values, they pair by index with `Types` and
   each member has its own limit.
 - `Factor` defaults to 1 and counts how much capacity each owned instance
-  uses (for example a 1-point infantry and a 2-point Zealot).
+  uses (for example a 1-point infantry and a 2-point Zealot). Owned counts
+  do not add a `DeploysInto`/`UndeploysInto` partner to a member's count.
 - `ContentIfAnyMatch` defaults to false. With several `Nums` values, true
   treats the group as full when any member's `owned * Factor` reaches its
   paired limit (a target member also accounts for the new unit's capacity);
