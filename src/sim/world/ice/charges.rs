@@ -208,9 +208,8 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let frame = self.session.binary_frame();
-        let mut bridge_changed = false;
         while let Some(IceCharge { cell, mut bomb }) = self.map.ice_charges.take_due(frame) {
             let Some(terrain) = self
                 .map
@@ -231,11 +230,10 @@ impl Simulation {
             };
             let cells = footprint(terrain, cell);
             let location = cell_target_coord(Some(terrain), cell.0, cell.1);
-            let Some(changed) = self.detonate_ice_charge(&bomb, location, rules, registry, effects)
+            let Some(()) = self.detonate_ice_charge(&bomb, location, rules, registry, effects)
             else {
                 continue;
             };
-            bridge_changed |= changed;
 
             // Keep Ivan's normal unit damage. Only ice gets the wider radius.
             let mut run = IceRun::new(tiles, rules);
@@ -260,7 +258,6 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             self.finish_explosion_ice(ExplosionIce { run, broke: true }, rules, registry);
         }
-        bridge_changed
     }
 }
 

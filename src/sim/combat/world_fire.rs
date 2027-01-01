@@ -2432,9 +2432,7 @@ fn emit_admitted_fire_with_launch(
             },
         )
         .with_suicide_self(rules.npatch_fixes());
-        world
-            .commit_direct_damage_receiver(rules, overlay_registry, event, effects)
-            .retain_frame_notifications(&mut out.effects);
+        world.commit_direct_damage_receiver(rules, overlay_registry, event, effects);
         if let Some((target_id, meta)) = suicide_event {
             world.raise_errand_effect_event(
                 rules,

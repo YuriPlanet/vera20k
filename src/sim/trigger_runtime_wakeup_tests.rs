@@ -116,19 +116,20 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
             status
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-            hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(int(&input["current"])),
-                suspended: MissionId::from_raw(int(&prior["suspended"])),
-                queued: MissionId::from_raw(int(&input["queued"])),
-                movement_bypass_latch: int(&input["bypass"]) as u8,
-                handler_state: int(&prior["handler_state"]) as u32,
-                mission_start_frame: int(&prior["mission_start_frame"]) as u32,
-                ai_counter: int(&prior["ai_counter"]) as u32,
-                dispatch_timer: MissionDispatchTimer::from_raw(
-                    int(&prior["dispatch_start"]),
-                    int(&prior["dispatch_delay"]),
-                ),
-            });
+            hot.mission_mut_for_test()
+                .apply_test_fixture(MissionTestFixture {
+                    current: MissionId::from_raw(int(&input["current"])),
+                    suspended: MissionId::from_raw(int(&prior["suspended"])),
+                    queued: MissionId::from_raw(int(&input["queued"])),
+                    movement_bypass_latch: int(&input["bypass"]) as u8,
+                    handler_state: int(&prior["handler_state"]) as u32,
+                    mission_start_frame: int(&prior["mission_start_frame"]) as u32,
+                    ai_counter: int(&prior["ai_counter"]) as u32,
+                    dispatch_timer: MissionDispatchTimer::from_raw(
+                        int(&prior["dispatch_start"]),
+                        int(&prior["dispatch_delay"]),
+                    ),
+                });
             if let Some(chain) = input["tag_chain"].as_array() {
                 let tag = sim.trigger_runtime.tags.len();
                 sim.trigger_runtime.tags.push(Some(LiveTag {
@@ -182,7 +183,9 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
                 ai_counter: expected_mission.ai_counter(),
                 dispatch_timer: expected_mission.dispatch_timer(),
             };
-            expected_hot.mission_mut_for_test().apply_test_fixture(fixture);
+            expected_hot
+                .mission_mut_for_test()
+                .apply_test_fixture(fixture);
             assert_eq!(actual_hot, expected_hot, "{name} actor{index} hot");
             assert_eq!(
                 save_codec::serialize(actual).unwrap(),
@@ -533,7 +536,7 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
             mission_host_promote(
                 &candidate.substrate.occupancy,
                 &mut candidate.substrate.entities,
-            &candidate.substrate.miners,
+                &candidate.substrate.miners,
                 &candidate.interner,
                 &candidate.houses,
                 candidate.map.resolved_terrain.as_ref(),

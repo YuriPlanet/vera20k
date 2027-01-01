@@ -284,9 +284,7 @@ fn a_ground_way_takes_a_bridge_an_engineer_just_repaired() {
     let broken = way(&sim);
     assert!(uses_ford(&broken), "{:?}", broken.path);
 
-    assert!(
-        repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap()
-    );
+    repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap();
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let repaired = way(&sim);
     assert!(!uses_ford(&repaired), "{:?}", repaired.path);
