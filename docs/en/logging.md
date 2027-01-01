@@ -451,7 +451,7 @@ the debug information separately and strip it from the shipped program:
 
 Linux archives currently give function names without line numbers. Cargo strips
 the line tables while it links the x64 game, and the ARM64 game is built without
-them because its runner lacks the memory.
+them because its runner most likely runs out of memory with them.
 
 The archive is uploaded as the workflow artifact
 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` and kept for 90 days.
