@@ -66,6 +66,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Weapon combat keys](phobos-weapon-keys.md) (`ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1..3`, `Bolt.Arcs` and `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
 - [Warhead flash rules and combat lights](phobos-warhead-combat-light.md) (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` and per-warhead `CombatLightDetailLevel`, `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`)
 - [Dropship loadout](phobos-dropship-loadout.md) (`[Basic] DropshipLoadout.*`, action 901)
+- [Automatic fire on own position and revenge weapons](phobos-autofire-revenge.md) (`AutoTargetOwnPosition`/`.Self`, `RevengeWeapon`, `SuppressRevengeWeapons`)
 
 ## Supported extensions
 
@@ -226,6 +227,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Animation palettes and lighting](phobos-anim-palette.md) (`AltPalette` owner/default scheme, `NO_REMAP` and fog layer, cell-drawer precedence, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, building slots and `TheaterPalette=`)
 - [Tiled animation spacing and alignment](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` and the Tiled `CustomPalette=` palette hook)
 - [Cloaked attachment translucency and keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, `Translucency`/`Translucency.Cloaked` keyframes, deferred `Absolute=` resolution, building-slot frames and interpolation)
+- [Automatic fire on own position and revenge weapons](phobos-autofire-revenge.md) (`AutoTargetOwnPosition=`, `AutoTargetOwnPosition.Self=`, `RevengeWeapon=`, `RevengeWeapon.AffectsHouse=` and `SuppressRevengeWeapons*=`)
 - [Transport passengers, open-topped fire and shared ammo](phobos-transport-passengers.md) (`PassengerDeletion.*`, `OpenTopped.*`/`OpenTransport.*` overrides, `Ammo.Shared*`, `Passengers.SyncOwner*` and `ReloadInTransport`)
 - [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
 

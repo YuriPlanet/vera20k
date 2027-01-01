@@ -28,7 +28,7 @@ use crate::sim::houses::Houses;
 use crate::sim::mission::authority::mission_jumpjet_move_to_completion_exact;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;

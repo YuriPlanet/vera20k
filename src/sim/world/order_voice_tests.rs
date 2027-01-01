@@ -1196,3 +1196,487 @@ fn voice_pickup_is_an_aircraft_type_key() {
         "a unit's VoicePickup= is not a Phobos AircraftType read"
     );
 }
+
+#[test]
+fn deferred_sound_binding_resolves_processed_numbered_voices() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::sound_ini::SoundRegistry;
+
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=TURRET\n\
+         [TURRET]\nStrength=100\nTurretCount=1\nWeaponCount=2\n\
+         Weapon1=GUN\nWeapon2=GUN\n\
+         VoiceWeapon1Attack=ONE\nVoiceEliteWeapon1Attack=none\n",
+    );
+    let processed = RulesLayerStack::new(ini).process().unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(
+        rules.phobos(),
+        "a numbered voice key selects Phobos even in a rules-only fixture"
+    );
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str("[SoundList]\n0=ONE\n"));
+    rules.bind_type_sound_references(processed.ini(), &sounds);
+    let turret = rules.object("TURRET").unwrap();
+    assert_eq!(turret.voice_weapon_attack(0, false), Some("ONE"));
+    assert_eq!(turret.voice_weapon_attack(0, true), None);
+}
+
+#[test]
+fn numbered_voice_keys_select_phobos_and_elite_inherits_rookie() {
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=TURRET\n1=TANK\n2=SUPPRESS\n\
+         [TURRET]\nStrength=100\nTurretCount=1\nWeaponCount=2\n\
+         Weapon1=GUN\nWeapon2=GUN\n\
+         VoiceWeapon1Attack=ONE\nVoiceEliteWeapon1Attack=MISSING\n\
+         [TANK]\nStrength=100\nTurretCount=0\nVoiceWeapon1Attack=ONE\n\
+         [SUPPRESS]\nStrength=100\nTurretCount=1\nWeaponCount=1\n\
+         Weapon1=GUN\nVoiceWeapon1Attack=ONE\nVoiceEliteWeapon1Attack=none\n",
+    );
+    let rules = RuleSet::from_ini_with_sounds_for_test(&ini, &["ONE"]).unwrap();
+    let turret = rules.object("TURRET").unwrap();
+    assert!(rules.phobos(), "VoiceWeaponNAttack= is a Phobos key");
+    assert_eq!(turret.voice_weapon_attack(0, false), Some("ONE"));
+    assert_eq!(
+        turret.voice_weapon_attack(0, true),
+        Some("ONE"),
+        "an absent or unknown VoiceEliteWeaponNAttack inherits VoiceWeaponNAttack"
+    );
+    assert_eq!(turret.voice_weapon_attack(1, false), None);
+    let suppress = rules.object("SUPPRESS").unwrap();
+    assert_eq!(suppress.voice_weapon_attack(0, false), Some("ONE"));
+    assert_eq!(
+        suppress.voice_weapon_attack(0, true),
+        None,
+        "an explicit none suppresses elite inheritance"
+    );
+    assert!(rules.sound_names().holds("ONE"));
+
+    let ignored_ini = IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=100\nTurretCount=0\nVoiceWeapon1Attack=ONE\n",
+    );
+    let ignored = RuleSet::from_ini_with_sounds_for_test(&ignored_ini, &["ONE"]).unwrap();
+    assert!(
+        !ignored.phobos(),
+        "a numbered voice key without numbered weapons is ignored"
+    );
+    assert_eq!(
+        ignored
+            .object("TANK")
+            .unwrap()
+            .voice_weapon_attack(0, false),
+        None
+    );
+}
+
+#[test]
+fn phobos_multi_weapon_voices_use_slots_elite_fallback_and_secondary_classification() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::{Health, TargetKind};
+    use crate::sim::game_entity::GameEntity;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=MW\n1=TH\n2=TN\n3=TM\n4=TS\n\
+         [MW]\nStrength=500\nTurretCount=0\nMultiWeapon=yes\nWeaponCount=4\n\
+         MultiWeapon.SelectCount=4\nMultiWeapon.IsSecondary=1,3\n\
+         Weapon1=W1\nWeapon2=W2\nWeapon3=W3\nWeapon4=W4\n\
+         VoiceWeapon1Attack=ONE\nVoiceWeapon2Attack=TWO\n\
+         VoiceEliteWeapon2Attack=ELITE_TWO\n\
+         VoicePrimaryWeaponAttack=PRIM\nVoiceSecondaryWeaponAttack=SEC\n\
+         VoiceSecondaryEliteWeaponAttack=SEC_E\nVoiceAttack=LIST\n\
+         [TH]\nStrength=100\nArmor=heavy\n\
+         [TN]\nStrength=100\nArmor=none\n\
+         [TM]\nStrength=100\nArmor=medium\n\
+         [TS]\nStrength=100\nArmor=steel\n\
+         [W1]\nDamage=10\nProjectile=Q\nWarhead=WH_HEAVY\n\
+         [W2]\nDamage=10\nProjectile=Q\nWarhead=WH_NONE\n\
+         [W3]\nDamage=10\nProjectile=Q\nWarhead=WH_MED\n\
+         [W4]\nDamage=10\nProjectile=Q\nWarhead=WH_STEEL\n\
+         [Q]\nAG=yes\nAA=no\n\
+         [WH_HEAVY]\nVerses=0%,0%,0%,0%,0%,100%,0%,0%,0%,0%,0%\n\
+         [WH_NONE]\nVerses=100%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n\
+         [WH_MED]\nVerses=0%,0%,0%,0%,100%,0%,0%,0%,0%,0%,0%\n\
+         [WH_STEEL]\nVerses=0%,0%,0%,0%,0%,0%,0%,100%,0%,0%,0%\n",
+    );
+    let sounds = ["ONE", "TWO", "ELITE_TWO", "PRIM", "SEC", "SEC_E", "LIST"];
+    let rules = RuleSet::from_ini_with_sounds_for_test(&ini, &sounds).unwrap();
+    assert!(rules.phobos());
+    let (mut sim, mut rules, actor) =
+        scene_for_rules(rules, &serde_json::json!({}), "MW", EntityCategory::Unit);
+    let other = sim.interner.get("Other").unwrap();
+    for (id, type_name) in [(2, "TH"), (3, "TN"), (4, "TM"), (5, "TS")] {
+        let kind = sim.interner.intern(type_name);
+        sim.substrate
+            .entities
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
+                id,
+                id as u16,
+                2,
+                0,
+                0,
+                other,
+                Health::new(100),
+                kind,
+                EntityCategory::Unit,
+                0,
+                5,
+                false,
+            ));
+    }
+    let cases = [
+        (2, "ONE", "ONE"),
+        (3, "TWO", "ELITE_TWO"),
+        (4, "PRIM", "PRIM"),
+        (5, "SEC", "SEC_E"),
+    ];
+    for (target_id, rookie, elite) in cases {
+        for (raw, expected) in [(0.0f32, rookie), (2.0f32, elite)] {
+            sim.substrate
+                .entities
+                .get_mut(actor)
+                .unwrap()
+                .veterancy
+                .set_raw_for_test(NativeF32Bits::from_bits(raw.to_bits()));
+            let main = sim.main_rng.native_state_hex();
+            let request = sim.order_voice_request(
+                &rules,
+                actor,
+                "VoiceAttack",
+                Some(TargetKind::Entity(target_id)),
+                true,
+            );
+            assert_eq!(
+                request,
+                Some(expected),
+                "target {target_id} at veterancy {raw}"
+            );
+            assert_eq!(
+                sim.main_rng.native_state_hex(),
+                main,
+                "scalar voice draws none"
+            );
+        }
+    }
+
+    // With Phobos off the numbered keys and MultiWeapon classification do not
+    // apply; native slot classification treats slot 2 as secondary.
+    rules.set_phobos_for_test(false);
+    sim.substrate
+        .entities
+        .get_mut(actor)
+        .unwrap()
+        .veterancy
+        .set_raw_for_test(NativeF32Bits::from_bits(0.0f32.to_bits()));
+    assert_eq!(
+        sim.order_voice_request(
+            &rules,
+            actor,
+            "VoiceAttack",
+            Some(TargetKind::Entity(2)),
+            true
+        ),
+        Some("PRIM"),
+        "Phobos off: VoiceWeapon1Attack= and MultiWeapon selection are ignored"
+    );
+}
+
+fn rules_with_scenario_layers(
+    base: &str,
+    prefix: crate::rules::process_owner::NativeScenarioRulesPrefix<'_>,
+    map: &IniFile,
+    sound_names: &[&str],
+) -> RuleSet {
+    use crate::rules::process_owner::NativeRulesProcessOwner;
+
+    let mut catalog = String::from("[SoundList]\n");
+    for (index, name) in sound_names.iter().enumerate() {
+        catalog.push_str(&format!("{index}={name}\n"));
+    }
+    let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+        IniFile::from_str(base),
+        None,
+        IniFile::empty(),
+        std::sync::Arc::new(SoundRegistry::from_ini(&IniFile::from_str(&catalog))),
+        std::sync::Arc::default(),
+    )
+    .unwrap();
+    owner.load_scenario(prefix, map).unwrap().into_parts().0
+}
+
+#[test]
+fn phobos_numbered_voice_layers_retain_trim_and_inherit() {
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+
+    let base = "[VehicleTypes]\n0=TURRET\n\
+        [TURRET]\nStrength=100\nTurretCount=1\nWeaponCount=2\n\
+        Weapon1=GUN\nWeapon2=GUN\n\
+        VoiceWeapon1Attack=ONE\nVoiceEliteWeapon1Attack=ELITE_ONE\n\
+        VoiceWeapon2Attack=TWO\n\
+        [GUN]\nDamage=10\n";
+    let mode = IniFile::from_str("[TURRET]\nVoiceWeapon2Attack=none\n");
+    let map = IniFile::from_str(
+        "[TURRET]\nWeaponCount=4\nVoiceWeapon1Attack=UNKNOWN\n\
+         VoiceWeapon3Attack=THREE\nVoiceEliteWeapon3Attack=none\n\
+         VoiceWeapon4Attack=FOUR\n",
+    );
+    let rules = rules_with_scenario_layers(
+        base,
+        NativeScenarioRulesPrefix::NonCampaign(Some(&mode)),
+        &map,
+        &["ONE", "ELITE_ONE", "TWO", "THREE", "FOUR"],
+    );
+    assert!(rules.phobos());
+    let turret = rules.object("TURRET").unwrap();
+    assert_eq!(
+        turret.voice_weapon_attack(0, false),
+        Some("ONE"),
+        "an unknown later-layer name keeps the prior normal cue"
+    );
+    assert_eq!(
+        turret.voice_weapon_attack(0, true),
+        Some("ELITE_ONE"),
+        "an absent later-layer elite key keeps the prior elite cue"
+    );
+    assert_eq!(
+        turret.voice_weapon_attack(1, false),
+        None,
+        "none clears an existing slot's normal cue"
+    );
+    assert_eq!(
+        turret.voice_weapon_attack(1, true),
+        Some("TWO"),
+        "an absent elite key keeps the existing slot's elite cue after none"
+    );
+    assert_eq!(turret.voice_weapon_attack(2, false), Some("THREE"));
+    assert_eq!(
+        turret.voice_weapon_attack(2, true),
+        None,
+        "a newly created slot suppresses inheritance on explicit none"
+    );
+    assert_eq!(turret.voice_weapon_attack(3, false), Some("FOUR"));
+    assert_eq!(
+        turret.voice_weapon_attack(3, true),
+        Some("FOUR"),
+        "a newly created slot inherits an absent elite key from its normal cue"
+    );
+
+    let base = "[VehicleTypes]\n0=TURRET\n\
+        [TURRET]\nStrength=100\nTurretCount=1\nWeaponCount=3\n\
+        Weapon1=GUN\nWeapon2=GUN\nWeapon3=GUN\n\
+        VoiceWeapon1Attack=ONE\nVoiceEliteWeapon1Attack=ELITE_ONE\n\
+        VoiceWeapon3Attack=THREE\n\
+        [GUN]\nDamage=10\n";
+    let map = IniFile::from_str("[TURRET]\nWeaponCount=1\n");
+    let named = IniFile::from_str("[TURRET]\nWeaponCount=3\n");
+    let rules = rules_with_scenario_layers(
+        base,
+        NativeScenarioRulesPrefix::Campaign(Some(&named)),
+        &map,
+        &["ONE", "ELITE_ONE", "THREE"],
+    );
+    let turret = rules.object("TURRET").unwrap();
+    assert_eq!(turret.voice_weapon_attack(0, false), Some("ONE"));
+    assert_eq!(
+        turret.voice_weapon_attack(2, false),
+        None,
+        "shrinking WeaponCount erases the extra slot before it grows back"
+    );
+    assert_eq!(turret.voice_weapon_attack(2, true), None);
+}
+
+#[test]
+fn phobos_multi_weapon_keys_gate_and_gattling_secondary() {
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=OFF\n1=NOCOUNT\n2=MW\n3=GAT\n\
+         [OFF]\nStrength=100\nMultiWeapon=no\nWeaponCount=2\n\
+         Weapon1=W1\nWeapon2=W1\n\
+         MultiWeapon.SelectCount=3\nMultiWeapon.IsSecondary=1\n\
+         [NOCOUNT]\nStrength=100\nMultiWeapon=yes\nWeaponCount=0\n\
+         MultiWeapon.SelectCount=3\nMultiWeapon.IsSecondary=1\n\
+         [MW]\nStrength=100\nMultiWeapon=yes\nWeaponCount=4\n\
+         Weapon1=W1\nWeapon2=W1\nWeapon3=W1\nWeapon4=W1\n\
+         MultiWeapon.SelectCount=4\nMultiWeapon.IsSecondary=1,3\n\
+         [GAT]\nStrength=100\nIsGattling=yes\nTurretCount=1\nWeaponCount=4\n\
+         Weapon1=W1\nWeapon2=W1\nWeapon3=W1\nWeapon4=W1\n\
+         [W1]\nDamage=10\n",
+    );
+    let rules = RuleSet::from_ini_with_sounds_for_test(&ini, &[]).unwrap();
+    assert!(rules.phobos());
+    let off = rules.object("OFF").unwrap();
+    assert_eq!(
+        off.multi_weapon_select_count, 2,
+        "MultiWeapon=no does not read MultiWeapon.SelectCount"
+    );
+    assert!(
+        off.multi_weapon_is_secondary.is_empty(),
+        "MultiWeapon=no clears the secondary mask"
+    );
+    let nocount = rules.object("NOCOUNT").unwrap();
+    assert_eq!(
+        nocount.multi_weapon_select_count, 3,
+        "SelectCount is read with MultiWeapon=yes even at WeaponCount=0"
+    );
+    assert!(
+        nocount.multi_weapon_is_secondary.is_empty(),
+        "IsSecondary is not read when WeaponCount is 0"
+    );
+    assert_eq!(
+        rules.object("MW").unwrap().multi_weapon_is_secondary,
+        vec![1, 3]
+    );
+    let gat = rules.object("GAT").unwrap();
+    assert!(!gat.is_secondary_weapon(&rules, 0));
+    assert!(gat.is_secondary_weapon(&rules, 1));
+    assert!(!gat.is_secondary_weapon(&rules, 2));
+    assert!(gat.is_secondary_weapon(&rules, 3));
+
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+    let base = "[VehicleTypes]\n0=MW\n\
+        [MW]\nStrength=100\nMultiWeapon=yes\nWeaponCount=2\n\
+        Weapon1=W1\nWeapon2=W1\nMultiWeapon.IsSecondary=1\n\
+        [W1]\nDamage=10\n";
+    let map = IniFile::from_str("[MW]\nWeaponCount=3\nMultiWeapon.IsSecondary=2\n");
+    let rules = rules_with_scenario_layers(
+        base,
+        NativeScenarioRulesPrefix::NonCampaign(None),
+        &map,
+        &[],
+    );
+    assert_eq!(
+        rules.object("MW").unwrap().multi_weapon_is_secondary,
+        vec![1, 2],
+        "a non-empty IsSecondary list resizes and merges into prior secondary slots"
+    );
+}
+
+#[test]
+fn phobos_voice_ifv_repair_layers_retain_and_clear() {
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+
+    let base = "[VehicleTypes]\n0=REP\n1=REP2\n\
+        [REP]\nStrength=100\nVoiceIFVRepair=FIXED\n\
+        [REP2]\nStrength=100\nVoiceIFVRepair=FIXED\n";
+    let mode = IniFile::from_str("[REP]\nVoiceIFVRepair=UNKNOWN\n[REP2]\nVoiceIFVRepair=UNKNOWN\n");
+    let map = IniFile::from_str("[REP2]\nVoiceIFVRepair=none\n");
+    let rules = rules_with_scenario_layers(
+        base,
+        NativeScenarioRulesPrefix::NonCampaign(Some(&mode)),
+        &map,
+        &["FIXED"],
+    );
+    assert!(
+        rules.phobos(),
+        "VoiceIFVRepair= alone selects Phobos in automatic mode"
+    );
+    assert_eq!(
+        rules.object("REP").unwrap().phobos_voice_ifv_repair(),
+        Some("FIXED"),
+        "an unknown or empty later-layer name keeps the prior repair cue"
+    );
+    assert_eq!(
+        rules.object("REP2").unwrap().phobos_voice_ifv_repair(),
+        None,
+        "none clears the repair cue"
+    );
+    assert!(rules.sound_names().holds("FIXED"));
+}
+
+#[test]
+fn phobos_voice_ifv_repair_precedence() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::{Health, TargetKind};
+    use crate::sim::game_entity::GameEntity;
+
+    let case = |type_id: &str, extra: &str| -> Option<String> {
+        let ini = IniFile::from_str(&format!(
+            "[AudioVisual]\nVoiceIFVRepair=GLOBAL_FIX\n\
+             [VehicleTypes]\n0={type_id}\n1=TARGET\n\
+             [{type_id}]\nStrength=500\nPrimary=HEAL\n{extra}\
+             [TARGET]\nStrength=100\nArmor=heavy\n\
+             [HEAL]\nDamage=-100\nProjectile=Q\nWarhead=WH\n\
+             [Q]\nAG=yes\nAA=no\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ));
+        let rules = RuleSet::from_ini_with_sounds_for_test(
+            &ini,
+            &["GLOBAL_FIX", "FIXED", "PER_TYPE", "OVERRIDE", "ONE"],
+        )
+        .unwrap();
+        assert!(
+            rules.phobos(),
+            "a Phobos repair or numbered voice key enables Phobos for {type_id}"
+        );
+        let (mut sim, rules, actor) =
+            scene_for_rules(rules, &serde_json::json!({}), type_id, EntityCategory::Unit);
+        let other = sim.interner.get("Other").unwrap();
+        let target_kind = sim.interner.intern("TARGET");
+        sim.substrate
+            .entities
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
+                2,
+                2,
+                2,
+                0,
+                0,
+                other,
+                Health::new(100),
+                target_kind,
+                EntityCategory::Unit,
+                0,
+                5,
+                false,
+            ));
+        sim.order_voice_request(
+            &rules,
+            actor,
+            "VoiceAttack",
+            Some(TargetKind::Entity(2)),
+            true,
+        )
+        .map(str::to_owned)
+    };
+
+    assert_eq!(
+        case(
+            "REP",
+            "VoiceIFVRepair=FIXED\nVoicePrimaryWeaponAttack=OVERRIDE\n"
+        ),
+        Some("FIXED".to_string()),
+        "per-type VoiceIFVRepair wins for a non-FV repairing weapon"
+    );
+    assert_eq!(
+        case(
+            "NOFIX",
+            "VoiceIFVRepair=none\nVoicePrimaryWeaponAttack=OVERRIDE\n"
+        ),
+        Some("OVERRIDE".to_string()),
+        "explicit none falls through to the primary override for a non-FV"
+    );
+    assert_eq!(
+        case(
+            "FV",
+            "VoiceIFVRepair=PER_TYPE\nTurretCount=1\nWeaponCount=1\nWeapon1=HEAL\n\
+             VoiceWeapon1Attack=ONE\n"
+        ),
+        Some("PER_TYPE".to_string()),
+        "per-type VoiceIFVRepair overrides the FV global cue"
+    );
+    assert_eq!(
+        case(
+            "FV",
+            "VoiceIFVRepair=none\nTurretCount=1\nWeaponCount=1\nWeapon1=HEAL\n\
+             VoiceWeapon1Attack=ONE\n"
+        ),
+        Some("GLOBAL_FIX".to_string()),
+        "explicit none on FV falls back to the global cue before numbered voices"
+    );
+    assert_eq!(
+        case(
+            "FV",
+            "TurretCount=1\nWeaponCount=1\nWeapon1=HEAL\nVoiceWeapon1Attack=ONE\n"
+        ),
+        Some("GLOBAL_FIX".to_string()),
+        "an absent FV repair cue uses the global cue before numbered voices"
+    );
+}

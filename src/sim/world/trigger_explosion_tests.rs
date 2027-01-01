@@ -9,6 +9,10 @@ use crate::sim::world::{FrameEffects, Simulation};
 const CELL: (u16, u16) = (20, 20);
 
 fn scene() -> (Simulation, RuleSet, u64) {
+    scene_with_blast(100, "")
+}
+
+fn scene_with_blast(damage: i32, extra: &str) -> (Simulation, RuleSet, u64) {
     let verses = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
     let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
         "[VehicleTypes]\n0=TARGET\n1=DRONE\n2=YURI\n\
@@ -16,12 +20,12 @@ fn scene() -> (Simulation, RuleSet, u64) {
          [YURI]\nStrength=100\nArmor=none\nSpeed=4\nPrimary=MIND\n\
          [BITE]\nDamage=50\nRange=2\nWarhead=PARA\nLimboLaunch=yes\n[PARA]\nParasite=yes\n{verses}\
          [MIND]\nDamage=1\nRange=5\nWarhead=CONTROL\n[CONTROL]\nMindControl=yes\n{verses}\
-         [TARGET]\nStrength=1000\nArmor=none\nSpeed=4\nPrimary=BOMB\nSecondary=SHARD\n\
+         [TARGET]\nStrength=1000\nArmor=none\nSpeed=4\nLocomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\nPrimary=BOMB\nSecondary=SHARD\n\
          [Weapons]\n0=BOMB\n1=SHARD\n\
-         [BOMB]\nDamage=100\nRange=5\nProjectile=BOMBPROJ\nWarhead=BLAST\nRadLevel=500\n\
+         [BOMB]\nDamage={damage}\nRange=5\nProjectile=BOMBPROJ\nWarhead=BLAST\nRadLevel=500\n\
          [SHARD]\nDamage=1\nRange=5\nSpeed=20\nProjectile=SHARDPROJ\nWarhead=BLAST\n\
          [BOMBPROJ]\nShrapnelWeapon=SHARD\nShrapnelCount=4\n[SHARDPROJ]\nArcing=yes\n\
-         [BLAST]\nCellSpread=2\nPercentAtMax=1\n{verses}\
+         [BLAST]\nCellSpread=2\nPercentAtMax=1\n{extra}{verses}\
          [Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadLevelMax=500\n\
          RadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=BLAST\n"
     )))
@@ -91,11 +95,7 @@ fn a_module_weapon_detonation_needs_no_source() {
     );
 }
 
-/// DoExplosionAt6E2390 builds no Bullet: area damage, no radiation and no
-/// shrapnel.
-#[test]
-fn trigger_action_42_stays_area_damage_only() {
-    let (mut sim, rules, target) = scene();
+fn trigger_bomb(sim: &mut Simulation, rules: &RuleSet) {
     let cell = crate::map::waypoints::Waypoint {
         index: 5,
         rx: CELL.0,
@@ -118,11 +118,48 @@ fn trigger_action_42_stays_area_damage_only() {
             waypoint: Some(5),
             ..StockActionCall::default()
         },
-        &rules,
+        rules,
         None,
         &mut effects,
     ));
-    sim.apply_call_follow_ups(&rules, &mut effects);
+    sim.apply_call_follow_ups(rules, &mut effects);
+}
+
+#[test]
+fn action_42_skips_emp_but_a_sourceless_detonation_applies_it() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for damage in [0, 100] {
+        let (mut sim, rules, target) = scene_with_blast(damage, "EMP.Duration=10\nEMP.Cap=10\n");
+        trigger_bomb(&mut sim, &rules);
+        assert_eq!(health(&sim, target), 1000 - damage);
+        let unit = sim.substrate.entities.get(target).unwrap();
+        // A spurious first EMP would also remove the unit from its script team.
+        assert_eq!(unit.emp_remaining(), 0);
+
+        // Same impact, warhead, damage and absent source, but now explicitly detonate it.
+        let pos = crate::sim::movement::ground_pose::position_world_coord(&unit.position);
+        sim.detonate_warhead_at(
+            &rules,
+            None,
+            crate::sim::projectile::ProjectileCoord::new(pos.x, pos.y, pos.z),
+            damage,
+            rules.warhead("BLAST").unwrap(),
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(
+            sim.substrate.entities.get(target).unwrap().emp_remaining(),
+            10
+        );
+    }
+}
+
+/// DoExplosionAt6E2390 builds no Bullet: area damage, no radiation and no
+/// shrapnel.
+#[test]
+fn trigger_action_42_stays_area_damage_only() {
+    let (mut sim, rules, target) = scene();
+    trigger_bomb(&mut sim, &rules);
     assert_eq!(health(&sim, target), 900);
     assert!(sim.radiation.is_empty());
     assert_eq!(sim.projectiles.iter().count(), 0);

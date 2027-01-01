@@ -9,7 +9,6 @@ impl Attachments {
         emp: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
-        cloak: None,
         capture_manager: None,
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
@@ -27,9 +26,8 @@ impl Default for Attachments {
 
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
-    /// When `false`, every attachment-backed state (sinking, cloak,
-    /// passenger role, lift, temporal, EMP, fall) is guaranteed to hold its
-    /// default value.
+    /// When `false`, every attachment-backed state (sinking, passenger role,
+    /// lift, temporal, EMP, fall) is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()

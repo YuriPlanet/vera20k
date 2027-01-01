@@ -44,7 +44,7 @@ use std::collections::BTreeMap;
 
 use super::army::{Reach, reach_at, reach_of};
 use super::model::{Kind, Part, Profile, Profiles, distance_sq, isqrt};
-use super::view::{Memory, Own, View};
+use super::view::{Memory, Own, Seen, View};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
@@ -107,13 +107,6 @@ pub(crate) const LOSS_AVOID_FRAMES: u32 = 5400;
 /// next. A field its harvesters cannot drive to counts only then. Nothing
 /// commits to a way yet (`|_, _| false`).
 pub(crate) type Opens<'a> = &'a dyn Fn(Reach, (u16, u16)) -> bool;
-
-/// One harvestable ore cell in the map survey.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RawOre {
-    cell: OreCell,
-    gem: bool,
-}
 
 /// Dense bounding-box index mapping ore cells to field indices (`u32::MAX` = none),
 /// falling back to a `BTreeMap` only if coordinates span more than `MAX_DENSE_CELLS`.
@@ -271,6 +264,7 @@ pub(crate) struct OreCell {
     pub bales: i64,
     /// What one of its bales is worth (`Value=`).
     pub bale_value: i64,
+    gem: bool,
 }
 
 /// One ore field: ore cells no more than `FIELD_GAP` apart.
@@ -286,7 +280,8 @@ pub(crate) struct Field {
 }
 
 impl Field {
-    fn new(cells: Vec<OreCell>, gem_bales: i64) -> Self {
+    fn new(cells: Vec<OreCell>) -> Self {
+        let gem_bales = cells.iter().filter(|c| c.gem).map(|c| c.bales).sum();
         let bales = cells.iter().map(|cell| cell.bales).sum();
         let value = cells.iter().map(|cell| cell.bales * cell.bale_value).sum();
         let bounds = cells.iter().fold(
@@ -342,7 +337,7 @@ impl Field {
 
 /// Harvestable raw ore cells inside the playfield and not on structural high
 /// bridge spans. Shared by the commanders thinking this frame.
-fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
+fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<OreCell> {
     let (Some(terrain), Some(overlays)) = (sim.resolved_terrain(), sim.overlay_grid()) else {
         return Vec::new();
     };
@@ -406,12 +401,10 @@ fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
             if bale_value <= 0 {
                 continue;
             }
-            raw.push(RawOre {
-                cell: OreCell {
-                    cell: (x, y),
-                    bales,
-                    bale_value,
-                },
+            raw.push(OreCell {
+                cell: (x, y),
+                bales,
+                bale_value,
                 gem,
             });
         }
@@ -422,8 +415,8 @@ fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
 /// Clusters ore cells no more than `FIELD_GAP` apart into fields in top-row
 /// order, removing each cell from the open grid when pushed so no cell is
 /// queued more than once.
-fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
-    let mut entries: Vec<RawOre> = raw.collect();
+fn cluster_fields(raw: impl Iterator<Item = OreCell>) -> Vec<Field> {
+    let mut entries: Vec<OreCell> = raw.collect();
     if entries.is_empty() {
         return Vec::new();
     }
@@ -432,7 +425,7 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
     let mut max_x = 0u16;
     let mut max_y = 0u16;
     for entry in &entries {
-        let (x, y) = entry.cell.cell;
+        let (x, y) = entry.cell;
         min_x = min_x.min(x);
         min_y = min_y.min(y);
         max_x = max_x.max(x);
@@ -441,22 +434,18 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
     let width = usize::from(max_x - min_x) + 1;
     let height = usize::from(max_y - min_y) + 1;
     if width.saturating_mul(height) > MAX_DENSE_CELLS {
-        let mut ore: BTreeMap<(u16, u16), RawOre> = entries
+        let mut ore: BTreeMap<(u16, u16), OreCell> = entries
             .into_iter()
-            .map(|entry| ((entry.cell.cell.1, entry.cell.cell.0), entry))
+            .map(|entry| ((entry.cell.1, entry.cell.0), entry))
             .collect();
         let mut fields = Vec::new();
         while let Some((&first_key, _)) = ore.iter().next() {
             let first = ore.remove(&first_key).expect("peeked first ore cell");
             let mut cells = Vec::new();
-            let mut gem_bales = 0;
             let mut open = vec![first];
             while let Some(entry) = open.pop() {
-                if entry.gem {
-                    gem_bales += entry.cell.bales;
-                }
-                let at = entry.cell.cell;
-                cells.push(entry.cell);
+                let at = entry.cell;
+                cells.push(entry);
                 let (x, y) = (i32::from(at.0), i32::from(at.1));
                 for dy in -FIELD_GAP..=FIELD_GAP {
                     for dx in -FIELD_GAP..=FIELD_GAP {
@@ -471,43 +460,39 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
                 }
             }
             cells.sort_by_key(|cell| (cell.cell.1, cell.cell.0));
-            fields.push(Field::new(cells, gem_bales));
+            fields.push(Field::new(cells));
         }
         return fields;
     }
     // Sort stably by `(y, x)` so seeds are discovered in exact top-row order,
     // keeping the last entry if duplicate coordinates appear.
-    entries.sort_by_key(|entry| (entry.cell.cell.1, entry.cell.cell.0));
+    entries.sort_by_key(|entry| (entry.cell.1, entry.cell.0));
     let mut grid = vec![u32::MAX; width * height];
     for (idx, entry) in entries.iter().enumerate() {
-        let gx = usize::from(entry.cell.cell.0 - min_x);
-        let gy = usize::from(entry.cell.cell.1 - min_y);
+        let gx = usize::from(entry.cell.0 - min_x);
+        let gy = usize::from(entry.cell.1 - min_y);
         grid[gy * width + gx] = idx as u32;
     }
     let mut fields = Vec::new();
-    let mut open: Vec<RawOre> = Vec::new();
+    let mut open: Vec<OreCell> = Vec::new();
     let min_x_i = i32::from(min_x);
     let min_y_i = i32::from(min_y);
     let width_i = width as i32;
     let height_i = height as i32;
     for (seed_idx, seed_entry) in entries.iter().enumerate() {
-        let sx = usize::from(seed_entry.cell.cell.0 - min_x);
-        let sy = usize::from(seed_entry.cell.cell.1 - min_y);
+        let sx = usize::from(seed_entry.cell.0 - min_x);
+        let sy = usize::from(seed_entry.cell.1 - min_y);
         let seed_pos = sy * width + sx;
         if grid[seed_pos] != seed_idx as u32 {
             continue;
         }
         grid[seed_pos] = u32::MAX;
         let mut cells = Vec::new();
-        let mut gem_bales = 0;
         open.clear();
         open.push(*seed_entry);
         while let Some(entry) = open.pop() {
-            if entry.gem {
-                gem_bales += entry.cell.bales;
-            }
-            let at = entry.cell.cell;
-            cells.push(entry.cell);
+            let at = entry.cell;
+            cells.push(entry);
             let gx = i32::from(at.0) - min_x_i;
             let gy = i32::from(at.1) - min_y_i;
             let y0 = (gy - FIELD_GAP).max(0);
@@ -527,7 +512,7 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
             }
         }
         cells.sort_by_key(|cell| (cell.cell.1, cell.cell.0));
-        fields.push(Field::new(cells, gem_bales));
+        fields.push(Field::new(cells));
     }
     fields
 }
@@ -656,6 +641,21 @@ impl Threats {
                 .collect(),
             frame,
         }
+    }
+
+    // A long seam can touch both bases. Weigh only ore served by a
+    // working dock and clear of every enemy doorstep. Do not credit
+    // unsafe cells toward the load, its value or the number of workers.
+    fn home_end(&self, field: &Field, docks: &[(u16, u16)]) -> Option<Field> {
+        let cells: Vec<_> = field.cells.iter().copied().filter(|c| {
+            crate::sim::commander_bridge::refinery_serves_ore(docks, c.cell)
+                && self.bases.iter().all(|&b| distance_sq(b, c.cell) > DOORSTEP_CELLS.pow(2))
+        }).collect();
+        if cells.is_empty() {
+            return None;
+        }
+        let local = Field::new(cells);
+        self.danger(&local).is_none().then_some(local)
     }
 
     /// Why `field` is not safe, if it is not.
@@ -815,6 +815,10 @@ pub(crate) enum Why {
     Spent,
     /// Harvesters were just lost at the field it heads for.
     Lost,
+    /// Reprice an active trip as seams and the other workers change.
+    Review,
+    /// Loaded, with no docking route since the local refinery disappeared.
+    Stranded,
 }
 
 impl Why {
@@ -823,6 +827,8 @@ impl Why {
             Self::SetsOut => "sets out",
             Self::Idle => "stood idle",
             Self::Spent => "its field is spent",
+            Self::Review => "reviews its route",
+            Self::Stranded => "has no return route",
             Self::Lost => "harvesters were lost where it was going",
         }
     }
@@ -918,13 +924,114 @@ fn refinery_exits(
     exits
 }
 
+// Keep reach and damage on the same weapon. The longest range and the
+// strongest shot in a profile can belong to different slots.
+struct Exchange {
+    reach: i32,
+    volley: i64,
+    rate: i64,
+}
+
+fn ground_fire(
+    sim: &Simulation,
+    rules: &RuleSet,
+    source: u64,
+    target: u64,
+    defending: bool,
+) -> Option<Exchange> {
+    use crate::sim::combat::combat_weapon::{
+        attacker_facts_with_gattling_stage, select_weapon_against,
+    };
+    let actors = sim.entities();
+    let (unit, hot) = actors.get_with_hot(source)?;
+    let ty = sim.interner().object_type(unit.type_ref(), rules)?;
+    let victim = actors.get(target)?;
+    let facts = attacker_facts_with_gattling_stage(
+        unit, hot.mission(), ty, actors.gattling(source).stage(),
+    );
+    let (_, selected) = select_weapon_against(
+        rules, unit, ty, &facts, Some(&TargetKind::Entity(target)), actors,
+        sim.terrain_objects(), sim.overlay_grid(), sim.session().binary_frame(),
+        sim.interner(), sim.resolved_terrain(), Some(sim.house_alliances()),
+    )?;
+    let selected = selected?;
+    let gun = selected.weapon;
+    let target_type = sim.interner().object_type(victim.type_ref(), rules)?;
+    // A shield may change the target armor or absorb the first volley.
+    if victim.shield().is_some() {
+        return None;
+    }
+    let hit = selected.warhead.interaction(target_type.armor_id());
+    if !hit.can_fire() || gun.range_leptons <= 0 || gun.damage <= 0 {
+        return None;
+    }
+    // A closing enemy can get inside a gun's minimum range. Do not
+    // count on passive defense if the engine may never take the shot.
+    if defending && (!ty.can_passive_acquire || !hit.can_passively_acquire()
+        || gun.minimum_range_leptons > 0 || gun.suicide || ty.ammo >= 0
+        || unit.ammo().is_some_and(|ammo| ammo.is_empty())
+        || (!unit.category().is_structure() && !ty.opportunity_fire
+            && hot.mission().effective().known() != Some(MissionType::Guard))
+        || unit.emp_remaining() > 0 || hot.status().is_offline()
+        || (unit.category().is_structure() && !unit.building_online())
+        || !target_type.legal_target)
+    {
+        return None;
+    }
+    let percent = (f64::from_bits(hit.multiplier().bits()) * 100.0).round() as i64;
+    let volley = i64::from(gun.damage).saturating_mul(percent)
+        .saturating_mul(i64::from(gun.burst.max(1))) / 100;
+    let rate = volley.saturating_mul(1000) / i64::from(gun.rof.max(1));
+    (rate > 0).then_some(Exchange { reach: gun.range_leptons, volley, rate })
+}
+
+// Let an armed refinery keep working or finish relocating under light
+// fire. Assume every attacker fires until the last one is dealt with.
+fn can_defend_refinery<'a>(
+    sim: &Simulation,
+    rules: &RuleSet,
+    miner: &Own,
+    hull: &Profile,
+    attackers: impl Iterator<Item = (&'a Seen, &'a Profile)>,
+) -> bool {
+    let mut incoming = 0i64;
+    let mut opening = 0i64;
+    let mut frames = 0i64;
+    for (enemy, gun) in attackers {
+        if enemy.invulnerable || gun.flies || hull.rate_vs(gun) <= 0 {
+            return false;
+        }
+        let Some(ours) = ground_fire(sim, rules, miner.id, enemy.id, true) else {
+            return false;
+        };
+        let Some(theirs) = ground_fire(sim, rules, enemy.id, miner.id, false) else {
+            return false;
+        };
+        if ours.reach < theirs.reach {
+            return false;
+        }
+        incoming = incoming.saturating_add(theirs.rate.max(gun.rate_vs(hull)));
+        opening = opening.saturating_add(theirs.volley);
+        frames = frames.saturating_add((i64::from(enemy.hp.max(1)) * 1000 - 1) / ours.rate + 1);
+        // Budget one fifth of current health, including the first volley
+        // even if an attacker is about to die. Rates are per 1000 frames.
+        let damage = opening.saturating_mul(1000).max(incoming.saturating_mul(frames));
+        if damage > i64::from(miner.hp) * 200 {
+            return false;
+        }
+    }
+    true
+}
+
 // Check live fire on every mining think, including a half-loaded truck
 // on home ore. Keep unloading, return and docking under the native miner.
 fn shelter(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     miner: &Own,
+    refinery: bool,
     packed: Option<&Profile>,
 ) -> Option<(u16, u16)> {
     // A Move may also be a long trip to ore. Only preserve a destination
@@ -936,18 +1043,35 @@ fn shelter(
         .contacts()
         .filter_map(|e| {
             let p = profiles.get(e.type_id)?;
+            // Packing interrupts mining for longer than a bombing pass.
+            // Even a direct strike calls for AA support, not relocation.
+            if refinery && p.airport_bound
+                && sim.interner().object_type(e.type_id, rules)
+                    .is_some_and(|ty| ty.category == ObjectCategory::Aircraft)
+            {
+                return None;
+            }
             let radius = p.ground_range.clamp(1, 64) + 4;
             let threatens = p.rate_vs(hull) > 0;
             let avoid = threatens || packed.is_some_and(|vehicle| p.rate_vs(vehicle) > 0);
             (p.ground_range > 0 && avoid && distance_sq(from, e.cell) <= (radius + LOCAL_RANGE).pow(2))
-                .then_some((e.cell, radius, p.cost, threatens))
+                .then_some((e.cell, radius, e, p, threatens))
         })
         .collect();
-    if !threats.iter().any(|&(c, r, cost, threatens)| {
+    if !threats.iter().any(|&(c, r, _, gun, threatens)| {
         threatens
             && distance_sq(from, c) <= r * r
-            && (cost >= 500 || distance_sq(from, c) <= (r - 3).pow(2))
+            && (gun.cost >= 500 || distance_sq(from, c) <= (r - 3).pow(2))
     }) {
+        return None;
+    }
+    if refinery
+        && can_defend_refinery(sim, rules, miner, hull, threats.iter().filter_map(
+            |&(cell, radius, enemy, gun, threatens)| {
+                (threatens && distance_sq(from, cell) <= radius * radius).then_some((enemy, gun))
+            },
+        ))
+    {
         return None;
     }
     let mobile_reach;
@@ -1086,7 +1210,7 @@ fn refinery_escape(
         }
         None
     };
-    let (rx, ry) = shelter(sim, view, profiles, unit, packed)?;
+    let (rx, ry) = shelter(sim, rules, view, profiles, unit, true, packed)?;
     let order = |command| CommandEnvelope::new(view.owner, sim.session().tick(), command);
     Some(if packed.is_some() {
         vec![
@@ -1143,7 +1267,7 @@ fn own_harvesters<'a>(
 }
 
 /// Its refineries' middles (not Yuri's slave miners, which move).
-fn refineries(view: &View, profiles: &Profiles) -> Vec<(u16, u16)> {
+fn refineries(view: &View, profiles: &Profiles, accepts: impl Fn(InternedId, (u16, u16)) -> bool) -> Vec<(u16, u16)> {
     view.own
         .iter()
         .filter_map(|object| {
@@ -1155,12 +1279,74 @@ fn refineries(view: &View, profiles: &Profiles) -> Vec<(u16, u16)> {
                 return None;
             }
             let (width, height) = profile.foundation;
-            Some((
+            let center = (
                 object.cell.0.saturating_add(width / 2),
                 object.cell.1.saturating_add(height / 2),
-            ))
+            );
+            accepts(object.type_id, center).then_some(center)
         })
         .collect()
+}
+
+/// Score the next trip *from* each free dock. A remote seam is useful
+/// only if the miner can actually leave the refinery and drive to it.
+/// Never use a dock as an arbitrary waypoint or interrupt a working return.
+#[allow(clippy::too_many_arguments)]
+fn next_dock(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    worker: &Harvester<'_>, trip: Hauler, why: Why, direct: Option<Choice>,
+    fields: &[Field], dangers: &[Option<Danger>], load: &[(i64, i64)],
+    current: Option<usize>, reserved: &std::collections::BTreeSet<u64>,
+) -> Option<(u64, Option<usize>)> {
+    let ty = sim.interner().object_type(worker.own.type_id, rules)?;
+    let zone = profiles.get(worker.own.type_id)?.zone;
+    let returning = why == Why::Stranded;
+    // A fresh trip uses the whole hold. Comparing it with just the space
+    // left on an active trip makes unloading more attractive with every
+    // bale collected. Keep working while a safe field can finish the load.
+    // Idle, unsafe and stranded workers can still change docks mid-trip.
+    if why == Why::Review && worker.cargo > 0 && direct.is_some() {
+        return None;
+    }
+    let mut best = None;
+    for dock in &view.own {
+        if !dock.kind.building() || reserved.contains(&dock.id)
+            || matches!(dock.mission, Some(MissionType::Construction | MissionType::Selling))
+            || !ty.dock.iter().any(|name| name.eq_ignore_ascii_case(sim.interner().resolve(dock.type_id)))
+            || !sim.entities().get(dock.id).is_some_and(|e| e.seldom.radio_contacts.has_free_or(worker.own.id))
+        { continue; }
+        let Some(profile) = profiles.get(dock.type_id) else { continue };
+        if !profile.refinery || profile.mobile_refinery {continue;}
+        let (w,h) = profile.foundation;
+        let center = (dock.cell.0.saturating_add(w/2), dock.cell.1.saturating_add(h/2));
+        let distance = distance_sq(center, trip.cell);
+        if !trip.jumps_back && trip.reach.is_none_or(|reach| !super::army::reaches(sim, reach, center, 1)) {
+            continue;
+        }
+        if !returning && distance < 8*8 {continue;}
+        let Some(reach) = reach_at(sim, zone, center) else {continue};
+        let outbound = Hauler { cell: center, reach: Some(reach), room: worker.capacity, ..trip };
+        let mut next = None;
+        let mut rate = 0;
+        for (f, field) in fields.iter().enumerate() {
+            if dangers[f].is_some() || current == Some(f) {continue;}
+            let (n, claimed) = load[f];
+            if let Some(choice) = weigh(sim, &outbound, f, field, &[center], n, claimed, &|_,_| false)
+                && distance_sq(center,choice.cell) <= 16*16 && choice.rate > rate
+            {
+                next = Some(f);
+                rate = choice.rate;
+            }
+        }
+        // Paying for another docking cycle needs a clear advantage.
+        // A stranded load is worth recovering even on a depleted map.
+        if !returning && (next.is_none() || direct.is_some_and(|c| rate * 100 <= c.rate * (100 + KEEP_PERCENT))) {
+            continue;
+        }
+        let key = (rate, std::cmp::Reverse(distance), std::cmp::Reverse(dock.id));
+        if best.is_none_or(|(old,_,_)| key > old) { best = Some((key, dock.id, next)); }
+    }
+    best.map(|(_,id,next)| (id,next))
 }
 
 /// Whether a harvester stands idle: parked by its search, out of its
@@ -1265,7 +1451,14 @@ pub(super) fn route(
         let id = harvester.own.id;
         let tracked = routes.harvesters.get(&id).copied();
         let moved = tracked.is_none_or(|tracked| tracked.cell != harvester.own.cell);
-        let idle_now = idle(harvester, moved);
+        // An automatic return can have no legal *ground* route. A normal
+        // Enter click can still take a teleporter to a compatible dock.
+        let stranded = adaptive && (!moved || tracked.is_none()) && harvester.cargo > 0 && !harvester.own.docked
+            && harvester.own.mission == Some(MissionType::Harvest)
+            && harvester.state == Some(MinerState::ReturnToRefinery)
+            && sim.entities().get(id).is_some_and(|e| e.navigation.nav_com().is_none()
+                && e.seldom.radio_contacts.slot(0).is_none());
+        let idle_now = stranded || idle(harvester, moved);
         let idle_since = if idle_now {
             tracked
                 .and_then(|tracked| tracked.idle_since)
@@ -1295,7 +1488,7 @@ pub(super) fn route(
         }
         let rested = sent.is_none_or(|sent| frame.saturating_sub(sent) >= REORDER_FRAMES);
         if adaptive && actively_working(harvester) && !harvester.own.invulnerable
-            && let Some(to) = shelter(sim, view, profiles, harvester.own, None)
+            && let Some(to) = shelter(sim, rules, view, profiles, harvester.own, false, None)
         {
             routes.trips.remove(&id);
             groups.push(vec![CommandEnvelope::new(view.owner,sim.session().tick(),
@@ -1310,7 +1503,11 @@ pub(super) fn route(
             continue;
         }
         let harvesting = harvester.own.mission == Some(MissionType::Harvest);
-        if harvesting
+        if stranded && rested && has_refinery
+            && idle_since.is_some_and(|since| frame.saturating_sub(since) >= 90)
+        {
+            due.push((index, Why::Stranded));
+        } else if harvesting
             && harvester.state == Some(MinerState::SearchOre)
             && harvester.cargo == 0
             && !routes.trips.contains_key(&id)
@@ -1323,7 +1520,7 @@ pub(super) fn route(
             && idle_since.is_some_and(|since| frame.saturating_sub(since) >= IDLE_FRAMES)
         {
             due.push((index, Why::Idle));
-        } else if rested
+        } else if !adaptive && rested
             && harvesting
             && matches!(
                 harvester.state,
@@ -1342,6 +1539,10 @@ pub(super) fn route(
         {
             // Verified against the target field once fields are read.
             due.push((index, Why::Lost));
+        } else if adaptive && rested && actively_working(harvester)
+            && harvester.cargo < harvester.capacity
+        {
+            due.push((index, Why::Review));
         }
     }
     if due.is_empty() {
@@ -1363,6 +1564,7 @@ pub(super) fn route(
         due,
         &read.fields,
         &read.cell_index,
+        adaptive,
     );
 }
 
@@ -1383,6 +1585,7 @@ fn send(
     mut due: Vec<(usize, Why)>,
     fields: &[Field],
     cell_fields: &CellFieldGrid,
+    adaptive: bool,
 ) {
     let frame = view.frame;
     // Spent: on a field that holds less than it has room for.
@@ -1412,12 +1615,29 @@ fn send(
         }
         _ => true,
     });
-    if due.is_empty() || fields.is_empty() {
+    if due.is_empty() || (fields.is_empty() && !due.iter().any(|&(_,why)| why == Why::Stranded)) {
         return;
     }
     let threats = Threats::read(view, memory, profiles, &routes.losses);
     let dangers: Vec<Option<Danger>> = fields.iter().map(|field| threats.danger(field)).collect();
-    let refineries = refineries(view, profiles);
+    let docks = refineries(view, profiles, |_, _| true);
+    let mut reserved: std::collections::BTreeSet<_> = harvesters.iter().filter_map(|h| {
+        if h.own.mission != Some(MissionType::Enter) {return None;}
+        match sim.entities().get(h.own.id)?.navigation.nav_com()? {
+            NavTargetRef::Object { id } => Some(id),
+            _ => None,
+        }
+    }).collect();
+    let split = adaptive && dangers.iter().any(|d| matches!(d, Some(Danger::Doorstep | Danger::Defense)));
+    // Harvesters with different Dock= lists or movement zones can share
+    // the survey, but not necessarily the same end of a seam.
+    let mut portions = BTreeMap::new();
+    let mut destinations: Vec<_> = harvesters.iter().map(|h| {
+        let id = h.own.id;
+        heading(sim, id, h.own.cell).into_iter().flatten()
+            .find(|&at| field_at(cell_fields, at).is_some())
+            .or_else(|| routes.trips.get(&id).copied())
+    }).collect();
     let jump_range = i64::from(rules.general.chrono_harv_too_far_distance.max(0));
     // Who actively works or heads for each field, and the remaining room they
     // still need from it. Precomputed in O(H) for O(1) lookup per field.
@@ -1474,32 +1694,75 @@ fn send(
             frames_per_cell: frames_per_cell(harvester.speed),
             reach: reach_of(sim, profiles, harvester.own),
         };
+        let eligible;
+        let refineries = if adaptive {
+            let Some(ty) = sim.interner().object_type(harvester.own.type_id, rules) else {continue};
+            eligible = refineries(view, profiles, |kind, center| {
+                ty.dock.iter().any(|name| name.eq_ignore_ascii_case(sim.interner().resolve(kind)))
+                    && hauler.reach.is_none_or(|reach| super::army::reaches(sim, reach, center, 1))
+            });
+            &eligible
+        } else {
+            &docks
+        };
+        let local = portions.entry(refineries.clone()).or_insert_with(|| {
+            fields.iter().zip(&dangers).map(|(field, danger)| {
+                if split && matches!(danger, Some(Danger::Doorstep | Danger::Defense)) {
+                    threats.home_end(field, refineries)
+                } else {None}
+            }).collect::<Vec<_>>()
+        });
+        // Reconsider the whole fleet periodically, without issuing a
+        // new order just because it was evaluated. Count claims by other
+        // workers, including decisions already made in this pass.
+        let can_transfer = routes.harvesters[&id].sent
+            .is_none_or(|last| frame.saturating_sub(last) >= REORDER_FRAMES);
+        if adaptive && why != Why::Stranded && let Some(tracked) = routes.harvesters.get_mut(&id) {
+            tracked.sent = Some(frame);
+        }
+        if why == Why::Spent && let Some(f) = field_at(cell_fields, harvester.own.cell)
+            && local[f].as_ref().unwrap_or(&fields[f]).bales >= room
+        {
+            continue;
+        }
         let at = working[index];
         let mut best: Option<Choice> = None;
         let mut current: Option<Choice> = None;
         for (field, field_data) in fields.iter().enumerate() {
-            if dangers[field].is_some() {
-                continue;
-            }
-            let (count, claimed_total) = field_load[field];
-            let (others, claimed) = if at == Some(field) {
-                (count - 1, claimed_total - room)
+            let field_data = match &local[field] {
+                Some(part) => part,
+                None if dangers[field].is_some() => continue,
+                None => field_data,
+            };
+            let (others, claimed) = if local[field].is_some() {
+                // Miners working the far side cannot drain the near end.
+                destinations.iter().enumerate().filter(|&(i, dest)| {
+                    i != index && working[i].is_some()
+                        && dest.is_some_and(|at| field_data.within(at, 0))
+                }).fold((0, 0), |(n, b), (i, _)| {
+                    (n + 1, b + (harvesters[i].capacity - harvesters[i].cargo).max(0))
+                })
             } else {
-                (count, claimed_total)
+                let (n, b) = field_load[field];
+                if at == Some(field) { (n - 1, b - room) } else { (n, b) }
             };
             let Some(choice) = weigh(
                 sim,
                 &hauler,
                 field,
                 field_data,
-                &refineries,
+                refineries,
                 others,
                 claimed,
                 opens,
             ) else {
                 continue;
             };
-            if at == Some(field) {
+            if let Some(part) = &local[field] {
+                if let Some(cell) = destinations[index].filter(|&cell| part.within(cell, 0)) {
+                    current = Some(Choice { cell, ..choice });
+                }
+            } else if at == Some(field) {
                 current = Some(choice);
             }
             if best.is_none_or(|top| {
@@ -1507,6 +1770,27 @@ fn send(
             }) {
                 best = Some(choice);
             }
+        }
+        if adaptive && (why == Why::Stranded || harvester.jumps_back
+            && can_transfer)
+            && let Some((dock, next)) = next_dock(
+                sim, rules, view, profiles, harvester, hauler, why, best, fields,
+                &dangers, &field_load, at, &reserved,
+            )
+        {
+            if let Some(tracked) = routes.harvesters.get_mut(&id) {tracked.sent = Some(frame);}
+            reserved.insert(dock);
+            routes.trips.remove(&id);
+            assign_working(&mut working, &mut field_load, index, room, None);
+            if let Some(f) = next {
+                field_load[f].0 += 1;
+                field_load[f].1 += harvester.capacity;
+            }
+            groups.push(vec![CommandEnvelope::new(
+                view.owner, sim.session().tick(),
+                Command::clicked_mission(id, MissionType::Enter, TargetKind::Entity(dock)),
+            )]);
+            continue;
         }
         let Some(best) = best else {
             if why == Why::SetsOut {
@@ -1519,6 +1803,7 @@ fn send(
             continue;
         };
         if let Some(current) = current.filter(|&current| keeps(why, current, best)) {
+            destinations[index] = Some(current.cell);
             routes.trips.insert(id, current.cell);
             assign_working(
                 &mut working,
@@ -1529,12 +1814,13 @@ fn send(
             );
             continue;
         }
-        if why == Why::Spent && at == Some(best.field) {
+        if matches!(why, Why::Review | Why::Spent) && at == Some(best.field) && local[best.field].is_none() {
             if let Some(tracked) = routes.harvesters.get_mut(&id) {
                 tracked.sent = Some(frame);
             }
             continue;
         }
+        destinations[index] = Some(best.cell);
         routes.trips.insert(id, best.cell);
         assign_working(&mut working, &mut field_load, index, room, Some(best.field));
         if matches!(why, Why::Idle | Why::Spent)
@@ -1553,7 +1839,7 @@ fn send(
             ),
         )]);
         if log_on {
-            let field = &fields[best.field];
+            let field = local[best.field].as_ref().unwrap_or(&fields[best.field]);
             let was = match at.map(|field| (field, dangers[field])) {
                 Some((_, Some(danger))) => format!(", away from {}", danger.says()),
                 Some((field, None)) if field != best.field => {
@@ -1579,7 +1865,7 @@ fn send(
 /// saw a loss, does unless `best` brings `KEEP_PERCENT` more; one that stood
 /// idle or works a spent field is sent to `best`.
 pub(crate) fn keeps(why: Why, current: Choice, best: Choice) -> bool {
-    matches!(why, Why::SetsOut | Why::Lost)
+    matches!(why, Why::SetsOut | Why::Lost | Why::Review)
         && (current.field == best.field || best.rate * 100 <= current.rate * (100 + KEEP_PERCENT))
 }
 
@@ -1642,22 +1928,18 @@ fn note_losses(
 mod dense_cluster_tests {
     use super::*;
 
-    fn reference_cluster(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
-        let mut ore: BTreeMap<(u16, u16), RawOre> = raw
-            .map(|entry| ((entry.cell.cell.1, entry.cell.cell.0), entry))
+    fn reference_cluster(raw: impl Iterator<Item = OreCell>) -> Vec<Field> {
+        let mut ore: BTreeMap<(u16, u16), OreCell> = raw
+            .map(|entry| ((entry.cell.1, entry.cell.0), entry))
             .collect();
         let mut fields = Vec::new();
         while let Some((&first_key, _)) = ore.iter().next() {
             let first = ore.remove(&first_key).expect("peeked first ore cell");
             let mut cells = Vec::new();
-            let mut gem_bales = 0;
             let mut open = vec![first];
             while let Some(entry) = open.pop() {
-                if entry.gem {
-                    gem_bales += entry.cell.bales;
-                }
-                let at = entry.cell.cell;
-                cells.push(entry.cell);
+                let at = entry.cell;
+                cells.push(entry);
                 let (x, y) = (i32::from(at.0), i32::from(at.1));
                 for dy in -FIELD_GAP..=FIELD_GAP {
                     for dx in -FIELD_GAP..=FIELD_GAP {
@@ -1672,7 +1954,7 @@ mod dense_cluster_tests {
                 }
             }
             cells.sort_by_key(|cell| (cell.cell.1, cell.cell.0));
-            fields.push(Field::new(cells, gem_bales));
+            fields.push(Field::new(cells));
         }
         fields
     }
@@ -1690,12 +1972,10 @@ mod dense_cluster_tests {
             let y = 5 + next(40) as u16;
             let bales = 1 + i64::from(next(12));
             let gem = next(4) == 0;
-            raw.push(RawOre {
-                cell: OreCell {
-                    cell: (x, y),
-                    bales,
-                    bale_value: if gem { 50 } else { 25 },
-                },
+            raw.push(OreCell {
+                cell: (x, y),
+                bales,
+                bale_value: if gem { 50 } else { 25 },
                 gem,
             });
         }

@@ -105,7 +105,8 @@ pub(crate) fn unit_power_totals_for_owner(
                     || !entities.is_alive(entity.stable_id())
                     || entities.in_limbo(entity.stable_id())
                     || (category.is_infantry()
-                        && (entity.is_nominal_survivor() || entity.tracking_facts().dont_score()))
+                        && (entities.nominal_survivor(entity.stable_id())
+                            || entity.tracking_facts().dont_score()))
                 {
                     continue;
                 }

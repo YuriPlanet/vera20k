@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::{Columns, EntityStore, GameEntity, HotRow};
+use crate::sim::cloak_disguise_state::CloakRuntime;
 use crate::sim::combat::BerserkState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
@@ -22,6 +23,7 @@ impl Columns {
         self.classes.reserve(additional);
         self.rest.reserve(additional);
         self.hot.reserve(additional);
+        self.cloaks.reserve(additional);
         self.damage_fires.reserve(additional);
         self.voxel_recoil.reserve(additional);
         self.rocking.reserve(additional);
@@ -33,6 +35,8 @@ impl Columns {
         self.invulnerability.reserve(additional);
         self.foot_air.reserve(additional);
         self.parasite.reserve(additional);
+        self.production_start_price.reserve(additional);
+        self.nominal_survivor.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -42,6 +46,7 @@ impl Columns {
         id: u64,
         entity: GameEntity,
         hot: HotRow,
+        cloak: Option<CloakRuntime>,
         damage_fires: Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         voxel_recoil: Option<Box<VoxelRecoil>>,
         rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
@@ -54,6 +59,8 @@ impl Columns {
         invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
         foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
+        production_start_price: i32,
+        nominal_survivor: bool,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -91,6 +98,7 @@ impl Columns {
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
         self.hot.write(edit, hot);
+        self.cloaks.write(edit, cloak);
         edit.write(&mut self.damage_fires, damage_fires);
         edit.write(&mut self.voxel_recoil, voxel_recoil);
         edit.write(&mut self.rocking, rocking);
@@ -102,6 +110,8 @@ impl Columns {
         edit.write(&mut self.invulnerability, invulnerability);
         edit.write(&mut self.foot_air, foot_air);
         edit.write(&mut self.parasite, parasite);
+        edit.write(&mut self.production_start_price, production_start_price);
+        edit.write(&mut self.nominal_survivor, nominal_survivor);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -143,6 +153,7 @@ impl EntityStore {
             id,
             entity,
             hot,
+            None,
             Sparse::EMPTY,
             voxel_recoil,
             None,
@@ -156,6 +167,8 @@ impl EntityStore {
             invulnerability,
             None,
             parasite,
+            0,
+            false,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -174,6 +187,7 @@ impl EntityStore {
         let removed = cols.entities[slot]
             .take()
             .expect("a live slot has an entity");
+        cols.cloaks.clear(slot);
         let foot_air = cols.foot_air[slot]
             .as_deref()
             .copied()
@@ -220,6 +234,12 @@ impl EntityStore {
         // Reset parasite before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored parasite state.
         cols.parasite[slot] = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+        // Reset production start price before any compaction can shift
+        // the hole, so a deferred hole never resurrects a stored price.
+        cols.production_start_price[slot] = 0;
+        // Reset nominal survivor before any compaction can shift the hole,
+        // so a deferred hole never resurrects a stored survivor flag.
+        cols.nominal_survivor[slot] = false;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -243,6 +263,7 @@ impl EntityStore {
             cols.owners[dest] = cols.owners[src];
             cols.rest.move_row(src, dest);
             cols.hot.move_row(src, dest);
+            cols.cloaks.move_row(src, dest);
             cols.damage_fires[dest] = std::mem::take(&mut cols.damage_fires[src]);
             cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
             cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
@@ -256,6 +277,8 @@ impl EntityStore {
             cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
             cols.foot_air[dest] = std::mem::take(&mut cols.foot_air[src]);
             cols.parasite[dest] = std::mem::take(&mut cols.parasite[src]);
+            cols.production_start_price[dest] = cols.production_start_price[src];
+            cols.nominal_survivor[dest] = std::mem::take(&mut cols.nominal_survivor[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -264,6 +287,7 @@ impl EntityStore {
         cols.classes.compact();
         cols.rest.truncate(kept);
         cols.hot.truncate(kept);
+        cols.cloaks.truncate(kept);
         cols.damage_fires.truncate(kept);
         cols.voxel_recoil.truncate(kept);
         cols.rocking.truncate(kept);
@@ -275,6 +299,8 @@ impl EntityStore {
         cols.invulnerability.truncate(kept);
         cols.foot_air.truncate(kept);
         cols.parasite.truncate(kept);
+        cols.production_start_price.truncate(kept);
+        cols.nominal_survivor.truncate(kept);
     }
 }
 
@@ -294,6 +320,7 @@ impl serde::Serialize for EntityStore {
                 &GameEntityWireRef::from_parts(
                     entity,
                     self.hot_at(slot),
+                    self.cloak_at(slot),
                     self.damage_fires_sparse_at(slot),
                     self.voxel_recoil_slot_at(slot).as_deref(),
                     self.rocking_at(slot),
@@ -305,6 +332,8 @@ impl serde::Serialize for EntityStore {
                     self.invulnerability_slot_at(slot).as_ref(),
                     self.foot_air_slot_at(slot).as_deref(),
                     self.parasite_at(slot),
+                    self.production_start_price_at(slot),
+                    self.nominal_survivor_at(slot),
                 ),
             )?;
         }
@@ -321,6 +350,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
             let (
                 entity,
                 hot,
+                cloak,
                 damage_fires,
                 voxel_recoil,
                 rocking,
@@ -332,11 +362,14 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 invulnerability,
                 foot_air,
                 parasite,
+                production_start_price,
+                nominal_survivor,
             ) = wire.into_parts();
             store.cols.put(
                 id,
                 entity,
                 hot,
+                cloak.map(|cloak| *cloak),
                 damage_fires,
                 voxel_recoil,
                 rocking,
@@ -348,6 +381,8 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 invulnerability,
                 foot_air,
                 parasite,
+                production_start_price,
+                nominal_survivor,
             );
         }
         Ok(store)

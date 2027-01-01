@@ -433,6 +433,10 @@ pub enum TargetFacts<'a> {
         veterancy: u8,
         /// `TechnoClass::DriverKilled`.
         driver_killed: bool,
+        /// `TechnoClass BunkerLinkedItem`: a vehicle installed in a tank
+        /// bunker (`unit.bunker.link().installed_in().is_some()`, the link
+        /// Phobos hook `0x6F3528` reads).
+        bunker_linked: bool,
     },
 }
 
@@ -2483,11 +2487,33 @@ fn techno_what_weapon_should_i_use<'r>(
             *kind,
         ));
     }
-    // J @ 0x006F3528: IsLocomotor primary (Magnetron) vs a building.
-    if primary_warhead.is_some_and(|warhead| warhead.is_locomotor)
-        && target.kind() == Some(TechnoKind::Building)
-    {
+    // J @ 0x006F3528: IsLocomotor primary (Magnetron) vs a building. Phobos
+    // (hook `0x6F3528`, "weapon selection don't check if secondary's warhead
+    // has IsLocomotor=yes"): a vehicle installed in a tank bunker counts as a
+    // building target, and a secondary IsLocomotor warhead chooses primary.
+    let locomotor_pair = rules.selects_locomotor_weapon_pair();
+    let locomotor_target = matches!(
+        target,
+        TargetFacts::Techno {
+            kind: TechnoKind::Building,
+            ..
+        }
+    ) || (locomotor_pair
+        && matches!(
+            target,
+            TargetFacts::Techno {
+                bunker_linked: true,
+                ..
+            }
+        ));
+    if primary_warhead.is_some_and(|warhead| warhead.is_locomotor) && locomotor_target {
         return 1;
+    }
+    if locomotor_pair
+        && secondary_warhead.is_some_and(|warhead| warhead.is_locomotor)
+        && locomotor_target
+    {
+        return 0;
     }
     // K @ 0x006F3558: DrainWeapon secondary vs a Drainable non-ally while not
     // already draining.
@@ -2916,6 +2942,7 @@ pub fn attacker_facts_with_effective_mission_and_gattling_stage(
 #[inline]
 pub fn techno_target_facts<'a>(
     target: &'a GameEntity,
+    target_cloak: Option<&'a crate::sim::cloak_disguise_state::CloakRuntime>,
     target_status: crate::sim::entity_store::HotStatus,
     target_obj: &'a ObjectType,
     terrain: Option<&'a ResolvedTerrainGrid>,
@@ -2947,9 +2974,8 @@ pub fn techno_target_facts<'a>(
         on_bridge: target_status.on_bridge(),
         cell_bridge,
         cell_land_type,
-        submerged: target.has_attachments()
-            && target.cloak().is_some_and(|cloak| cloak.state() != 0),
-        cloak_state: target.cloak().map_or(0, |cloak| cloak.state()),
+        submerged: target_cloak.is_some_and(|cloak| cloak.state() != 0),
+        cloak_state: target_cloak.map_or(0, |cloak| cloak.state()),
         disguised: target
             .disguise_state()
             .is_some_and(|disguise| disguise.is_disguised()),
@@ -2965,6 +2991,7 @@ pub fn techno_target_facts<'a>(
         health: None,
         veterancy: target.veterancy.rank().min(2) as u8,
         driver_killed: target.driver_killed(),
+        bunker_linked: target.bunker.link().installed_in().is_some(),
     }
 }
 
@@ -3425,6 +3452,7 @@ fn select_weapon_index_against_in_query_resolved(
                 let target_status = entities.status(target_id).unwrap_or_default();
                 let mut facts = techno_target_facts(
                     target_entity,
+                    entities.cloak(target_id),
                     target_status,
                     target_obj,
                     terrain,
@@ -3996,6 +4024,14 @@ mod tests {
     }
 
     fn techno<'a>(obj: &'a ObjectType, kind: TechnoKind) -> TargetFacts<'a> {
+        techno_bunker(obj, kind, false)
+    }
+
+    fn techno_bunker<'a>(
+        obj: &'a ObjectType,
+        kind: TechnoKind,
+        bunker_linked: bool,
+    ) -> TargetFacts<'a> {
         TargetFacts::Techno {
             obj,
             kind,
@@ -4013,6 +4049,7 @@ mod tests {
             health: None,
             veterancy: 0,
             driver_killed: false,
+            bunker_linked,
         }
     }
 
@@ -4034,6 +4071,7 @@ mod tests {
                 health,
                 veterancy,
                 driver_killed,
+                bunker_linked,
                 ..
             } => TargetFacts::Techno {
                 obj,
@@ -4052,6 +4090,7 @@ mod tests {
                 health,
                 veterancy,
                 driver_killed,
+                bunker_linked,
             },
             cell => cell,
         }
@@ -4957,5 +4996,83 @@ mod tests {
         assert!(probe("ForceWeapon.Units=0\n", "", true));
         assert!(probe("", "CanTarget=units\n", true));
         assert!(!probe("", "CanTarget=units\n", false));
+    }
+
+    /// Phobos hook `0x6F3528` ("weapon selection don't check if secondary's
+    /// warhead has IsLocomotor=yes"): under Phobos or Fix Original Gameplay
+    /// Bugs a secondary IsLocomotor weapon yields to primary against a
+    /// building, and a vehicle installed in a tank bunker is a building target.
+    #[test]
+    fn phobos_weapon_selection_checks_secondary_locomotor_and_bunker_targets() {
+        let text = "\
+[VehicleTypes]
+0=GUNNER
+1=LIFTER
+2=BUNKERED
+[BuildingTypes]
+0=HALL
+[GUNNER]
+Strength=100
+Primary=GUN
+Secondary=BEAM
+[LIFTER]
+Strength=100
+Primary=BEAM
+Secondary=GUN
+[BUNKERED]
+Strength=100
+Armor=none
+[HALL]
+Strength=100
+Armor=none
+[GUN]
+Damage=10
+Projectile=P
+Warhead=ZERO
+[BEAM]
+Damage=10
+Projectile=P
+Warhead=LIFT
+[ZERO]
+Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%
+[LIFT]
+IsLocomotor=yes
+Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+[P]
+Inviso=yes
+Image=none
+";
+        for (phobos, fixed) in [(false, false), (false, true), (true, false)] {
+            let mut rules = RuleSet::from_ini(&IniFile::from_str(text)).unwrap();
+            rules.general.fix_original_bugs = fixed;
+            rules.set_phobos_for_test(phobos);
+            let paired = phobos || fixed;
+            let attacker = facts(TechnoKind::Unit);
+            let gunner = rules.object("GUNNER").unwrap();
+            let lifter = rules.object("LIFTER").unwrap();
+            let hall = rules.object("HALL").unwrap();
+            let bunkered = rules.object("BUNKERED").unwrap();
+            let select = |obj: &ObjectType, target: TargetFacts<'_>| {
+                what_weapon_should_i_use(&rules, obj, &attacker, Some(&target), |index| {
+                    rules.weapon(weapon_for_index(obj, 0, index)?.weapon_id?)
+                })
+            };
+            assert_eq!(
+                select(gunner, techno(&hall, TechnoKind::Building)),
+                i32::from(!paired),
+                "secondary IsLocomotor vs building, phobos {phobos} fixed {fixed}"
+            );
+            assert_eq!(
+                select(lifter, techno_bunker(&bunkered, TechnoKind::Unit, false)),
+                0,
+                "primary IsLocomotor vs a free vehicle, phobos {phobos} fixed {fixed}"
+            );
+            assert_eq!(
+                select(lifter, techno_bunker(&bunkered, TechnoKind::Unit, true)),
+                i32::from(paired),
+                "primary IsLocomotor vs a bunker-installed vehicle, phobos {phobos} fixed {fixed}"
+            );
+        }
     }
 }

@@ -441,9 +441,6 @@ pub struct Attachments {
     ///
     /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
     pending_entry: crate::sim::docking::building_dock_state::PendingEntry,
-    /// Per-entity cloak, serialized in the snapshot manager block.
-    #[serde(skip)]
-    cloak: Option<Box<CloakRuntime>>,
     /// Per-controller mind control, serialized in the same block.
     #[serde(skip)]
     capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
@@ -678,7 +675,10 @@ pub struct Seldom {
     /// Techno+300: constructor6F2EA4 initializes zero. Factory StartProduction
     /// 4C9DED retains its owner's Cost_Of quote; Grand_Opening446AF2 consumes
     /// it independently of remaining debt and later House discounts (gamemd).
-    production_start_price: i32,
+    /// The serialized position of the `production_start_price` column; the
+    /// `EntityStore` owns the value.
+    #[serde(rename = "production_start_price")]
+    wire_production_start_price: save_order::ProductionStartPriceSlot,
     /// Phobos AttachEffect instances and their derived stat fold, owned by
     /// `sim::attach_effect`, kept out of line in one sparse allocation until
     /// an object carries an effect. Saves serialize only the instance list.
@@ -998,9 +998,11 @@ pub struct Seldom {
     pub idle_wander: crate::sim::visceroid_state::IdleWander,
     /// Infantry+6D9, initialized clear at517A98. Building crew producers
     /// mark it before death Unlimbo443127 or after sale Unlimbo44A747;
-    /// placement, ownership transfer and removal never clear it.
-    #[serde(default)]
-    nominal_survivor: bool,
+    /// placement, ownership transfer and removal never clear it. The
+    /// live value is the `EntityStore` nominal-survivor column; this
+    /// slot only preserves the wire name, type and position.
+    #[serde(default, rename = "nominal_survivor")]
+    wire_nominal_survivor: save_order::NominalSurvivorSlot,
     /// The deploy animation (`TechnoClass+0x130`) and Jumpjet landing request
     /// (`+0x134`), a [`DeployAttachment`] that `game_entity::simple_deploy`
     /// owns.
@@ -1319,19 +1321,6 @@ impl GameEntity {
     /// started this object's rearm timer (`0x6FCFE0`, `rearm_after_fire`).
     pub fn can_cloak_during_rearm(&self) -> bool {
         self.seldom.can_cloak_during_rearm
-    }
-
-    /// Infantry+6D9: building survivor identity, not Type.Nominal.
-    /// Added_To_Game502C3C skips its active counter; UI-name51F2C0 uses
-    /// TXT_TECHNICIAN. The flag persists across placement and capture.
-    pub fn is_nominal_survivor(&self) -> bool {
-        self.seldom.nominal_survivor
-    }
-
-    /// The two building crew producers' stores443127 and44A747.
-    pub fn mark_nominal_survivor(&mut self) {
-        debug_assert_eq!(self.category, EntityCategory::Infantry);
-        self.seldom.nominal_survivor = true;
     }
 
     /// Whether an Ares ChronoWarp holds this building warped out. Only Ares
@@ -1724,6 +1713,7 @@ impl GameEntity {
     /// own override (`BuildingClass::GetVisualState @ 0x004544A0`).
     pub fn visual_character(
         &self,
+        cloak: Option<&CloakRuntime>,
         cloaking_stages: i32,
         invisible: bool,
         owned_by_current_house: bool,
@@ -1740,7 +1730,7 @@ impl GameEntity {
         {
             return 4 + u8::from(query.forced());
         }
-        let stage = self.building_cloak_stage();
+        let stage = self.building_cloak_stage(cloak);
         if stage != 0 {
             return crate::sim::cloak_disguise_state::building_stage_visual_character(
                 stage,
@@ -1749,9 +1739,7 @@ impl GameEntity {
                 query,
             );
         }
-        let (state, progress) = self
-            .cloak()
-            .map_or((0, 0), |c| (c.state(), c.depth() as i32));
+        let (state, progress) = cloak.map_or((0, 0), |c| (c.state(), c.depth() as i32));
         crate::sim::cloak_disguise_state::visual_character(
             state,
             progress,
@@ -1766,11 +1754,8 @@ impl GameEntity {
 
     /// A Building's fade stage, `BuildingClass+0x6ED` (0 opaque, 15 faded
     /// out); 0 for every other object.
-    pub fn building_cloak_stage(&self) -> u8 {
-        self.cloak().map_or(
-            0,
-            crate::sim::cloak_disguise_state::CloakRuntime::building_stage,
-        )
+    pub fn building_cloak_stage(&self, cloak: Option<&CloakRuntime>) -> u8 {
+        cloak.map_or(0, CloakRuntime::building_stage)
     }
 
     /// The building door's phase.
@@ -2122,23 +2107,6 @@ impl GameEntity {
         }
     }
 
-    /// The cloak runtime owned by this entity, if any.
-    pub fn cloak(&self) -> Option<&CloakRuntime> {
-        self.attachments.as_ref()?.cloak.as_deref()
-    }
-
-    /// Cloak state contains no object references.
-    pub fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
-        self.attachments.as_mut()?.cloak.as_deref_mut()
-    }
-
-    pub fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        let _ = self.note_names();
-        if cloak.is_some() || self.attachments.is_some() {
-            self.attachments_mut().cloak = cloak;
-        }
-    }
-
     /// A VXL/HVA model (true) or an SHP sprite.
     pub const fn is_voxel(&self) -> bool {
         self.is_voxel
@@ -2224,27 +2192,6 @@ impl GameEntity {
         self.seldom.is_unit_follower = is_follower;
     }
 
-    pub fn production_start_price(&self) -> i32 {
-        self.seldom.production_start_price
-    }
-
-    /// The retained price wire already survives owner changes, hashing and
-    /// snapshots. Reserve the otherwise non-payable i32::MIN quote for
-    /// approved free land-vehicle copies, without a new save field.
-    pub fn is_match_free_clone(&self)->bool {
-        self.seldom.production_start_price==i32::MIN
-    }
-
-    /// Trusted native completion code only, before the copy leaves limbo.
-    pub fn record_match_free_clone(&mut self) {
-        self.seldom.production_start_price=i32::MIN;
-    }
-
-    /// Factory StartProduction4C9DED writes this once on a newly created
-    /// product. Hold/resume, placement and owner changes retain it (gamemd).
-    pub fn record_production_start_price(&mut self, price: i32) {
-        self.seldom.production_start_price = price;
-    }
 }
 
 impl GameEntity {

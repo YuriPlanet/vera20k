@@ -246,7 +246,8 @@ impl PlatformState {
         self.window.request_redraw();
     }
 
-    fn close_dashboard(&mut self, panel: &mut CheatPanelState, audio: &mut AppAudioRuntime) {
+    /// Hide the control window without stopping the current gift session.
+    pub fn close_dashboard(&mut self, panel: &mut CheatPanelState, audio: &mut AppAudioRuntime) {
         if self.streamer_window.take().is_some() {
             panel.dashboard_closed();
             self.dashboard_focus(panel, audio, false);
